@@ -107,7 +107,41 @@ export type AdminAuthClient = AuthClient<AdminUser, AdminLoginInput>;
 export interface MemberAuthClientWithSignup extends MemberAuthClient {
   isEmailAvailable(email: string): Promise<boolean>;
   signup(input: MemberSignupInput): Promise<MemberSignupResult>;
+  socialLogin?: (
+    input: MemberSocialLoginInput,
+    options?: MemberLoginOptions,
+  ) => Promise<MemberSocialLoginResult>;
+  socialSignup?: (
+    input: MemberSocialSignupInput,
+    options?: MemberLoginOptions,
+  ) => Promise<BuyerSessionMember>;
 }
+
+export type SocialAuthProvider = 'google' | 'kakao';
+
+export interface MemberSocialLoginInput {
+  provider: SocialAuthProvider;
+  code: string;
+  redirectUri: string;
+  codeVerifier?: string;
+}
+
+export interface MemberSocialSignupInput {
+  signupToken: string;
+  name: string;
+  phone?: string;
+  termsAgreed: true;
+  privacyAgreed: true;
+}
+
+export type MemberSocialLoginResult =
+  | { signupRequired: false; member: BuyerSessionMember }
+  | {
+      signupRequired: true;
+      signupToken: string;
+      provider: SocialAuthProvider;
+      email: string;
+    };
 
 // 아직 연결되지 않은 인증 엔드포인트를 부르면 바로 실패시키는 함수
 function notImplemented(endpointName: string): () => Promise<never> {
@@ -152,6 +186,28 @@ function readMemberAccessTokenResponse(response: unknown): MemberAccessTokenResp
     throw new ApiError('INVALID_RESPONSE', '인증 서버 응답 형식이 올바르지 않습니다.');
   }
   return { accessToken: response.accessToken, expiresIn: response.expiresIn };
+}
+
+function readSocialSignupRequiredResponse(
+  response: unknown,
+): Extract<MemberSocialLoginResult, { signupRequired: true }> {
+  if (
+    !isRecord(response) ||
+    response.signupRequired !== true ||
+    typeof response.signupToken !== 'string' ||
+    response.signupToken.trim() === '' ||
+    (response.provider !== 'google' && response.provider !== 'kakao') ||
+    typeof response.email !== 'string' ||
+    response.email.trim() === ''
+  ) {
+    throw new ApiError('INVALID_RESPONSE', '소셜 가입 응답 형식이 올바르지 않습니다.');
+  }
+  return {
+    signupRequired: true,
+    signupToken: response.signupToken,
+    provider: response.provider,
+    email: response.email,
+  };
 }
 
 function readMemberId(value: unknown): string | null {
@@ -452,6 +508,114 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
           throw loginFailure;
         }
       })();
+    },
+    async socialLogin(input, options = {}) {
+      if (
+        input.code.trim() === '' ||
+        input.redirectUri.trim() === '' ||
+        (input.codeVerifier !== undefined && input.codeVerifier.trim() === '')
+      ) {
+        throw new ApiError('VALIDATION', '소셜 로그인 요청 정보가 올바르지 않습니다.');
+      }
+      sessionRevision += 1;
+      const loginRevision = sessionRevision;
+      accessToken = null;
+      const response = await serializeCookieMutation(() =>
+        client.request(`/api/v1/auth/social/${input.provider}/login`, {
+          method: 'POST',
+          json: {
+            code: input.code,
+            redirectUri: input.redirectUri,
+            ...(input.codeVerifier === undefined ? {} : { codeVerifier: input.codeVerifier }),
+          },
+          credentials: 'include',
+          requireEnvelope: true,
+        }),
+      );
+      if (!isRecord(response) || typeof response.signupRequired !== 'boolean') {
+        throw new ApiError('INVALID_RESPONSE', '소셜 로그인 응답 형식이 올바르지 않습니다.');
+      }
+      if (response.signupRequired) {
+        const signupResponse = readSocialSignupRequiredResponse(response);
+        if (loginRevision !== sessionRevision) {
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '로그인 세션이 변경되어 응답을 사용할 수 없습니다.',
+          );
+        }
+        if (signupResponse.provider !== input.provider) {
+          throw new ApiError('INVALID_RESPONSE', '소셜 로그인 제공자가 응답과 일치하지 않습니다.');
+        }
+        return signupResponse;
+      }
+
+      const tokenResponse = readMemberAccessTokenResponse(response);
+      if (loginRevision !== sessionRevision) {
+        throw new ApiError('INVALID_RESPONSE', '로그인 세션이 변경되어 응답을 사용할 수 없습니다.');
+      }
+      accessToken = tokenResponse.accessToken;
+      refreshPreference = writeRefreshPreference(options.remember === true);
+      try {
+        const member = await getCurrentUser();
+        if (loginRevision !== sessionRevision || member === null) {
+          throw new ApiError('INVALID_RESPONSE', '로그인한 회원 정보를 확인할 수 없습니다.');
+        }
+        return { signupRequired: false, member };
+      } catch (loginFailure: unknown) {
+        if (loginRevision === sessionRevision) {
+          accessToken = null;
+          refreshPreference = 'none';
+          clearRefreshPreference();
+        }
+        throw loginFailure;
+      }
+    },
+    async socialSignup(input, options = {}) {
+      if (
+        input.signupToken.trim() === '' ||
+        input.name.trim() === '' ||
+        (input.phone !== undefined && input.phone.trim() === '') ||
+        input.termsAgreed !== true ||
+        input.privacyAgreed !== true
+      ) {
+        throw new ApiError('VALIDATION', '소셜 회원가입 정보를 확인해 주세요.');
+      }
+      sessionRevision += 1;
+      const signupRevision = sessionRevision;
+      const response = await serializeCookieMutation(() =>
+        client.request('/api/v1/auth/social/signup', {
+          method: 'POST',
+          json: {
+            signupToken: input.signupToken,
+            name: input.name.trim(),
+            ...(input.phone === undefined ? {} : { phone: input.phone.trim() }),
+            termsAgreed: true,
+            privacyAgreed: true,
+          },
+          credentials: 'include',
+          requireEnvelope: true,
+        }),
+      );
+      const tokenResponse = readMemberAccessTokenResponse(response);
+      if (signupRevision !== sessionRevision) {
+        throw new ApiError('INVALID_RESPONSE', '로그인 세션이 변경되어 응답을 사용할 수 없습니다.');
+      }
+      accessToken = tokenResponse.accessToken;
+      refreshPreference = writeRefreshPreference(options.remember === true);
+      try {
+        const member = await getCurrentUser();
+        if (signupRevision !== sessionRevision || member === null) {
+          throw new ApiError('INVALID_RESPONSE', '가입한 회원 정보를 확인할 수 없습니다.');
+        }
+        return member;
+      } catch (signupFailure: unknown) {
+        if (signupRevision === sessionRevision) {
+          accessToken = null;
+          refreshPreference = 'none';
+          clearRefreshPreference();
+        }
+        throw signupFailure;
+      }
     },
     logout() {
       return (async () => {

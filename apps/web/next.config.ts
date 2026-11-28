@@ -68,7 +68,7 @@ function createContentSecurityPolicy(): string {
 // 모든 경로에 붙이는 보안 헤더
 const SECURITY_HEADERS = [
   { key: 'Content-Security-Policy', value: createContentSecurityPolicy() },
-  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  { key: 'Referrer-Policy', value: 'no-referrer' },
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'X-Frame-Options', value: 'DENY' },
   { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },

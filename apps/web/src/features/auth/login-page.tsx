@@ -6,6 +6,7 @@ import { Checkbox } from '@eum/ui/components/Checkbox';
 import { TextField } from '@eum/ui/components/TextField';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import Image from 'next/image';
 import { useRef, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { ApiError } from '@eum/api/errors';
@@ -15,6 +16,28 @@ import { AuthFrame } from './auth-frame';
 import { getWebApiConfig } from '@/lib/api-config';
 import { useMemberSession } from './member-session';
 import { getMemberAuth, getUnifiedAuth } from '@/lib/member-auth';
+import { startKakaoOAuth, consumeKakaoOAuthTransaction } from './kakao-oauth';
+import { SocialSignupForm } from './social-signup-form';
+
+interface KakaoCallbackMessage {
+  type: 'eum-kakao-oauth-callback';
+  state: string | null;
+  code?: string;
+  error?: string;
+}
+
+function isKakaoCallbackMessage(value: unknown): value is KakaoCallbackMessage {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'type' in value &&
+    value.type === 'eum-kakao-oauth-callback' &&
+    'state' in value &&
+    (value.state === null || typeof value.state === 'string') &&
+    (!('code' in value) || typeof value.code === 'string') &&
+    (!('error' in value) || typeof value.error === 'string')
+  );
+}
 
 function getLoginFailureMessage(loginFailure: unknown): string {
   if (!(loginFailure instanceof ApiError))
@@ -43,6 +66,27 @@ function getLoginFailureMessage(loginFailure: unknown): string {
   }
 }
 
+function getSocialAuthFailureMessage(failure: ApiError): string {
+  switch (failure.serverCode) {
+    case 'SOCIAL_LOGIN_NOT_CONFIGURED':
+      return '소셜 로그인이 아직 설정되지 않았습니다. 잠시 후 다시 시도해 주세요.';
+    case 'SOCIAL_REDIRECT_URI_NOT_ALLOWED':
+      return '로그인 주소 설정을 확인할 수 없습니다. 관리자에게 문의해 주세요.';
+    case 'SOCIAL_EMAIL_REQUIRED':
+      return '제공자 계정에서 이메일을 허용한 뒤 다시 시도해 주세요.';
+    case 'SOCIAL_EMAIL_NOT_VERIFIED':
+      return '제공자 계정의 이메일 인증을 완료한 뒤 다시 시도해 주세요.';
+    case 'SOCIAL_ACCOUNT_CONFLICT':
+      return '같은 이메일의 기존 계정으로 로그인하거나 고객센터에 문의해 주세요.';
+    case 'SOCIAL_PROVIDER_UNAVAILABLE':
+      return '제공자 로그인 서비스가 잠시 사용할 수 없습니다. 다시 시도해 주세요.';
+    case 'SOCIAL_SIGNUP_TOKEN_INVALID':
+      return '가입 요청이 만료되었습니다. 소셜 로그인을 다시 시작해 주세요.';
+    default:
+      return '소셜 로그인에 실패했습니다. 다시 시도해 주세요.';
+  }
+}
+
 /** W-09: 목 회원 로그인을 처리하고 안전한 내부 경로로 돌아갑니다. */
 export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
   const router = useRouter();
@@ -55,6 +99,14 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [isSignup, setIsSignup] = useState(false);
+  const [socialError, setSocialError] = useState('');
+  const [isSocialSubmitting, setIsSocialSubmitting] = useState(false);
+  const [socialSignup, setSocialSignup] = useState<{
+    signupToken: string;
+    email: string;
+    returnPath: string;
+    remember: boolean;
+  } | null>(null);
   // 본문 링크로 전환하면 링크가 사라지므로, 전환 뒤 회원가입 탭으로 포커스를 옮기는 데 씁니다.
   const loginTabRef = useRef<HTMLButtonElement>(null);
   const signupTabRef = useRef<HTMLButtonElement>(null);
@@ -77,6 +129,159 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
   const isMockMode = getWebApiConfig().mode === 'mock';
   const redirectPath = sanitizeRedirectPath(rawRedirect, '/');
   const recoveryRedirectQuery = `?redirect=${encodeURIComponent(redirectPath)}`;
+
+  const handleKakaoLogin = async () => {
+    setSocialError('');
+    if (isMockMode) {
+      setSocialError('목 데모에서는 외부 로그인을 사용할 수 없습니다.');
+      return;
+    }
+    if (process.env.NEXT_PUBLIC_KAKAO_OAUTH_ENABLED !== 'true') {
+      setSocialError('카카오 로그인 설정을 확인 중입니다. 잠시 후 다시 시도해 주세요.');
+      return;
+    }
+    const popupWindow = window.open('about:blank', 'eum-kakao-oauth', 'popup,width=520,height=680');
+    if (!popupWindow) {
+      setSocialError('로그인 팝업이 차단되었습니다. 팝업을 허용한 뒤 다시 시도해 주세요.');
+      return;
+    }
+
+    setIsSocialSubmitting(true);
+    try {
+      let transactionState: string | null = null;
+      const callback = await new Promise<{
+        code?: string;
+        state: string | null;
+        error?: string;
+      }>((resolve, reject) => {
+        const cleanup = () => {
+          window.removeEventListener('message', handleMessage);
+          window.clearTimeout(timeoutId);
+          window.clearInterval(closePollId);
+        };
+        const rejectAttempt = (failure: Error) => {
+          cleanup();
+          if (transactionState) consumeKakaoOAuthTransaction('kakao', transactionState);
+          popupWindow.close();
+          reject(failure);
+        };
+        const handleMessage = (event: MessageEvent<unknown>) => {
+          if (event.origin !== window.location.origin || event.source !== popupWindow) return;
+          if (!isKakaoCallbackMessage(event.data)) {
+            rejectAttempt(new Error('로그인 응답을 확인할 수 없습니다. 다시 시도해 주세요.'));
+            return;
+          }
+          if (!transactionState || event.data.state !== transactionState) {
+            rejectAttempt(new Error('로그인 요청이 일치하지 않습니다. 다시 시도해 주세요.'));
+            return;
+          }
+          cleanup();
+          resolve({
+            state: event.data.state,
+            ...('code' in event.data ? { code: event.data.code } : {}),
+            ...('error' in event.data ? { error: event.data.error } : {}),
+          });
+        };
+        const timeoutId = window.setTimeout(
+          () => rejectAttempt(new Error('로그인 시간이 초과되었습니다. 다시 시도해 주세요.')),
+          120_000,
+        );
+        const closePollId = window.setInterval(() => {
+          if (popupWindow.closed) {
+            rejectAttempt(new Error('카카오 로그인이 취소되었습니다. 다시 시도해 주세요.'));
+          }
+        }, 500);
+        window.addEventListener('message', handleMessage);
+        void startKakaoOAuth({
+          mode: 'real',
+          clientId: process.env.NEXT_PUBLIC_KAKAO_REST_API_KEY,
+          redirectUri: process.env.NEXT_PUBLIC_OAUTH_REDIRECT_URI ?? window.location.origin + '/',
+          returnPath: redirectPath,
+        })
+          .then((authorizationUrl) => {
+            transactionState = new URL(authorizationUrl).searchParams.get('state');
+            popupWindow.location.replace(authorizationUrl);
+          })
+          .catch((startFailure: unknown) => {
+            rejectAttempt(
+              startFailure instanceof Error
+                ? startFailure
+                : new Error('카카오 로그인을 시작하지 못했습니다. 다시 시도해 주세요.'),
+            );
+          });
+      });
+      const transaction = consumeKakaoOAuthTransaction('kakao', callback.state);
+      if (!transaction) throw new Error('로그인 요청을 확인할 수 없습니다. 다시 시도해 주세요.');
+      if (callback.error || !callback.code) {
+        throw new Error('카카오 로그인이 취소되었거나 완료되지 않았습니다.');
+      }
+      const auth = await getMemberAuth();
+      if (!auth.socialLogin) throw new Error('소셜 로그인을 사용할 수 없습니다.');
+      const loginResult = await auth.socialLogin(
+        {
+          provider: 'kakao',
+          code: callback.code,
+          redirectUri: transaction.redirectUri,
+          codeVerifier: transaction.codeVerifier,
+        },
+        { remember: rememberLogin },
+      );
+      if (loginResult.signupRequired) {
+        setSocialSignup({
+          signupToken: loginResult.signupToken,
+          email: loginResult.email,
+          returnPath: transaction.returnPath,
+          remember: rememberLogin,
+        });
+      } else {
+        setMember(loginResult.member);
+        router.replace(transaction.returnPath);
+      }
+    } catch (socialFailure: unknown) {
+      setSocialError(
+        socialFailure instanceof ApiError
+          ? getSocialAuthFailureMessage(socialFailure)
+          : socialFailure instanceof Error
+            ? socialFailure.message
+            : '카카오 로그인에 실패했습니다. 다시 시도해 주세요.',
+      );
+    } finally {
+      setIsSocialSubmitting(false);
+    }
+  };
+
+  const handleSocialSignup = async (name: string, phone?: string) => {
+    if (!socialSignup) return;
+    setIsSocialSubmitting(true);
+    setSocialError('');
+    try {
+      const auth = await getMemberAuth();
+      if (!auth.socialSignup) throw new Error('소셜 회원가입을 사용할 수 없습니다.');
+      const member = await auth.socialSignup(
+        {
+          signupToken: socialSignup.signupToken,
+          name,
+          ...(phone === undefined ? {} : { phone }),
+          termsAgreed: true,
+          privacyAgreed: true,
+        },
+        { remember: socialSignup.remember },
+      );
+      setSocialSignup(null);
+      setMember(member);
+      router.replace(socialSignup.returnPath);
+    } catch (signupFailure: unknown) {
+      setSocialError(
+        signupFailure instanceof ApiError
+          ? getSocialAuthFailureMessage(signupFailure)
+          : signupFailure instanceof Error
+            ? signupFailure.message
+            : '회원가입을 완료하지 못했습니다. 다시 시도해 주세요.',
+      );
+    } finally {
+      setIsSocialSubmitting(false);
+    }
+  };
 
   const handleSubmit = async (submitEvent: FormEvent<HTMLFormElement>) => {
     submitEvent.preventDefault();
@@ -133,19 +338,33 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
 
   return (
     <AuthFrame
-      title={isSignup ? '회원가입' : '로그인'}
+      title={socialSignup || isSignup ? '회원가입' : '로그인'}
       description={
-        isSignup
+        socialSignup
           ? '안전한 현장을 위한 안전맛집 회원이 되어 보세요.'
-          : '안전맛집 계정으로 로그인하세요.'
+          : isSignup
+            ? '안전한 현장을 위한 안전맛집 회원이 되어 보세요.'
+            : '안전맛집 계정으로 로그인하세요.'
       }
       tab={{
-        value: isSignup ? 'signup' : 'login',
-        onChange: (next) => (next === 'signup' ? enterSignupMode() : leaveSignupMode()),
+        value: socialSignup || isSignup ? 'signup' : 'login',
+        onChange: (next) => {
+          setSocialSignup(null);
+          if (next === 'signup') enterSignupMode();
+          else leaveSignupMode();
+        },
         tabRefs: { login: loginTabRef, signup: signupTabRef },
       }}
     >
-      {isSignup ? (
+      {socialSignup ? (
+        <SocialSignupForm
+          provider="kakao"
+          email={socialSignup.email}
+          isSubmitting={isSocialSubmitting}
+          error={socialError || undefined}
+          onSubmit={(name, phone) => void handleSocialSignup(name, phone)}
+        />
+      ) : isSignup ? (
         <SignupForm
           draft={signupDraft}
           rawRedirect={rawRedirect}
@@ -262,29 +481,61 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
               <span aria-hidden="true" className="h-px flex-1 bg-line" />
             </div>
             <div className="flex flex-col gap-8">
-              <Button
+              <button
                 type="button"
-                variant="secondary"
-                size="l"
-                isFullWidth
+                className="bg-white flex h-56 w-full items-center justify-center gap-12 rounded-8 border border-[#747775] px-20 text-label-l text-[#1f1f1f] focus-ring transition-colors hover:enabled:bg-surface disabled:cursor-not-allowed disabled:opacity-70"
                 disabled
                 aria-describedby="social-login-note"
+                aria-label="Google로 로그인, 설정 준비 중"
               >
-                간편로그인 A
-              </Button>
-              <Button
+                <Image
+                  src="/oauth/google-signin-icon.svg"
+                  width="40"
+                  height="40"
+                  alt=""
+                  aria-hidden="true"
+                  unoptimized
+                />
+                Google로 로그인
+              </button>
+              <button
                 type="button"
-                variant="secondary"
-                size="l"
-                isFullWidth
-                disabled
+                className="flex h-56 w-full items-center justify-center rounded-[12px] bg-[#FEE500] px-20 text-label-l text-[#000000d9] focus-ring transition-colors hover:enabled:brightness-95 disabled:cursor-not-allowed disabled:opacity-70"
+                disabled={
+                  isMockMode ||
+                  process.env.NEXT_PUBLIC_KAKAO_OAUTH_ENABLED !== 'true' ||
+                  !process.env.NEXT_PUBLIC_KAKAO_REST_API_KEY?.trim() ||
+                  process.env.NEXT_PUBLIC_OAUTH_CALLBACK_SECURITY_READY !== 'true' ||
+                  isSocialSubmitting
+                }
                 aria-describedby="social-login-note"
+                aria-label="카카오로 로그인"
+                onClick={() => void handleKakaoLogin()}
               >
-                간편로그인 B
-              </Button>
+                {isSocialSubmitting ? (
+                  '카카오 로그인 중…'
+                ) : (
+                  <Image
+                    src="/oauth/kakao-login.svg"
+                    width="224"
+                    height="46"
+                    alt=""
+                    aria-hidden="true"
+                    className="max-w-full"
+                    unoptimized
+                  />
+                )}
+              </button>
             </div>
-            <p id="social-login-note" className="sr-only">
-              목 데모에서는 외부 간편로그인을 사용할 수 없습니다.
+            {socialError ? (
+              <p role="alert" className="rounded-8 bg-danger-tint p-12 text-body-s text-danger">
+                {socialError}
+              </p>
+            ) : null}
+            <p id="social-login-note" className="text-caption text-text-3">
+              {isMockMode
+                ? '목 데모에서는 외부 로그인을 사용할 수 없습니다.'
+                : 'OAuth provider 키, callback 보안 헤더, 서버 PKCE·redirect 설정이 확인된 뒤 이용할 수 있습니다.'}
             </p>
           </div>
           {isMockMode ? (
