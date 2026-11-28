@@ -59,6 +59,136 @@ function deferred<T>() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('createRealMemberAuth 세션 경합', () => {
+  it('socialLogin returns signup requirements without persisting tokens', async () => {
+    const sessionStorage = setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      envelope({
+        signupRequired: true,
+        signupToken: 'temporary-signup-token',
+        provider: 'kakao',
+        email: 'new@example.test',
+        name: 'ignored provider name',
+      }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+
+    await expect(
+      auth.socialLogin?.({
+        provider: 'kakao',
+        code: 'authorization-code',
+        redirectUri: 'https://shop.example.test/',
+        codeVerifier: 'pkce-verifier',
+      }),
+    ).resolves.toEqual({
+      signupRequired: true,
+      signupToken: 'temporary-signup-token',
+      provider: 'kakao',
+      email: 'new@example.test',
+    });
+    expect(sessionStorage.length).toBe(0);
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(String(url)).toContain('/auth/social/kakao/login');
+    expect(init?.credentials).toBe('include');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      code: 'authorization-code',
+      redirectUri: 'https://shop.example.test/',
+      codeVerifier: 'pkce-verifier',
+    });
+  });
+
+  it('socialLogin connects existing accounts through the memory token and /me', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/social/google/login'))
+        return envelope({ signupRequired: false, accessToken: 'social-access', expiresIn: 900 });
+      if (url.endsWith('/me')) return envelope(member('social-member'));
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+
+    await expect(
+      auth.socialLogin?.({
+        provider: 'google',
+        code: 'authorization-code',
+        redirectUri: 'https://shop.example.test/',
+      }),
+    ).resolves.toEqual({
+      signupRequired: false,
+      member: {
+        id: 'social-member',
+        email: 'social-member@example.test',
+        name: 'social-member',
+        phone: null,
+      },
+    });
+    const meRequest = fetcher.mock.calls.find(([url]) => String(url).endsWith('/me'))?.[1];
+    expect(meRequest?.credentials).toBe('omit');
+    expect(new Headers(meRequest?.headers).get('authorization')).toBe('Bearer social-access');
+  });
+
+  it.each([
+    ['missing signup token', { signupRequired: true, provider: 'kakao', email: 'a@b.test' }],
+    [
+      'provider mismatch',
+      { signupRequired: true, signupToken: 'token', provider: 'google', email: 'a@b.test' },
+    ],
+    ['invalid member response', { signupRequired: false, accessToken: '', expiresIn: 900 }],
+  ])('rejects social login %s', async (_label, response) => {
+    setBrowserStorage();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => envelope(response)),
+    );
+    const auth = createRealMemberAuth(config);
+    await expect(
+      auth.socialLogin?.({
+        provider: 'kakao',
+        code: 'code',
+        redirectUri: 'https://shop.example.test/',
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('socialSignup omits marketing, keeps phone optional, then confirms /me', async () => {
+    setBrowserStorage();
+    const localStorage = (window as unknown as { localStorage: Storage }).localStorage;
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/social/signup'))
+        return envelope({ accessToken: 'signup-access', expiresIn: 900 });
+      if (url.endsWith('/me')) return envelope(member('social-signup'));
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+
+    await expect(
+      auth.socialSignup?.(
+        {
+          signupToken: 'signup-token',
+          name: '새 회원',
+          termsAgreed: true,
+          privacyAgreed: true,
+        },
+        { remember: true },
+      ),
+    ).resolves.toMatchObject({ id: 'social-signup' });
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(String(url)).toContain('/auth/social/signup');
+    expect(init?.credentials).toBe('include');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      signupToken: 'signup-token',
+      name: '새 회원',
+      termsAgreed: true,
+      privacyAgreed: true,
+    });
+    expect(String(init?.body)).not.toContain('marketing');
+    expect(localStorage.getItem('eum.member-auth.refresh-preference.v1')).toBe('remember');
+  });
+
   it('인증 요청에만 cookie credentials를 쓰고 보호 요청에만 Bearer를 보냅니다', async () => {
     setBrowserStorage();
     const fetcher = vi.fn<typeof fetch>(async (input) => {

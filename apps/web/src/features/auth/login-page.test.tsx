@@ -13,6 +13,8 @@ const authMock = vi.hoisted(() => ({
   login: vi.fn(),
   logout: vi.fn(),
   signup: vi.fn(),
+  socialLogin: vi.fn(),
+  socialSignup: vi.fn(),
 }));
 
 const routerMock = vi.hoisted(() => ({ replace: vi.fn() }));
@@ -205,6 +207,33 @@ describe('W-09 login form validation', () => {
     expect(
       screen.queryByText('목 로그인은 화면 흐름 확인용이며 실제 인증은 처리되지 않습니다.'),
     ).not.toBeInTheDocument();
+  });
+
+  it('blocks social OAuth in mock mode and keeps Google disabled', () => {
+    renderLoginPage();
+
+    const googleButton = screen.getByRole('button', { name: 'Google로 로그인, 설정 준비 중' });
+    const kakaoButton = screen.getByRole('button', { name: '카카오로 로그인' });
+    expect(googleButton).toBeDisabled();
+    expect(googleButton).toHaveClass('border-[#747775]', 'bg-white', 'text-[#1f1f1f]');
+    expect(googleButton.querySelector('img')).toHaveAttribute(
+      'src',
+      '/oauth/google-signin-icon.svg',
+    );
+    expect(kakaoButton).toBeDisabled();
+    expect(kakaoButton).toHaveClass('rounded-[12px]', 'bg-[#FEE500]');
+    expect(kakaoButton.querySelector('img')).toHaveAttribute('src', '/oauth/kakao-login.svg');
+    expect(screen.getByText('목 데모에서는 외부 로그인을 사용할 수 없습니다.')).toBeInTheDocument();
+    expect(authMock.socialLogin).not.toHaveBeenCalled();
+  });
+
+  it('keeps Kakao and Google disabled when provider configuration is missing', () => {
+    apiModeMock.mode = 'real';
+    renderLoginPage();
+
+    expect(screen.getByRole('button', { name: 'Google로 로그인, 설정 준비 중' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '카카오로 로그인' })).toBeDisabled();
+    expect(authMock.socialLogin).not.toHaveBeenCalled();
   });
 
   it('preserves an admin mock session when remember login is unchecked', async () => {

@@ -1,0 +1,82 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { SocialSignupForm } from './social-signup-form';
+
+describe('SocialSignupForm', () => {
+  it('requires direct name input and each consent, with optional phone', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(
+      <SocialSignupForm
+        provider="kakao"
+        email="new@example.test"
+        isSubmitting={false}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(screen.getByRole('textbox', { name: '이름' })).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: '휴대전화 (선택)' })).toHaveValue('');
+    expect(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' })).not.toBeChecked();
+    expect(
+      screen.getByRole('checkbox', { name: '[필수] 개인정보 수집·이용 동의' }),
+    ).not.toBeChecked();
+    expect(screen.queryByText(/마케팅/)).not.toBeInTheDocument();
+    for (const linkName of [
+      '이용약관 보기 (새 탭에서 열림)',
+      '개인정보 수집·이용 안내 보기 (새 탭에서 열림)',
+    ]) {
+      const link = screen.getByRole('link', { name: linkName });
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    }
+
+    await user.click(screen.getByRole('button', { name: '가입 완료' }));
+    expect(screen.getByText('이름을 입력해 주세요.')).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.type(screen.getByRole('textbox', { name: '이름' }), '홍길동');
+    await user.click(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' }));
+    await user.click(screen.getByRole('button', { name: '가입 완료' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('필수 약관과 개인정보 수집·이용에 동의');
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('checkbox', { name: '[필수] 개인정보 수집·이용 동의' }));
+    await user.click(screen.getByRole('button', { name: '가입 완료' }));
+    expect(onSubmit).toHaveBeenCalledWith('홍길동', undefined);
+  });
+
+  it('submits optional phone only when provided and reflects submitting/error states', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const firstView = render(
+      <SocialSignupForm
+        provider="google"
+        email="new@example.test"
+        isSubmitting
+        error="가입에 실패했습니다."
+        onSubmit={onSubmit}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('가입에 실패했습니다.');
+    expect(screen.getByRole('button', { name: '가입 중…' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: '휴대전화 (선택)' })).toBeEnabled();
+    firstView.unmount();
+
+    const view = render(
+      <SocialSignupForm
+        provider="google"
+        email="new@example.test"
+        isSubmitting={false}
+        onSubmit={onSubmit}
+      />,
+    );
+    await user.type(screen.getByRole('textbox', { name: '이름' }), '김테스트');
+    await user.type(screen.getByRole('textbox', { name: '휴대전화 (선택)' }), '01012345678');
+    await user.click(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' }));
+    await user.click(screen.getByRole('checkbox', { name: '[필수] 개인정보 수집·이용 동의' }));
+    fireEvent.submit(view.container.querySelector('form')!);
+    expect(onSubmit).toHaveBeenCalledWith('김테스트', '01012345678');
+  });
+});
