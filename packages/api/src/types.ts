@@ -456,11 +456,20 @@ export interface HomeContent {
 
 /** 관리자 홈 편성 저장 모델. 상품 상세는 ID로 연결해 Web 응답에서 최신 데이터를 구성합니다. */
 export interface AdminHomeContentInput {
-  heroSlides: HeroSlide[];
-  promoBanners: PromoBanner[];
-  serviceBenefits: ServiceBenefit[];
+  heroSlides: AdminHeroSlide[];
+  promoBanners: AdminPromoBanner[];
+  serviceBenefits: AdminServiceBenefit[];
   featuredProductIds: string[];
 }
+
+/** Admin 편성 API에서 선택적으로 제공될 수 있는 필드를 그대로 보존합니다. */
+export type AdminHeroSlide = Omit<HeroSlide, 'description' | 'tagline' | 'secondaryCta'> & {
+  description?: string;
+  tagline?: string[];
+  secondaryCta?: HomeLink | null;
+};
+export type AdminPromoBanner = Omit<PromoBanner, 'description'> & { description?: string };
+export type AdminServiceBenefit = Omit<ServiceBenefit, 'description'> & { description?: string };
 
 /** 푸터에 표시하는 사업자·고객센터 정보 */
 export interface CompanyInfo {
