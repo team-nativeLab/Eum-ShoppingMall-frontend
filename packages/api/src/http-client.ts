@@ -9,6 +9,8 @@ export interface ApiRequestOptions {
   body?: BodyInit | null;
   /** 이 요청만 success:true + data API envelope를 필수로 검증합니다. */
   requireEnvelope?: boolean;
+  /** ApiResponseVoid처럼 이 요청의 성공 envelope에서 data 생략을 허용합니다. */
+  allowVoidEnvelope?: boolean;
 }
 
 export interface ApiClient {
@@ -132,6 +134,7 @@ export function createApiClient(baseUrl: string, fetcher: typeof fetch = fetch):
       if (!response.ok || (isRecord(data) && data.success === false))
         throw toApiError(response.status, data);
       if (isRecord(data) && data.success === true && 'data' in data) return data.data;
+      if (options.allowVoidEnvelope && isRecord(data) && data.success === true) return undefined;
       if (options.requireEnvelope) {
         throw new ApiError('INVALID_RESPONSE', '서버 응답 envelope 형식이 올바르지 않습니다.', {
           status: response.status,

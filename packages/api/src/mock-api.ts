@@ -31,6 +31,9 @@ import type {
   AdminCouponInput,
   AdminFaqInput,
   AdminInquiryUpdate,
+  AdminInquiryListParams,
+  AdminProductQuestionListParams,
+  AdminProductReviewListParams,
   AdminProductReviewUpdate,
   AdminProductQuestionUpdate,
   AdminNoticeInput,
@@ -38,6 +41,7 @@ import type {
   AdminProductInput,
   AdminSupplierInput,
   ProductFacetParams,
+  PageParams,
   RequestOptions,
   ShopApi,
 } from './shop-api';
@@ -56,6 +60,7 @@ import type {
   AdminNotice,
   AdminPopup,
   AdminInquiry,
+  AdminInquirySummary,
   AdminProductReview,
   AdminProductQuestion,
   AdminLegalDocument,
@@ -886,6 +891,17 @@ export function createMockApi(
     return structuredClone(found);
   }
 
+  function pageItems<TItem>(items: readonly TItem[], params: PageParams = {}): PagedResult<TItem> {
+    const page = Math.max(1, params.page ?? 1);
+    const pageSize = Math.max(1, params.pageSize ?? 20);
+    return {
+      items: structuredClone(items.slice((page - 1) * pageSize, page * pageSize)),
+      page,
+      pageSize,
+      totalCount: items.length,
+    };
+  }
+
   return {
     dashboard: {
       async getAdminSummary(period, options) {
@@ -1130,6 +1146,7 @@ export function createMockApi(
             .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
             .map(({ isVisible: _isVisible, adminMemo: _adminMemo, adminReply, ...review }) => ({
               ...review,
+              optionLabel: review.optionLabel ?? null,
               ...(adminReply.trim() ? { adminReply } : {}),
             })),
           options,
@@ -1198,6 +1215,21 @@ export function createMockApi(
           options,
         );
       },
+      async adminListReviewsPage(params: AdminProductReviewListParams = {}, options) {
+        const reviews = await respondList(
+          [...productReviews].sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
+          options,
+        );
+        const filteredReviews = reviews
+          .filter(
+            (review) => params.productId === undefined || review.productId === params.productId,
+          )
+          .filter(
+            (review) => params.isVisible === undefined || review.isVisible === params.isVisible,
+          )
+          .filter((review) => params.rating === undefined || review.rating === params.rating);
+        return pageItems(filteredReviews, params);
+      },
       async updateReviewAdmin(reviewId, update: AdminProductReviewUpdate, options) {
         await prepareMutation(options, '상품 리뷰');
         const review = productReviews.find((item) => item.id === reviewId);
@@ -1228,6 +1260,27 @@ export function createMockApi(
           options,
         );
       },
+      async adminListQuestionsPage(params: AdminProductQuestionListParams = {}, options) {
+        const questions = await respondList(
+          [...productQuestions].sort((left, right) =>
+            right.createdAt.localeCompare(left.createdAt),
+          ),
+          options,
+        );
+        const filteredQuestions = questions
+          .filter(
+            (question) => params.productId === undefined || question.productId === params.productId,
+          )
+          .filter((question) => params.status === undefined || question.status === params.status);
+        return pageItems(filteredQuestions, params);
+      },
+      adminGetQuestionById(questionId, options) {
+        return respondOne(
+          productQuestions.find((question) => question.id === questionId),
+          '상품 문의',
+          options,
+        );
+      },
       async updateQuestionAdmin(questionId, update: AdminProductQuestionUpdate, options) {
         await prepareMutation(options, '상품 문의');
         const question = productQuestions.find((item) => item.id === questionId);
@@ -1241,11 +1294,13 @@ export function createMockApi(
         const previousStatus = question.status;
         Object.assign(question, structuredClone(update));
         if (update.status && update.status !== previousStatus)
-          question.statusHistory.push({
-            status: update.status,
-            occurredAt: new Date().toISOString(),
-            note: update.status === 'answered' ? '답변 등록' : '답변 상태 변경',
-          });
+          if (question.statusHistory) {
+            question.statusHistory.push({
+              status: update.status,
+              occurredAt: new Date().toISOString(),
+              note: update.status === 'answered' ? '답변 등록' : '답변 상태 변경',
+            });
+          }
         return structuredClone(question);
       },
       async saveAdmin(input: AdminProductInput, options) {
@@ -2283,7 +2338,10 @@ export function createMockApi(
       list: (options) =>
         respondList(
           adminNotices
-            .filter((notice) => notice.isVisible)
+            .filter(
+              (notice): notice is AdminNotice & { publishedAt: string } =>
+                notice.isVisible && typeof notice.publishedAt === 'string',
+            )
             .sort((a, b) => a.sortOrder - b.sortOrder)
             .map(({ isVisible: _isVisible, sortOrder: _sortOrder, ...notice }) => notice),
           options,
@@ -2293,6 +2351,13 @@ export function createMockApi(
           [...adminNotices].sort((a, b) => a.sortOrder - b.sortOrder),
           options,
         ),
+      async adminListPage(params = {}, options) {
+        const notices = await respondList(
+          [...adminNotices].sort((a, b) => a.sortOrder - b.sortOrder),
+          options,
+        );
+        return pageItems(notices, params);
+      },
       async saveAdmin(input: AdminNoticeInput, options) {
         await prepareMutation(options, '공지');
         if (!input.title.trim() || !input.body.trim())
@@ -2464,7 +2529,7 @@ export function createMockApi(
         persistInquiryChange(inquiry);
         return structuredClone({
           id: inquiry.id,
-          memberId: inquiry.memberId,
+          memberId: member.id,
           title: inquiry.title,
           body: inquiry.body,
           status: inquiry.status,
@@ -2480,7 +2545,10 @@ export function createMockApi(
         if (config.mockScenario === 'empty') return [];
         return structuredClone(
           refreshInquiries()
-            .filter((inquiry) => inquiry.memberId === memberId)
+            .filter(
+              (inquiry): inquiry is AdminInquiry & { memberId: string } =>
+                inquiry.memberId === memberId,
+            )
             .sort((first, second) => second.createdAt.localeCompare(first.createdAt))
             .map(({ adminMemo: _adminMemo, statusHistory: _statusHistory, ...inquiry }) => inquiry),
         );
@@ -2494,6 +2562,28 @@ export function createMockApi(
           [...refreshInquiries()].sort((first, second) =>
             second.createdAt.localeCompare(first.createdAt),
           ),
+        );
+      },
+      async adminListPage(params: AdminInquiryListParams = {}, options) {
+        const inquiryRecords = await this.adminList(options);
+        const filteredRecords = inquiryRecords.filter(
+          (inquiry) => params.status === undefined || inquiry.status === params.status,
+        );
+        const summaries: AdminInquirySummary[] = filteredRecords.map((inquiry) => ({
+          id: inquiry.id,
+          memberId: inquiry.memberId,
+          title: inquiry.title,
+          status: inquiry.status,
+          createdAt: inquiry.createdAt,
+          ...(inquiry.inquiryType === undefined ? {} : { inquiryType: inquiry.inquiryType }),
+        }));
+        return pageItems(summaries, params);
+      },
+      async adminGetById(inquiryId, options) {
+        return respondOne(
+          refreshInquiries().find((inquiry) => inquiry.id === inquiryId),
+          '1:1 문의',
+          options,
         );
       },
       async updateAdmin(inquiryId, update: AdminInquiryUpdate, options) {

@@ -3,6 +3,8 @@ import { ApiError } from './errors';
 import { createApiClient, type ApiClient } from './http-client';
 import type {
   AdminBrandInput,
+  AdminFaqInput,
+  AdminNoticeInput,
   AdminSupplierInput,
   ProductLimitParams,
   ProductListParams,
@@ -10,6 +12,12 @@ import type {
   ShopApi,
 } from './shop-api';
 import type {
+  AdminFaq,
+  AdminInquiry,
+  AdminInquirySummary,
+  AdminNotice,
+  AdminProductQuestion,
+  AdminProductReview,
   AdminBrand,
   AdminHomeContentInput,
   AdminSupplier,
@@ -29,6 +37,8 @@ import type {
   ProductSummary,
   ProductSuggestion,
   HomeContent,
+  InquiryStatus,
+  ProductQuestionStatus,
   ShopPopup,
 } from './types';
 import { sanitizeRedirectPath } from './redirect';
@@ -646,6 +656,185 @@ function mapPagedProducts(input: unknown): PagedResult<ProductListItem> {
   };
 }
 
+function mapAdminPage<TItem>(
+  input: unknown,
+  field: string,
+  mapItem: (item: unknown) => TItem,
+): PagedResult<TItem> {
+  const pageResponse = asRecord(input, field);
+  if (!Array.isArray(pageResponse.content)) {
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  }
+  const zeroBasedPage = asNonNegativeSafeInteger(pageResponse.page, `${field} 페이지 번호`);
+  const pageSize = asNonNegativeSafeInteger(pageResponse.size, `${field} 페이지 크기`);
+  const totalCount = asNonNegativeSafeInteger(pageResponse.totalElements, `${field} 전체 개수`);
+  if (
+    pageSize === 0 ||
+    pageResponse.content.length > pageSize ||
+    totalCount < pageResponse.content.length
+  ) {
+    throw new ApiError(
+      'INVALID_RESPONSE',
+      `실제 API 응답(${field}) 페이지 정보가 올바르지 않습니다.`,
+    );
+  }
+  return {
+    items: pageResponse.content.map(mapItem),
+    page: zeroBasedPage + 1,
+    pageSize,
+    totalCount,
+  };
+}
+
+function buildAdminPageQuery(params: { page?: number; pageSize?: number } = {}): URLSearchParams {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 20;
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1) {
+    throw new ApiError('VALIDATION', '페이지 번호와 페이지 크기를 확인해 주세요.');
+  }
+  return new URLSearchParams({ page: String(page - 1), size: String(pageSize) });
+}
+
+function mapInquiryStatus(input: unknown, field: string): InquiryStatus {
+  const status = asString(input, field);
+  if (status === 'RECEIVED') return 'waiting';
+  if (status === 'ANSWERED') return 'answered';
+  throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 상태를 처리할 수 없습니다.`);
+}
+
+function mapProductQuestionStatus(input: unknown, field: string): ProductQuestionStatus {
+  const status = asString(input, field);
+  if (status === 'WAITING') return 'waiting';
+  if (status === 'ANSWERED') return 'answered';
+  throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 상태를 처리할 수 없습니다.`);
+}
+
+function mapAdminStatusHistory(input: unknown, field: string) {
+  if (!Array.isArray(input)) {
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  }
+  return input.map((entry) => {
+    const history = asRecord(entry, field);
+    return {
+      status: asString(history.status, `${field} 상태`),
+      occurredAt: asString(history.occurredAt, `${field} 변경 시각`),
+      note: asString(history.note, `${field} 메모`),
+    };
+  });
+}
+
+function mapAdminInquirySummary(input: unknown): AdminInquirySummary {
+  const inquiry = asRecord(input, '관리자 1:1 문의 요약');
+  const inquiryType = asString(inquiry.inquiryType, '문의 유형');
+  return {
+    id: asSafeId(inquiry.id, '1:1 문의'),
+    memberId: inquiry.memberId === null ? null : asSafeId(inquiry.memberId, '회원'),
+    inquiryType,
+    title: asString(inquiry.title, '문의 제목'),
+    status: mapInquiryStatus(inquiry.status, '1:1 문의'),
+    createdAt: asString(inquiry.createdAt, '문의 접수 시각'),
+  };
+}
+
+function mapAdminInquiry(input: unknown, requestedId: string): AdminInquiry {
+  const inquiry = asRecord(input, '관리자 1:1 문의 상세');
+  const id = asSafeId(inquiry.id, '1:1 문의');
+  if (id !== requestedId) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답 1:1 문의 ID가 요청과 일치하지 않습니다.');
+  }
+  return {
+    id,
+    memberId: inquiry.memberId === null ? null : asSafeId(inquiry.memberId, '회원'),
+    inquiryType: asString(inquiry.inquiryType, '문의 유형'),
+    title: asString(inquiry.title, '문의 제목'),
+    body: asString(inquiry.content, '문의 내용'),
+    status: mapInquiryStatus(inquiry.status, '1:1 문의'),
+    createdAt: asString(inquiry.createdAt, '문의 접수 시각'),
+    answer: asNullableString(inquiry.answer, '공개 답변'),
+    adminMemo: asString(inquiry.adminMemo, '내부 메모'),
+    statusHistory: mapAdminStatusHistory(inquiry.statusHistory, '1:1 문의 상태 이력'),
+  };
+}
+
+function mapAdminProductQuestion(input: unknown, historyRequired: boolean): AdminProductQuestion {
+  const question = asRecord(input, '관리자 상품 문의');
+  const statusHistory = question.statusHistory;
+  const mappedQuestion: AdminProductQuestion = {
+    id: asSafeId(question.id, '상품 문의'),
+    productId: asSafeId(question.productId, '상품'),
+    productName: asString(question.productName, '상품명'),
+    authorName: asString(question.authorName, '문의 작성자 표시명'),
+    title: asString(question.title, '문의 제목'),
+    body: asString(question.content, '문의 내용'),
+    isPrivate: asBoolean(question.isPrivate, '비밀 문의 여부'),
+    status: mapProductQuestionStatus(question.status, '상품 문의'),
+    createdAt: asString(question.createdAt, '문의 접수 시각'),
+    answer: asNullableString(question.answer, '공개 답변'),
+    adminMemo: asString(question.adminMemo, '내부 메모'),
+    ...(statusHistory === null
+      ? {}
+      : { statusHistory: mapAdminStatusHistory(statusHistory, '상품 문의 상태 이력') }),
+  };
+  if (
+    (historyRequired && !Array.isArray(statusHistory)) ||
+    (!historyRequired && statusHistory !== null)
+  ) {
+    throw new ApiError('INVALID_RESPONSE', '상품 문의 상세에 상태 이력이 없습니다.');
+  }
+  return mappedQuestion;
+}
+
+function mapAdminProductReview(input: unknown): AdminProductReview {
+  const review = asRecord(input, '관리자 상품 리뷰');
+  const rating = asNonNegativeSafeInteger(review.rating, '리뷰 평점');
+  if (rating < 1 || rating > 5) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(리뷰 평점)이 범위를 벗어났습니다.');
+  }
+  const optionLabel = review.optionLabel;
+  if (optionLabel !== undefined && typeof optionLabel !== 'string') {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(리뷰 옵션명) 형식이 올바르지 않습니다.');
+  }
+  return {
+    id: asSafeId(review.id, '리뷰'),
+    productId: asSafeId(review.productId, '상품'),
+    productName: asString(review.productName, '상품명'),
+    authorName: asString(review.authorName, '리뷰 작성자 표시명'),
+    rating,
+    content: asString(review.content, '리뷰 내용'),
+    ...(optionLabel === undefined ? {} : { optionLabel }),
+    createdAt: asString(review.createdAt, '리뷰 작성 시각'),
+    isVisible: asBoolean(review.visible, '리뷰 공개 여부'),
+    adminReply: asNullableString(review.adminReply, '관리자 공개 답변') ?? '',
+    adminMemo: asString(review.adminMemo, '내부 메모'),
+  };
+}
+
+function mapAdminFaq(input: unknown): AdminFaq {
+  const faq = asRecord(input, '관리자 FAQ');
+  return {
+    id: asSafeId(faq.id, 'FAQ'),
+    category: asString(faq.category, 'FAQ 분류'),
+    question: asString(faq.question, 'FAQ 질문'),
+    answer: asString(faq.answer, 'FAQ 답변'),
+    sortOrder: asInt32(faq.sortOrder, 'FAQ 정렬 순서'),
+    isVisible: asBoolean(faq.visible, 'FAQ 공개 여부'),
+  };
+}
+
+function mapAdminNotice(input: unknown): AdminNotice {
+  const notice = asRecord(input, '관리자 공지');
+  return {
+    id: asSafeId(notice.id, '공지'),
+    title: asString(notice.title, '공지 제목'),
+    body: asString(notice.content, '공지 본문'),
+    isPinned: asBoolean(notice.pinned, '공지 상단 고정 여부'),
+    isVisible: asBoolean(notice.visible, '공지 공개 여부'),
+    sortOrder: asInt32(notice.sortOrder, '공지 정렬 순서'),
+    createdAt: asString(notice.createdAt, '공지 생성 시각'),
+    updatedAt: asString(notice.updatedAt, '공지 수정 시각'),
+  };
+}
+
 function mapCategory(input: unknown): Category {
   const category = asRecord(input, '카테고리');
   const id = asSafeId(category.id, '카테고리');
@@ -1043,10 +1232,70 @@ export function createRealApi(
       listReviews: notImplemented('products.listReviews'),
       getReviewSummary: notImplemented('products.getReviewSummary'),
       adminListReviews: notImplemented('products.adminListReviews'),
-      updateReviewAdmin: notImplemented('products.updateReviewAdmin'),
+      adminListReviewsPage: async (params, options): Promise<PagedResult<AdminProductReview>> => {
+        const query = buildAdminPageQuery(params);
+        query.set('sort', params?.sort ?? 'id,DESC');
+        if (params?.productId) query.set('productId', encodeAdminId(params.productId, '상품'));
+        if (params?.isVisible !== undefined) query.set('visible', String(params.isVisible));
+        if (params?.rating !== undefined) query.set('rating', String(params.rating));
+        return mapAdminPage(
+          await get(`/api/v1/admin/reviews?${query}`, options?.signal, true),
+          '관리자 리뷰 페이지',
+          mapAdminProductReview,
+        );
+      },
+      updateReviewAdmin: async (reviewId, update, options): Promise<AdminProductReview> => {
+        const body = {
+          ...(update.isVisible === undefined ? {} : { visible: update.isVisible }),
+          ...(update.adminReply === undefined ? {} : { adminReply: update.adminReply }),
+          ...(update.adminMemo === undefined ? {} : { adminMemo: update.adminMemo }),
+        };
+        const response = await client.request(
+          `/api/v1/admin/reviews/${encodeAdminId(reviewId, '리뷰')}`,
+          { method: 'PATCH', json: body, signal: options?.signal, requireEnvelope: true },
+        );
+        return mapAdminProductReview(response);
+      },
       listQuestions: notImplemented('products.listQuestions'),
       adminListQuestions: notImplemented('products.adminListQuestions'),
-      updateQuestionAdmin: notImplemented('products.updateQuestionAdmin'),
+      adminListQuestionsPage: async (
+        params,
+        options,
+      ): Promise<PagedResult<AdminProductQuestion>> => {
+        const query = buildAdminPageQuery(params);
+        if (params?.status)
+          query.set('status', params.status === 'answered' ? 'ANSWERED' : 'WAITING');
+        if (params?.productId) query.set('productId', encodeAdminId(params.productId, '상품'));
+        return mapAdminPage(
+          await get(`/api/v1/admin/product-questions?${query}`, options?.signal, true),
+          '관리자 상품 문의 페이지',
+          (item) => mapAdminProductQuestion(item, false),
+        );
+      },
+      adminGetQuestionById: async (questionId, options): Promise<AdminProductQuestion> => {
+        const requestedId = encodeAdminId(questionId, '상품 문의');
+        const question = mapAdminProductQuestion(
+          await get(`/api/v1/admin/product-questions/${requestedId}`, options?.signal, true),
+          true,
+        );
+        if (question.id !== requestedId) {
+          throw new ApiError('INVALID_RESPONSE', '상품 문의 응답 ID가 요청한 항목과 다릅니다.');
+        }
+        return question;
+      },
+      updateQuestionAdmin: async (questionId, update, options): Promise<AdminProductQuestion> => {
+        const body = {
+          ...(update.answer === undefined ? {} : { answer: update.answer ?? '' }),
+          ...(update.adminMemo === undefined ? {} : { adminMemo: update.adminMemo }),
+        };
+        return mapAdminProductQuestion(
+          await client.request(
+            `/api/v1/admin/product-questions/${encodeAdminId(questionId, '상품 문의')}`,
+            { method: 'PATCH', json: body, signal: options?.signal, requireEnvelope: true },
+          ),
+          true,
+        );
+      },
       listRelated: async (productId, params, options): Promise<ProductListItem[]> => {
         const query = new URLSearchParams({ limit: String(buildProductLimit(params)) });
         const response = await get(
@@ -1291,8 +1540,39 @@ export function createRealApi(
     notices: {
       list: notImplemented('notices.list'),
       adminList: notImplemented('notices.adminList'),
-      saveAdmin: notImplemented('notices.saveAdmin'),
-      deleteAdmin: notImplemented('notices.deleteAdmin'),
+      adminListPage: async (params, options): Promise<PagedResult<AdminNotice>> =>
+        mapAdminPage(
+          await get(`/api/v1/admin/notices?${buildAdminPageQuery(params)}`, options?.signal, true),
+          '관리자 공지 페이지',
+          mapAdminNotice,
+        ),
+      saveAdmin: async (input: AdminNoticeInput, options): Promise<AdminNotice> => {
+        const id = input.id ? encodeAdminId(input.id, '공지') : null;
+        const response = await client.request(
+          id ? `/api/v1/admin/notices/${id}` : '/api/v1/admin/notices',
+          {
+            method: id ? 'PATCH' : 'POST',
+            json: {
+              title: input.title,
+              content: input.body,
+              pinned: input.isPinned,
+              visible: input.isVisible,
+              sortOrder: input.sortOrder,
+            },
+            signal: options?.signal,
+            requireEnvelope: true,
+          },
+        );
+        return mapAdminNotice(response);
+      },
+      deleteAdmin: async (noticeId, options): Promise<void> => {
+        await client.request(`/api/v1/admin/notices/${encodeAdminId(noticeId, '공지')}`, {
+          method: 'DELETE',
+          signal: options?.signal,
+          requireEnvelope: true,
+          allowVoidEnvelope: true,
+        });
+      },
     },
     popups: {
       list: async (options): Promise<ShopPopup[]> => {
@@ -1317,15 +1597,78 @@ export function createRealApi(
     },
     faqs: {
       list: notImplemented('faqs.list'),
-      adminList: notImplemented('faqs.adminList'),
-      saveAdmin: notImplemented('faqs.saveAdmin'),
-      deleteAdmin: notImplemented('faqs.deleteAdmin'),
+      adminList: async (options): Promise<AdminFaq[]> => {
+        const response = await get('/api/v1/admin/faqs', options?.signal, true);
+        if (!Array.isArray(response)) {
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '실제 API 응답(관리자 FAQ 목록) 형식이 올바르지 않습니다.',
+          );
+        }
+        return response.map(mapAdminFaq);
+      },
+      saveAdmin: async (input: AdminFaqInput, options): Promise<AdminFaq> => {
+        const id = input.id ? encodeAdminId(input.id, 'FAQ') : null;
+        const response = await client.request(
+          id ? `/api/v1/admin/faqs/${id}` : '/api/v1/admin/faqs',
+          {
+            method: id ? 'PATCH' : 'POST',
+            json: {
+              category: input.category,
+              question: input.question,
+              answer: input.answer,
+              sortOrder: input.sortOrder,
+              visible: input.isVisible,
+            },
+            signal: options?.signal,
+            requireEnvelope: true,
+          },
+        );
+        return mapAdminFaq(response);
+      },
+      deleteAdmin: async (faqId, options): Promise<void> => {
+        await client.request(`/api/v1/admin/faqs/${encodeAdminId(faqId, 'FAQ')}`, {
+          method: 'DELETE',
+          signal: options?.signal,
+          requireEnvelope: true,
+          allowVoidEnvelope: true,
+        });
+      },
     },
     inquiries: {
       submit: notImplemented('inquiries.submit'),
       listByMember: notImplemented('inquiries.listByMember'),
       adminList: notImplemented('inquiries.adminList'),
-      updateAdmin: notImplemented('inquiries.updateAdmin'),
+      adminListPage: async (params, options): Promise<PagedResult<AdminInquirySummary>> => {
+        const query = buildAdminPageQuery(params);
+        if (params?.status)
+          query.set('status', params.status === 'answered' ? 'ANSWERED' : 'RECEIVED');
+        return mapAdminPage(
+          await get(`/api/v1/admin/inquiries?${query}`, options?.signal, true),
+          '관리자 1:1 문의 페이지',
+          mapAdminInquirySummary,
+        );
+      },
+      adminGetById: async (inquiryId, options): Promise<AdminInquiry> =>
+        mapAdminInquiry(
+          await get(
+            `/api/v1/admin/inquiries/${encodeAdminId(inquiryId, '1:1 문의')}`,
+            options?.signal,
+            true,
+          ),
+          inquiryId,
+        ),
+      updateAdmin: async (inquiryId, update, options): Promise<AdminInquiry> => {
+        const body = {
+          ...(update.answer === undefined ? {} : { answer: update.answer ?? '' }),
+          ...(update.adminMemo === undefined ? {} : { adminMemo: update.adminMemo }),
+        };
+        const response = await client.request(
+          `/api/v1/admin/inquiries/${encodeAdminId(inquiryId, '1:1 문의')}`,
+          { method: 'PATCH', json: body, signal: options?.signal, requireEnvelope: true },
+        );
+        return mapAdminInquiry(response, inquiryId);
+      },
     },
     members: {
       getCurrent: options.getCurrentMember ?? notImplemented('members.getCurrent'),

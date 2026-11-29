@@ -3,11 +3,20 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@eum/ui/components/Button';
 import { Checkbox } from '@eum/ui/components/Checkbox';
 import { Modal } from '@eum/ui/components/Modal';
+import { Pagination } from '@eum/ui/components/Pagination';
 import { AdminTabs } from '@/components/AdminUI';
-import { AdminEmpty, AdminError, AdminLoading, AdminPageHeader } from '@/components/AdminUI';
+import {
+  AdminEmpty,
+  AdminError,
+  AdminLoading,
+  AdminNotice as AdminNoticeBanner,
+  AdminPageHeader,
+  formatAdminDateTime,
+} from '@/components/AdminUI';
 import { getBrowserLocalDateKey } from '@/lib/admin-preview-validation';
 import { getAdminApiConfig } from '@/lib/api-config';
 import { getShopApi } from '@/lib/shop-api';
+import { getAdminMutationErrorMessage } from '@/lib/admin-api-message';
 import type { AdminFaq, AdminNotice } from '@eum/api/types';
 import type { AdminFaqInput, AdminNoticeInput } from '@eum/api/shop-api';
 
@@ -26,7 +35,7 @@ interface ContentDraft {
   sortOrder: string;
   publishedAt: string;
 }
-function createEmptyDraft(): ContentDraft {
+function createEmptyDraft(allowSchedule = true): ContentDraft {
   return {
     title: '',
     body: '',
@@ -34,21 +43,23 @@ function createEmptyDraft(): ContentDraft {
     isPinned: false,
     isVisible: true,
     sortOrder: '0',
-    publishedAt: getBrowserLocalDateKey(),
+    publishedAt: allowSchedule ? getBrowserLocalDateKey() : '',
   };
 }
 
-function getNoticeDateKey(publishedAt: string): string | null {
+function getNoticeDateKey(publishedAt?: string): string | null {
+  if (!publishedAt) return null;
   const publishedDate = new Date(publishedAt);
   return Number.isNaN(publishedDate.getTime()) ? null : getBrowserLocalDateKey(publishedDate);
 }
 
-function getNoticePublishedAtTimestamp(publishedAt: string): number | null {
+function getNoticePublishedAtTimestamp(publishedAt?: string): number | null {
+  if (!publishedAt) return null;
   const publishedDate = new Date(publishedAt);
   return Number.isNaN(publishedDate.getTime()) ? null : publishedDate.getTime();
 }
 
-function isNoticeScheduledInFuture(publishedAt: string, now: Date): boolean {
+function isNoticeScheduledInFuture(publishedAt: string | undefined, now: Date): boolean {
   const publishedTimestamp = getNoticePublishedAtTimestamp(publishedAt);
   const publishedDateKey = getNoticeDateKey(publishedAt);
 
@@ -68,8 +79,10 @@ export function AdminFaqsPage() {
 }
 
 function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
-  const persistenceTargetLabel = getAdminApiConfig().mode === 'mock' ? '목 API' : '서버 API';
+  const isRealMode = getAdminApiConfig().mode === 'real';
+  const persistenceTargetLabel = isRealMode ? '서버 API' : '목 API';
   const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [selectedFaqCategory, setSelectedFaqCategory] = useState<string | null>(null);
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'visible' | 'hidden'>('all');
@@ -77,8 +90,10 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
     'all',
   );
   const [pinnedFilter, setPinnedFilter] = useState<'all' | 'pinned' | 'normal'>('all');
-  const [draft, setDraft] = useState<ContentDraft>(() => createEmptyDraft());
+  const [draft, setDraft] = useState<ContentDraft>(() => createEmptyDraft(!isRealMode));
   const [isOpen, setIsOpen] = useState(false);
+  const saveInFlightRef = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AdminNotice | AdminFaq | null>(null);
   const [selectedNoticeIds, setSelectedNoticeIds] = useState<Set<string>>(() => new Set());
   const [isBulkUpdating, setIsBulkUpdating] = useState(false);
@@ -89,8 +104,9 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
   const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [message, setMessage] = useState('');
   const noticesQuery = useQuery({
-    queryKey: ['admin', 'notices'],
-    queryFn: async ({ signal }) => (await getShopApi()).notices.adminList({ signal }),
+    queryKey: ['admin', 'notices', page],
+    queryFn: async ({ signal }) =>
+      (await getShopApi()).notices.adminListPage({ page, pageSize: 20 }, { signal }),
     enabled: mode === 'notice',
   });
   const faqsQuery = useQuery({
@@ -99,7 +115,7 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
     enabled: mode === 'faq',
   });
   const data = useMemo(
-    () => (mode === 'notice' ? (noticesQuery.data ?? []) : (faqsQuery.data ?? [])),
+    () => (mode === 'notice' ? (noticesQuery.data?.items ?? []) : (faqsQuery.data ?? [])),
     [faqsQuery.data, mode, noticesQuery.data],
   );
   const isPending = mode === 'notice' ? noticesQuery.isPending : faqsQuery.isPending;
@@ -130,6 +146,7 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
         }
         if (pinnedFilter !== 'all' && item.isPinned !== (pinnedFilter === 'pinned')) return false;
         if (noticeStatus === 'hidden') return !item.isVisible;
+        if (isRealMode) return noticeStatus === 'published' ? item.isVisible : true;
         const noticeDateKey = getNoticeDateKey(item.publishedAt);
         if (noticeStatus === 'published') {
           return item.isVisible && noticeDateKey !== null && noticeDateKey <= todayDateKey;
@@ -139,7 +156,16 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
         }
         return true;
       }),
-    [data, noticeStatus, pinnedFilter, search, selectedFaqCategory, todayDateKey, visibilityFilter],
+    [
+      data,
+      isRealMode,
+      noticeStatus,
+      pinnedFilter,
+      search,
+      selectedFaqCategory,
+      todayDateKey,
+      visibilityFilter,
+    ],
   );
   const faqCategories = useMemo(
     () =>
@@ -173,16 +199,28 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
   const hasFutureScheduledNotice = selectedVisibleNotices.some((notice) =>
     isNoticeScheduledInFuture(notice.publishedAt, new Date(currentTime)),
   );
+  const totalPages = Math.max(
+    1,
+    Math.ceil((noticesQuery.data?.totalCount ?? 0) / (noticesQuery.data?.pageSize ?? 20)),
+  );
+  const totalCount = mode === 'notice' ? (noticesQuery.data?.totalCount ?? 0) : data.length;
+  useEffect(() => {
+    if (mode === 'notice' && page > totalPages) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPage(totalPages);
+    }
+  }, [mode, page, totalPages]);
   const areAllVisibleNoticesSelected =
     visibleNotices.length > 0 && selectedVisibleNoticeIds.length === visibleNotices.length;
   const areSomeVisibleNoticesSelected =
     selectedVisibleNoticeIds.length > 0 && !areAllVisibleNoticesSelected;
   useEffect(() => {
+    if (isRealMode) return;
     if (nextFuturePublicationTimestamp === null) return;
     const timeoutDelay = Math.min(nextFuturePublicationTimestamp - currentTime, 2_147_483_647);
     const timeoutId = window.setTimeout(() => setCurrentTime(Date.now()), timeoutDelay);
     return () => window.clearTimeout(timeoutId);
-  }, [currentTime, nextFuturePublicationTimestamp]);
+  }, [currentTime, isRealMode, nextFuturePublicationTimestamp]);
   if (isPending)
     return (
       <AdminLoading
@@ -201,8 +239,9 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
       </>
     );
   const close = () => {
+    if (saveInFlightRef.current) return;
     setIsOpen(false);
-    setDraft(createEmptyDraft());
+    setDraft(createEmptyDraft(!isRealMode));
   };
   const openEdit = (item: AdminNotice | AdminFaq) => {
     setDraft(
@@ -215,7 +254,7 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
             isPinned: item.isPinned,
             isVisible: item.isVisible,
             sortOrder: String(item.sortOrder),
-            publishedAt: item.publishedAt.slice(0, 10),
+            publishedAt: item.publishedAt?.slice(0, 10) ?? '',
           }
         : {
             id: item.id,
@@ -231,6 +270,9 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
     setIsOpen(true);
   };
   const save = async () => {
+    if (saveInFlightRef.current) return;
+    saveInFlightRef.current = true;
+    setIsSaving(true);
     setMessage('');
     try {
       if (mode === 'notice') {
@@ -241,9 +283,13 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
           isPinned: draft.isPinned,
           isVisible: draft.isVisible,
           sortOrder: Number(draft.sortOrder),
-          publishedAt: draft.publishedAt
-            ? new Date(`${draft.publishedAt}T00:00:00`).toISOString()
-            : new Date().toISOString(),
+          ...(!isRealMode
+            ? {
+                publishedAt: draft.publishedAt
+                  ? new Date(`${draft.publishedAt}T00:00:00`).toISOString()
+                  : new Date().toISOString(),
+              }
+            : {}),
         };
         await (await getShopApi()).notices.saveAdmin(input);
         await queryClient.invalidateQueries({ queryKey: ['admin', 'notices'] });
@@ -266,8 +312,16 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
       );
       close();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '콘텐츠를 저장하지 못했습니다.');
+      setMessage(getAdminMutationErrorMessage(error, mode === 'notice' ? '공지' : 'FAQ', '저장'));
+    } finally {
+      saveInFlightRef.current = false;
+      setIsSaving(false);
     }
+  };
+  const updateNoticeFilter = (update: () => void) => {
+    setSelectedNoticeIds(new Set());
+    setPage(1);
+    update();
   };
   const remove = async () => {
     if (!deleteTarget) return;
@@ -281,7 +335,7 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
       setMessage(`${mode === 'notice' ? '공지' : 'FAQ'}를 삭제했습니다.`);
       setDeleteTarget(null);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '콘텐츠를 삭제하지 못했습니다.');
+      setMessage(getAdminMutationErrorMessage(error, mode === 'notice' ? '공지' : 'FAQ', '삭제'));
     }
   };
   const confirmBulkDelete = async () => {
@@ -322,7 +376,7 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
       refreshFailed = refreshedNotices.isError;
       if (!refreshFailed) {
         const refreshedNoticeIds = new Set(
-          (refreshedNotices.data ?? []).map((notice) => notice.id),
+          (refreshedNotices.data?.items ?? []).map((notice) => notice.id),
         );
         remainingSelectedCount = targets.filter((notice) =>
           refreshedNoticeIds.has(notice.id),
@@ -386,6 +440,7 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
     const selectedNotices = visibleNotices.filter((notice) => selectedNoticeIds.has(notice.id));
     if (selectedNotices.length === 0 || isBulkUpdating || isBulkDeleting) return;
     if (
+      !isRealMode &&
       isVisible &&
       selectedNotices.some((notice) => isNoticeScheduledInFuture(notice.publishedAt, new Date()))
     ) {
@@ -451,12 +506,12 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
     <section aria-label={mode === 'notice' ? '공지 관리' : 'FAQ 관리'}>
       <AdminPageHeader
         title={mode === 'notice' ? '공지 관리' : 'FAQ 관리'}
-        description={`총 ${data.length.toLocaleString('ko-KR')}건`}
+        description={`총 ${totalCount.toLocaleString('ko-KR')}건`}
         descriptionPlacement="inline"
         action={
           <Button
             onClick={() => {
-              setDraft(createEmptyDraft());
+              setDraft(createEmptyDraft(!isRealMode));
               setIsOpen(true);
             }}
           >
@@ -464,7 +519,7 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
           </Button>
         }
       />
-      {mode === 'notice' ? (
+      {mode === 'notice' && !isRealMode ? (
         <AdminTabs
           label="공지 게시 상태"
           value={noticeStatus}
@@ -677,13 +732,20 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
         </div>
       ) : (
         <>
+          {isRealMode ? (
+            <AdminNoticeBanner tone="info" className="mb-12">
+              검색과 필터는 현재 서버 페이지에 표시된 항목에 적용됩니다. 서버 페이지 이동으로 다른
+              항목을 확인할 수 있습니다. 예약 게시 날짜와 예약 필터는 실제 API에서 제공하지
+              않습니다.
+            </AdminNoticeBanner>
+          ) : null}
           <div className="mb-16 flex items-center gap-12">
             <label className="flex-1">
               <span className="sr-only">공지 검색</span>
               <input
                 type="search"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => updateNoticeFilter(() => setSearch(event.target.value))}
                 placeholder="공지 제목·내용 검색"
                 className="h-40 w-full rounded-8 border border-line-control bg-bg px-12"
               />
@@ -692,7 +754,11 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
               고정 여부
               <select
                 value={pinnedFilter}
-                onChange={(event) => setPinnedFilter(event.target.value as typeof pinnedFilter)}
+                onChange={(event) =>
+                  updateNoticeFilter(() =>
+                    setPinnedFilter(event.target.value as typeof pinnedFilter),
+                  )
+                }
                 className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
               >
                 <option value="all">전체</option>
@@ -705,7 +771,9 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
               <select
                 value={visibilityFilter}
                 onChange={(event) =>
-                  setVisibilityFilter(event.target.value as typeof visibilityFilter)
+                  updateNoticeFilter(() =>
+                    setVisibilityFilter(event.target.value as typeof visibilityFilter),
+                  )
                 }
                 className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
               >
@@ -782,7 +850,11 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
                           {item.viewCount?.toLocaleString('ko-KR') ?? '미제공'}
                         </td>
                         <td className="px-12 py-12 whitespace-nowrap">
-                          {item.publishedAt.slice(0, 10)}
+                          {isRealMode
+                            ? item.createdAt
+                              ? formatAdminDateTime(item.createdAt)
+                              : '미제공'
+                            : (item.publishedAt?.slice(0, 10) ?? '미제공')}
                         </td>
                         <td className="px-12 py-12">
                           <div className="flex gap-8">
@@ -801,6 +873,15 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
               </table>
             </div>
           )}
+          <Pagination
+            currentPage={page}
+            totalPages={totalPages}
+            onPageChange={(nextPage) => {
+              setSelectedNoticeIds(new Set());
+              setPage(nextPage);
+            }}
+            className="mt-16 flex justify-center"
+          />
         </>
       )}
       <Modal
@@ -809,10 +890,12 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
         title={`${mode === 'notice' ? '공지' : 'FAQ'} ${draft.id ? '수정' : '등록'}`}
         actions={
           <>
-            <Button variant="secondary" onClick={close}>
+            <Button variant="secondary" disabled={isSaving} onClick={close}>
               취소
             </Button>
-            <Button onClick={() => void save()}>저장</Button>
+            <Button disabled={isSaving} onClick={() => void save()}>
+              {isSaving ? '저장 중…' : '저장'}
+            </Button>
           </>
         }
       >
@@ -845,26 +928,32 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
               className="min-h-160 rounded-8 border border-line-control p-12"
             />
           </label>
+          {mode === 'notice' && !isRealMode ? (
+            <label className="grid gap-4">
+              게시일
+              <input
+                type="date"
+                value={draft.publishedAt}
+                onChange={(event) => setDraft({ ...draft, publishedAt: event.target.value })}
+                className="h-40 rounded-8 border border-line-control px-12"
+              />
+            </label>
+          ) : null}
           {mode === 'notice' ? (
-            <>
-              <label className="grid gap-4">
-                게시일
-                <input
-                  type="date"
-                  value={draft.publishedAt}
-                  onChange={(event) => setDraft({ ...draft, publishedAt: event.target.value })}
-                  className="h-40 rounded-8 border border-line-control px-12"
-                />
-              </label>
-              <label className="flex gap-8">
-                <input
-                  type="checkbox"
-                  checked={draft.isPinned}
-                  onChange={(event) => setDraft({ ...draft, isPinned: event.target.checked })}
-                />
-                상단 고정
-              </label>
-            </>
+            <label className="flex gap-8">
+              <input
+                type="checkbox"
+                checked={draft.isPinned}
+                onChange={(event) => setDraft({ ...draft, isPinned: event.target.checked })}
+              />
+              상단 고정
+            </label>
+          ) : null}
+          {mode === 'notice' && isRealMode ? (
+            <AdminNoticeBanner tone="info">
+              실제 API는 예약 게시 날짜를 지원하지 않습니다. 저장한 공지는 공개 여부를 기준으로
+              관리합니다.
+            </AdminNoticeBanner>
           ) : null}
           <label className="grid gap-4">
             정렬 순서
@@ -899,7 +988,7 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
           </>
         }
       >
-        <p className="mt-12">삭제한 콘텐츠는 목 API의 웹 목록에서도 사라집니다.</p>
+        <p className="mt-12">삭제한 콘텐츠는 웹 목록에서 사라집니다.</p>
       </Modal>
       <Modal
         isOpen={bulkDeleteTargets !== null}
