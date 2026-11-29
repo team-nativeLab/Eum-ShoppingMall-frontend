@@ -700,9 +700,18 @@ export function createMockApi(
   const refreshServiceBenefits = (): ServiceBenefit[] => {
     const storedBenefits = readStoredServiceBenefits();
     if (storedBenefits !== null) {
-      homeContent = { ...homeContent, serviceBenefits: storedBenefits };
+      homeContent = {
+        ...homeContent,
+        serviceBenefits: storedBenefits.map((benefit) => ({
+          ...benefit,
+          description: benefit.description ?? '',
+        })),
+      };
     }
-    return homeContent.serviceBenefits;
+    return homeContent.serviceBenefits.map((benefit) => ({
+      ...benefit,
+      description: benefit.description ?? '',
+    }));
   };
   let productSequence = products.length + 1;
   let supplierSequence = suppliers.length + 1;
@@ -1483,9 +1492,20 @@ export function createMockApi(
         }
         const serviceBenefits = refreshServiceBenefits();
         return structuredClone({
-          heroSlides: homeContent.heroSlides,
-          promoBanners: homeContent.promoBanners,
-          serviceBenefits,
+          heroSlides: homeContent.heroSlides.map((slide) => ({
+            ...slide,
+            description: slide.description ?? '',
+            tagline: slide.tagline ?? [],
+            secondaryCta: slide.secondaryCta ?? undefined,
+          })),
+          promoBanners: homeContent.promoBanners.map((banner) => ({
+            ...banner,
+            description: banner.description ?? '',
+          })),
+          serviceBenefits: serviceBenefits.map((benefit) => ({
+            ...benefit,
+            description: benefit.description ?? '',
+          })),
           featuredProducts: homeContent.featuredProductIds
             .map((productId) => products.find((product) => product.id === productId))
             .filter((product): product is AdminProduct =>
