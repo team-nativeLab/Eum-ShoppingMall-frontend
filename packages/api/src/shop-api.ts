@@ -1,6 +1,9 @@
 import type {
   Address,
   AdminProduct,
+  AdminProductDetailResponse,
+  AdminProductStatus,
+  AdminProductSummaryResponse,
   AdminBrand,
   AdminHomeContentInput,
   AdminDashboardPeriod,
@@ -68,6 +71,32 @@ export interface ProductListParams {
   page?: number;
   pageSize?: number;
   collection?: 'featured' | 'discounted';
+}
+
+/** Swagger 관리자 상품 목록 필터. page는 zero-based입니다. */
+export interface AdminProductListParams {
+  status?: AdminProductStatus;
+  categoryId?: string;
+  keyword?: string;
+  page?: number;
+  pageSize?: number;
+  sort?: string[];
+}
+
+export interface AdminProductSkuCreateInput {
+  optionName: string;
+  price: number;
+  stock: number;
+}
+
+export interface AdminProductSkuUpdateInput {
+  optionName: string;
+  price: number;
+}
+
+export interface AdminProductStockAdjustmentInput {
+  delta: number;
+  reason?: string;
 }
 
 /** 필터 개수 조회 조건. 개수는 브랜드·인증·가격 선택과 무관하게 카테고리·검색어 범위에서 셉니다. */
@@ -177,6 +206,33 @@ export interface ShopApi {
     ): Promise<ProductListItem[]>;
     /** 관리자용 전체 상품과 판매가·재고 편집 모델 */
     adminList(options?: RequestOptions): Promise<AdminProduct[]>;
+    adminPage(
+      params?: AdminProductListParams,
+      options?: RequestOptions,
+    ): Promise<PagedResult<AdminProductSummaryResponse>>;
+    getAdminById(productId: string, options?: RequestOptions): Promise<AdminProductDetailResponse>;
+    createAdminSku(
+      productId: string,
+      input: AdminProductSkuCreateInput,
+      options?: RequestOptions,
+    ): Promise<AdminProductDetailResponse>;
+    updateAdminSku(
+      productId: string,
+      skuId: string,
+      input: AdminProductSkuUpdateInput,
+      options?: RequestOptions,
+    ): Promise<AdminProductDetailResponse>;
+    deactivateAdminSku(
+      productId: string,
+      skuId: string,
+      options?: RequestOptions,
+    ): Promise<AdminProductDetailResponse>;
+    adjustAdminSkuStock(
+      productId: string,
+      skuId: string,
+      input: AdminProductStockAdjustmentInput,
+      options?: RequestOptions,
+    ): Promise<AdminProductDetailResponse>;
     saveAdmin(input: AdminProductInput, options?: RequestOptions): Promise<AdminProduct>;
     deleteAdmin(productId: string, options?: RequestOptions): Promise<void>;
     /** 상품 리뷰(최신순) */

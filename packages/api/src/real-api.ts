@@ -6,6 +6,10 @@ import type {
   AdminFaqInput,
   AdminNoticeInput,
   AdminSupplierInput,
+  AdminProductListParams,
+  AdminProductSkuCreateInput,
+  AdminProductSkuUpdateInput,
+  AdminProductStockAdjustmentInput,
   ProductLimitParams,
   ProductListParams,
   RequestOptions,
@@ -19,6 +23,10 @@ import type {
   AdminProductQuestion,
   AdminProductReview,
   AdminBrand,
+  AdminProductDetailResponse,
+  AdminProductSkuResponse,
+  AdminProductStatus,
+  AdminProductSummaryResponse,
   AdminSupplier,
   ApiProductDetail,
   ApiProductDetailSku,
@@ -474,6 +482,139 @@ function mapPagedProducts(input: unknown): PagedResult<ProductListItem> {
     pageSize: asNumber(page.size, '페이지 크기'),
     totalCount: asNumber(page.totalElements, '전체 상품 수'),
   };
+}
+
+const ADMIN_PRODUCT_STATUSES = ['ON_SALE', 'SOLD_OUT', 'HIDDEN', 'DELETED'] as const;
+
+function mapAdminProductStatus(value: unknown): AdminProductStatus {
+  if (typeof value !== 'string' || !ADMIN_PRODUCT_STATUSES.includes(value as AdminProductStatus)) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(상품 상태)이 올바르지 않습니다.');
+  }
+  return value as AdminProductStatus;
+}
+
+function mapAdminProductSummary(input: unknown): AdminProductSummaryResponse {
+  const product = asRecord(input, '관리자 상품');
+  const createdAt = asString(product.createdAt, '상품 등록 시각');
+  if (!Number.isFinite(Date.parse(createdAt))) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(상품 등록 시각)이 올바르지 않습니다.');
+  }
+  return {
+    id: asSafeId(product.id, '상품'),
+    categoryId: product.categoryId === null ? null : asSafeId(product.categoryId, '상품 카테고리'),
+    name: asString(product.name, '상품명'),
+    brand: asNullableString(product.brand, '브랜드명'),
+    imageUrl: asNullableString(product.imageUrl, '대표 이미지'),
+    basePrice: asNonNegativeSafeInteger(product.basePrice, '대표 판매가'),
+    listPrice:
+      product.listPrice === null ? null : asNonNegativeSafeInteger(product.listPrice, '정가'),
+    priceVisible: asBoolean(product.priceVisible, '금액 공개 상태'),
+    status: mapAdminProductStatus(product.status),
+    createdAt,
+    productCode: asNullableString(product.productCode, '상품 코드'),
+    supplierId: product.supplierId === null ? null : asSafeId(product.supplierId, '발주처'),
+  };
+}
+
+function mapAdminProductSku(input: unknown): AdminProductSkuResponse {
+  const sku = asRecord(input, '관리자 SKU');
+  const stock = asInt32(sku.stock, 'SKU 재고');
+  if (stock < 0) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(SKU 재고)이 올바르지 않습니다.');
+  }
+  const price = asNonNegativeSafeInteger(sku.price, 'SKU 판매가');
+  if (price > 1_000_000_000_000) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(SKU 판매가)이 올바르지 않습니다.');
+  }
+  return {
+    id: asSafeId(sku.id, 'SKU'),
+    optionName: asString(sku.optionName, '옵션명'),
+    price,
+    stock,
+    active: asBoolean(sku.active, 'SKU 판매 상태'),
+  };
+}
+
+function mapAdminProductDetail(
+  input: unknown,
+  requestedProductId: string,
+): AdminProductDetailResponse {
+  const product = asRecord(input, '관리자 상품 상세');
+  if (!Array.isArray(product.skus)) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(SKU 목록) 형식이 올바르지 않습니다.');
+  }
+  const summary = mapAdminProductSummary(product);
+  if (summary.id !== requestedProductId) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답 상품 ID가 요청과 일치하지 않습니다.');
+  }
+  const updatedAt = asString(product.updatedAt, '상품 수정 시각');
+  if (!Number.isFinite(Date.parse(updatedAt))) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(상품 수정 시각)이 올바르지 않습니다.');
+  }
+  return {
+    ...summary,
+    description: asString(product.description, '상품 설명'),
+    skus: product.skus.map(mapAdminProductSku),
+    updatedAt,
+    modelName: asNullableString(product.modelName, '모델명'),
+    summary: asNullableString(product.summary, '한 줄 요약'),
+    countryOfOrigin: asNullableString(product.countryOfOrigin, '원산지'),
+    shippingEstimate: asNullableString(product.shippingEstimate, '배송 예정 안내'),
+  };
+}
+
+function buildAdminProductQuery(params: AdminProductListParams = {}): URLSearchParams {
+  const query = new URLSearchParams();
+  if (params.status) {
+    if (!ADMIN_PRODUCT_STATUSES.includes(params.status)) {
+      throw new ApiError('VALIDATION', '상품 상태 필터가 올바르지 않습니다.');
+    }
+    query.set('status', params.status);
+  }
+  if (params.categoryId) query.set('categoryId', encodeAdminId(params.categoryId, '카테고리'));
+  if (params.keyword) query.set('keyword', params.keyword);
+  const page = params.page ?? 0;
+  const pageSize = params.pageSize ?? 20;
+  if (!Number.isInteger(page) || page < 0 || page > 2_147_483_647) {
+    throw new ApiError('VALIDATION', '상품 페이지 번호는 0 이상의 정수여야 합니다.');
+  }
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 2_147_483_647) {
+    throw new ApiError('VALIDATION', '상품 페이지 크기는 1 이상의 정수여야 합니다.');
+  }
+  query.set('page', String(page));
+  query.set('size', String(pageSize));
+  (params.sort ?? ['id,DESC']).forEach((sort) => query.append('sort', sort));
+  return query;
+}
+
+function validateSkuNameAndPrice(optionName: string, price: number): void {
+  if (
+    optionName.length > 100 ||
+    !Number.isSafeInteger(price) ||
+    price < 0 ||
+    price > 1_000_000_000_000
+  ) {
+    throw new ApiError(
+      'VALIDATION',
+      'SKU 옵션명은 100자 이내, 최종 판매가는 0~1조 원 사이의 정수여야 합니다.',
+    );
+  }
+}
+
+function validateSkuCreateInput(input: AdminProductSkuCreateInput): void {
+  validateSkuNameAndPrice(input.optionName, input.price);
+  if (!Number.isInteger(input.stock) || input.stock < 0 || input.stock > 1_000_000_000) {
+    throw new ApiError('VALIDATION', 'SKU 초기 재고는 0~10억 사이의 정수여야 합니다.');
+  }
+}
+
+function validateStockAdjustmentInput(input: AdminProductStockAdjustmentInput): void {
+  if (!Number.isInteger(input.delta) || input.delta < -1_000_000 || input.delta > 1_000_000) {
+    throw new ApiError('VALIDATION', '재고 조정량은 -1,000,000~1,000,000 사이의 정수여야 합니다.');
+  }
+  if (input.reason !== undefined && input.reason.length > 200) {
+    throw new ApiError('VALIDATION', '재고 조정 사유는 200자 이내여야 합니다.');
+  }
 }
 
 function mapAdminPage<TItem>(
@@ -1141,6 +1282,85 @@ export function createRealApi(
         return response.map(mapProductSummary);
       },
       adminList: notImplemented('products.adminList'),
+      adminPage: async (params, options): Promise<PagedResult<AdminProductSummaryResponse>> => {
+        const query = buildAdminProductQuery(params);
+        const response = asRecord(
+          await get(`/api/v1/admin/products?${query}`, options?.signal, true),
+          '관리자 상품 페이지',
+        );
+        if (!Array.isArray(response.content)) {
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '실제 API 응답(관리자 상품 목록)이 올바르지 않습니다.',
+          );
+        }
+        const page = asNonNegativeSafeInteger(response.page, '상품 페이지 번호');
+        return {
+          items: response.content.map(mapAdminProductSummary),
+          page: page + 1,
+          pageSize: asNonNegativeSafeInteger(response.size, '상품 페이지 크기'),
+          totalCount: asNonNegativeSafeInteger(response.totalElements, '전체 상품 수'),
+        };
+      },
+      getAdminById: async (productId, options): Promise<AdminProductDetailResponse> =>
+        mapAdminProductDetail(
+          await get(`/api/v1/admin/products/${encodeProductId(productId)}`, options?.signal, true),
+          productId,
+        ),
+      createAdminSku: async (
+        productId,
+        input: AdminProductSkuCreateInput,
+        options,
+      ): Promise<AdminProductDetailResponse> => {
+        validateSkuCreateInput(input);
+        return mapAdminProductDetail(
+          await client.request(`/api/v1/admin/products/${encodeProductId(productId)}/skus`, {
+            method: 'POST',
+            json: input,
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+          productId,
+        );
+      },
+      updateAdminSku: async (
+        productId,
+        skuId,
+        input: AdminProductSkuUpdateInput,
+        options,
+      ): Promise<AdminProductDetailResponse> => {
+        validateSkuNameAndPrice(input.optionName, input.price);
+        return mapAdminProductDetail(
+          await client.request(
+            `/api/v1/admin/products/${encodeProductId(productId)}/skus/${encodeProductId(skuId)}`,
+            { method: 'PATCH', json: input, signal: options?.signal, requireEnvelope: true },
+          ),
+          productId,
+        );
+      },
+      deactivateAdminSku: async (productId, skuId, options): Promise<AdminProductDetailResponse> =>
+        mapAdminProductDetail(
+          await client.request(
+            `/api/v1/admin/products/${encodeProductId(productId)}/skus/${encodeProductId(skuId)}`,
+            { method: 'DELETE', signal: options?.signal, requireEnvelope: true },
+          ),
+          productId,
+        ),
+      adjustAdminSkuStock: async (
+        productId,
+        skuId,
+        input: AdminProductStockAdjustmentInput,
+        options,
+      ): Promise<AdminProductDetailResponse> => {
+        validateStockAdjustmentInput(input);
+        return mapAdminProductDetail(
+          await client.request(
+            `/api/v1/admin/products/${encodeProductId(productId)}/skus/${encodeProductId(skuId)}/stock-adjustments`,
+            { method: 'POST', json: input, signal: options?.signal, requireEnvelope: true },
+          ),
+          productId,
+        );
+      },
       saveAdmin: notImplemented('products.saveAdmin'),
       deleteAdmin: notImplemented('products.deleteAdmin'),
     },

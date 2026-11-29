@@ -1452,6 +1452,272 @@ describe('real ShopApi stubs', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('maps paged admin products and uses dedicated SKU endpoints without product writes', async () => {
+    const summary = {
+      id: 12,
+      categoryId: 3,
+      name: '안전모',
+      brand: '한결안전',
+      imageUrl: null,
+      basePrice: 12000,
+      listPrice: null,
+      priceVisible: true,
+      status: 'ON_SALE',
+      createdAt: '2026-11-01T00:00:00Z',
+      productCode: null,
+      supplierId: 7,
+    };
+    const detail = {
+      ...summary,
+      description: '상품 설명',
+      skus: [{ id: 1201, optionName: '기본', price: 12000, stock: 4, active: true }],
+      updatedAt: '2026-11-02T00:00:00Z',
+      modelName: null,
+      summary: null,
+      countryOfOrigin: null,
+      shippingEstimate: null,
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const url = String(input);
+      const method = options?.method ?? 'GET';
+      const data =
+        url.includes('/stock-adjustments') ||
+        method === 'DELETE' ||
+        method === 'PATCH' ||
+        method === 'POST'
+          ? detail
+          : url.includes('/admin/products?')
+            ? { content: [summary], page: 1, size: 10, totalElements: 31, totalPages: 4 }
+            : detail;
+      return new Response(JSON.stringify({ success: true, data }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    const page = await api.products.adminPage({
+      keyword: '안전',
+      categoryId: '3',
+      status: 'ON_SALE',
+      page: 1,
+      pageSize: 10,
+    });
+    expect(page).toMatchObject({
+      page: 2,
+      pageSize: 10,
+      totalCount: 31,
+      items: [{ id: '12', status: 'ON_SALE' }],
+    });
+    const query = new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams;
+    expect(query.get('keyword')).toBe('안전');
+    expect(query.get('categoryId')).toBe('3');
+    expect(query.get('status')).toBe('ON_SALE');
+    expect(query.get('page')).toBe('1');
+    expect(query.get('size')).toBe('10');
+
+    const product = await api.products.getAdminById('12');
+    expect(product.skus[0]).toMatchObject({
+      id: '1201',
+      optionName: '기본',
+      stock: 4,
+      active: true,
+    });
+    await api.products.createAdminSku('12', { optionName: '대형', price: 18000, stock: 6 });
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
+      optionName: '대형',
+      price: 18000,
+      stock: 6,
+    });
+    await api.products.updateAdminSku('12', '1201', { optionName: '표준', price: 14000 });
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('PATCH');
+    await api.products.deactivateAdminSku('12', '1201');
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('DELETE');
+    await api.products.adjustAdminSkuStock('12', '1201', { delta: -2, reason: '실사 차이' });
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('POST');
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain('/stock-adjustments');
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
+      delta: -2,
+      reason: '실사 차이',
+    });
+
+    await expect(api.products.saveAdmin({} as never)).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
+    await expect(api.products.deleteAdmin('12')).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
+  });
+
+  it('rejects an admin product detail whose ID differs from the requested product', async () => {
+    const fetchMock = stubApiResponse({
+      id: 13,
+      categoryId: null,
+      name: '안전모',
+      brand: null,
+      imageUrl: null,
+      basePrice: 100,
+      listPrice: null,
+      priceVisible: true,
+      status: 'ON_SALE',
+      createdAt: '2026-11-01T00:00:00Z',
+      productCode: null,
+      supplierId: null,
+      description: '',
+      skus: [{ id: 1301, optionName: '기본', price: 100, stock: 1, active: true }],
+      updatedAt: '2026-11-02T00:00:00Z',
+      modelName: null,
+      summary: null,
+      countryOfOrigin: null,
+      shippingEstimate: null,
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.products.getAdminById('12')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    {
+      name: 'SKU creation',
+      invoke: (api: ReturnType<typeof createRealApi>) =>
+        api.products.createAdminSku('12', { optionName: '기본', price: 100, stock: 1 }),
+    },
+    {
+      name: 'SKU update',
+      invoke: (api: ReturnType<typeof createRealApi>) =>
+        api.products.updateAdminSku('12', '1201', { optionName: '기본', price: 100 }),
+    },
+    {
+      name: 'SKU deactivation',
+      invoke: (api: ReturnType<typeof createRealApi>) =>
+        api.products.deactivateAdminSku('12', '1201'),
+    },
+    {
+      name: 'stock adjustment',
+      invoke: (api: ReturnType<typeof createRealApi>) =>
+        api.products.adjustAdminSkuStock('12', '1201', { delta: 1 }),
+    },
+  ])('rejects a detail for another product after $name', async ({ invoke }) => {
+    const fetchMock = stubApiResponse({
+      id: 13,
+      categoryId: null,
+      name: '안전모',
+      brand: null,
+      imageUrl: null,
+      basePrice: 100,
+      listPrice: null,
+      priceVisible: true,
+      status: 'ON_SALE',
+      createdAt: '2026-11-01T00:00:00Z',
+      productCode: null,
+      supplierId: null,
+      description: '',
+      skus: [{ id: 1301, optionName: '기본', price: 100, stock: 1, active: true }],
+      updatedAt: '2026-11-02T00:00:00Z',
+      modelName: null,
+      summary: null,
+      countryOfOrigin: null,
+      shippingEstimate: null,
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(invoke(api)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects unknown admin product states and malformed SKU fields', async () => {
+    const invalidSummary = {
+      id: 12,
+      categoryId: null,
+      name: '안전모',
+      brand: null,
+      imageUrl: null,
+      basePrice: 100,
+      listPrice: null,
+      priceVisible: true,
+      status: 'ACTIVE',
+      createdAt: '2026-11-01T00:00:00Z',
+      productCode: null,
+      supplierId: null,
+    };
+    const fetchMock = stubApiResponse({
+      content: [invalidSummary],
+      page: 0,
+      size: 20,
+      totalElements: 1,
+      totalPages: 1,
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    await expect(api.products.adminPage()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            id: 12,
+            categoryId: null,
+            name: '안전모',
+            brand: null,
+            imageUrl: null,
+            basePrice: 100,
+            listPrice: null,
+            priceVisible: true,
+            status: 'ON_SALE',
+            createdAt: '2026-11-01T00:00:00Z',
+            productCode: null,
+            supplierId: null,
+            description: '',
+            skus: [{ id: 1, optionName: '기본', price: 100, stock: -1, active: true }],
+            updatedAt: '2026-11-02T00:00:00Z',
+            modelName: null,
+            summary: null,
+            countryOfOrigin: null,
+            shippingEstimate: null,
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    await expect(api.products.getAdminById('12')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+
+  it('rejects out-of-contract filters and SKU boundaries before issuing requests', async () => {
+    const fetchMock = stubApiResponse({});
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    await expect(api.products.adminPage({ categoryId: '-1' })).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    await expect(api.products.adminPage({ page: -1 })).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    await expect(
+      api.products.createAdminSku('12', {
+        optionName: '기본',
+        price: 1_000_000_000_001,
+        stock: 0,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.products.createAdminSku('12', { optionName: '기본', price: 100, stock: 1_000_000_001 }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.products.adjustAdminSkuStock('12', '1201', { delta: 1_000_001 }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('maps the first inquiry server page, preserves a null member, and patches only answer and memo', async () => {
     const inquiry = {
       id: 41,

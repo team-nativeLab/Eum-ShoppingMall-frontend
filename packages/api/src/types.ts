@@ -249,6 +249,44 @@ export interface AdminProductSku {
   imageId: string | null;
 }
 
+/** Swagger 관리자 상품 목록 응답. 레거시 편집 모델과 섞지 않습니다. */
+export type AdminProductStatus = 'ON_SALE' | 'SOLD_OUT' | 'HIDDEN' | 'DELETED';
+
+export interface AdminProductSummaryResponse {
+  id: string;
+  categoryId: string | null;
+  name: string;
+  brand: string | null;
+  imageUrl: string | null;
+  basePrice: number;
+  listPrice: number | null;
+  priceVisible: boolean;
+  status: AdminProductStatus;
+  createdAt: string;
+  productCode: string | null;
+  supplierId: string | null;
+}
+
+/** Swagger 관리자 SKU 응답. price는 할인 전 기준가가 아닌 최종 판매가입니다. */
+export interface AdminProductSkuResponse {
+  id: string;
+  optionName: string;
+  price: number;
+  stock: number;
+  active: boolean;
+}
+
+/** Swagger 관리자 상품 상세 응답. */
+export interface AdminProductDetailResponse extends AdminProductSummaryResponse {
+  description: string;
+  skus: AdminProductSkuResponse[];
+  updatedAt: string;
+  modelName: string | null;
+  summary: string | null;
+  countryOfOrigin: string | null;
+  shippingEstimate: string | null;
+}
+
 /** 상품 상세 이미지 */
 export interface ProductImage {
   id: string;
