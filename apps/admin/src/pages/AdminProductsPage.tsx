@@ -20,7 +20,13 @@ import {
 import { PriceVisibilityConfirmDialog } from '@/components/PriceVisibilityConfirmDialog';
 import { getShopApi } from '@/lib/shop-api';
 import { getAdminApiConfig } from '@/lib/api-config';
-import type { AdminProduct, Category, Product } from '@eum/api/types';
+import type {
+  AdminProduct,
+  AdminProductStatus,
+  AdminProductSummaryResponse,
+  Category,
+  Product,
+} from '@eum/api/types';
 
 type ProductTab = 'all' | 'active' | 'soldOut' | 'hiddenPrice' | 'hiddenExposure';
 interface ProductListData {
@@ -87,7 +93,7 @@ function categoryPath(categoryId: string, categories: Category[]): string {
 }
 
 /** Admin 상품을 조회하고, API를 통해 상품 설정을 저장합니다. */
-export function AdminProductsPage() {
+function MockAdminProductsPage() {
   const persistenceTargetLabel = getAdminApiConfig().mode === 'mock' ? '목 API' : '서버 API';
   const [searchText, setSearchText] = useState('');
   const [keyword, setKeyword] = useState('');
@@ -922,5 +928,284 @@ export function AdminProductsPage() {
         ) : null}
       </Modal>
     </section>
+  );
+}
+
+const REAL_STATUSES: { value: AdminProductStatus | ''; label: string }[] = [
+  { value: '', label: '전체 상태' },
+  { value: 'ON_SALE', label: '판매중·노출' },
+  { value: 'SOLD_OUT', label: '품절' },
+  { value: 'HIDDEN', label: '판매중지·비노출' },
+  { value: 'DELETED', label: '삭제됨' },
+];
+
+function realStatusLabel(status: AdminProductStatus): string {
+  return REAL_STATUSES.find((item) => item.value === status)?.label ?? '알 수 없는 상태';
+}
+
+function RealAdminProductsPage() {
+  const [keyword, setKeyword] = useState('');
+  const [submittedKeyword, setSubmittedKeyword] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [status, setStatus] = useState<AdminProductStatus | ''>('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [sort, setSort] = useState('id,DESC');
+  const queryClient = useQueryClient();
+  const categoriesQuery = useQuery({
+    queryKey: ['admin', 'categories'],
+    queryFn: async ({ signal }) => (await getShopApi()).categories.adminList({ signal }),
+  });
+  const productsQuery = useQuery({
+    queryKey: [
+      'admin',
+      'products',
+      'real',
+      submittedKeyword,
+      categoryId,
+      status,
+      page,
+      pageSize,
+      sort,
+    ],
+    queryFn: async ({ signal }) =>
+      (await getShopApi()).products.adminPage(
+        {
+          keyword: submittedKeyword || undefined,
+          categoryId: categoryId || undefined,
+          status: status || undefined,
+          page: page - 1,
+          pageSize,
+          sort: [sort],
+        },
+        { signal },
+      ),
+  });
+  const products = productsQuery.data?.items ?? [];
+  const totalCount = productsQuery.data?.totalCount ?? 0;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const categoryNames = new Map(
+    (categoriesQuery.data ?? []).map((category) => [category.id, category.name]),
+  );
+
+  const applySearch = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setPage(1);
+    setSubmittedKeyword(keyword.trim());
+    void queryClient.invalidateQueries({ queryKey: ['admin', 'products', 'real'] });
+  };
+
+  if (productsQuery.isPending || categoriesQuery.isPending)
+    return <AdminLoading label="상품 목록을 불러오고 있습니다." />;
+  if (productsQuery.isError || categoriesQuery.isError)
+    return (
+      <AdminError
+        onRetry={() => {
+          void productsQuery.refetch();
+          void categoriesQuery.refetch();
+        }}
+      />
+    );
+  return (
+    <section>
+      <AdminPageHeader
+        title="상품 관리"
+        titleAdornment={
+          <span className="text-caption text-text-3">
+            총 {totalCount.toLocaleString('ko-KR')}개
+          </span>
+        }
+        description="서버 상품명·카테고리·상태 필터를 사용합니다. 재고 수량은 상품 상세에서 SKU별로 확인할 수 있습니다."
+        action={
+          <Button
+            type="button"
+            disabled
+            title="Swagger에서 상품 등록 계약을 확인할 수 없어 보류 중입니다."
+          >
+            상품 등록 준비 중
+          </Button>
+        }
+      />
+      <AdminNotice tone="warning" className="mt-12">
+        상품 등록·상품 정보 수정·상품 상태 변경은 Swagger 계약에 없는 기존 입력 필드가 있어 연결을
+        보류했습니다. SKU 작업만 상품 편집 화면에서 사용할 수 있습니다.
+      </AdminNotice>
+      <form
+        onSubmit={applySearch}
+        className="mt-16 flex flex-wrap items-center gap-8 rounded-12 border border-line bg-bg p-12"
+      >
+        <label className="sr-only" htmlFor="admin-product-keyword">
+          상품명 검색
+        </label>
+        <input
+          id="admin-product-keyword"
+          value={keyword}
+          onChange={(event) => setKeyword(event.target.value)}
+          placeholder="상품명 검색"
+          className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
+        />
+        <label className="sr-only" htmlFor="admin-product-category">
+          카테고리
+        </label>
+        <AdminSelect
+          id="admin-product-category"
+          value={categoryId}
+          onChange={(event) => {
+            setCategoryId(event.target.value);
+            setPage(1);
+          }}
+          className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
+        >
+          <option value="">전체 카테고리</option>
+          {(categoriesQuery.data ?? []).map((category) => (
+            <option key={category.id} value={category.id}>
+              {category.name}
+            </option>
+          ))}
+        </AdminSelect>
+        <label className="sr-only" htmlFor="admin-product-status">
+          상품 상태
+        </label>
+        <AdminSelect
+          id="admin-product-status"
+          value={status}
+          onChange={(event) => {
+            setStatus(event.target.value as AdminProductStatus | '');
+            setPage(1);
+          }}
+          className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
+        >
+          {REAL_STATUSES.map((item) => (
+            <option key={item.value || 'all'} value={item.value}>
+              {item.label}
+            </option>
+          ))}
+        </AdminSelect>
+        <Button type="submit" size="s">
+          검색
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          size="s"
+          onClick={() => {
+            setKeyword('');
+            setSubmittedKeyword('');
+            setCategoryId('');
+            setStatus('');
+            setPage(1);
+          }}
+        >
+          초기화
+        </Button>
+      </form>
+      <section
+        className="mt-16 overflow-hidden rounded-12 border border-line bg-bg"
+        aria-label="상품 목록"
+      >
+        <div className="flex items-center justify-between gap-12 border-b border-line px-20 py-12">
+          <p className="text-body-s text-text-2">
+            검색 결과 {totalCount.toLocaleString('ko-KR')}개
+          </p>
+          <div className="flex items-center gap-8">
+            <label className="sr-only" htmlFor="admin-product-sort">
+              정렬
+            </label>
+            <AdminSelect
+              id="admin-product-sort"
+              value={sort}
+              onChange={(event) => {
+                setSort(event.target.value);
+                setPage(1);
+              }}
+              className="h-36 rounded-8 border border-line-control bg-bg px-12 text-body-s"
+            >
+              <option value="id,DESC">상품 ID 내림차순</option>
+              <option value="id,ASC">상품 ID 오름차순</option>
+            </AdminSelect>
+            <label className="sr-only" htmlFor="admin-product-page-size">
+              페이지당 표시 수
+            </label>
+            <AdminSelect
+              id="admin-product-page-size"
+              value={pageSize}
+              onChange={(event) => {
+                setPageSize(Number(event.target.value));
+                setPage(1);
+              }}
+              className="h-36 rounded-8 border border-line-control bg-bg px-12 text-body-s"
+            >
+              <option value={10}>10개씩</option>
+              <option value={20}>20개씩</option>
+              <option value={50}>50개씩</option>
+            </AdminSelect>
+          </div>
+        </div>
+        {products.length === 0 ? (
+          <AdminEmpty
+            title="검색 결과가 없습니다"
+            description="검색 조건을 바꿔 다시 확인해 주세요."
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-640 text-left text-body-s">
+              <thead className="bg-bg-subtle text-caption text-text-3">
+                <tr>
+                  <th className="px-16 py-12">상품</th>
+                  <th className="px-16 py-12">카테고리</th>
+                  <th className="px-16 py-12 text-right">판매가</th>
+                  <th className="px-16 py-12">금액 표시</th>
+                  <th className="px-16 py-12">상태</th>
+                  <th className="px-16 py-12">등록일</th>
+                </tr>
+              </thead>
+              <tbody>
+                {products.map((product: AdminProductSummaryResponse) => (
+                  <tr key={product.id} className="border-t border-line">
+                    <td className="px-16 py-12">
+                      <Link
+                        to={`/products/${product.id}`}
+                        className="font-medium text-text-1 underline-offset-4 hover:underline"
+                      >
+                        {product.name}
+                      </Link>
+                      <p className="mt-4 text-caption text-text-3">
+                        {product.brand ?? ''}
+                        {product.productCode ? ` · ${product.productCode}` : ''}
+                      </p>
+                    </td>
+                    <td className="px-16 py-12">
+                      {product.categoryId
+                        ? (categoryNames.get(product.categoryId) ?? '카테고리 정보 없음')
+                        : '분류 정보 없음'}
+                    </td>
+                    <td className="px-16 py-12 text-right">
+                      {formatAdminCurrency(product.basePrice)}
+                    </td>
+                    <td className="px-16 py-12">{product.priceVisible ? '표시' : '미표시'}</td>
+                    <td className="px-16 py-12">{realStatusLabel(product.status)}</td>
+                    <td className="px-16 py-12">{formatAdminDate(product.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <Pagination
+          currentPage={page}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          className="flex justify-center border-t border-line p-12"
+        />
+      </section>
+    </section>
+  );
+}
+
+export function AdminProductsPage() {
+  return getAdminApiConfig().mode === 'mock' ? (
+    <MockAdminProductsPage />
+  ) : (
+    <RealAdminProductsPage />
   );
 }

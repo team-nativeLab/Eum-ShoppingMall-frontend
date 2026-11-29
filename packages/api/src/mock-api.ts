@@ -1209,6 +1209,24 @@ export function createMockApi(
       adminList(options) {
         return respondList(products, options);
       },
+      async adminPage() {
+        throw new ApiError('NOT_IMPLEMENTED', 'Swagger 관리자 상품 페이지는 실제 API 전용입니다.');
+      },
+      async getAdminById() {
+        throw new ApiError('NOT_IMPLEMENTED', 'Swagger 관리자 상품 상세는 실제 API 전용입니다.');
+      },
+      async createAdminSku() {
+        throw new ApiError('NOT_IMPLEMENTED', 'Swagger SKU API는 실제 API 전용입니다.');
+      },
+      async updateAdminSku() {
+        throw new ApiError('NOT_IMPLEMENTED', 'Swagger SKU API는 실제 API 전용입니다.');
+      },
+      async deactivateAdminSku() {
+        throw new ApiError('NOT_IMPLEMENTED', 'Swagger SKU API는 실제 API 전용입니다.');
+      },
+      async adjustAdminSkuStock() {
+        throw new ApiError('NOT_IMPLEMENTED', 'Swagger SKU 재고 API는 실제 API 전용입니다.');
+      },
       adminListReviews(options) {
         return respondList(
           [...productReviews].sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
