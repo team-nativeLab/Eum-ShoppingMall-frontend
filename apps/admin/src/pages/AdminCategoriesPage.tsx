@@ -224,7 +224,8 @@ async function loadCategories(signal: AbortSignal): Promise<Category[]> {
 
 /** Admin API를 통해 카테고리와 정렬 순서를 관리합니다. */
 export function AdminCategoriesPage() {
-  const persistenceTargetLabel = getAdminApiConfig().mode === 'mock' ? '목 API' : '서버 API';
+  const isRealMode = getAdminApiConfig().mode === 'real';
+  const persistenceTargetLabel = isRealMode ? '서버 API' : '목 API';
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [expandedCategoryIds, setExpandedCategoryIds] = useState<ReadonlySet<string> | null>(null);
   const [categoryDrafts, setCategoryDrafts] = useState<
@@ -232,6 +233,7 @@ export function AdminCategoriesPage() {
   >({});
   const [isCreatingCategory, setIsCreatingCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategorySlug, setNewCategorySlug] = useState('');
   const [newCategoryDescription, setNewCategoryDescription] = useState('');
   const [previewMessage, setPreviewMessage] = useState('');
   const [previewMessageTone, setPreviewMessageTone] = useState<CategoryPreviewTone>('warning');
@@ -240,6 +242,8 @@ export function AdminCategoriesPage() {
   const [sortDrafts, setSortDrafts] = useState<Record<string, number>>({});
   const [reorderingCategoryId, setReorderingCategoryId] = useState<string | null>(null);
   const isReorderingCategoryRef = useRef(false);
+  const isSavingNewCategoryRef = useRef(false);
+  const [isSavingNewCategory, setIsSavingNewCategory] = useState(false);
   const queryClient = useQueryClient();
   const categoryQuery = useQuery({
     queryKey: ['admin', 'categories', 'list'],
@@ -371,8 +375,10 @@ export function AdminCategoriesPage() {
   };
 
   const beginCategoryCreation = (parentCategoryId: string | null) => {
+    if (isSavingNewCategoryRef.current || isReorderingCategoryRef.current) return;
     setIsCreatingCategory(true);
     setNewCategoryName('');
+    setNewCategorySlug('');
     setNewCategoryDescription('');
     setNewCategoryParentId(parentCategoryId);
   };
@@ -383,9 +389,9 @@ export function AdminCategoriesPage() {
         title="카테고리 관리"
         action={
           <Button
-            disabled={isReordering}
+            disabled={isReordering || isSavingNewCategory}
             onClick={() => {
-              if (isReorderingCategoryRef.current) return;
+              if (isReorderingCategoryRef.current || isSavingNewCategoryRef.current) return;
               beginCategoryCreation(null);
             }}
           >
@@ -416,7 +422,7 @@ export function AdminCategoriesPage() {
               카테고리명
               <input
                 value={newCategoryName}
-                disabled={isReordering}
+                disabled={isReordering || isSavingNewCategory}
                 onChange={(event) => {
                   if (reorderingCategoryId) return;
                   setNewCategoryName(event.target.value);
@@ -428,7 +434,7 @@ export function AdminCategoriesPage() {
               부제
               <input
                 value={newCategoryDescription}
-                disabled={isReordering}
+                disabled={isReordering || isSavingNewCategory}
                 onChange={(event) => {
                   if (reorderingCategoryId) return;
                   setNewCategoryDescription(event.target.value);
@@ -436,12 +442,35 @@ export function AdminCategoriesPage() {
                 className="h-48 rounded-8 border border-line-control bg-bg px-14 text-body-s"
               />
             </label>
+            {isRealMode ? (
+              <label className="grid gap-8 text-label-m">
+                영문 slug
+                <input
+                  value={newCategorySlug}
+                  name="slug"
+                  autoComplete="off"
+                  maxLength={60}
+                  pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                  aria-describedby="new-category-slug-help"
+                  disabled={isReordering || isSavingNewCategory}
+                  onChange={(event) => {
+                    if (reorderingCategoryId) return;
+                    setNewCategorySlug(event.target.value);
+                  }}
+                  className="h-48 rounded-8 border border-line-control bg-bg px-14 text-body-s"
+                  placeholder="head-protection"
+                />
+                <span id="new-category-slug-help" className="text-caption text-text-3">
+                  영문 소문자와 숫자를 하이픈으로 구분해 입력해 주세요.
+                </span>
+              </label>
+            ) : null}
             <label className="grid gap-8 text-label-m">
               상위 카테고리
               <AdminSelect
                 aria-label="상위 카테고리 선택"
                 value={newCategoryParentId ?? ''}
-                disabled={isReordering}
+                disabled={isReordering || isSavingNewCategory}
                 onChange={(event) => {
                   if (reorderingCategoryId) return;
                   setNewCategoryParentId(event.target.value || null);
@@ -462,24 +491,34 @@ export function AdminCategoriesPage() {
           <div className="mt-16 flex justify-end gap-8">
             <Button
               variant="secondary"
-              disabled={isReordering}
+              disabled={isReordering || isSavingNewCategory}
               onClick={() => {
-                if (reorderingCategoryId) return;
+                if (reorderingCategoryId || isSavingNewCategoryRef.current) return;
                 setIsCreatingCategory(false);
               }}
             >
               취소
             </Button>
             <Button
-              disabled={!newCategoryName.trim() || isReordering}
+              disabled={
+                !newCategoryName.trim() ||
+                (isRealMode &&
+                  (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(newCategorySlug) ||
+                    newCategorySlug.length > 60)) ||
+                isReordering ||
+                isSavingNewCategory
+              }
               onClick={async () => {
-                if (reorderingCategoryId) return;
-                const slug =
-                  newCategoryName
-                    .trim()
-                    .toLocaleLowerCase('ko-KR')
-                    .replace(/[^\p{L}\p{N}]+/gu, '-')
-                    .replace(/^-|-$/g, '') || `category-${Date.now()}`;
+                if (reorderingCategoryId || isSavingNewCategoryRef.current) return;
+                const slug = isRealMode
+                  ? newCategorySlug
+                  : newCategoryName
+                      .trim()
+                      .toLocaleLowerCase('ko-KR')
+                      .replace(/[^\p{L}\p{N}]+/gu, '-')
+                      .replace(/^-|-$/g, '') || `category-${Date.now()}`;
+                isSavingNewCategoryRef.current = true;
+                setIsSavingNewCategory(true);
                 try {
                   const api = await getShopApi();
                   const createdCategory = await api.categories.save({
@@ -504,10 +543,13 @@ export function AdminCategoriesPage() {
                       ? createError.message
                       : '카테고리를 저장하지 못했습니다.',
                   );
+                } finally {
+                  isSavingNewCategoryRef.current = false;
+                  setIsSavingNewCategory(false);
                 }
               }}
             >
-              저장
+              {isSavingNewCategory ? '저장 중…' : '저장'}
             </Button>
           </div>
         </section>
@@ -516,7 +558,11 @@ export function AdminCategoriesPage() {
       {categories.length === 0 && !isCreatingCategory ? (
         <AdminEmpty
           title="등록된 카테고리가 없습니다"
-          description="카테고리 생성 API가 연결되면 이곳에 목록이 표시됩니다."
+          description={
+            isRealMode
+              ? '서버 API에 등록된 카테고리가 없습니다. 카테고리를 추가해 목록을 구성할 수 있습니다.'
+              : '카테고리 생성 API가 연결되면 이곳에 목록이 표시됩니다.'
+          }
           className="rounded-12 border border-line bg-bg"
         />
       ) : categories.length > 0 ? (
@@ -532,9 +578,9 @@ export function AdminCategoriesPage() {
               <Button
                 variant="secondary"
                 size="s"
-                disabled={!activeCategory || isReordering}
+                disabled={!activeCategory || isReordering || isSavingNewCategory}
                 onClick={() => {
-                  if (isReorderingCategoryRef.current) return;
+                  if (isReorderingCategoryRef.current || isSavingNewCategoryRef.current) return;
                   beginCategoryCreation(activeCategory?.id ?? null);
                 }}
               >
@@ -693,28 +739,37 @@ export function AdminCategoriesPage() {
                     className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
                   />
                 </label>
-                <label className="grid gap-8 text-label-m">
-                  필터 속성 (속성명:값1,값2; 구분)
-                  <input
-                    value={
-                      filterDrafts[activeCategory.id] ??
-                      activeCategory.filterAttributes
-                        ?.map((attribute) => `${attribute.name}:${attribute.values.join(',')}`)
-                        .join('; ') ??
-                      ''
-                    }
-                    disabled={isReordering}
-                    onChange={(event) => {
-                      if (reorderingCategoryId) return;
-                      setFilterDrafts((previous) => ({
-                        ...previous,
-                        [activeCategory.id]: event.target.value,
-                      }));
-                    }}
-                    className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
-                    placeholder="인증:KCs,자율안전"
-                  />
-                </label>
+                {persistenceTargetLabel === '목 API' ? (
+                  <label className="grid gap-8 text-label-m">
+                    필터 속성 (속성명:값1,값2; 구분)
+                    <input
+                      value={
+                        filterDrafts[activeCategory.id] ??
+                        activeCategory.filterAttributes
+                          ?.map((attribute) => `${attribute.name}:${attribute.values.join(',')}`)
+                          .join('; ') ??
+                        ''
+                      }
+                      disabled={isReordering}
+                      onChange={(event) => {
+                        if (reorderingCategoryId) return;
+                        setFilterDrafts((previous) => ({
+                          ...previous,
+                          [activeCategory.id]: event.target.value,
+                        }));
+                      }}
+                      className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
+                      placeholder="인증:KCs,자율안전"
+                    />
+                  </label>
+                ) : (
+                  <div className="grid gap-8 text-label-m">
+                    필터 속성
+                    <p className="min-h-40 rounded-8 border border-line bg-surface px-12 py-10 text-body-s text-text-3">
+                      서버 API 계약에 필터 속성 관리가 없어 real 모드에서는 편집할 수 없습니다.
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div className="mt-24 flex items-center justify-between border-t border-line pt-16">

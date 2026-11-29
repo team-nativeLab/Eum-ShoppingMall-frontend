@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './errors';
 import { createRealApi } from './real-api';
 import { buildMockConfig } from './test-fixtures';
+import type { AdminBrandInput, AdminSupplierInput } from './shop-api';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -105,6 +106,60 @@ function adminDashboardResponse(overrides: Record<string, unknown> = {}) {
     newMemberCount: 4,
     pendingInquiryCount: 3,
     pendingQuoteCount: 2,
+    ...overrides,
+  };
+}
+
+function adminCategoryResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 17,
+    parentId: null,
+    name: '안전용품',
+    slug: 'safety-supplies',
+    description: null,
+    iconKey: null,
+    sortOrder: 0,
+    active: true,
+    ...overrides,
+  };
+}
+
+function adminBrandResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 28,
+    name: '안전 브랜드',
+    englishName: 'Safety Brand',
+    logoUrl: 'https://cdn.example.test/logo.png',
+    tagline: '현장 안전',
+    coverImageUrl: 'https://cdn.example.test/cover.png',
+    mainField: '보호구',
+    originCountry: '대한민국',
+    certification: 'KCs',
+    storyTitle: null,
+    storyBody: null,
+    visible: true,
+    featured: true,
+    sortOrder: 4,
+    productCount: 3,
+    accentColor: '#2F6F62',
+    logoSettings: { fit: 'contain', width: 240, height: 96 },
+    coverSettings: { fit: 'cover', width: 1200, height: 704 },
+    ...overrides,
+  };
+}
+
+function adminSupplierResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 39,
+    companyName: '안전 발주처',
+    contactName: '담당자',
+    contactPhone: '02-1234-5678',
+    contactEmail: 'contact@example.test',
+    orderChannel: 'EMAIL',
+    orderEmail: 'orders@example.test',
+    orderFax: null,
+    address: '서울시',
+    memo: '납기 확인',
     ...overrides,
   };
 }
@@ -903,5 +958,497 @@ describe('real ShopApi stubs', () => {
     await expect(
       api.inquiries.submit({ memberId: 'mem-001', title: '문의', body: '문의 내용' }),
     ).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
+  });
+
+  it('maps admin categories using signed int32 sort order and sends create and patch contracts', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input, options) => {
+      const requestUrl = new URL(String(input));
+      const method = options?.method ?? 'GET';
+      const responseData =
+        requestUrl.pathname === '/api/v1/admin/categories' && method === 'GET'
+          ? [adminCategoryResponse({ sortOrder: -2_147_483_648 })]
+          : requestUrl.pathname === '/api/v1/admin/categories' && method === 'POST'
+            ? adminCategoryResponse({ id: 41, slug: 'head-protection', parentId: 9 })
+            : adminCategoryResponse({ sortOrder: -7 });
+      return new Response(JSON.stringify({ success: true, data: responseData }), {
+        status: 200,
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.categories.adminList()).resolves.toMatchObject([
+      { id: '17', sortOrder: -2_147_483_648, isVisible: true },
+    ]);
+    await expect(
+      api.categories.save({
+        name: '머리 보호구',
+        slug: 'head-protection',
+        parentId: '9',
+        description: null,
+        iconKey: null,
+        sortOrder: -7,
+        isVisible: false,
+      }),
+    ).resolves.toMatchObject({ id: '41', parentId: '9', slug: 'head-protection' });
+    await api.categories.save({
+      id: '17',
+      name: '안전용품',
+      slug: 'safety-supplies',
+      parentId: null,
+      description: '현장 안전',
+      iconKey: 'package',
+      sortOrder: -11,
+      isVisible: true,
+    });
+
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).pathname).toBe('/api/v1/admin/categories');
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
+      slug: 'head-protection',
+      parentId: 9,
+      active: false,
+    });
+    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe('PATCH');
+    expect(new URL(String(fetchMock.mock.calls[2]?.[0])).pathname).toBe(
+      '/api/v1/admin/categories/17',
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toMatchObject({
+      sortOrder: -11,
+      active: true,
+    });
+    await expect(
+      api.categories.save({
+        name: '잘못된 slug',
+        slug: '한글-slug',
+        parentId: null,
+        description: null,
+        iconKey: null,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(api.categories.delete('17/..')).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('rejects category sort orders outside the Swagger int32 response range', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    for (const sortOrder of [-2_147_483_649, 2_147_483_648, 1.5]) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: [adminCategoryResponse({ sortOrder })],
+          }),
+          { status: 200 },
+        ),
+      );
+      await expect(api.categories.adminList()).rejects.toMatchObject({
+        code: 'INVALID_RESPONSE',
+      });
+    }
+  });
+
+  it('deletes categories and preserves server conflict messages', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: null })))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: false,
+            code: 'CONCURRENT_UPDATE',
+            message: '삭제할 수 없습니다.',
+          }),
+          { status: 409 },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.categories.delete('17')).resolves.toBeUndefined();
+    await expect(api.categories.delete('18')).rejects.toMatchObject({
+      code: 'HTTP',
+      status: 409,
+      message: '삭제할 수 없습니다.',
+    });
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('DELETE');
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).pathname).toBe(
+      '/api/v1/admin/categories/17',
+    );
+  });
+
+  it('maps supplier channels and uses the admin supplier CRUD contracts', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (_input, options) => {
+      const method = options?.method ?? 'GET';
+      const data =
+        method === 'GET'
+          ? [adminSupplierResponse()]
+          : adminSupplierResponse({
+              orderChannel: 'FAX',
+              orderEmail: null,
+              orderFax: '02-9876-5432',
+            });
+      return new Response(JSON.stringify({ success: true, data }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const faxSupplier: AdminSupplierInput = {
+      companyName: '안전 발주처',
+      contactName: '담당자',
+      contactPhone: '02-1234-5678',
+      contactEmail: 'contact@example.test',
+      orderChannel: 'fax',
+      orderEmail: null,
+      orderFax: '02-9876-5432',
+      address: '서울시',
+      memo: '납기 확인',
+    };
+
+    await expect(api.suppliers.adminList()).resolves.toMatchObject([
+      { id: '39', orderChannel: 'email', orderEmail: 'orders@example.test', orderFax: null },
+    ]);
+    await expect(api.suppliers.saveAdmin(faxSupplier)).resolves.toMatchObject({
+      orderChannel: 'fax',
+      orderEmail: null,
+      orderFax: '02-9876-5432',
+    });
+    await api.suppliers.saveAdmin({ ...faxSupplier, id: '39', orderChannel: 'email' });
+    await api.suppliers.deleteAdmin('39');
+
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
+      orderChannel: 'FAX',
+      orderEmail: '',
+      orderFax: '02-9876-5432',
+    });
+    expect(new URL(String(fetchMock.mock.calls[2]?.[0])).pathname).toBe(
+      '/api/v1/admin/suppliers/39',
+    );
+    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe('PUT');
+    expect(fetchMock.mock.calls[3]?.[1]?.method).toBe('DELETE');
+  });
+
+  it('preserves a brand update image allowlist and featured status from the server response', async () => {
+    const existingBrand = adminBrandResponse();
+    const fetchMock = vi.fn<typeof fetch>(async (input, _options) => {
+      const requestUrl = new URL(String(input));
+      const data =
+        requestUrl.pathname === '/api/v1/admin/brands'
+          ? [existingBrand]
+          : adminBrandResponse({ coverImageUrl: null });
+      return new Response(JSON.stringify({ success: true, data }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const update: AdminBrandInput = {
+      id: '28',
+      name: '안전 브랜드',
+      englishName: 'Safety Brand',
+      logoUrl: 'https://cdn.example.test/logo.png',
+      tagline: '현장 안전',
+      coverImageUrl: '',
+      mainField: '보호구',
+      originCountry: '대한민국',
+      certification: 'KCs',
+      story: null,
+      isVisible: true,
+      sortOrder: 4,
+      logoSettings: { fit: 'contain', width: 240, height: 96 },
+      coverSettings: { fit: 'cover', width: 1200, height: 704 },
+      accentColor: '#2F6F62',
+    };
+
+    await expect(api.brands.adminList()).resolves.toMatchObject([
+      { id: '28', isVisible: true, productCount: 3 },
+    ]);
+    await expect(api.brands.saveAdmin(update)).resolves.toMatchObject({
+      id: '28',
+      logoUrl: 'https://cdn.example.test/logo.png',
+    });
+    await api.brands.deleteAdmin('28');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock.mock.calls[0]?.[1]?.method ?? 'GET').toBe('GET');
+    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe('PUT');
+    expect(new URL(String(fetchMock.mock.calls[2]?.[0])).pathname).toBe('/api/v1/admin/brands/28');
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toMatchObject({
+      logoUrl: 'https://cdn.example.test/logo.png',
+      coverImageUrl: '',
+      featured: true,
+      visible: true,
+    });
+    expect(fetchMock.mock.calls[3]?.[1]?.method).toBe('DELETE');
+  });
+
+  it('uploads new brand images before create and rejects arbitrary image URLs', async () => {
+    const uploadedImageUrl = 'https://cdn.example.test/uploaded-logo.png';
+    const fetchMock = vi.fn<typeof fetch>(async (input, _options) => {
+      const requestUrl = new URL(String(input));
+      if (requestUrl.pathname === '/api/v1/uploads') {
+        return new Response(JSON.stringify({ success: true, data: { url: uploadedImageUrl } }), {
+          status: 200,
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: adminBrandResponse({ id: 52, logoUrl: uploadedImageUrl }),
+        }),
+        { status: 201 },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const createInput: AdminBrandInput = {
+      name: '새 브랜드',
+      englishName: null,
+      logoUrl: 'data:image/png;base64,aGVsbG8=',
+      tagline: '현장 안전',
+      coverImageUrl: null,
+      mainField: null,
+      originCountry: null,
+      certification: null,
+      story: null,
+      isVisible: true,
+      sortOrder: 0,
+      logoSettings: { fit: 'contain', width: 240, height: 96 },
+      coverSettings: { fit: 'cover', width: 1200, height: 704 },
+      accentColor: '#2F6F62',
+    };
+
+    await api.brands.saveAdmin(createInput);
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).pathname).toBe('/api/v1/uploads');
+    const uploadBody = fetchMock.mock.calls[0]?.[1]?.body;
+    expect(uploadBody).toBeInstanceOf(FormData);
+    expect((uploadBody as FormData).get('file')).toMatchObject({
+      type: 'image/png',
+      name: 'brand-image.png',
+    });
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
+      logoUrl: uploadedImageUrl,
+      coverImageUrl: '',
+      featured: false,
+    });
+
+    const invalidFetch = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', invalidFetch);
+    await expect(
+      api.brands.saveAdmin({ ...createInput, logoUrl: 'https://other.example.test/logo.png' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(invalidFetch).not.toHaveBeenCalled();
+  });
+
+  it('accepts only JPEG, PNG, GIF, WEBP brand uploads up to the 5MB boundary', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const requestUrl = new URL(String(input));
+      const data =
+        requestUrl.pathname === '/api/v1/uploads'
+          ? { url: 'https://cdn.example.test/brand-image.png' }
+          : adminBrandResponse();
+      return new Response(JSON.stringify({ success: true, data }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const createInput: AdminBrandInput = {
+      name: '새 브랜드',
+      englishName: null,
+      logoUrl: '',
+      tagline: '현장 안전',
+      coverImageUrl: null,
+      mainField: null,
+      originCountry: null,
+      certification: null,
+      story: null,
+      isVisible: true,
+      sortOrder: 0,
+      logoSettings: { fit: 'contain', width: 240, height: 96 },
+      coverSettings: { fit: 'cover', width: 1200, height: 704 },
+      accentColor: '#2F6F62',
+    };
+
+    for (const mimeType of ['image/jpeg', 'image/png', 'image/gif', 'image/webp']) {
+      await api.brands.saveAdmin({
+        ...createInput,
+        logoUrl: `data:${mimeType};base64,aGVsbG8=`,
+      });
+    }
+
+    const fiveMegabytes = btoa('x'.repeat(5 * 1024 * 1024));
+    await api.brands.saveAdmin({
+      ...createInput,
+      logoUrl: `data:image/png;base64,${fiveMegabytes}`,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(10);
+    expect(fetchMock.mock.calls[8]?.[1]?.body).toBeInstanceOf(FormData);
+
+    const requestsBeforeRejectedFiles = fetchMock.mock.calls.length;
+    await expect(
+      api.brands.saveAdmin({ ...createInput, logoUrl: 'data:image/svg+xml;base64,PHN2Zz4=' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    const sixMegabytes = btoa('x'.repeat(5 * 1024 * 1024 + 1));
+    await expect(
+      api.brands.saveAdmin({
+        ...createInput,
+        logoUrl: `data:image/png;base64,${sixMegabytes}`,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock).toHaveBeenCalledTimes(requestsBeforeRejectedFiles);
+  });
+
+  it('accepts signed int32 brand response sort order and validates request values from 0 to 9999', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (_input, options) => {
+      const body = JSON.parse(String(options?.body ?? '{}')) as { sortOrder?: number };
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: adminBrandResponse({ sortOrder: body.sortOrder ?? 0 }),
+        }),
+        { status: 201 },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const createInput: AdminBrandInput = {
+      name: '새 브랜드',
+      englishName: null,
+      logoUrl: '',
+      tagline: '현장 안전',
+      coverImageUrl: null,
+      mainField: null,
+      originCountry: null,
+      certification: null,
+      story: null,
+      isVisible: true,
+      sortOrder: 0,
+      logoSettings: { fit: 'contain', width: 240, height: 96 },
+      coverSettings: { fit: 'cover', width: 1200, height: 704 },
+      accentColor: '#2F6F62',
+    };
+
+    for (const sortOrder of [-2_147_483_648, 2_147_483_647]) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, data: [adminBrandResponse({ sortOrder })] }), {
+          status: 200,
+        }),
+      );
+      await expect(api.brands.adminList()).resolves.toMatchObject([{ sortOrder }]);
+    }
+
+    for (const sortOrder of [0, 9999]) {
+      await api.brands.saveAdmin({ ...createInput, sortOrder });
+      expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toMatchObject({
+        sortOrder,
+      });
+    }
+
+    const requestCountBeforeInvalidValues = fetchMock.mock.calls.length;
+    for (const sortOrder of [-1, 10000, 1.5]) {
+      await expect(api.brands.saveAdmin({ ...createInput, sortOrder })).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(requestCountBeforeInvalidValues);
+
+    const updateFetch = vi.fn<typeof fetch>(async (_input, options) => {
+      const method = options?.method ?? 'GET';
+      if (method === 'GET') {
+        return new Response(JSON.stringify({ success: true, data: [adminBrandResponse()] }), {
+          status: 200,
+        });
+      }
+      const body = JSON.parse(String(options?.body ?? '{}')) as { sortOrder?: number };
+      return new Response(
+        JSON.stringify({ success: true, data: adminBrandResponse({ sortOrder: body.sortOrder }) }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal('fetch', updateFetch);
+    const updateApi = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const updateInput = {
+      ...createInput,
+      id: '28',
+      logoUrl: 'https://cdn.example.test/logo.png',
+    };
+    for (const sortOrder of [0, 9999]) {
+      await updateApi.brands.saveAdmin({ ...updateInput, sortOrder });
+      expect(updateFetch.mock.calls.at(-1)?.[1]?.method).toBe('PUT');
+      expect(JSON.parse(String(updateFetch.mock.calls.at(-1)?.[1]?.body))).toMatchObject({
+        sortOrder,
+      });
+    }
+    const updateRequestCountBeforeInvalidValues = updateFetch.mock.calls.length;
+    for (const sortOrder of [-1, 10000, 1.5]) {
+      await expect(updateApi.brands.saveAdmin({ ...updateInput, sortOrder })).rejects.toMatchObject(
+        { code: 'VALIDATION' },
+      );
+    }
+    expect(updateFetch.mock.calls).toHaveLength(updateRequestCountBeforeInvalidValues + 3);
+    expect(
+      updateFetch.mock.calls
+        .slice(updateRequestCountBeforeInvalidValues)
+        .every(([, options]) => (options?.method ?? 'GET') === 'GET'),
+    ).toBe(true);
+
+    for (const sortOrder of [-2_147_483_649, 2_147_483_648, 1.5]) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, data: [adminBrandResponse({ sortOrder })] }), {
+          status: 200,
+        }),
+      );
+      await expect(api.brands.adminList()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    }
+  });
+
+  it('rejects a changed brand image URL without sending the brand update', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ success: true, data: [adminBrandResponse()] }), {
+          status: 200,
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(
+      api.brands.saveAdmin({
+        id: '28',
+        name: '안전 브랜드',
+        englishName: null,
+        logoUrl: 'https://untrusted.example.test/new.png',
+        tagline: null,
+        coverImageUrl: null,
+        mainField: null,
+        originCountry: null,
+        certification: null,
+        story: null,
+        isVisible: true,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

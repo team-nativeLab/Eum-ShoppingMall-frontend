@@ -6,8 +6,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Category } from '@eum/api/types';
 import { AdminCategoriesPage } from './AdminCategoriesPage';
 
-const shopMocks = vi.hoisted(() => ({ getShopApi: vi.fn() }));
+const shopMocks = vi.hoisted(() => ({ getShopApi: vi.fn(), mode: 'mock' }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: shopMocks.getShopApi }));
+vi.mock('@/lib/api-config', () => ({ getAdminApiConfig: () => ({ mode: shopMocks.mode }) }));
 
 const categoryFixtures: Category[] = [
   {
@@ -81,6 +82,7 @@ describe('AdminCategoriesPage 순서 조작', () => {
   let save: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    shopMocks.mode = 'mock';
     categories = structuredClone(categoryFixtures);
     adminList = vi.fn(async () => structuredClone(categories));
     save = vi.fn(async (input: Category) => {
@@ -95,6 +97,83 @@ describe('AdminCategoriesPage 순서 조작', () => {
         save,
       },
     });
+  });
+
+  it('real mode에서 영문 slug를 검증하고 카테고리 생성 요청에 저장한다', async () => {
+    shopMocks.mode = 'real';
+    const user = userEvent.setup();
+    renderCategoriesPage();
+    await user.click(await screen.findByRole('button', { name: '1차 카테고리 추가' }));
+    await user.type(screen.getByRole('textbox', { name: '카테고리명' }), '머리 보호구');
+    const slugInput = screen.getByRole('textbox', { name: /영문 slug/ });
+    await user.type(slugInput, '잘못된 slug');
+    expect(screen.getByRole('button', { name: '저장' })).toBeDisabled();
+    await user.clear(slugInput);
+    await user.type(slugInput, 'head-protection');
+    await user.click(screen.getByRole('button', { name: '저장' }));
+
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({ slug: 'head-protection', name: '머리 보호구' }),
+      ),
+    );
+  });
+
+  it('카테고리 생성 요청 중 저장 버튼을 잠그고 중복 요청을 보내지 않는다', async () => {
+    shopMocks.mode = 'real';
+    const user = userEvent.setup();
+    let releaseSave: (() => void) | undefined;
+    save.mockImplementationOnce(
+      (input) =>
+        new Promise((resolve) => {
+          releaseSave = () => resolve({ ...input, id: 'created-category' });
+        }),
+    );
+    renderCategoriesPage();
+    await user.click(await screen.findByRole('button', { name: '1차 카테고리 추가' }));
+    await user.type(screen.getByRole('textbox', { name: '카테고리명' }), '머리 보호구');
+    await user.type(screen.getByRole('textbox', { name: /영문 slug/ }), 'head-protection');
+    await user.click(screen.getByRole('button', { name: '저장' }));
+
+    const savingButton = await screen.findByRole('button', { name: '저장 중…' });
+    expect(savingButton).toBeDisabled();
+    const topLevelAddButton = screen.getByRole('button', { name: '1차 카테고리 추가' });
+    const childCategoryAddButton = screen.getByRole('button', { name: '하위 카테고리 추가' });
+    expect(topLevelAddButton).toBeDisabled();
+    expect(childCategoryAddButton).toBeDisabled();
+    fireEvent.click(topLevelAddButton);
+    fireEvent.click(childCategoryAddButton);
+    fireEvent.click(savingButton);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('textbox', { name: '카테고리명' })).toHaveValue('머리 보호구');
+    expect(screen.getByRole('textbox', { name: /영문 slug/ })).toHaveValue('head-protection');
+    expect(screen.getByRole('region', { name: '카테고리 추가' })).toBeInTheDocument();
+    if (!releaseSave) throw new Error('카테고리 저장 대기 핸들러가 없습니다.');
+    releaseSave();
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('서버 API에 카테고리를 저장했습니다.')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '카테고리 추가' })).not.toBeInTheDocument();
+  });
+
+  it('real mode 빈 목록 안내와 slug 필드의 자동완성 설정을 표시한다', async () => {
+    shopMocks.mode = 'real';
+    categories = [];
+    const user = userEvent.setup();
+    renderCategoriesPage();
+
+    expect(await screen.findByText(/서버 API에 등록된 카테고리가 없습니다/)).toBeInTheDocument();
+    expect(screen.queryByText(/카테고리 생성 API가 연결되면/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '1차 카테고리 추가' }));
+    const slugInput = screen.getByRole('textbox', { name: /영문 slug/ });
+    expect(slugInput).toHaveAttribute('name', 'slug');
+    expect(slugInput).toHaveAttribute('autocomplete', 'off');
+  });
+
+  it('mock mode 빈 목록에는 기존 API 미연결 안내를 유지한다', async () => {
+    categories = [];
+    renderCategoriesPage();
+
+    expect(await screen.findByText(/카테고리 생성 API가 연결되면/)).toBeInTheDocument();
   });
 
   it('같은 부모의 형제만 저장하고 성공 후 표시 순서를 갱신한다', async () => {

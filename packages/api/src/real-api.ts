@@ -1,8 +1,17 @@
 import type { ApiConfig } from './config';
 import { ApiError } from './errors';
-import { createApiClient } from './http-client';
-import type { ProductLimitParams, ProductListParams, RequestOptions, ShopApi } from './shop-api';
+import { createApiClient, type ApiClient } from './http-client';
 import type {
+  AdminBrandInput,
+  AdminSupplierInput,
+  ProductLimitParams,
+  ProductListParams,
+  RequestOptions,
+  ShopApi,
+} from './shop-api';
+import type {
+  AdminBrand,
+  AdminSupplier,
   ApiProductDetail,
   ApiProductDetailSku,
   AdminDashboardPeriod,
@@ -53,6 +62,14 @@ function asNumber(input: unknown, field: string): number {
 function asNonNegativeSafeInteger(input: unknown, field: string): number {
   const value = asNumber(input, field);
   if (!Number.isSafeInteger(value) || value < 0) {
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  }
+  return value;
+}
+
+function asInt32(input: unknown, field: string): number {
+  const value = asNumber(input, field);
+  if (!Number.isInteger(value) || value < -2_147_483_648 || value > 2_147_483_647) {
     throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
   }
   return value;
@@ -132,6 +149,10 @@ function asImageUrl(input: unknown, field: string): string {
     // API 경계에서는 브라우저가 해석할 수 없는 이미지 주소를 허용하지 않습니다.
   }
   throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) URL 형식이 올바르지 않습니다.`);
+}
+
+function asNullableImageUrl(input: unknown, field: string): string | null {
+  return input === null ? null : asImageUrl(input, field);
 }
 
 function mapProductDetailImage(input: unknown, productId: string, index: number): ProductImage {
@@ -463,6 +484,16 @@ function mapCategory(input: unknown): Category {
   };
 }
 
+function mapAdminCategory(input: unknown): Category {
+  const category = asRecord(input, '관리자 카테고리');
+  return {
+    ...mapCategory(input),
+    isVisible: asBoolean(category.active, '카테고리 노출 상태'),
+    sortOrder: asInt32(category.sortOrder, '카테고리 정렬 순서'),
+    filterAttributes: [],
+  };
+}
+
 function mapBrand(input: unknown): BrandSummary {
   const brand = asRecord(input, '브랜드');
   const mappedBrand: BrandSummary = {
@@ -470,7 +501,7 @@ function mapBrand(input: unknown): BrandSummary {
     name: asString(brand.name, '브랜드명'),
     englishName:
       brand.englishName === undefined ? null : asNullableString(brand.englishName, '영문 브랜드명'),
-    logoUrl: brand.logoUrl === undefined ? null : asNullableString(brand.logoUrl, '브랜드 로고'),
+    logoUrl: brand.logoUrl === undefined ? null : asNullableImageUrl(brand.logoUrl, '브랜드 로고'),
     tagline: brand.tagline === undefined ? null : asNullableString(brand.tagline, '브랜드 소개'),
     productCount: asNumber(brand.productCount, '브랜드 상품 수'),
   };
@@ -491,6 +522,207 @@ function mapBrand(input: unknown): BrandSummary {
     };
   }
   return mappedBrand;
+}
+
+function mapAdminBrand(input: unknown): AdminBrand {
+  const brand = asRecord(input, '관리자 브랜드');
+  const summary = mapBrand(brand);
+  const storyTitle =
+    brand.storyTitle === undefined
+      ? null
+      : asNullableString(brand.storyTitle, '브랜드 스토리 제목');
+  const storyBody =
+    brand.storyBody === undefined ? null : asNullableString(brand.storyBody, '브랜드 스토리 본문');
+  if ((storyTitle === null) !== (storyBody === null)) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(브랜드 스토리)이 올바르지 않습니다.');
+  }
+  const mapped: AdminBrand = {
+    ...summary,
+    coverImageUrl:
+      brand.coverImageUrl === undefined
+        ? null
+        : asNullableImageUrl(brand.coverImageUrl, '브랜드 커버 이미지'),
+    mainField:
+      brand.mainField === undefined ? null : asNullableString(brand.mainField, '브랜드 주력 분야'),
+    originCountry:
+      brand.originCountry === undefined
+        ? null
+        : asNullableString(brand.originCountry, '브랜드 원산지'),
+    certification:
+      brand.certification === undefined
+        ? null
+        : asNullableString(brand.certification, '브랜드 인증 문구'),
+    story:
+      storyTitle !== null && storyBody !== null ? { title: storyTitle, body: storyBody } : null,
+    isVisible: asBoolean(brand.visible, '브랜드 노출 상태'),
+    sortOrder: asInt32(brand.sortOrder, '브랜드 정렬 순서'),
+  };
+  if (brand.coverSettings !== undefined) {
+    const settings = asRecord(brand.coverSettings, '브랜드 커버 설정');
+    const fit = asString(settings.fit, '브랜드 커버 맞춤 방식');
+    if (fit !== 'contain' && fit !== 'cover') {
+      throw new ApiError(
+        'INVALID_RESPONSE',
+        '실제 API 응답(브랜드 커버 맞춤 방식)이 올바르지 않습니다.',
+      );
+    }
+    mapped.coverSettings = {
+      fit,
+      width: asNumber(settings.width, '브랜드 커버 너비'),
+      height: asNumber(settings.height, '브랜드 커버 높이'),
+    };
+  }
+  return mapped;
+}
+
+function mapAdminSupplier(input: unknown): AdminSupplier {
+  const supplier = asRecord(input, '발주처');
+  const orderChannel = asString(supplier.orderChannel, '발주처 주문 수신 방식');
+  if (orderChannel !== 'EMAIL' && orderChannel !== 'FAX') {
+    throw new ApiError(
+      'INVALID_RESPONSE',
+      '실제 API 응답(발주처 주문 수신 방식)이 올바르지 않습니다.',
+    );
+  }
+  return {
+    id: asSafeId(supplier.id, '발주처'),
+    companyName: asString(supplier.companyName, '발주처 회사명'),
+    contactName: asString(supplier.contactName, '발주처 담당자'),
+    contactPhone: asString(supplier.contactPhone, '발주처 연락처'),
+    contactEmail: asString(supplier.contactEmail, '발주처 이메일'),
+    orderChannel: orderChannel === 'EMAIL' ? 'email' : 'fax',
+    orderEmail:
+      supplier.orderEmail === undefined
+        ? null
+        : asNullableString(supplier.orderEmail, '주문 수신 이메일'),
+    orderFax:
+      supplier.orderFax === undefined
+        ? null
+        : asNullableString(supplier.orderFax, '주문 수신 팩스'),
+    address: asString(supplier.address, '발주처 주소'),
+    memo: asString(supplier.memo, '발주처 메모'),
+  };
+}
+
+function encodeAdminId(id: string, field: string): string {
+  if (!/^(0|[1-9]\d*)$/.test(id) || !Number.isSafeInteger(Number(id))) {
+    throw new ApiError('VALIDATION', `${field} ID는 안전한 숫자 형식이어야 합니다.`);
+  }
+  return encodeURIComponent(id);
+}
+
+type ExistingAdminBrandWriteState = Pick<AdminBrand, 'logoUrl' | 'coverImageUrl'> & {
+  featured: boolean;
+};
+
+async function uploadBrandImage(
+  client: ApiClient,
+  imageUrl: string | null,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  if (!imageUrl?.startsWith('data:')) return imageUrl;
+  const match = /^data:(image\/(?:jpeg|png|gif|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(
+    imageUrl,
+  );
+  if (!match) {
+    throw new ApiError('VALIDATION', '브랜드 이미지는 JPG, PNG, GIF, WEBP 형식이어야 합니다.');
+  }
+  const mimeType = match[1];
+  const base64Data = match[2];
+  if (!mimeType || !base64Data) {
+    throw new ApiError('VALIDATION', '브랜드 이미지 파일 형식이 올바르지 않습니다.');
+  }
+  if (base64Data.length > Math.ceil((5 * 1024 * 1024 * 4) / 3) + 4) {
+    throw new ApiError('VALIDATION', '5MB 이하의 이미지만 올릴 수 있습니다.');
+  }
+  let binary: string;
+  try {
+    binary = atob(base64Data);
+  } catch {
+    throw new ApiError('VALIDATION', '브랜드 이미지 파일 형식이 올바르지 않습니다.');
+  }
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  const file = new Blob([bytes], { type: mimeType });
+  if (file.size > 5 * 1024 * 1024) {
+    throw new ApiError('VALIDATION', '5MB 이하의 이미지만 올릴 수 있습니다.');
+  }
+  const form = new FormData();
+  form.append('file', file, `brand-image.${mimeType.split('/')[1]}`);
+  const uploaded = asRecord(
+    await client.request('/api/v1/uploads', { method: 'POST', body: form, signal }),
+    '이미지 업로드',
+  );
+  return asImageUrl(uploaded.url, '업로드 이미지 주소');
+}
+
+async function resolveBrandImage(
+  client: ApiClient,
+  imageUrl: string | null,
+  existingImageUrl: string | null,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (imageUrl === null || imageUrl.trim() === '') return '';
+  if (imageUrl.startsWith('data:')) {
+    const uploadedImageUrl = await uploadBrandImage(client, imageUrl, signal);
+    if (uploadedImageUrl === null) {
+      throw new ApiError('INVALID_RESPONSE', '이미지 업로드 응답에 URL이 없습니다.');
+    }
+    return uploadedImageUrl;
+  }
+  if (existingImageUrl !== null && imageUrl === existingImageUrl) return imageUrl;
+  throw new ApiError(
+    'VALIDATION',
+    '새 이미지는 파일로 업로드해 주세요. 기존 이미지는 그대로 유지할 때만 URL을 사용할 수 있습니다.',
+  );
+}
+
+function toSupplierRequest(input: AdminSupplierInput) {
+  return {
+    companyName: input.companyName,
+    contactName: input.contactName,
+    contactPhone: input.contactPhone,
+    contactEmail: input.contactEmail,
+    orderChannel: input.orderChannel === 'email' ? 'EMAIL' : 'FAX',
+    orderEmail: input.orderChannel === 'email' ? (input.orderEmail ?? '') : '',
+    orderFax: input.orderChannel === 'fax' ? (input.orderFax ?? '') : '',
+    address: input.address,
+    memo: input.memo,
+  };
+}
+
+async function toBrandRequest(
+  client: ApiClient,
+  input: AdminBrandInput,
+  existingBrand: ExistingAdminBrandWriteState | null,
+  signal?: AbortSignal,
+) {
+  const sortOrder = input.sortOrder ?? 0;
+  if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) {
+    throw new ApiError('VALIDATION', '브랜드 정렬 순서는 0에서 9999 사이의 정수여야 합니다.');
+  }
+  return {
+    name: input.name,
+    englishName: input.englishName ?? '',
+    logoUrl: await resolveBrandImage(client, input.logoUrl, existingBrand?.logoUrl ?? null, signal),
+    tagline: input.tagline ?? '',
+    coverImageUrl: await resolveBrandImage(
+      client,
+      input.coverImageUrl,
+      existingBrand?.coverImageUrl ?? null,
+      signal,
+    ),
+    mainField: input.mainField ?? '',
+    originCountry: input.originCountry ?? '',
+    certification: input.certification ?? '',
+    storyTitle: input.story?.title ?? '',
+    storyBody: input.story?.body ?? '',
+    visible: input.isVisible,
+    featured: existingBrand?.featured ?? false,
+    sortOrder,
+    accentColor: input.accentColor,
+    logoSettings: input.logoSettings,
+    coverSettings: input.coverSettings,
+  };
 }
 
 function buildProductQuery(params: ProductListParams = {}): URLSearchParams {
@@ -562,9 +794,36 @@ export function createRealApi(
       },
     },
     suppliers: {
-      adminList: notImplemented('suppliers.adminList'),
-      saveAdmin: notImplemented('suppliers.saveAdmin'),
-      deleteAdmin: notImplemented('suppliers.deleteAdmin'),
+      adminList: async (options): Promise<AdminSupplier[]> => {
+        const response = await get('/api/v1/admin/suppliers', options?.signal, true);
+        if (!Array.isArray(response)) {
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '실제 API 응답(발주처 목록) 형식이 올바르지 않습니다.',
+          );
+        }
+        return response.map(mapAdminSupplier);
+      },
+      saveAdmin: async (input, options): Promise<AdminSupplier> => {
+        const id = input.id ? encodeAdminId(input.id, '발주처') : null;
+        const response = await client.request(
+          id ? `/api/v1/admin/suppliers/${id}` : '/api/v1/admin/suppliers',
+          {
+            method: id ? 'PUT' : 'POST',
+            json: toSupplierRequest(input),
+            signal: options?.signal,
+            requireEnvelope: true,
+          },
+        );
+        return mapAdminSupplier(response);
+      },
+      deleteAdmin: async (supplierId, options): Promise<void> => {
+        await client.request(`/api/v1/admin/suppliers/${encodeAdminId(supplierId, '발주처')}`, {
+          method: 'DELETE',
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
+      },
     },
     products: {
       list: notImplemented('products.list'),
@@ -647,9 +906,64 @@ export function createRealApi(
         return response.map(mapBrand);
       },
       getById: notImplemented('brands.getById'),
-      adminList: notImplemented('brands.adminList'),
-      saveAdmin: notImplemented('brands.saveAdmin'),
-      deleteAdmin: notImplemented('brands.deleteAdmin'),
+      adminList: async (options): Promise<AdminBrand[]> => {
+        const response = await get('/api/v1/admin/brands', options?.signal, true);
+        if (!Array.isArray(response)) {
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '실제 API 응답(브랜드 목록) 형식이 올바르지 않습니다.',
+          );
+        }
+        return response.map(mapAdminBrand);
+      },
+      saveAdmin: async (input, options): Promise<AdminBrand> => {
+        const id = input.id ? encodeAdminId(input.id, '브랜드') : null;
+        let existingBrand: ExistingAdminBrandWriteState | null = null;
+        if (id) {
+          const response = await client.request('/api/v1/admin/brands', {
+            signal: options?.signal,
+            requireEnvelope: true,
+          });
+          if (!Array.isArray(response)) {
+            throw new ApiError(
+              'INVALID_RESPONSE',
+              '실제 API 응답(브랜드 목록) 형식이 올바르지 않습니다.',
+            );
+          }
+          const existingEntry = response
+            .map((entry) => {
+              const rawBrand = asRecord(entry, '관리자 브랜드');
+              return { rawBrand, brand: mapAdminBrand(rawBrand) };
+            })
+            .find(({ brand }) => brand.id === input.id);
+          if (!existingEntry) {
+            throw new ApiError('NOT_FOUND', '수정할 브랜드를 서버 목록에서 찾지 못했습니다.');
+          }
+          existingBrand = {
+            logoUrl: existingEntry.brand.logoUrl,
+            coverImageUrl: existingEntry.brand.coverImageUrl,
+            featured: asBoolean(existingEntry.rawBrand.featured, '브랜드 대표 노출 상태'),
+          };
+        }
+        const body = await toBrandRequest(client, input, existingBrand, options?.signal);
+        const response = await client.request(
+          id ? `/api/v1/admin/brands/${id}` : '/api/v1/admin/brands',
+          {
+            method: id ? 'PUT' : 'POST',
+            json: body,
+            signal: options?.signal,
+            requireEnvelope: true,
+          },
+        );
+        return mapAdminBrand(response);
+      },
+      deleteAdmin: async (brandId, options): Promise<void> => {
+        await client.request(`/api/v1/admin/brands/${encodeAdminId(brandId, '브랜드')}`, {
+          method: 'DELETE',
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
+      },
     },
     search: {
       recommendedKeywords: async (options): Promise<string[]> => {
@@ -677,9 +991,64 @@ export function createRealApi(
           );
         return response.map(mapCategory);
       },
-      adminList: notImplemented('categories.adminList'),
-      save: notImplemented('categories.save'),
-      delete: notImplemented('categories.delete'),
+      adminList: async (options): Promise<Category[]> => {
+        const response = await get('/api/v1/admin/categories', options?.signal, true);
+        if (!Array.isArray(response)) {
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '실제 API 응답(관리자 카테고리 목록) 형식이 올바르지 않습니다.',
+          );
+        }
+        return response.map(mapAdminCategory);
+      },
+      save: async (input, options): Promise<Category> => {
+        if (input.id) {
+          const id = encodeAdminId(input.id, '카테고리');
+          const response = await client.request(`/api/v1/admin/categories/${id}`, {
+            method: 'PATCH',
+            json: {
+              name: input.name,
+              description: input.description ?? '',
+              iconKey: input.iconKey ?? '',
+              sortOrder: input.sortOrder ?? 0,
+              active: input.isVisible !== false,
+            },
+            signal: options?.signal,
+            requireEnvelope: true,
+          });
+          return mapAdminCategory(response);
+        }
+        if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(input.slug) || input.slug.length > 60) {
+          throw new ApiError(
+            'VALIDATION',
+            '카테고리 slug는 영문 소문자, 숫자, 하이픈으로 입력해 주세요.',
+          );
+        }
+        const response = await client.request('/api/v1/admin/categories', {
+          method: 'POST',
+          json: {
+            name: input.name,
+            slug: input.slug,
+            ...(input.parentId
+              ? { parentId: Number(encodeAdminId(input.parentId, '상위 카테고리')) }
+              : {}),
+            description: input.description ?? '',
+            iconKey: input.iconKey ?? '',
+            sortOrder: input.sortOrder ?? 0,
+            active: input.isVisible !== false,
+          },
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
+        return mapAdminCategory(response);
+      },
+      delete: async (categoryId, options): Promise<void> => {
+        await client.request(`/api/v1/admin/categories/${encodeAdminId(categoryId, '카테고리')}`, {
+          method: 'DELETE',
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
+      },
     },
     home: {
       getContent: async (options): Promise<HomeContent> =>

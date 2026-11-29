@@ -12,6 +12,7 @@ import {
   AdminPanel,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
+import { getAdminApiConfig } from '@/lib/api-config';
 import type { AdminBrandInput } from '@eum/api/shop-api';
 import type { BrandImageSettings } from '@eum/api/types';
 
@@ -20,6 +21,10 @@ const DEFAULT_LOGO_SETTINGS: BrandImageSettings = { fit: 'contain', width: 240, 
 const DEFAULT_COVER_SETTINGS: BrandImageSettings = { fit: 'cover', width: 1200, height: 704 };
 const DEFAULT_ACCENT_COLOR = '#2F6F62';
 const ACCENT_COLOR_PATTERN = /^#[0-9A-F]{6}$/i;
+const REAL_BRAND_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
+const MOCK_LOGO_IMAGE_TYPES = ['image/svg+xml', 'image/png'] as const;
+const MOCK_COVER_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+const REAL_BRAND_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 
 function isValidImageSettings(settings: BrandImageSettings, maxWidth: number, maxHeight: number) {
   return (
@@ -47,11 +52,21 @@ function readImageFile(file: File): Promise<string> {
 }
 
 export function AdminBrandFormPage() {
+  const isRealMode = getAdminApiConfig().mode === 'real';
+  const logoImageTypes = isRealMode ? REAL_BRAND_IMAGE_TYPES : MOCK_LOGO_IMAGE_TYPES;
+  const coverImageTypes = isRealMode ? REAL_BRAND_IMAGE_TYPES : MOCK_COVER_IMAGE_TYPES;
+  const logoImageMaxBytes = isRealMode ? REAL_BRAND_IMAGE_MAX_BYTES : 2 * 1024 * 1024;
+  const coverImageMaxBytes = isRealMode ? REAL_BRAND_IMAGE_MAX_BYTES : 10 * 1024 * 1024;
   const { brandId } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [message, setMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [uploadedPreviews, setUploadedPreviews] = useState<{
+    brandKey: string;
+    logoUrl: string;
+    coverImageUrl: string;
+  } | null>(null);
   const [mediaDraft, setMediaDraft] = useState<{
     brandKey: string;
     logoUrl: string;
@@ -82,6 +97,18 @@ export function AdminBrandFormPage() {
         };
   const { logoUrl, coverImageUrl, logoSettings, coverSettings, accentColor, isVisible } =
     activeMediaDraft;
+  const logoPreviewUrl =
+    !isRealMode ||
+    logoUrl === (brand?.logoUrl ?? '') ||
+    (uploadedPreviews?.brandKey === brandKey && uploadedPreviews.logoUrl === logoUrl)
+      ? logoUrl
+      : '';
+  const coverPreviewUrl =
+    !isRealMode ||
+    coverImageUrl === (brand?.coverImageUrl ?? '') ||
+    (uploadedPreviews?.brandKey === brandKey && uploadedPreviews.coverImageUrl === coverImageUrl)
+      ? coverImageUrl
+      : '';
   const updateMediaDraft = (changes: Partial<typeof activeMediaDraft>) =>
     setMediaDraft({ ...activeMediaDraft, ...changes });
   const setLogoUrl = (value: string) => updateMediaDraft({ logoUrl: value });
@@ -113,6 +140,8 @@ export function AdminBrandFormPage() {
     const tagline = value('tagline');
     const storyTitle = value('storyTitle');
     const storyBody = value('storyBody');
+    const sortOrderValue = value('sortOrder');
+    const sortOrder = sortOrderValue ? Number(sortOrderValue) : 0;
     const duplicate = brandsQuery.data.some(
       (item) =>
         item.id !== brand?.id &&
@@ -134,8 +163,12 @@ export function AdminBrandFormPage() {
       setMessage('상품에 연결된 브랜드명은 변경할 수 없습니다. 상품 연결을 먼저 정리해 주세요.');
       return;
     }
-    if (!logoUrl) {
+    if (!logoUrl && !isRealMode) {
       setMessage('브랜드 로고 URL을 입력하거나 이미지 파일을 선택해 주세요.');
+      return;
+    }
+    if (isRealMode && (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999)) {
+      setMessage('정렬 순서는 0에서 9999 사이의 정수로 입력해 주세요.');
       return;
     }
     if (
@@ -177,7 +210,7 @@ export function AdminBrandFormPage() {
       certification: value('certification') || null,
       story: storyTitle ? { title: storyTitle, body: storyBody } : null,
       isVisible,
-      sortOrder: Number(value('sortOrder')) || 0,
+      sortOrder,
     };
     setIsSaving(true);
     setMessage('');
@@ -187,7 +220,11 @@ export function AdminBrandFormPage() {
         queryClient.invalidateQueries({ queryKey: brandQueryKey }),
         queryClient.invalidateQueries({ queryKey: ['brands'] }),
       ]);
-      setMessage('프론트엔드 목 API에 저장했습니다. 실제 서버 데이터는 변경되지 않았습니다.');
+      setMessage(
+        isRealMode
+          ? '서버 API에 브랜드 정보를 저장했습니다.'
+          : '프론트엔드 목 API에 저장했습니다. 실제 서버 데이터는 변경되지 않았습니다.',
+      );
       navigate('/brands');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '브랜드를 저장하지 못했습니다.');
@@ -213,7 +250,11 @@ export function AdminBrandFormPage() {
     }
     try {
       updateUrl(await readImageFile(file));
-      setMessage(`${file.name} 이미지를 목 API에 저장할 준비가 되었습니다.`);
+      setMessage(
+        isRealMode
+          ? `${file.name} 이미지를 서버 업로드 API로 저장할 준비가 되었습니다.`
+          : `${file.name} 이미지를 목 API에 저장할 준비가 되었습니다.`,
+      );
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '이미지를 읽지 못했습니다.');
     }
@@ -231,7 +272,9 @@ export function AdminBrandFormPage() {
         }
       />
       <AdminNotice className="mb-16">
-        브랜드 이미지 선택값은 목 데이터에 보관됩니다. 실제 이미지 서버 업로드는 지원하지 않습니다.
+        {isRealMode
+          ? '새 브랜드 이미지는 파일 선택 후 서버 업로드 API로 전송됩니다. 기존 이미지는 유지하거나 비울 수 있습니다.'
+          : '브랜드 이미지 선택값은 목 데이터에 보관됩니다. 실제 이미지 서버 업로드는 지원하지 않습니다.'}
       </AdminNotice>
       <form onSubmit={submit}>
         <div className="grid items-start gap-16 xl:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.85fr)]">
@@ -311,15 +354,17 @@ export function AdminBrandFormPage() {
                   }}
                 />
                 <p className="text-body-xs text-text-3">
-                  웹 브랜드 선택 패널에 표시됩니다. 목 데이터에 저장됩니다.
+                  {isRealMode
+                    ? '웹 브랜드 선택 패널에 표시됩니다. 서버 API에 저장됩니다.'
+                    : '웹 브랜드 선택 패널에 표시됩니다. 목 데이터에 저장됩니다.'}
                 </p>
               </fieldset>
               <fieldset className="grid content-start gap-8 rounded-8 border border-line p-12">
                 <legend className="px-4 text-label-s">브랜드 로고</legend>
                 <div className="flex h-120 items-center justify-center overflow-hidden rounded-8 bg-surface p-12">
-                  {logoUrl ? (
+                  {logoPreviewUrl ? (
                     <img
-                      src={logoUrl}
+                      src={logoPreviewUrl}
                       alt="브랜드 로고 미리보기"
                       className="max-h-full max-w-full"
                       style={{
@@ -343,16 +388,28 @@ export function AdminBrandFormPage() {
                   />
                 </label>
                 <label htmlFor="brand-logo-file" className="grid gap-4 text-caption text-text-2">
-                  로고 파일 선택 (SVG, PNG · 2MB 이하)
+                  {isRealMode
+                    ? '로고 파일 선택 (JPG, PNG, GIF, WebP · 5MB 이하)'
+                    : '로고 파일 선택 (SVG, PNG · 2MB 이하)'}
                   <input
                     id="brand-logo-file"
                     type="file"
-                    accept="image/svg+xml,image/png"
+                    accept={logoImageTypes.join(',')}
                     onChange={(event) =>
-                      void handleImageFile(event, setLogoUrl, 2 * 1024 * 1024, [
-                        'image/svg+xml',
-                        'image/png',
-                      ])
+                      void handleImageFile(
+                        event,
+                        (url) => {
+                          updateMediaDraft({ logoUrl: url });
+                          setUploadedPreviews((current) => ({
+                            brandKey,
+                            logoUrl: url,
+                            coverImageUrl:
+                              current?.brandKey === brandKey ? current.coverImageUrl : '',
+                          }));
+                        },
+                        logoImageMaxBytes,
+                        logoImageTypes,
+                      )
                     }
                     className="text-body-s"
                   />
@@ -403,9 +460,9 @@ export function AdminBrandFormPage() {
               <fieldset className="grid content-start gap-8 rounded-8 border border-line p-12">
                 <legend className="px-4 text-label-s">커버 이미지</legend>
                 <div className="flex h-120 items-center justify-center overflow-hidden rounded-8 bg-surface p-12">
-                  {coverImageUrl ? (
+                  {coverPreviewUrl ? (
                     <img
-                      src={coverImageUrl}
+                      src={coverPreviewUrl}
                       alt="브랜드 커버 미리보기"
                       className="max-h-full max-w-full"
                       style={{
@@ -429,17 +486,27 @@ export function AdminBrandFormPage() {
                   />
                 </label>
                 <label htmlFor="brand-cover-file" className="grid gap-4 text-caption text-text-2">
-                  커버 파일 선택 (JPG, PNG, WebP · 10MB 이하)
+                  {isRealMode
+                    ? '커버 파일 선택 (JPG, PNG, GIF, WebP · 5MB 이하)'
+                    : '커버 파일 선택 (JPG, PNG, WebP · 10MB 이하)'}
                   <input
                     id="brand-cover-file"
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
+                    accept={coverImageTypes.join(',')}
                     onChange={(event) =>
-                      void handleImageFile(event, setCoverImageUrl, 10 * 1024 * 1024, [
-                        'image/jpeg',
-                        'image/png',
-                        'image/webp',
-                      ])
+                      void handleImageFile(
+                        event,
+                        (url) => {
+                          updateMediaDraft({ coverImageUrl: url });
+                          setUploadedPreviews((current) => ({
+                            brandKey,
+                            logoUrl: current?.brandKey === brandKey ? current.logoUrl : '',
+                            coverImageUrl: url,
+                          }));
+                        },
+                        coverImageMaxBytes,
+                        coverImageTypes,
+                      )
                     }
                     className="text-body-s"
                   />
@@ -533,6 +600,9 @@ export function AdminBrandFormPage() {
                 <input
                   name="sortOrder"
                   type="number"
+                  min={isRealMode ? 0 : undefined}
+                  max={isRealMode ? 9999 : undefined}
+                  step={isRealMode ? 1 : undefined}
                   defaultValue={brand?.sortOrder ?? 0}
                   className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
                 />
