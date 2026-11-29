@@ -6,8 +6,12 @@ import type { AdminFaq, AdminNotice } from '@eum/api/types';
 import type { AdminNoticeInput } from '@eum/api/shop-api';
 import { AdminFaqsPage, AdminNoticesPage } from './AdminSupportContentPage';
 
-const mocks = vi.hoisted(() => ({ getShopApi: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  getShopApi: vi.fn(),
+  getAdminApiConfig: vi.fn<() => { mode: 'mock' | 'real' }>(() => ({ mode: 'mock' })),
+}));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: mocks.getShopApi }));
+vi.mock('@/lib/api-config', () => ({ getAdminApiConfig: mocks.getAdminApiConfig }));
 
 function renderPage(page: React.ReactNode) {
   const queryClient = new QueryClient({
@@ -16,9 +20,24 @@ function renderPage(page: React.ReactNode) {
   return render(<QueryClientProvider client={queryClient}>{page}</QueryClientProvider>);
 }
 
+function toAdminPage<TItem>(
+  items: readonly TItem[],
+  params: { page?: number; pageSize?: number } = {},
+) {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 20;
+  return {
+    items: items.slice((page - 1) * pageSize, page * pageSize),
+    page,
+    pageSize,
+    totalCount: items.length,
+  };
+}
+
 describe('Admin notice and FAQ filters', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.getAdminApiConfig.mockReturnValue({ mode: 'mock' });
   });
 
   it('compares notice schedule dates and new notice dates by the local calendar day', async () => {
@@ -48,6 +67,7 @@ describe('Admin notice and FAQ filters', () => {
     mocks.getShopApi.mockResolvedValue({
       notices: {
         adminList: vi.fn(async () => notices),
+        adminListPage: vi.fn(async (params) => toAdminPage(notices, params)),
         saveAdmin,
         deleteAdmin: vi.fn(),
       },
@@ -114,6 +134,89 @@ describe('Admin notice and FAQ filters', () => {
     expect(screen.queryByText('배송 분류 질문')).not.toBeInTheDocument();
   });
 
+  it('disables only schedule controls in real notices while retaining pinned and visibility fields', async () => {
+    mocks.getAdminApiConfig.mockReturnValue({ mode: 'real' });
+    const saveAdmin = vi.fn(async (input: AdminNoticeInput) => ({
+      ...input,
+      id: 'notice-created',
+    }));
+    mocks.getShopApi.mockResolvedValue({
+      notices: {
+        adminListPage: vi.fn(async () =>
+          toAdminPage([
+            {
+              id: 'notice-real',
+              title: '실제 공지',
+              body: '본문',
+              isPinned: false,
+              isVisible: true,
+              sortOrder: 1,
+              createdAt: '2026-11-01T00:00:00Z',
+              updatedAt: '2026-11-01T00:00:00Z',
+            },
+          ]),
+        ),
+        saveAdmin,
+        deleteAdmin: vi.fn(),
+      },
+    });
+    renderPage(<AdminNoticesPage />);
+
+    expect(await screen.findByText('실제 공지')).toBeInTheDocument();
+    expect(screen.queryByLabelText('게시일')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /예약/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '새로 등록' }));
+    expect(screen.getByLabelText('상단 고정')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('상단 고정'));
+    fireEvent.change(screen.getByLabelText('제목'), { target: { value: '신규 공지' } });
+    fireEvent.change(screen.getByLabelText('본문'), { target: { value: '신규 본문' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+
+    await waitFor(() => expect(saveAdmin).toHaveBeenCalled());
+    expect(saveAdmin.mock.calls[0]?.[0]).toMatchObject({
+      title: '신규 공지',
+      isPinned: true,
+      isVisible: true,
+    });
+    expect(saveAdmin.mock.calls[0]?.[0]).not.toHaveProperty('publishedAt');
+  });
+
+  it('guards repeated FAQ saves while a create request is pending', async () => {
+    let resolveSave: (() => void) | undefined;
+    const saveAdmin = vi.fn(
+      () =>
+        new Promise<AdminFaq>((resolve) => {
+          resolveSave = () =>
+            resolve({
+              id: 'faq-created',
+              category: '배송',
+              question: '질문',
+              answer: '답변',
+              sortOrder: 0,
+              isVisible: true,
+            });
+        }),
+    );
+    mocks.getShopApi.mockResolvedValue({
+      faqs: { adminList: vi.fn(async () => []), saveAdmin, deleteAdmin: vi.fn() },
+    });
+    renderPage(<AdminFaqsPage />);
+    await screen.findByRole('button', { name: '새로 등록' });
+    fireEvent.click(screen.getByRole('button', { name: '새로 등록' }));
+    fireEvent.change(screen.getByLabelText('분류'), { target: { value: '배송' } });
+    fireEvent.change(screen.getByLabelText('질문'), { target: { value: '질문' } });
+    fireEvent.change(screen.getByLabelText('답변'), { target: { value: '답변' } });
+    const saveButton = screen.getByRole('button', { name: '저장' });
+    fireEvent.click(saveButton);
+    fireEvent.click(saveButton);
+    await waitFor(() => expect(saveAdmin).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('button', { name: '저장 중…' })).toBeDisabled();
+    await act(async () => resolveSave?.());
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: '저장 중…' })).not.toBeInTheDocument(),
+    );
+  });
+
   it('selects visible notices, selects all, and deselects an individual row', async () => {
     const notices: AdminNotice[] = [
       {
@@ -138,6 +241,7 @@ describe('Admin notice and FAQ filters', () => {
     mocks.getShopApi.mockResolvedValue({
       notices: {
         adminList: vi.fn(async () => notices),
+        adminListPage: vi.fn(async (params) => toAdminPage(notices, params)),
         saveAdmin: vi.fn(),
         deleteAdmin: vi.fn(),
       },
@@ -203,7 +307,12 @@ describe('Admin notice and FAQ filters', () => {
       return { ...input };
     });
     mocks.getShopApi.mockResolvedValue({
-      notices: { adminList, saveAdmin, deleteAdmin: vi.fn() },
+      notices: {
+        adminList,
+        adminListPage: vi.fn(async (params) => toAdminPage(await adminList(), params)),
+        saveAdmin,
+        deleteAdmin: vi.fn(),
+      },
     });
     renderPage(<AdminNoticesPage />);
 
@@ -250,6 +359,7 @@ describe('Admin notice and FAQ filters', () => {
     mocks.getShopApi.mockResolvedValue({
       notices: {
         adminList: vi.fn(async () => notices),
+        adminListPage: vi.fn(async (params) => toAdminPage(notices, params)),
         saveAdmin,
         deleteAdmin: vi.fn(),
       },
@@ -291,6 +401,7 @@ describe('Admin notice and FAQ filters', () => {
     mocks.getShopApi.mockResolvedValue({
       notices: {
         adminList,
+        adminListPage: vi.fn(async (params) => toAdminPage(await adminList(), params)),
         saveAdmin: vi.fn().mockRejectedValue(new Error('save failed')),
         deleteAdmin: vi.fn(),
       },
@@ -328,6 +439,7 @@ describe('Admin notice and FAQ filters', () => {
     mocks.getShopApi.mockResolvedValue({
       notices: {
         adminList: vi.fn(async () => [scheduledNotice]),
+        adminListPage: vi.fn(async (params) => toAdminPage([scheduledNotice], params)),
         saveAdmin,
         deleteAdmin: vi.fn(),
       },
@@ -387,6 +499,7 @@ describe('Admin notice and FAQ filters', () => {
     mocks.getShopApi.mockResolvedValue({
       notices: {
         adminList: vi.fn(async () => [scheduledNotice]),
+        adminListPage: vi.fn(async (params) => toAdminPage([scheduledNotice], params)),
         saveAdmin,
         deleteAdmin: vi.fn(),
       },
@@ -453,7 +566,12 @@ describe('Admin notice and FAQ filters', () => {
     };
     const deleteAdmin = vi.fn();
     mocks.getShopApi.mockResolvedValue({
-      notices: { adminList: vi.fn(async () => [notice]), saveAdmin: vi.fn(), deleteAdmin },
+      notices: {
+        adminList: vi.fn(async () => [notice]),
+        adminListPage: vi.fn(async (params) => toAdminPage([notice], params)),
+        saveAdmin: vi.fn(),
+        deleteAdmin,
+      },
     });
     renderPage(<AdminNoticesPage />);
 
@@ -515,7 +633,12 @@ describe('Admin notice and FAQ filters', () => {
       return Promise.resolve();
     });
     mocks.getShopApi.mockResolvedValue({
-      notices: { adminList, saveAdmin: vi.fn(), deleteAdmin },
+      notices: {
+        adminList,
+        adminListPage: vi.fn(async (params) => toAdminPage(await adminList(), params)),
+        saveAdmin: vi.fn(),
+        deleteAdmin,
+      },
     });
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: Infinity } },
@@ -585,7 +708,12 @@ describe('Admin notice and FAQ filters', () => {
       if (noticeId === 'notice-middle') throw new Error('delete response failed');
     });
     mocks.getShopApi.mockResolvedValue({
-      notices: { adminList, saveAdmin: vi.fn(), deleteAdmin },
+      notices: {
+        adminList,
+        adminListPage: vi.fn(async (params) => toAdminPage(await adminList(), params)),
+        saveAdmin: vi.fn(),
+        deleteAdmin,
+      },
     });
     renderPage(<AdminNoticesPage />);
 
@@ -635,7 +763,12 @@ describe('Admin notice and FAQ filters', () => {
       .mockRejectedValueOnce(new Error('refresh failed'));
     const deleteAdmin = vi.fn().mockRejectedValue(new Error('delete response failed'));
     mocks.getShopApi.mockResolvedValue({
-      notices: { adminList, saveAdmin: vi.fn(), deleteAdmin },
+      notices: {
+        adminList,
+        adminListPage: vi.fn(async (params) => toAdminPage(await adminList(), params)),
+        saveAdmin: vi.fn(),
+        deleteAdmin,
+      },
     });
     renderPage(<AdminNoticesPage />);
 
@@ -693,7 +826,12 @@ describe('Admin notice and FAQ filters', () => {
       }
     });
     mocks.getShopApi.mockResolvedValue({
-      notices: { adminList, saveAdmin: vi.fn(), deleteAdmin },
+      notices: {
+        adminList,
+        adminListPage: vi.fn(async (params) => toAdminPage(await adminList(), params)),
+        saveAdmin: vi.fn(),
+        deleteAdmin,
+      },
     });
     renderPage(<AdminNoticesPage />);
 
