@@ -632,6 +632,119 @@ export interface AdminOrder extends Order {
   usedCouponId?: string | null;
 }
 
+/** Swagger 관리자 주문 목록 DTO. 구매자 주문 타입과 별개로 유지합니다. */
+export type AdminOrderApiStatus =
+  | 'PENDING'
+  | 'PAYMENT_PROCESSING'
+  | 'WAITING_DEPOSIT'
+  | 'PAID'
+  | 'PREPARING'
+  | 'CANCEL_REQUESTED'
+  | 'SHIPPED'
+  | 'DELIVERED'
+  | 'CANCELED'
+  | 'EXPIRED';
+export interface AdminOrderSummaryDto {
+  id: string;
+  orderNo: string;
+  memberId: string;
+  status: AdminOrderApiStatus;
+  orderName: string;
+  totalAmount: number;
+  createdAt: string;
+  paidAt?: string | null;
+}
+export interface AdminOrderDetailDto extends Omit<
+  AdminOrderSummaryDto,
+  'id' | 'orderNo' | 'memberId' | 'status' | 'orderName' | 'totalAmount' | 'createdAt'
+> {
+  id?: string;
+  orderNo?: string;
+  memberId?: string;
+  status?: AdminOrderApiStatus;
+  orderName?: string;
+  totalAmount?: number;
+  createdAt?: string;
+  itemAmount?: number;
+  discountAmount?: number;
+  shippingFee?: number;
+  shippingAddress?: {
+    recipient?: string;
+    recipientPhone?: string;
+    zipCode?: string;
+    address?: string;
+    addressDetail?: string;
+    deliveryRequest?: string;
+  } | null;
+  courier?: string | null;
+  trackingNumber?: string | null;
+  items?: {
+    id?: string;
+    skuId?: string | null;
+    productName?: string;
+    optionName?: string;
+    orderPrice?: number;
+    quantity?: number;
+    status?: 'ORDERED' | 'CANCELED' | 'RETURNED';
+  }[];
+  payment?: {
+    method?: string;
+    status?: 'READY' | 'WAITING_DEPOSIT' | 'DONE' | 'CANCELED' | 'FAILED';
+    approvedAmount?: number;
+    balanceAmount?: number;
+    approvedAt?: string | null;
+    virtualAccount?: {
+      bankCode?: string;
+      accountNumber?: string;
+      customerName?: string;
+      dueDate?: string;
+      expired?: boolean;
+    } | null;
+  } | null;
+  cancelReason?: string | null;
+  cancelledByMemberId?: string | null;
+  cancelledAt?: string | null;
+  adminMemo?: string | null;
+  statusHistory?: { status?: string; occurredAt?: string; note?: string }[];
+}
+export interface AdminMemberSummaryDto {
+  id: string;
+  email: string;
+  name: string;
+  role: 'USER' | 'ADMIN' | 'SUPER_ADMIN';
+  status: 'ACTIVE' | 'SUSPENDED' | 'WITHDRAWN';
+  createdAt: string;
+}
+export interface AdminMemberDetailDto extends Omit<
+  AdminMemberSummaryDto,
+  'id' | 'email' | 'name' | 'role' | 'status' | 'createdAt'
+> {
+  id?: string;
+  email?: string;
+  name?: string;
+  role?: AdminMemberSummaryDto['role'];
+  status?: AdminMemberSummaryDto['status'];
+  createdAt?: string;
+  phone?: string | null;
+  withdrawnAt?: string | null;
+  suspensionReason?: string | null;
+  recentOrders?: {
+    id?: string;
+    orderNo?: string;
+    status?: AdminOrderApiStatus;
+    orderName?: string;
+    totalAmount?: number;
+    createdAt?: string;
+  }[];
+}
+export interface AdminApiPage<T> {
+  content: T[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
 /** 취소·반품·교환 유형 */
 export type ClaimType = 'cancel' | 'return' | 'exchange';
 

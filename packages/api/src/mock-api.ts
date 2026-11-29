@@ -1670,6 +1670,20 @@ export function createMockApi(
         return structuredClone(saved);
       },
     },
+    adminOrders: {
+      list: async () => {
+        throw new ApiError('NOT_IMPLEMENTED', '관리자 계약 API는 real 모드에서만 사용합니다.');
+      },
+      getById: async () => {
+        throw new ApiError('NOT_IMPLEMENTED', '관리자 계약 API는 real 모드에서만 사용합니다.');
+      },
+      update: async () => {
+        throw new ApiError('NOT_IMPLEMENTED', '관리자 계약 API는 real 모드에서만 사용합니다.');
+      },
+      cancel: async () => {
+        throw new ApiError('NOT_IMPLEMENTED', '관리자 계약 API는 real 모드에서만 사용합니다.');
+      },
+    },
     orders: {
       adminList: (options) => respondList(orders, options),
       adminGetById: (orderId, options) =>
@@ -2609,6 +2623,17 @@ export function createMockApi(
           });
         persistInquiryChange(updatedInquiry);
         return structuredClone(updatedInquiry);
+      },
+    },
+    adminMembers: {
+      list: async () => {
+        throw new ApiError('NOT_IMPLEMENTED', '관리자 계약 API는 real 모드에서만 사용합니다.');
+      },
+      getById: async () => {
+        throw new ApiError('NOT_IMPLEMENTED', '관리자 계약 API는 real 모드에서만 사용합니다.');
+      },
+      updateStatus: async () => {
+        throw new ApiError('NOT_IMPLEMENTED', '관리자 계약 API는 real 모드에서만 사용합니다.');
       },
     },
     members: {
