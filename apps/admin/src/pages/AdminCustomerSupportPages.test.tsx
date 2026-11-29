@@ -23,6 +23,10 @@ function renderPage(page: React.ReactNode) {
   return render(<QueryClientProvider client={queryClient}>{page}</QueryClientProvider>);
 }
 
+function asPage<TItem>(items: TItem[]) {
+  return { items, page: 1, pageSize: 20, totalCount: items.length };
+}
+
 describe('고객지원 운영 화면', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -44,10 +48,48 @@ describe('고객지원 운영 화면', () => {
             ],
           },
         ],
+        adminListPage: async () =>
+          asPage([
+            {
+              id: 'inq-test',
+              memberId: 'mem-test',
+              title: '상품 문의 · 안전모',
+              status: 'waiting',
+              createdAt: '2026-10-18T09:00:00Z',
+            },
+          ]),
+        adminGetById: async () => ({
+          id: 'inq-test',
+          memberId: 'mem-test',
+          inquiryType: 'ORDER',
+          title: '상품 문의 · 안전모',
+          body: '상품: 안전모 · 옵션: 대형 · 수량: 2\n가격 안내를 부탁드립니다.',
+          status: 'waiting',
+          createdAt: '2026-10-18T09:00:00Z',
+          answer: null,
+          adminMemo: '',
+          statusHistory: [],
+        }),
         updateAdmin: mocks.updateInquiry.mockResolvedValue(undefined),
       },
       products: {
         adminList: async () => [{ id: 'p-1', name: '안전모' }],
+        adminListReviewsPage: async () =>
+          asPage([
+            {
+              id: 'r-1',
+              productId: 'p-1',
+              productName: '안전모',
+              authorName: '김*수',
+              rating: 5,
+              content: '잘 받았습니다.',
+              optionLabel: null,
+              createdAt: '2026-10-18T09:00:00Z',
+              isVisible: true,
+              adminReply: '',
+              adminMemo: '',
+            },
+          ]),
         adminListReviews: async () => [
           {
             id: 'r-1',
@@ -63,6 +105,37 @@ describe('고객지원 운영 화면', () => {
           },
         ],
         updateReviewAdmin: mocks.updateReview.mockResolvedValue(undefined),
+        adminListQuestionsPage: async () =>
+          asPage([
+            {
+              id: 'q-1',
+              productId: 'p-1',
+              productName: '안전모',
+              authorName: '이*영',
+              title: '사이즈 문의',
+              body: '58cm에 맞나요?',
+              isPrivate: false,
+              status: 'waiting',
+              createdAt: '2026-10-18T09:00:00Z',
+              answer: null,
+              adminMemo: '',
+              statusHistory: [],
+            },
+          ]),
+        adminGetQuestionById: async () => ({
+          id: 'q-1',
+          productId: 'p-1',
+          productName: '안전모',
+          authorName: '이*영',
+          title: '사이즈 문의',
+          body: '58cm에 맞나요?',
+          isPrivate: false,
+          status: 'waiting',
+          createdAt: '2026-10-18T09:00:00Z',
+          answer: null,
+          adminMemo: '',
+          statusHistory: [],
+        }),
         adminListQuestions: async () => [
           {
             id: 'q-1',

@@ -2279,7 +2279,8 @@ describe('1:1 문의·리뷰 공개 답변 분리', () => {
   it('1:1 문의 답변은 회원 목록에 반영하고 내부 메모·이력은 제외합니다', async () => {
     const api = createMockApi(testConfig);
     const inquiry = (await api.inquiries.adminList()).find((item) => item.id === 'inq-002');
-    if (!inquiry) throw new Error('운영 문의 테스트 데이터가 필요합니다.');
+    if (!inquiry || inquiry.memberId === null)
+      throw new Error('회원 연결 운영 문의 테스트 데이터가 필요합니다.');
 
     await api.inquiries.updateAdmin(inquiry.id, {
       status: 'answered',

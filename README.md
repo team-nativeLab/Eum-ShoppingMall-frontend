@@ -210,7 +210,7 @@ Eum-ShoppingMall-frontend/
 - 단, Web은 커밋된 `apps/web/.env.production`이 로컬에서 모드가 비어 있으면 검증용 목 빌드가 됩니다([배포(Vercel Preview 목 데모)](#배포vercel-preview-목-데모)). 셸·CI·Vercel에서 지정한 환경변수가 이 파일보다 우선합니다.
 - 검사 시점: Web은 `next build`(`next typegen` 제외), Admin은 `vite build`면 `--mode`와 무관하게(예: `--mode staging`) 항상 검사합니다. Admin의 운영 여부는 `NODE_ENV`(없으면 `production`) 기준입니다.
 - 각 앱의 `src/lib/shop-api.ts`·인증 로더는 빌드 때 치환되는 모드 상수로 분기하므로, `real`로 빌드하면 목 구현·목 데이터·목 인증 chunk가 산출물에서 제외됩니다.
-- `real` API는 부분 구현입니다. 구매자 홈·팝업·상품 목록·검색·상세 등 지원하는 조회와 회원 로그인을 서버에 요청하며, 미구현 API를 호출하는 화면은 `NOT_IMPLEMENTED` 오류를 보여 줍니다. 관리자 홈 편성(`home.getAdminContent`, `home.saveAdminContent`)과 실제 관리자 인증은 아직 미구현입니다. 실제 배포 대상·배포 환경은 확인 필요입니다.
+- `real` API는 부분 구현입니다. 구매자 홈·팝업·상품 목록·검색·상세 등 지원하는 조회와 회원 로그인을 서버에 요청하며, 미구현 API를 호출하는 화면은 `NOT_IMPLEMENTED` 오류를 보여 줍니다. Admin의 1:1 문의·상품 문의·리뷰·FAQ·공지는 Swagger 계약을 연결했지만, 실제 관리자 인증은 아직 미구현이라 보호 API 화면 호출은 인증 후속 작업까지 사용할 수 없습니다. 관리자 홈 편성(`home.getAdminContent`, `home.saveAdminContent`)도 미구현입니다. 실제 배포 대상·배포 환경은 확인 필요입니다.
 
 ### 목 데이터 접근 제한
 `packages/api/src/mock/*`는 패키지 내부 전용입니다. 앱과 `packages/ui`에서 `@eum/api/mock`을 import하면 ESLint(`no-restricted-imports`) 오류가 납니다. 반드시 `getShopApi()`가 돌려주는 `ShopApi`로 조회합니다.
