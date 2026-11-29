@@ -347,7 +347,9 @@ export interface ProductReview {
   adminReply?: string;
 }
 
-export interface AdminProductReview extends ProductReview {
+export interface AdminProductReview extends Omit<ProductReview, 'optionLabel'> {
+  productName?: string;
+  optionLabel?: string | null;
   isVisible: boolean;
   adminReply: string;
   adminMemo: string;
@@ -802,7 +804,11 @@ export interface Notice {
   attachments?: { id: string; fileName: string; sizeBytes: number; downloadUrl?: string }[];
 }
 
-export interface AdminNotice extends Notice {
+export interface AdminNotice extends Omit<Notice, 'publishedAt'> {
+  /** Mock에서만 제공하는 예약 게시 시각. 실제 Admin API 계약에는 없습니다. */
+  publishedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
   isVisible: boolean;
   sortOrder: number;
 }
@@ -879,9 +885,21 @@ export interface Inquiry {
   }[];
 }
 
-export interface AdminInquiry extends Inquiry {
+export interface AdminInquiry extends Omit<Inquiry, 'memberId'> {
+  memberId: string | null;
+  inquiryType?: string;
   adminMemo: string;
-  statusHistory: { status: InquiryStatus; occurredAt: string; note: string }[];
+  statusHistory: { status: string; occurredAt: string; note: string }[];
+}
+
+/** 관리자 1:1 문의 목록에서 상세 API 없이 표시하는 서버 요약입니다. */
+export interface AdminInquirySummary {
+  id: string;
+  memberId: string | null;
+  inquiryType?: string;
+  title: string;
+  status: InquiryStatus;
+  createdAt: string;
 }
 
 export type ProductQuestionStatus = 'waiting' | 'answered';
@@ -901,8 +919,9 @@ export interface ProductQuestion {
 
 /** 관리자 답변·메모·처리 이력을 포함하는 상품 문의 모델입니다. */
 export interface AdminProductQuestion extends ProductQuestion {
+  productName?: string;
   adminMemo: string;
-  statusHistory: { status: ProductQuestionStatus; occurredAt: string; note: string }[];
+  statusHistory?: { status: string; occurredAt: string; note: string }[];
 }
 
 /** 목록 조회 응답(페이지네이션) */

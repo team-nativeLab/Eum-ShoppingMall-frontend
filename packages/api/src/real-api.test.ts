@@ -1548,6 +1548,89 @@ describe('real ShopApi stubs', () => {
     await expect(api.products.deleteAdmin('12')).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
   });
 
+  it('rejects an admin product detail whose ID differs from the requested product', async () => {
+    const fetchMock = stubApiResponse({
+      id: 13,
+      categoryId: null,
+      name: '안전모',
+      brand: null,
+      imageUrl: null,
+      basePrice: 100,
+      listPrice: null,
+      priceVisible: true,
+      status: 'ON_SALE',
+      createdAt: '2026-11-01T00:00:00Z',
+      productCode: null,
+      supplierId: null,
+      description: '',
+      skus: [{ id: 1301, optionName: '기본', price: 100, stock: 1, active: true }],
+      updatedAt: '2026-11-02T00:00:00Z',
+      modelName: null,
+      summary: null,
+      countryOfOrigin: null,
+      shippingEstimate: null,
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.products.getAdminById('12')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    {
+      name: 'SKU creation',
+      invoke: (api: ReturnType<typeof createRealApi>) =>
+        api.products.createAdminSku('12', { optionName: '기본', price: 100, stock: 1 }),
+    },
+    {
+      name: 'SKU update',
+      invoke: (api: ReturnType<typeof createRealApi>) =>
+        api.products.updateAdminSku('12', '1201', { optionName: '기본', price: 100 }),
+    },
+    {
+      name: 'SKU deactivation',
+      invoke: (api: ReturnType<typeof createRealApi>) =>
+        api.products.deactivateAdminSku('12', '1201'),
+    },
+    {
+      name: 'stock adjustment',
+      invoke: (api: ReturnType<typeof createRealApi>) =>
+        api.products.adjustAdminSkuStock('12', '1201', { delta: 1 }),
+    },
+  ])('rejects a detail for another product after $name', async ({ invoke }) => {
+    const fetchMock = stubApiResponse({
+      id: 13,
+      categoryId: null,
+      name: '안전모',
+      brand: null,
+      imageUrl: null,
+      basePrice: 100,
+      listPrice: null,
+      priceVisible: true,
+      status: 'ON_SALE',
+      createdAt: '2026-11-01T00:00:00Z',
+      productCode: null,
+      supplierId: null,
+      description: '',
+      skus: [{ id: 1301, optionName: '기본', price: 100, stock: 1, active: true }],
+      updatedAt: '2026-11-02T00:00:00Z',
+      modelName: null,
+      summary: null,
+      countryOfOrigin: null,
+      shippingEstimate: null,
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(invoke(api)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects unknown admin product states and malformed SKU fields', async () => {
     const invalidSummary = {
       id: 12,
@@ -1633,5 +1716,363 @@ describe('real ShopApi stubs', () => {
       api.products.adjustAdminSkuStock('12', '1201', { delta: 1_000_001 }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('maps the first inquiry server page, preserves a null member, and patches only answer and memo', async () => {
+    const inquiry = {
+      id: 41,
+      memberId: null,
+      inquiryType: 'ORDER',
+      title: '배송 문의',
+      content: '문의 내용',
+      answer: '',
+      status: 'RECEIVED',
+      createdAt: '2026-11-01T00:00:00Z',
+      adminMemo: '',
+      statusHistory: [{ status: 'RECEIVED', occurredAt: '2026-11-01T00:00:00Z', note: '' }],
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/inquiries')) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              content: [
+                {
+                  id: 41,
+                  memberId: null,
+                  inquiryType: 'ORDER',
+                  title: '배송 문의',
+                  status: 'RECEIVED',
+                  createdAt: inquiry.createdAt,
+                },
+              ],
+              page: 0,
+              size: 20,
+              totalElements: 1,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (options?.method === 'PATCH') {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: { ...inquiry, answer: '답변', status: 'ANSWERED', adminMemo: '내부 메모' },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ success: true, data: inquiry }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    const page = await api.inquiries.adminListPage({ page: 1, pageSize: 20, status: 'waiting' });
+    expect(page).toMatchObject({
+      page: 1,
+      pageSize: 20,
+      totalCount: 1,
+      items: [{ id: '41', memberId: null }],
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('page=0');
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('size=20');
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('status=RECEIVED');
+    const detail = await api.inquiries.adminGetById('41');
+    expect(detail.memberId).toBeNull();
+    await api.inquiries.updateAdmin('41', {
+      answer: '답변',
+      adminMemo: '내부 메모',
+      status: 'answered',
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
+      answer: '답변',
+      adminMemo: '내부 메모',
+    });
+  });
+
+  it('maps notice contract fields and excludes mock-only schedule fields from writes', async () => {
+    const response = {
+      id: 9,
+      title: '공지',
+      content: '본문',
+      pinned: true,
+      visible: false,
+      sortOrder: 2,
+      createdAt: '2026-11-01T00:00:00Z',
+      updatedAt: '2026-11-02T00:00:00Z',
+    };
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, options?: RequestInit) => {
+      if (options?.method === 'POST' || options?.method === 'PATCH') {
+        return new Response(JSON.stringify({ success: true, data: response }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: { content: [response], page: 0, size: 20, totalElements: 1 },
+        }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    const page = await api.notices.adminListPage({ page: 1, pageSize: 20 });
+    expect(page.items[0]).toMatchObject({
+      id: '9',
+      isPinned: true,
+      isVisible: false,
+      createdAt: response.createdAt,
+    });
+    await api.notices.saveAdmin({
+      title: '공지',
+      body: '본문',
+      isPinned: true,
+      isVisible: false,
+      sortOrder: 2,
+      publishedAt: '2026-12-01',
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
+      title: '공지',
+      content: '본문',
+      pinned: true,
+      visible: false,
+      sortOrder: 2,
+    });
+  });
+
+  it('maps product question details and rejects a response for a different requested ID', async () => {
+    const question = {
+      id: 41,
+      productId: 12,
+      productName: '안전모',
+      authorName: '회원',
+      title: '문의 제목',
+      content: '문의 내용',
+      isPrivate: true,
+      status: 'ANSWERED',
+      createdAt: '2026-11-01T00:00:00Z',
+      answer: '답변',
+      adminMemo: '내부 메모',
+      statusHistory: [
+        { status: 'ANSWERED', occurredAt: '2026-11-02T00:00:00Z', note: '답변 등록' },
+      ],
+    };
+    let responseQuestion: Record<string, unknown> = question;
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _options?: RequestInit) =>
+        new Response(JSON.stringify({ success: true, data: responseQuestion }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.products.adminGetQuestionById('41')).resolves.toMatchObject({
+      id: '41',
+      productId: '12',
+      status: 'answered',
+      adminMemo: '내부 메모',
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      'https://api.example.test/api/v1/admin/product-questions/41',
+    );
+    await api.products.updateQuestionAdmin('41', {
+      answer: '수정 답변',
+      adminMemo: '수정 메모',
+      status: 'answered',
+    });
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe(
+      'https://api.example.test/api/v1/admin/product-questions/41',
+    );
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      answer: '수정 답변',
+      adminMemo: '수정 메모',
+    });
+    responseQuestion = { ...question, id: 42 };
+    await expect(api.products.adminGetQuestionById('41')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+
+  it('requests reviews with the Swagger default sort and maps visibility and admin fields', async () => {
+    const review = {
+      id: 8,
+      productId: 12,
+      productName: '안전모',
+      authorName: '회원',
+      rating: 5,
+      content: '리뷰 내용',
+      optionLabel: '기본',
+      createdAt: '2026-11-01T00:00:00Z',
+      visible: false,
+      adminReply: '확인했습니다.',
+      adminMemo: '검토 완료',
+    };
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, options?: RequestInit) =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data:
+              options?.method === 'PATCH'
+                ? review
+                : { content: [review], page: 2, size: 20, totalElements: 41 },
+          }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    const page = await api.products.adminListReviewsPage({ page: 3, pageSize: 20 });
+    const requestUrl = new URL(String(fetchMock.mock.calls[0]?.[0]));
+    expect(requestUrl.pathname).toBe('/api/v1/admin/reviews');
+    expect(Object.fromEntries(requestUrl.searchParams)).toEqual({
+      page: '2',
+      size: '20',
+      sort: 'id,DESC',
+    });
+    expect(page).toMatchObject({
+      page: 3,
+      totalCount: 41,
+      items: [{ id: '8', isVisible: false, adminReply: '확인했습니다.', adminMemo: '검토 완료' }],
+    });
+    const updateWithUnsupportedField = {
+      isVisible: false,
+      adminReply: '확인했습니다.',
+      adminMemo: '검토 완료',
+      rating: 1,
+    };
+    await api.products.updateReviewAdmin('8', updateWithUnsupportedField);
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe(
+      'https://api.example.test/api/v1/admin/reviews/8',
+    );
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      visible: false,
+      adminReply: '확인했습니다.',
+      adminMemo: '검토 완료',
+    });
+  });
+
+  it('maps FAQ fields, limits PATCH fields, and surfaces DELETE failures', async () => {
+    const faq = {
+      id: 5,
+      category: '배송',
+      question: '질문',
+      answer: '답변',
+      sortOrder: 2,
+      visible: true,
+    };
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, options?: RequestInit) => {
+      if (options?.method === 'PATCH')
+        return new Response(JSON.stringify({ success: true, data: faq }), { status: 200 });
+      if (options?.method === 'DELETE')
+        return new Response(JSON.stringify({ success: false, message: '삭제할 수 없습니다.' }), {
+          status: 500,
+        });
+      return new Response(JSON.stringify({ success: true, data: [faq] }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.faqs.adminList()).resolves.toMatchObject([
+      { id: '5', category: '배송', question: '질문', answer: '답변', isVisible: true },
+    ]);
+    await api.faqs.saveAdmin({
+      id: '5',
+      category: '배송',
+      question: '질문',
+      answer: '답변',
+      sortOrder: 2,
+      isVisible: true,
+    });
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toBe(
+      'https://api.example.test/api/v1/admin/faqs/5',
+    );
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
+      category: '배송',
+      question: '질문',
+      answer: '답변',
+      sortOrder: 2,
+      visible: true,
+    });
+    await expect(api.faqs.deleteAdmin('5')).rejects.toMatchObject({ code: 'HTTP', status: 500 });
+
+    fetchMock.mockImplementation(
+      async (_input: RequestInfo | URL, options?: RequestInit) =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data:
+              options?.method === 'DELETE'
+                ? undefined
+                : options?.method === 'PATCH'
+                  ? faq
+                  : [{ ...faq, visible: 'yes' }],
+          }),
+          { status: 200 },
+        ),
+    );
+    await expect(api.faqs.adminList()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('accepts void success envelopes without data only for FAQ and notice deletes', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const requestUrl = new URL(String(input));
+      if (options?.method !== 'DELETE')
+        return new Response(JSON.stringify({ success: true, data: [] }), { status: 200 });
+      if (requestUrl.pathname === '/api/v1/admin/faqs/5')
+        return new Response(JSON.stringify({ success: true, code: 'SUCCESS', message: 'OK' }), {
+          status: 200,
+        });
+      if (requestUrl.pathname === '/api/v1/admin/notices/9')
+        return new Response(JSON.stringify({ success: true, code: 'SUCCESS', message: 'OK' }), {
+          status: 200,
+        });
+      return new Response(JSON.stringify({ success: false, code: 'NOT_FOUND' }), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.faqs.deleteAdmin('5')).resolves.toBeUndefined();
+    await expect(api.notices.deleteAdmin('9')).resolves.toBeUndefined();
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
+      'https://api.example.test/api/v1/admin/faqs/5',
+      'https://api.example.test/api/v1/admin/notices/9',
+    ]);
+    expect(fetchMock.mock.calls.every(([, options]) => options?.method === 'DELETE')).toBe(true);
+
+    fetchMock.mockImplementationOnce(
+      async () =>
+        new Response(JSON.stringify({ success: false, code: 'CONCURRENT_UPDATE' }), {
+          status: 200,
+        }),
+    );
+    await expect(api.faqs.deleteAdmin('5')).rejects.toMatchObject({
+      code: 'HTTP',
+      serverCode: 'CONCURRENT_UPDATE',
+    });
+
+    fetchMock.mockImplementationOnce(
+      async () =>
+        new Response(JSON.stringify({ success: false, code: 'NOTICE_NOT_FOUND' }), { status: 404 }),
+    );
+    await expect(api.notices.deleteAdmin('9')).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 });

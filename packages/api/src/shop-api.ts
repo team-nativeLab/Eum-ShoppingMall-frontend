@@ -26,6 +26,8 @@ import type {
   AdminNotice,
   AdminPopup,
   AdminInquiry,
+  AdminInquirySummary,
+  InquiryStatus,
   AdminProductReview,
   AdminProductQuestion,
   AdminLegalDocument,
@@ -49,6 +51,7 @@ import type {
   ProductFacets,
   ProductReview,
   ProductQuestion,
+  ProductQuestionStatus,
   ProductReviewSummary,
   ProductSuggestion,
   ShopEvent,
@@ -109,6 +112,22 @@ export interface ProductLimitParams {
 export interface PageParams {
   page?: number;
   pageSize?: number;
+}
+
+export interface AdminInquiryListParams extends PageParams {
+  status?: InquiryStatus;
+}
+
+export interface AdminProductQuestionListParams extends PageParams {
+  status?: ProductQuestionStatus;
+  productId?: string;
+}
+
+export interface AdminProductReviewListParams extends PageParams {
+  productId?: string;
+  isVisible?: boolean;
+  rating?: number;
+  sort?: string;
 }
 
 /** 모든 조회에 공통으로 넘길 수 있는 옵션 */
@@ -225,6 +244,10 @@ export interface ShopApi {
     /** 전체 리뷰 화면의 평점·사진 리뷰 요약 */
     getReviewSummary(productId: string, options?: RequestOptions): Promise<ProductReviewSummary>;
     adminListReviews(options?: RequestOptions): Promise<AdminProductReview[]>;
+    adminListReviewsPage(
+      params?: AdminProductReviewListParams,
+      options?: RequestOptions,
+    ): Promise<PagedResult<AdminProductReview>>;
     updateReviewAdmin(
       reviewId: string,
       update: AdminProductReviewUpdate,
@@ -232,6 +255,14 @@ export interface ShopApi {
     ): Promise<AdminProductReview>;
     listQuestions(productId: string, options?: RequestOptions): Promise<ProductQuestion[]>;
     adminListQuestions(options?: RequestOptions): Promise<AdminProductQuestion[]>;
+    adminListQuestionsPage(
+      params?: AdminProductQuestionListParams,
+      options?: RequestOptions,
+    ): Promise<PagedResult<AdminProductQuestion>>;
+    adminGetQuestionById(
+      questionId: string,
+      options?: RequestOptions,
+    ): Promise<AdminProductQuestion>;
     updateQuestionAdmin(
       questionId: string,
       update: AdminProductQuestionUpdate,
@@ -338,6 +369,7 @@ export interface ShopApi {
   notices: {
     list(options?: RequestOptions): Promise<Notice[]>;
     adminList(options?: RequestOptions): Promise<AdminNotice[]>;
+    adminListPage(params?: PageParams, options?: RequestOptions): Promise<PagedResult<AdminNotice>>;
     saveAdmin(input: AdminNoticeInput, options?: RequestOptions): Promise<AdminNotice>;
     deleteAdmin(noticeId: string, options?: RequestOptions): Promise<void>;
   };
@@ -367,6 +399,11 @@ export interface ShopApi {
     ): Promise<Inquiry>;
     listByMember(memberId: string, options?: RequestOptions): Promise<Inquiry[]>;
     adminList(options?: RequestOptions): Promise<AdminInquiry[]>;
+    adminListPage(
+      params?: AdminInquiryListParams,
+      options?: RequestOptions,
+    ): Promise<PagedResult<AdminInquirySummary>>;
+    adminGetById(inquiryId: string, options?: RequestOptions): Promise<AdminInquiry>;
     updateAdmin(
       inquiryId: string,
       update: AdminInquiryUpdate,
