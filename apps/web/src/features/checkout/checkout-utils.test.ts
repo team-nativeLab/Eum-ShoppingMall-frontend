@@ -73,11 +73,10 @@ describe('checkout option resolution and shipping amounts', () => {
   });
   it.each([
     { name: 'missing', threshold: undefined },
-    { name: 'null', threshold: null },
     { name: 'negative', threshold: -1 },
     { name: 'NaN', threshold: Number.NaN },
     { name: 'infinite', threshold: Number.POSITIVE_INFINITY },
-  ])('normalizes a $name free shipping threshold to zero', ({ threshold }) => {
+  ])('normalizes an invalid $name free shipping threshold to zero', ({ threshold }) => {
     const resolved = resolveCheckoutOptions({
       ...validCheckoutOptions,
       freeShippingThreshold: threshold,
@@ -96,6 +95,14 @@ describe('checkout option resolution and shipping amounts', () => {
     });
     expect(amounts.shippingFee).toBe(0);
     expect(amounts.paymentTotal).toBe(18_000);
+  });
+
+  it('preserves null as no free shipping threshold', () => {
+    const resolved = resolveCheckoutOptions({ ...validCheckoutOptions, freeShippingThreshold: null });
+    if (!resolved) throw new Error('Expected null threshold to remain valid.');
+    expect(resolved.hasFreeShippingThreshold).toBe(false);
+    expect(resolved.options.freeShippingThreshold).toBeNull();
+    expect(calculateShippingFee(18_000, resolved.options)).toBe(validCheckoutOptions.shippingFee);
   });
 
   it('preserves shipping fees for valid thresholds and the existing free shipping boundary', () => {

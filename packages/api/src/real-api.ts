@@ -14,11 +14,14 @@ import type {
   ProductListParams,
   RequestOptions,
   ShopApi,
+  AddressInput,
 } from './shop-api';
 import type {
+  Address,
   AdminFaq,
   AdminInquiry,
   AdminInquirySummary,
+  Inquiry,
   AdminNotice,
   AdminProductQuestion,
   AdminProductReview,
@@ -41,16 +44,26 @@ import type {
   AdminDashboardSummary,
   BrandSummary,
   BuyerSessionMember,
+  BuyerOrderDetail,
+  BuyerOrderSummary,
+  CheckoutOptions,
+  ShippingPolicy,
+  LegalDocumentId,
   Category,
   FacetCount,
   PagedResult,
   ProductFacets,
   ProductImage,
+  ProductQuestion,
+  ProductReview,
+  ProductReviewSummary,
   ProductListItem,
   ProductSpecification,
   ProductSummary,
   ProductSuggestion,
   HomeContent,
+  Faq,
+  Notice,
   InquiryStatus,
   ProductQuestionStatus,
   ShopPopup,
@@ -135,6 +148,234 @@ function mapAdminDashboardSummary(
 
 function asNullableNumber(input: unknown, field: string): number | null {
   return input === null ? null : asNumber(input, field);
+}
+
+function mapCheckoutOptions(input: unknown): CheckoutOptions {
+  const options = asRecord(input, '주문 선택지');
+  if (!Array.isArray(options.deliveryRequests) || !Array.isArray(options.shippingMethods) || !Array.isArray(options.paymentMethods)) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(주문 선택지 목록) 형식이 올바르지 않습니다.');
+  }
+  const mapOption = (entry: unknown, label: string) => {
+    const option = asRecord(entry, label);
+    return { id: asString(option.id, `${label} ID`), label: asString(option.label, `${label} 이름`) };
+  };
+  const allowedPayments = ['creditCard', 'bankTransfer', 'virtualAccount', 'simpleA', 'simpleB', 'mobile'] as const;
+  const paymentMethods = options.paymentMethods.map((entry) => {
+    const option = mapOption(entry, '결제 수단');
+    if (!allowedPayments.some((payment) => payment === option.id)) {
+      throw new ApiError('INVALID_RESPONSE', '실제 API 응답(결제 수단)을 처리할 수 없습니다.');
+    }
+    return { ...option, id: option.id as CheckoutOptions['paymentMethods'][number]['id'] };
+  });
+  const shippingMethods = options.shippingMethods.map((entry) => {
+    const method = asRecord(entry, '배송 방법');
+    return {
+      id: asString(method.id, '배송 방법 ID'),
+      label: asString(method.label, '배송 방법 이름'),
+      description: asString(method.description, '배송 방법 안내'),
+    };
+  });
+  const threshold = asNullableNumber(options.freeShippingThreshold, '무료 배송 기준');
+  if (threshold !== null) asNonNegativeSafeInteger(threshold, '무료 배송 기준');
+  const shippingFee = asNonNegativeSafeInteger(options.shippingFee, '기본 배송비');
+  const scope = asString(options.freeShippingScope, '무료 배송 범위');
+  const feeMode = asString(options.baseFeeMode, '배송비 부담');
+  if ((scope !== 'cart' && scope !== 'all') || (feeMode !== 'customer' && feeMode !== 'included')) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(배송 정책) 형식이 올바르지 않습니다.');
+  }
+  return {
+    shippingFee,
+    freeShippingThreshold: threshold,
+    freeShippingScope: scope,
+    baseFeeMode: feeMode,
+    deliveryRequests: options.deliveryRequests.map((entry) => mapOption(entry, '배송 요청')),
+    shippingMethods,
+    paymentMethods,
+  };
+}
+
+function mapPublishedLegalDocument(input: unknown, expectedId: LegalDocumentId) {
+  const document = asRecord(input, '공개 문서');
+  const id = asString(document.type, '문서 종류');
+  if (id !== expectedId) throw new ApiError('INVALID_RESPONSE', '요청한 문서와 응답 문서가 다릅니다.');
+  const effectiveAt = asString(document.effectiveAt, '문서 시행일');
+  if (Number.isNaN(Date.parse(effectiveAt))) throw new ApiError('INVALID_RESPONSE', '문서 시행일 형식이 올바르지 않습니다.');
+  return {
+    id: expectedId,
+    title: asString(document.title, '문서명'),
+    version: asString(document.version, '문서 버전'),
+    effectiveAt,
+    body: asString(document.body, '문서 본문'),
+    isPublished: true,
+  };
+}
+
+function mapBuyerProductReview(input: unknown, productId: string): ProductReview {
+  const review = asRecord(input, '상품 리뷰');
+  const rating = asNonNegativeSafeInteger(review.rating, '리뷰 평점');
+  if (rating < 1 || rating > 5) throw new ApiError('INVALID_RESPONSE', '리뷰 평점 형식이 올바르지 않습니다.');
+  const createdAt = asString(review.createdAt, '리뷰 작성 시각');
+  if (Number.isNaN(Date.parse(createdAt))) throw new ApiError('INVALID_RESPONSE', '리뷰 작성 시각 형식이 올바르지 않습니다.');
+  const adminReply = asNullableString(review.adminReply, '관리자 답글');
+  return {
+    id: asSafeId(review.id, '리뷰'),
+    productId,
+    authorName: asString(review.authorName, '리뷰 작성자'),
+    rating,
+    content: asString(review.content, '리뷰 내용'),
+    optionLabel: asNullableString(review.optionLabel, '리뷰 옵션'),
+    createdAt,
+    ...(adminReply === null ? {} : { adminReply }),
+  };
+}
+
+function mapBuyerProductQuestion(input: unknown, productId: string): ProductQuestion {
+  const question = asRecord(input, '상품 문의');
+  const status = asString(question.status, '상품 문의 상태');
+  if (status !== 'WAITING' && status !== 'ANSWERED') throw new ApiError('INVALID_RESPONSE', '상품 문의 상태 형식이 올바르지 않습니다.');
+  const createdAt = asString(question.createdAt, '상품 문의 시각');
+  if (Number.isNaN(Date.parse(createdAt))) throw new ApiError('INVALID_RESPONSE', '상품 문의 시각 형식이 올바르지 않습니다.');
+  const isPrivate = asBoolean(question.isPrivate, '비밀 문의 여부');
+  const isMine = question.isMine === true;
+  const redacted = isPrivate && !isMine;
+  return {
+    id: asSafeId(question.id, '상품 문의'),
+    productId,
+    authorName: asString(question.authorName, '상품 문의 작성자'),
+    title: redacted ? '비밀 문의입니다.' : asString(question.title, '상품 문의 제목'),
+    body: redacted ? '' : typeof question.content === 'string' ? question.content : '',
+    isPrivate,
+    status: status === 'WAITING' ? 'waiting' : 'answered',
+    createdAt,
+    answer: redacted ? null : asNullableString(question.answer, '상품 문의 답변'),
+  };
+}
+
+function mapBuyerPage<T>(input: unknown, field: string, mapItem: (item: unknown) => T): PagedResult<T> {
+  const page = asRecord(input, field);
+  if (!Array.isArray(page.content)) throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 목록 형식이 올바르지 않습니다.`);
+  return {
+    items: page.content.map(mapItem),
+    page: asNonNegativeSafeInteger(page.page, `${field} 페이지`),
+    pageSize: asNonNegativeSafeInteger(page.size, `${field} 페이지 크기`),
+    totalCount: asNonNegativeSafeInteger(page.totalElements, `${field} 전체 수`),
+  };
+}
+
+function mapBuyerInquiry(input: unknown, memberId: string): Inquiry {
+  const inquiry = asRecord(input, '1:1 문의');
+  const status = asString(inquiry.status, '문의 상태');
+  if (status !== 'RECEIVED' && status !== 'ANSWERED') throw new ApiError('INVALID_RESPONSE', '문의 상태 형식이 올바르지 않습니다.');
+  const createdAt = asString(inquiry.createdAt, '문의 시각');
+  if (Number.isNaN(Date.parse(createdAt))) throw new ApiError('INVALID_RESPONSE', '문의 시각 형식이 올바르지 않습니다.');
+  return {
+    id: asSafeId(inquiry.id, '문의'),
+    memberId,
+    title: asString(inquiry.title, '문의 제목'),
+    body: asString(inquiry.content, '문의 내용'),
+    answer: asNullableString(inquiry.answer, '문의 답변'),
+    status: status === 'RECEIVED' ? 'waiting' : 'answered',
+    createdAt,
+  };
+}
+
+function mapMemberAddress(input: unknown): Address {
+  const address = asRecord(input, '배송지');
+  return {
+    id: asSafeId(address.id, '배송지'),
+    label: asString(address.label, '배송지 이름'),
+    recipientName: asString(address.recipient, '받는 분'),
+    phone: asString(address.recipientPhone, '배송지 연락처'),
+    postalCode: asString(address.zipCode, '우편번호'),
+    address1: asString(address.address, '주소'),
+    address2:
+      address.addressDetail === undefined || address.addressDetail === null
+        ? ''
+        : asString(address.addressDetail, '상세 주소'),
+    isDefault: asBoolean(address.isDefault, '기본 배송지 여부'),
+  };
+}
+
+function mapBuyerNotice(input: unknown): Notice {
+  const notice = asRecord(input, '공지');
+  const publishedAt = asString(notice.publishedAt, '공지 게시 시각');
+  if (Number.isNaN(Date.parse(publishedAt))) throw new ApiError('INVALID_RESPONSE', '실제 API 응답(공지 게시 시각) 형식이 올바르지 않습니다.');
+  return {
+    id: asSafeId(notice.id, '공지'),
+    title: asString(notice.title, '공지 제목'),
+    body: typeof notice.content === 'string' ? notice.content : '',
+    isPinned: asBoolean(notice.pinned, '공지 고정 여부'),
+    publishedAt,
+  };
+}
+
+function toMemberAddressRequest(input: AddressInput): Record<string, unknown> {
+  return {
+    label: input.label,
+    recipient: input.recipientName,
+    recipientPhone: input.phone,
+    zipCode: input.postalCode,
+    address: input.address1,
+    ...(input.address2.trim() ? { addressDetail: input.address2 } : {}),
+    isDefault: input.isDefault,
+  };
+}
+
+const BUYER_ORDER_STATUSES = [
+  'PENDING', 'PAYMENT_PROCESSING', 'WAITING_DEPOSIT', 'PAID', 'PREPARING',
+  'CANCEL_REQUESTED', 'SHIPPED', 'DELIVERED', 'CANCELED', 'EXPIRED',
+] as const;
+
+function mapBuyerOrderSummary(input: unknown): BuyerOrderSummary {
+  const order = asRecord(input, '주문 요약');
+  const status = asString(order.status, '주문 상태');
+  if (!BUYER_ORDER_STATUSES.some((candidate) => candidate === status)) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(주문 상태)을 처리할 수 없습니다.');
+  }
+  const createdAt = asString(order.createdAt, '주문 시각');
+  if (Number.isNaN(Date.parse(createdAt))) throw new ApiError('INVALID_RESPONSE', '주문 시각 형식이 올바르지 않습니다.');
+  return {
+    orderNo: asString(order.orderNo, '주문번호'),
+    status: status as BuyerOrderSummary['status'],
+    orderName: asString(order.orderName, '주문명'),
+    totalAmount: asNonNegativeSafeInteger(order.totalAmount, '주문 금액'),
+    createdAt,
+    cancellable: asBoolean(order.cancellable, '주문 취소 가능 여부'),
+  };
+}
+
+function mapBuyerOrderDetail(input: unknown): BuyerOrderDetail {
+  const order = asRecord(input, '주문 상세');
+  const summary = mapBuyerOrderSummary(order);
+  if (!Array.isArray(order.items)) throw new ApiError('INVALID_RESPONSE', '실제 API 응답(주문 품목) 형식이 올바르지 않습니다.');
+  const address = order.shippingAddress === null ? null : asRecord(order.shippingAddress, '주문 배송지');
+  return {
+    ...summary,
+    itemAmount: asNonNegativeSafeInteger(order.itemAmount, '상품 금액'),
+    discountAmount: asNonNegativeSafeInteger(order.discountAmount, '할인 금액'),
+    shippingFee: asNonNegativeSafeInteger(order.shippingFee, '배송비'),
+    shippingAddress: address === null ? null : {
+      recipient: asString(address.recipient, '받는 분'),
+      recipientPhone: asString(address.recipientPhone, '수령인 연락처'),
+      zipCode: asString(address.zipCode, '우편번호'),
+      address: asString(address.address, '주소'),
+      addressDetail: asNullableString(address.addressDetail, '상세 주소'),
+      deliveryRequest: asNullableString(address.deliveryRequest, '배송 요청'),
+    },
+    courier: asNullableString(order.courier, '택배사'),
+    trackingNumber: asNullableString(order.trackingNumber, '운송장 번호'),
+    items: order.items.map((entry) => {
+      const item = asRecord(entry, '주문 품목');
+      return {
+        id: asSafeId(item.id, '주문 품목'),
+        skuId: asSafeId(item.skuId, 'SKU'),
+        productName: asString(item.productName, '주문 상품명'),
+        optionName: asString(item.optionName, '주문 옵션'),
+        orderPrice: asNonNegativeSafeInteger(item.orderPrice, '주문 단가'),
+        quantity: asNonNegativeSafeInteger(item.quantity, '주문 수량'),
+      };
+    }),
+  };
 }
 
 function asSafeId(input: unknown, field: string): string {
@@ -1552,11 +1793,46 @@ export function createRealApi(
   config: ApiConfig,
   options: {
     getCurrentMember?: (options?: RequestOptions) => Promise<BuyerSessionMember>;
+    getAuthorizationHeader?: (options?: RequestOptions) => Promise<string | null>;
+    withAuthorization?: <T>(request: (authorization: string) => Promise<T>, options?: RequestOptions) => Promise<T>;
   } = {},
 ): ShopApi {
   const client = createApiClient(config.baseUrl);
   const get = (path: string, signal?: AbortSignal, requireEnvelope = false) =>
     client.request(path, { signal, requireEnvelope });
+  const requestWithAuthorization = async <T>(
+    request: (authorization: string) => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T> => {
+    if (options.withAuthorization) return options.withAuthorization(request, { signal });
+    const authorization = await options.getAuthorizationHeader?.({ signal });
+    if (!authorization) throw new ApiError('INVALID_CREDENTIALS', '로그인이 필요합니다.');
+    return request(authorization);
+  };
+  const getAuthenticated = async (
+    path: string,
+    signal?: AbortSignal,
+    requireEnvelope = false,
+  ) => {
+    return requestWithAuthorization((authorization) => client.request(path, {
+      headers: { Authorization: authorization }, credentials: 'omit', signal, requireEnvelope,
+    }), signal);
+  };
+  const requestAuthenticated = async (
+    path: string,
+    init: Parameters<typeof client.request>[1] = {},
+  ) => {
+    return requestWithAuthorization((authorization) => client.request(path, {
+      ...init, headers: { ...new Headers(init.headers), Authorization: authorization }, credentials: 'omit',
+    }), init.signal);
+  };
+  const getOptionalAuthenticated = async (path: string, signal?: AbortSignal, requireEnvelope = false) => {
+    const authorization = await options.getAuthorizationHeader?.({ signal });
+    if (!authorization) return get(path, signal, requireEnvelope);
+    return requestWithAuthorization((freshAuthorization) => client.request(path, {
+      headers: { Authorization: freshAuthorization }, credentials: 'omit', signal, requireEnvelope,
+    }), signal);
+  };
   return {
     dashboard: {
       getAdminSummary: async (period, options): Promise<AdminDashboardSummary> => {
@@ -1632,8 +1908,28 @@ export function createRealApi(
         if (params?.keyword) query.set('query', params.keyword);
         return mapProductFacets(await get(`/api/v1/products/facets?${query}`, options?.signal));
       },
-      listReviews: notImplemented('products.listReviews'),
-      getReviewSummary: notImplemented('products.getReviewSummary'),
+      listReviews: async (productId, params = {}, options) => {
+        const query = new URLSearchParams({ page: String(params.page ?? 0), size: String(params.pageSize ?? 20) });
+        const page = await get(`/api/v1/products/${encodeAdminId(productId, '상품')}/reviews?${query}`, options?.signal, true);
+        return mapBuyerPage(page, '상품 리뷰 페이지', (entry) => mapBuyerProductReview(entry, productId));
+      },
+      getReviewSummary: async (productId, options): Promise<ProductReviewSummary> => {
+        const summary = asRecord(await get(`/api/v1/products/${encodeAdminId(productId, '상품')}/reviews/summary`, options?.signal, true), '상품 리뷰 요약');
+        const ratings = asRecord(summary.ratingCounts, '별점별 리뷰 수');
+        return {
+          productId: asSafeId(summary.productId, '상품'),
+          averageRating: asNullableNumber(summary.averageRating, '평균 평점'),
+          totalCount: asNonNegativeSafeInteger(summary.totalCount, '리뷰 수'),
+          ratingCounts: {
+            1: asNonNegativeSafeInteger(ratings['1'], '별점 1 리뷰 수'),
+            2: asNonNegativeSafeInteger(ratings['2'], '별점 2 리뷰 수'),
+            3: asNonNegativeSafeInteger(ratings['3'], '별점 3 리뷰 수'),
+            4: asNonNegativeSafeInteger(ratings['4'], '별점 4 리뷰 수'),
+            5: asNonNegativeSafeInteger(ratings['5'], '별점 5 리뷰 수'),
+          },
+          photoReviewCount: asNonNegativeSafeInteger(summary.photoReviewCount, '사진 리뷰 수'),
+        };
+      },
       adminListReviews: notImplemented('products.adminListReviews'),
       adminListReviewsPage: async (params, options): Promise<PagedResult<AdminProductReview>> => {
         const query = buildAdminPageQuery(params);
@@ -1659,7 +1955,14 @@ export function createRealApi(
         );
         return mapAdminProductReview(response);
       },
-      listQuestions: notImplemented('products.listQuestions'),
+      listQuestions: async (productId, options) => {
+        const query = new URLSearchParams({ page: '0', size: '20', sort: 'createdAt,desc' });
+        return mapBuyerPage(
+          await getOptionalAuthenticated(`/api/v1/products/${encodeAdminId(productId, '상품')}/questions?${query}`, options?.signal, true),
+          '상품 문의 목록',
+          (entry) => mapBuyerProductQuestion(entry, productId),
+        );
+      },
       adminListQuestions: notImplemented('products.adminListQuestions'),
       adminListQuestionsPage: async (
         params,
@@ -1887,7 +2190,23 @@ export function createRealApi(
         return response;
       },
     },
-    checkout: { getOptions: notImplemented('checkout.getOptions') },
+    checkout: {
+      getOptions: async (options): Promise<CheckoutOptions> =>
+        mapCheckoutOptions(await get('/api/v1/checkout/options', options?.signal, true)),
+    },
+    shippingPolicy: {
+      get: async (requestOptions): Promise<ShippingPolicy> => {
+        const response = asRecord(await get('/api/v1/shipping-policy', requestOptions?.signal, true), '배송비 정책');
+        const freeShippingThreshold = asNullableNumber(response.freeShippingThreshold, '무료배송 기준');
+        const updatedAt = asNullableString(response.updatedAt, '배송 정책 변경 시각');
+        if (updatedAt !== null && Number.isNaN(Date.parse(updatedAt))) throw new ApiError('INVALID_RESPONSE', '배송 정책 변경 시각 형식이 올바르지 않습니다.');
+        return {
+          shippingFee: asNonNegativeSafeInteger(response.shippingFee, '기본 배송비'),
+          freeShippingThreshold,
+          updatedAt,
+        };
+      },
+    },
     settings: {
       getAdmin: notImplemented('settings.getAdmin'),
       saveAdmin: notImplemented('settings.saveAdmin'),
@@ -1984,7 +2303,11 @@ export function createRealApi(
       saveAdminInfo: notImplemented('company.saveAdminInfo'),
     },
     legalDocuments: {
-      getPublished: notImplemented('legalDocuments.getPublished'),
+      getPublished: async (documentId, options) =>
+        mapPublishedLegalDocument(
+          await get(`/api/v1/legal-documents/${encodeURIComponent(documentId)}`, options?.signal, true),
+          documentId,
+        ),
       adminList: notImplemented('legalDocuments.adminList'),
       saveAdmin: notImplemented('legalDocuments.saveAdmin'),
     },
@@ -2045,6 +2368,22 @@ export function createRealApi(
       listByMember: notImplemented('orders.listByMember'),
       getById: notImplemented('orders.getById'),
       create: notImplemented('orders.create'),
+      listBuyerSummaries: async (page = 0, options) => {
+        const requestedPage = Number.isSafeInteger(page) ? Math.max(0, page) : 0;
+        const result = mapBuyerPage(
+          await getAuthenticated(`/api/v1/orders?page=${requestedPage}&size=20`, options?.signal, true),
+          '구매자 주문 목록',
+          mapBuyerOrderSummary,
+        );
+        if (result.page !== requestedPage) throw new ApiError('INVALID_RESPONSE', '주문 목록 페이지 응답이 요청과 일치하지 않습니다.');
+        return result;
+      },
+      getBuyerDetail: async (orderNo, options) =>
+        mapBuyerOrderDetail(await getAuthenticated(`/api/v1/orders/${encodeURIComponent(orderNo)}`, options?.signal, true)),
+      cancelBuyerOrder: async (orderNo, options) =>
+        mapBuyerOrderDetail(await requestAuthenticated(`/api/v1/orders/${encodeURIComponent(orderNo)}/cancel`, {
+          method: 'POST', signal: options?.signal, requireEnvelope: true,
+        })),
     },
     claims: {
       adminList: notImplemented('claims.adminList'),
@@ -2068,9 +2407,51 @@ export function createRealApi(
       adminList: notImplemented('points.adminList'),
       adjustAdmin: notImplemented('points.adjustAdmin'),
     },
-    addresses: { list: notImplemented('addresses.list') },
+    addresses: {
+      list: async (options) => {
+        const response = await getAuthenticated('/api/v1/me/addresses', options?.signal, true);
+        if (!Array.isArray(response)) throw new ApiError('INVALID_RESPONSE', '실제 API 응답(배송지 목록) 형식이 올바르지 않습니다.');
+        return response.map(mapMemberAddress);
+      },
+      create: async (input, options) =>
+        mapMemberAddress(await requestAuthenticated('/api/v1/me/addresses', {
+          method: 'POST', json: toMemberAddressRequest(input), signal: options?.signal,
+          requireEnvelope: true,
+        })),
+      update: async (addressId, input, options) =>
+        mapMemberAddress(await requestAuthenticated(
+          `/api/v1/me/addresses/${encodeAdminId(addressId, '배송지')}`,
+          { method: 'PUT', json: toMemberAddressRequest(input), signal: options?.signal, requireEnvelope: true },
+        )),
+      delete: async (addressId, options) => {
+        await requestAuthenticated(
+          `/api/v1/me/addresses/${encodeAdminId(addressId, '배송지')}`,
+          { method: 'DELETE', signal: options?.signal, requireEnvelope: true, allowVoidEnvelope: true },
+        );
+      },
+    },
     notices: {
-      list: notImplemented('notices.list'),
+      list: async (options): Promise<Notice[]> => {
+        return mapBuyerPage(await get('/api/v1/notices?page=0&size=20', options?.signal, true), '공지 페이지', mapBuyerNotice).items;
+      },
+      listBuyerPage: async (options): Promise<PagedResult<Notice>> => mapBuyerPage(
+        await get('/api/v1/notices?page=0&size=20', options?.signal, true),
+        '공지 페이지',
+        mapBuyerNotice,
+      ),
+      getById: async (noticeId, options): Promise<Notice> => {
+        const id = encodeAdminId(noticeId, '공지');
+        const notice = asRecord(await get(`/api/v1/notices/${id}`, options?.signal, true), '공지 상세');
+        const publishedAt = asString(notice.publishedAt, '공지 게시 시각');
+        if (Number.isNaN(Date.parse(publishedAt))) throw new ApiError('INVALID_RESPONSE', '공지 게시 시각 형식이 올바르지 않습니다.');
+        return {
+          id: asSafeId(notice.id, '공지'),
+          title: asString(notice.title, '공지 제목'),
+          body: asString(notice.content, '공지 내용'),
+          isPinned: asBoolean(notice.pinned, '공지 고정 여부'),
+          publishedAt,
+        };
+      },
       adminList: notImplemented('notices.adminList'),
       adminListPage: async (params, options): Promise<PagedResult<AdminNotice>> =>
         mapAdminPage(
@@ -2128,7 +2509,19 @@ export function createRealApi(
       deleteAdmin: notImplemented('events.deleteAdmin'),
     },
     faqs: {
-      list: notImplemented('faqs.list'),
+      list: async (options): Promise<Faq[]> => {
+        const response = await get('/api/v1/faqs', options?.signal, true);
+        if (!Array.isArray(response)) throw new ApiError('INVALID_RESPONSE', '실제 API 응답(FAQ 목록) 형식이 올바르지 않습니다.');
+        return response.map((entry) => {
+          const faq = asRecord(entry, 'FAQ');
+          return {
+            id: asSafeId(faq.id, 'FAQ'),
+            category: asString(faq.category, 'FAQ 분류'),
+            question: asString(faq.question, 'FAQ 질문'),
+            answer: asString(faq.answer, 'FAQ 답변'),
+          };
+        });
+      },
       adminList: async (options): Promise<AdminFaq[]> => {
         const response = await get('/api/v1/admin/faqs', options?.signal, true);
         if (!Array.isArray(response)) {
@@ -2169,7 +2562,23 @@ export function createRealApi(
     },
     inquiries: {
       submit: notImplemented('inquiries.submit'),
-      listByMember: notImplemented('inquiries.listByMember'),
+      listByMember: async (memberId, options) => {
+        const page = await mapBuyerPage(
+          await getAuthenticated('/api/v1/support/inquiries?page=0&size=20', options?.signal, true),
+          '1:1 문의 페이지',
+          (entry) => mapBuyerInquiry(entry, memberId),
+        );
+        return page.items;
+      },
+      listBuyerPage: async (memberId, options) => mapBuyerPage(
+        await getAuthenticated('/api/v1/support/inquiries?page=0&size=20', options?.signal, true),
+        '1:1 문의 페이지',
+        (entry) => mapBuyerInquiry(entry, memberId),
+      ),
+      getBuyerById: async (inquiryId, memberId, options) => mapBuyerInquiry(
+        await getAuthenticated(`/api/v1/support/inquiries/${encodeAdminId(inquiryId, '문의')}`, options?.signal, true),
+        memberId,
+      ),
       adminList: notImplemented('inquiries.adminList'),
       adminListPage: async (params, options): Promise<PagedResult<AdminInquirySummary>> => {
         const query = buildAdminPageQuery(params);
@@ -2257,6 +2666,14 @@ export function createRealApi(
     },
     members: {
       getCurrent: options.getCurrentMember ?? notImplemented('members.getCurrent'),
+      updateCurrentProfile: async (input, requestOptions) => {
+        await requestAuthenticated('/api/v1/me', {
+          method: 'PATCH',
+          json: input,
+          signal: requestOptions?.signal,
+          requireEnvelope: true,
+        });
+      },
       list: notImplemented('members.list'),
       adminList: notImplemented('members.adminList'),
     },

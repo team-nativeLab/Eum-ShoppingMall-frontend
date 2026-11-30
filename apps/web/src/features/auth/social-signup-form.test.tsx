@@ -22,7 +22,7 @@ describe('SocialSignupForm', () => {
     expect(
       screen.getByRole('checkbox', { name: '[필수] 개인정보 수집·이용 동의' }),
     ).not.toBeChecked();
-    expect(screen.queryByText(/마케팅/)).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: '[선택] 마케팅 정보 수신 동의' })).not.toBeChecked();
     for (const linkName of [
       '이용약관 보기 (새 탭에서 열림)',
       '개인정보 수집·이용 안내 보기 (새 탭에서 열림)',
@@ -44,7 +44,7 @@ describe('SocialSignupForm', () => {
 
     await user.click(screen.getByRole('checkbox', { name: '[필수] 개인정보 수집·이용 동의' }));
     await user.click(screen.getByRole('button', { name: '가입 완료' }));
-    expect(onSubmit).toHaveBeenCalledWith('홍길동', undefined);
+    expect(onSubmit).toHaveBeenCalledWith('홍길동', undefined, false);
   });
 
   it('submits optional phone only when provided and reflects submitting/error states', async () => {
@@ -77,6 +77,6 @@ describe('SocialSignupForm', () => {
     await user.click(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' }));
     await user.click(screen.getByRole('checkbox', { name: '[필수] 개인정보 수집·이용 동의' }));
     fireEvent.submit(view.container.querySelector('form')!);
-    expect(onSubmit).toHaveBeenCalledWith('김테스트', '01012345678');
+    expect(onSubmit).toHaveBeenCalledWith('김테스트', '01012345678', false);
   });
 });

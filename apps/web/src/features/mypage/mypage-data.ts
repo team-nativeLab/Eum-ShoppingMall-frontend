@@ -6,9 +6,12 @@ import type {
   Coupon,
   CouponOffer,
   BuyerSessionMember,
+  BuyerOrderDetail,
+  BuyerOrderSummary,
   Order,
   Point,
   Product,
+  PagedResult,
 } from '@eum/api/types';
 
 export type MyPageDataScope =
@@ -27,6 +30,8 @@ export type MyPageDataScope =
 
 export interface MyPageData {
   member: BuyerSessionMember | null;
+  buyerOrders?: BuyerOrderSummary[] | PagedResult<BuyerOrderSummary>;
+  buyerOrderDetail?: BuyerOrderDetail | null;
   orders: Order[];
   claims: Claim[];
   coupons: Coupon[];

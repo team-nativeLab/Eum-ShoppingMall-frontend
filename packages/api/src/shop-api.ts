@@ -27,6 +27,8 @@ import type {
   Coupon,
   CouponOffer,
   BuyerSessionMember,
+  BuyerOrderSummary,
+  BuyerOrderDetail,
   AdminCoupon,
   AdminFaq,
   AdminNotice,
@@ -41,6 +43,7 @@ import type {
   AdminPoint,
   AdminShopSettings,
   CheckoutOptions,
+  ShippingPolicy,
   CreateOrderInput,
   Faq,
   HomeContent,
@@ -119,6 +122,8 @@ export interface PageParams {
   page?: number;
   pageSize?: number;
 }
+
+export type AddressInput = Omit<Address, 'id'>;
 
 export interface AdminApiPageParams {
   page: number;
@@ -271,7 +276,7 @@ export interface ShopApi {
       update: AdminProductReviewUpdate,
       options?: RequestOptions,
     ): Promise<AdminProductReview>;
-    listQuestions(productId: string, options?: RequestOptions): Promise<ProductQuestion[]>;
+    listQuestions(productId: string, options?: RequestOptions): Promise<ProductQuestion[] | PagedResult<ProductQuestion>>;
     adminListQuestions(options?: RequestOptions): Promise<AdminProductQuestion[]>;
     adminListQuestionsPage(
       params?: AdminProductQuestionListParams,
@@ -300,6 +305,7 @@ export interface ShopApi {
   search: { recommendedKeywords(options?: RequestOptions): Promise<string[]> };
   /** 주문서의 mock 배송·결제 선택지. real API 미연결 상태에서는 NOT_IMPLEMENTED입니다. */
   checkout: { getOptions(options?: RequestOptions): Promise<CheckoutOptions> };
+  shippingPolicy?: { get(options?: RequestOptions): Promise<ShippingPolicy> };
   categories: {
     list(options?: RequestOptions): Promise<Category[]>;
     adminList(options?: RequestOptions): Promise<Category[]>;
@@ -340,6 +346,9 @@ export interface ShopApi {
       options?: RequestOptions,
     ): Promise<AdminOrder>;
     listByMember(memberId: string, options?: RequestOptions): Promise<Order[]>;
+    listBuyerSummaries?(page?: number, options?: RequestOptions): Promise<PagedResult<BuyerOrderSummary>>;
+    getBuyerDetail?(orderNo: string, options?: RequestOptions): Promise<BuyerOrderDetail>;
+    cancelBuyerOrder?(orderNo: string, options?: RequestOptions): Promise<BuyerOrderDetail>;
     getById(orderId: string, options?: RequestOptions): Promise<Order>;
     create(input: CreateOrderInput, options?: RequestOptions): Promise<OrderReceipt>;
   };
@@ -396,9 +405,16 @@ export interface ShopApi {
       options?: RequestOptions,
     ): Promise<AdminPoint>;
   };
-  addresses: { list(options?: RequestOptions): Promise<Address[]> };
+  addresses: {
+    list(options?: RequestOptions): Promise<Address[]>;
+    create?(input: AddressInput, options?: RequestOptions): Promise<Address>;
+    update?(addressId: string, input: AddressInput, options?: RequestOptions): Promise<Address>;
+    delete?(addressId: string, options?: RequestOptions): Promise<void>;
+  };
   notices: {
     list(options?: RequestOptions): Promise<Notice[]>;
+    listBuyerPage?(options?: RequestOptions): Promise<PagedResult<Notice>>;
+    getById(noticeId: string, options?: RequestOptions): Promise<Notice>;
     adminList(options?: RequestOptions): Promise<AdminNotice[]>;
     adminListPage(params?: PageParams, options?: RequestOptions): Promise<PagedResult<AdminNotice>>;
     saveAdmin(input: AdminNoticeInput, options?: RequestOptions): Promise<AdminNotice>;
@@ -429,6 +445,8 @@ export interface ShopApi {
       options?: RequestOptions,
     ): Promise<Inquiry>;
     listByMember(memberId: string, options?: RequestOptions): Promise<Inquiry[]>;
+    listBuyerPage?(memberId: string, options?: RequestOptions): Promise<PagedResult<Inquiry>>;
+    getBuyerById?(inquiryId: string, memberId: string, options?: RequestOptions): Promise<Inquiry>;
     adminList(options?: RequestOptions): Promise<AdminInquiry[]>;
     adminListPage(
       params?: AdminInquiryListParams,
@@ -444,6 +462,7 @@ export interface ShopApi {
   members: {
     /** Returns only the current buyer session member. The mock does not implement real authentication. */
     getCurrent(options?: RequestOptions): Promise<BuyerSessionMember>;
+    updateCurrentProfile?(input: { name?: string; phone?: string }, options?: RequestOptions): Promise<void>;
     /** Buyer-safe single-member list; never enumerates other member records. */
     list(options?: RequestOptions): Promise<Member[]>;
     /** Admin-only member directory contract; the mock has no server-side authorization. */

@@ -28,8 +28,15 @@ function useMemberInquiries() {
     enabled: status === 'ready' && member !== null,
     queryFn: async ({ signal }) => {
       if (!member) throw new Error('문의 내역을 확인할 회원이 없습니다.');
-      const inquiries = await (await getShopApi()).inquiries.listByMember(member.id, { signal });
-      return inquiries.filter((inquiry) => inquiry.memberId === member.id);
+      const api = (await getShopApi()).inquiries;
+      const inquiries = api.listBuyerPage
+        ? await api.listBuyerPage(member.id, { signal })
+        : await api.listByMember(member.id, { signal });
+      const items = Array.isArray(inquiries) ? inquiries : inquiries.items;
+      return {
+        items: items.filter((inquiry) => inquiry.memberId === member.id),
+        totalCount: Array.isArray(inquiries) ? items.length : inquiries.totalCount,
+      };
     },
   });
 
@@ -39,7 +46,7 @@ function useMemberInquiries() {
 /** W-31 회원 문의 목록은 현재 로그인 세션으로 조회하며 본문은 URL에 포함하지 않습니다. */
 export function MemberInquiriesPage() {
   const { member, status, inquiriesQuery } = useMemberInquiries();
-  const inquiries = [...(inquiriesQuery.data ?? [])].sort((left, right) =>
+  const inquiries = [...(inquiriesQuery.data?.items ?? [])].sort((left, right) =>
     right.createdAt.localeCompare(left.createdAt),
   );
 
@@ -100,6 +107,7 @@ export function MemberInquiriesPage() {
           </div>
         ) : (
           <div>
+            {inquiriesQuery.data.totalCount > inquiries.length ? <p className="mb-12 text-body-s text-text-2">최근 문의 {inquiries.length}건을 표시합니다. 전체 문의는 {inquiriesQuery.data.totalCount}건입니다.</p> : null}
             <div className="hidden overflow-x-auto lg:block">
               <table className="w-full min-w-480 table-fixed border-t border-text-1">
                 <thead className="border-b border-line bg-surface text-caption text-text-2">
@@ -170,25 +178,36 @@ function InquiryListRow({ inquiry }: { inquiry: Inquiry }) {
 
 /** W-31 상세는 세션 회원의 mock 조회 결과에서만 찾고 본문을 텍스트 노드로 렌더링합니다. */
 export function MemberInquiryDetailPage({ inquiryId }: { inquiryId: string }) {
-  const { member, status, inquiriesQuery } = useMemberInquiries();
-  const inquiry = inquiriesQuery.data?.find((item) => item.id === inquiryId);
+  const { member, status } = useMemberSession();
+  const inquiryQuery = useQuery({
+    queryKey: [...queryKeys.inquiries.byMember(member?.id ?? ''), inquiryId],
+    enabled: status === 'ready' && member !== null,
+    queryFn: async ({ signal }) => {
+      if (!member) throw new Error('문의 내역을 확인할 회원이 없습니다.');
+      const api = (await getShopApi()).inquiries;
+      if (api.getBuyerById) return api.getBuyerById(inquiryId, member.id, { signal });
+      const inquiries = await api.listByMember(member.id, { signal });
+      return inquiries.find((item) => item.id === inquiryId) ?? null;
+    },
+  });
+  const inquiry = inquiryQuery.data;
 
   return (
     <MyPageShell activeSection="inquiry-detail" title="문의 상세">
-      {status === 'loading' || (member && inquiriesQuery.isPending) ? (
+      {status === 'loading' || (member && inquiryQuery.isPending) ? (
         <p role="status" className="py-40 text-center text-body-s text-text-3">
           문의 내용을 불러오는 중입니다.
         </p>
       ) : null}
-      {status === 'error' || (member && inquiriesQuery.isError) ? (
+      {status === 'error' || (member && inquiryQuery.isError) ? (
         <div role="alert" className="py-40 text-center">
           <p className="text-body-s text-text-2">문의 내용을 불러오지 못했습니다.</p>
-          {member && inquiriesQuery.isError ? (
+          {member && inquiryQuery.isError ? (
             <Button
               type="button"
               variant="secondary"
               size="s"
-              onClick={() => void inquiriesQuery.refetch()}
+              onClick={() => void inquiryQuery.refetch()}
               className="mt-12"
             >
               다시 시도
@@ -201,7 +220,7 @@ export function MemberInquiryDetailPage({ inquiryId }: { inquiryId: string }) {
           로그인 후 문의 내용을 확인할 수 있습니다.
         </p>
       ) : null}
-      {member && inquiriesQuery.isSuccess && !inquiry ? (
+      {member && inquiryQuery.isSuccess && !inquiry ? (
         <p role="status" className="py-40 text-center text-body-s text-text-2">
           문의 내용을 찾을 수 없습니다.
         </p>

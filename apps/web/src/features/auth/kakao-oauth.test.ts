@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { consumeKakaoOAuthTransaction, startKakaoOAuth } from './kakao-oauth';
+import { consumeKakaoOAuthTransaction, startKakaoOAuth, startSocialOAuth } from './kakao-oauth';
 
 function createSessionStorage() {
   const values = new Map<string, string>();
@@ -81,5 +81,34 @@ describe('Kakao OAuth transaction', () => {
 
     expect(consumeKakaoOAuthTransaction('kakao', state)).toBeNull();
     expect(storage.values.size).toBe(0);
+  });
+
+  it('builds a Google authorization request for its provider callback with the documented scopes', async () => {
+    const storage = createSessionStorage();
+    vi.stubGlobal('window', {
+      location: { origin: 'https://shop.example.test' },
+      sessionStorage: storage,
+    });
+    vi.stubGlobal('crypto', {
+      getRandomValues: (bytes: Uint8Array) => bytes.fill(5),
+      subtle: { digest: async () => new ArrayBuffer(32) },
+    });
+    const authorizationUrl = new URL(
+      await startSocialOAuth({
+        mode: 'real',
+        provider: 'google',
+        clientId: 'public-client-id',
+        redirectUri: 'https://shop.example.test/auth/callback/google',
+      }),
+    );
+    expect(authorizationUrl.origin).toBe('https://accounts.google.com');
+    expect(authorizationUrl.pathname).toBe('/o/oauth2/v2/auth');
+    expect(authorizationUrl.searchParams.get('scope')).toBe('openid email profile');
+    expect(authorizationUrl.searchParams.get('redirect_uri')).toBe(
+      'https://shop.example.test/auth/callback/google',
+    );
+    const state = authorizationUrl.searchParams.get('state');
+    expect(consumeKakaoOAuthTransaction('google', state)?.provider).toBe('google');
+    expect(consumeKakaoOAuthTransaction('google', state)).toBeNull();
   });
 });

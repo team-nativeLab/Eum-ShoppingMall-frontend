@@ -18,6 +18,7 @@ import { useCart } from '@/features/cart/cart-context';
 import { useMemberSession } from '@/features/auth/member-session';
 import { getShopApi } from '@/lib/shop-api';
 import { queryKeys } from '@eum/api/query-keys';
+import { getWebApiConfig } from '@/lib/api-config';
 import { useCheckout } from './checkout-context';
 import {
   CheckoutOrderSummary,
@@ -48,6 +49,7 @@ export function PaymentPageView() {
   const orderIdempotencyRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const router = useRouter();
   const queryClient = useQueryClient();
+  const isRealMode = getWebApiConfig().mode === 'real';
   const {
     cartItems,
     cartGroups,
@@ -245,7 +247,7 @@ export function PaymentPageView() {
     (isDirectCheckout &&
       checkout.directLines.length > 0 &&
       (directItemsQuery.isPending || directItemsQuery.isFetching)) ||
-    (!hasOptionsError && (optionsQuery.isPending || couponsQuery.isPending))
+    (!hasOptionsError && (optionsQuery.isPending || (!isRealMode && couponsQuery.isPending)))
   ) {
     return (
       <CheckoutPageShell>
@@ -473,6 +475,11 @@ export function PaymentPageView() {
               </p>
             ) : null}
           </CheckoutSection>
+          {isRealMode ? (
+            <CheckoutSection title="혜택">
+              <NoticeInline tone="info">쿠폰과 적립금은 현재 서버에서 지원하지 않아 사용할 수 없습니다.</NoticeInline>
+            </CheckoutSection>
+          ) : (
           <CheckoutSection title="할인">
             <label className="flex flex-col gap-8 text-label-m">
               쿠폰
@@ -536,6 +543,7 @@ export function PaymentPageView() {
               </Button>
             </div>
           </CheckoutSection>
+          )}
           <CheckoutSection title="결제 수단">
             <fieldset>
               <legend className="sr-only">결제 수단 선택</legend>
@@ -702,6 +710,7 @@ export function PaymentPageView() {
           pointsToUse={pointsToUse}
           buttonLabel="결제하기"
           buttonDisabled={
+            isRealMode ||
             !areTermsAccepted ||
             receiptPhoneError ||
             pointsToUse > (pointsBalance ?? 0) ||
@@ -710,7 +719,7 @@ export function PaymentPageView() {
           }
           isPending={checkout.isOrderPending}
           onSubmit={() => void handleOrder()}
-          caption="결제 버튼을 눌러도 실제 주문·결제는 처리되지 않습니다."
+          caption={isRealMode ? '실제 주문·결제는 결제 연동 전까지 사용할 수 없습니다.' : '결제 버튼을 눌러도 실제 주문·결제는 처리되지 않습니다.'}
         />
       </div>
     </CheckoutPageShell>

@@ -277,7 +277,7 @@ describe('CartPageView free shipping progress', () => {
       name: 'infinite',
       options: { ...buildOptions(), freeShippingThreshold: Number.POSITIVE_INFINITY },
     },
-  ])('treats a $name free shipping threshold as zero shipping', async ({ options }) => {
+  ])('handles a $name free shipping threshold without invalid totals', async ({ options }) => {
     saveCart([{ id: `invalid-threshold-${String(options)}`, price: 18_000 }]);
     configureApi(options);
     renderCartPage();
@@ -290,8 +290,12 @@ describe('CartPageView free shipping progress', () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /₩18,000 주문하기/ })).toBeEnabled();
-    expect(screen.getByText('배송비').parentElement).toHaveTextContent('₩0');
-    expect(screen.getByText('결제예정금액').parentElement).toHaveTextContent('₩18,000');
+    const thresholdIsDisabled =
+      'freeShippingThreshold' in options && options.freeShippingThreshold === null;
+    const shippingFee = thresholdIsDisabled ? '₩3,000' : '₩0';
+    const paymentTotal = thresholdIsDisabled ? '₩21,000' : '₩18,000';
+    expect(screen.getByText('배송비').parentElement).toHaveTextContent(shippingFee);
+    expect(screen.getByText('결제예정금액').parentElement).toHaveTextContent(paymentTotal);
     expect(screen.queryByText(/NaN/)).not.toBeInTheDocument();
   });
 

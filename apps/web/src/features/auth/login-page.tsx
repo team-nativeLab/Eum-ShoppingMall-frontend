@@ -16,22 +16,24 @@ import { AuthFrame } from './auth-frame';
 import { getWebApiConfig } from '@/lib/api-config';
 import { useMemberSession } from './member-session';
 import { getMemberAuth, getUnifiedAuth } from '@/lib/member-auth';
-import { startKakaoOAuth, consumeKakaoOAuthTransaction } from './kakao-oauth';
+import { startSocialOAuth, consumeKakaoOAuthTransaction } from './kakao-oauth';
 import { SocialSignupForm } from './social-signup-form';
 
-interface KakaoCallbackMessage {
-  type: 'eum-kakao-oauth-callback';
+interface SocialCallbackMessage {
+  type: 'eum-social-oauth-callback';
+  provider: 'google' | 'kakao';
   state: string | null;
   code?: string;
   error?: string;
 }
 
-function isKakaoCallbackMessage(value: unknown): value is KakaoCallbackMessage {
+function isSocialCallbackMessage(value: unknown): value is SocialCallbackMessage {
   return (
     typeof value === 'object' &&
     value !== null &&
     'type' in value &&
-    value.type === 'eum-kakao-oauth-callback' &&
+    value.type === 'eum-social-oauth-callback' &&
+    'provider' in value && (value.provider === 'google' || value.provider === 'kakao') &&
     'state' in value &&
     (value.state === null || typeof value.state === 'string') &&
     (!('code' in value) || typeof value.code === 'string') &&
@@ -130,17 +132,34 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
   const redirectPath = sanitizeRedirectPath(rawRedirect, '/');
   const recoveryRedirectQuery = `?redirect=${encodeURIComponent(redirectPath)}`;
 
-  const handleKakaoLogin = async () => {
+  const handleSocialLogin = async (provider: 'google' | 'kakao') => {
     setSocialError('');
     if (isMockMode) {
       setSocialError('목 데모에서는 외부 로그인을 사용할 수 없습니다.');
       return;
     }
-    if (process.env.NEXT_PUBLIC_KAKAO_OAUTH_ENABLED !== 'true') {
-      setSocialError('카카오 로그인 설정을 확인 중입니다. 잠시 후 다시 시도해 주세요.');
+    const enabled = provider === 'kakao'
+      ? process.env.NEXT_PUBLIC_KAKAO_OAUTH_ENABLED === 'true'
+      : process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === 'true';
+    const clientId = provider === 'kakao'
+      ? process.env.NEXT_PUBLIC_KAKAO_REST_API_KEY
+      : process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+    let callbackOrigin = window.location.origin;
+    const configuredRedirect = process.env.NEXT_PUBLIC_OAUTH_REDIRECT_URI;
+    if (configuredRedirect) {
+      try {
+        callbackOrigin = new URL(configuredRedirect).origin;
+      } catch {
+        setSocialError('로그인 callback 주소 설정을 확인해 주세요.');
+        return;
+      }
+    }
+    const redirectUri = `${callbackOrigin}/auth/callback/${provider}`;
+    if (!enabled || !clientId?.trim()) {
+      setSocialError(`${provider === 'kakao' ? '카카오' : 'Google'} 로그인 설정을 확인 중입니다. 잠시 후 다시 시도해 주세요.`);
       return;
     }
-    const popupWindow = window.open('about:blank', 'eum-kakao-oauth', 'popup,width=520,height=680');
+    const popupWindow = window.open('about:blank', `eum-${provider}-oauth`, 'popup,width=520,height=680');
     if (!popupWindow) {
       setSocialError('로그인 팝업이 차단되었습니다. 팝업을 허용한 뒤 다시 시도해 주세요.');
       return;
@@ -161,13 +180,13 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
         };
         const rejectAttempt = (failure: Error) => {
           cleanup();
-          if (transactionState) consumeKakaoOAuthTransaction('kakao', transactionState);
+          if (transactionState) consumeKakaoOAuthTransaction(provider, transactionState);
           popupWindow.close();
           reject(failure);
         };
         const handleMessage = (event: MessageEvent<unknown>) => {
           if (event.origin !== window.location.origin || event.source !== popupWindow) return;
-          if (!isKakaoCallbackMessage(event.data)) {
+          if (!isSocialCallbackMessage(event.data) || event.data.provider !== provider) {
             rejectAttempt(new Error('로그인 응답을 확인할 수 없습니다. 다시 시도해 주세요.'));
             return;
           }
@@ -192,10 +211,11 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
           }
         }, 500);
         window.addEventListener('message', handleMessage);
-        void startKakaoOAuth({
+        void startSocialOAuth({
           mode: 'real',
-          clientId: process.env.NEXT_PUBLIC_KAKAO_REST_API_KEY,
-          redirectUri: process.env.NEXT_PUBLIC_OAUTH_REDIRECT_URI ?? window.location.origin + '/',
+          provider,
+          clientId,
+          redirectUri,
           returnPath: redirectPath,
         })
           .then((authorizationUrl) => {
@@ -210,7 +230,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
             );
           });
       });
-      const transaction = consumeKakaoOAuthTransaction('kakao', callback.state);
+      const transaction = consumeKakaoOAuthTransaction(provider, callback.state);
       if (!transaction) throw new Error('로그인 요청을 확인할 수 없습니다. 다시 시도해 주세요.');
       if (callback.error || !callback.code) {
         throw new Error('카카오 로그인이 취소되었거나 완료되지 않았습니다.');
@@ -219,7 +239,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
       if (!auth.socialLogin) throw new Error('소셜 로그인을 사용할 수 없습니다.');
       const loginResult = await auth.socialLogin(
         {
-          provider: 'kakao',
+          provider,
           code: callback.code,
           redirectUri: transaction.redirectUri,
           codeVerifier: transaction.codeVerifier,
@@ -243,14 +263,14 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
           ? getSocialAuthFailureMessage(socialFailure)
           : socialFailure instanceof Error
             ? socialFailure.message
-            : '카카오 로그인에 실패했습니다. 다시 시도해 주세요.',
+            : '소셜 로그인에 실패했습니다. 다시 시도해 주세요.',
       );
     } finally {
       setIsSocialSubmitting(false);
     }
   };
 
-  const handleSocialSignup = async (name: string, phone?: string) => {
+  const handleSocialSignup = async (name: string, phone: string | undefined, marketingAgreed: boolean) => {
     if (!socialSignup) return;
     setIsSocialSubmitting(true);
     setSocialError('');
@@ -264,6 +284,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
           ...(phone === undefined ? {} : { phone }),
           termsAgreed: true,
           privacyAgreed: true,
+          marketingAgreed,
         },
         { remember: socialSignup.remember },
       );
@@ -362,7 +383,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
           email={socialSignup.email}
           isSubmitting={isSocialSubmitting}
           error={socialError || undefined}
-          onSubmit={(name, phone) => void handleSocialSignup(name, phone)}
+          onSubmit={(name, phone, marketingAgreed) => void handleSocialSignup(name, phone, marketingAgreed)}
         />
       ) : isSignup ? (
         <SignupForm
@@ -484,9 +505,16 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
               <button
                 type="button"
                 className="bg-white flex h-56 w-full items-center justify-center gap-12 rounded-8 border border-[#747775] px-20 text-label-l text-[#1f1f1f] focus-ring transition-colors hover:enabled:bg-surface disabled:cursor-not-allowed disabled:opacity-70"
-                disabled
+                disabled={
+                  isMockMode ||
+                  process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED !== 'true' ||
+                  !process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() ||
+                  process.env.NEXT_PUBLIC_OAUTH_CALLBACK_SECURITY_READY !== 'true' ||
+                  isSocialSubmitting
+                }
                 aria-describedby="social-login-note"
-                aria-label="Google로 로그인, 설정 준비 중"
+                aria-label="Google로 로그인"
+                onClick={() => void handleSocialLogin('google')}
               >
                 <Image
                   src="/oauth/google-signin-icon.svg"
@@ -510,7 +538,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
                 }
                 aria-describedby="social-login-note"
                 aria-label="카카오로 로그인"
-                onClick={() => void handleKakaoLogin()}
+                onClick={() => void handleSocialLogin('kakao')}
               >
                 {isSocialSubmitting ? (
                   '카카오 로그인 중…'

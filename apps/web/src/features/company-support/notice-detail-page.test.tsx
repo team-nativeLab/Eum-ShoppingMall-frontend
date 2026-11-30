@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getShopApi } from '@/lib/shop-api';
 import { NoticeDetailPage } from './notice-detail-page';
 
-const apiMocks = vi.hoisted(() => ({ list: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ list: vi.fn(), getById: vi.fn() }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: vi.fn() }));
 vi.mock('./support-shell', () => ({
   SupportShell: ({ children }: { children: ReactNode }) => <main>{children}</main>,
@@ -60,8 +60,13 @@ function renderDetail(noticeId: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.list.mockResolvedValue([newerNotice, notice, olderNotice]);
+  apiMocks.getById.mockImplementation(async (noticeId: string) => {
+    const match = [newerNotice, notice, olderNotice].find((item) => item.id === noticeId);
+    if (!match) throw new ApiError('NOT_FOUND', 'missing');
+    return match;
+  });
   vi.mocked(getShopApi).mockResolvedValue({
-    notices: { list: apiMocks.list },
+    notices: { list: apiMocks.list, getById: apiMocks.getById },
   } as unknown as ShopApi);
 });
 

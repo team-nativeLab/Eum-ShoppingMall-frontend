@@ -1,19 +1,21 @@
 import { sanitizeRedirectPath } from '@eum/api/redirect';
 
 const TRANSACTION_TTL_MS = 5 * 60 * 1000;
-const TRANSACTION_STORAGE_PREFIX = 'eum.oauth.kakao.transaction.v1.';
+const TRANSACTION_STORAGE_PREFIX = 'eum.oauth.';
 
-export interface KakaoOAuthTransaction {
-  provider: 'kakao';
+export interface SocialOAuthTransaction {
+  provider: 'google' | 'kakao';
   state: string;
   codeVerifier: string;
   redirectUri: string;
   returnPath: string;
   createdAt: number;
 }
+export type KakaoOAuthTransaction = SocialOAuthTransaction;
 
 export interface StartKakaoOAuthInput {
   mode: 'mock' | 'real';
+  provider?: 'google' | 'kakao';
   clientId?: string;
   redirectUri?: string;
   returnPath?: unknown;
@@ -29,7 +31,7 @@ function createRandomBase64Url(byteLength: number): string {
   return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 
-function validateRedirectUri(redirectUri: string): string {
+function validateRedirectUri(redirectUri: string, provider: 'google' | 'kakao'): string {
   let parsedRedirectUri: URL;
   try {
     parsedRedirectUri = new URL(redirectUri);
@@ -39,7 +41,7 @@ function validateRedirectUri(redirectUri: string): string {
   if (
     parsedRedirectUri.protocol !== 'https:' ||
     parsedRedirectUri.origin !== window.location.origin ||
-    parsedRedirectUri.pathname !== '/' ||
+    parsedRedirectUri.pathname !== `/auth/callback/${provider}` ||
     parsedRedirectUri.search !== '' ||
     parsedRedirectUri.hash !== ''
   ) {
@@ -49,8 +51,9 @@ function validateRedirectUri(redirectUri: string): string {
 }
 
 /** Kakao PKCE transaction을 시작하고 authorization URL을 반환합니다. */
-export async function startKakaoOAuth(input: StartKakaoOAuthInput): Promise<string> {
-  if (input.mode !== 'real') throw new Error('목 데모에서는 카카오 로그인을 사용할 수 없습니다.');
+export async function startSocialOAuth(input: StartKakaoOAuthInput): Promise<string> {
+  const provider = input.provider ?? 'kakao';
+  if (input.mode !== 'real') throw new Error('목 데모에서는 외부 로그인을 사용할 수 없습니다.');
   if (typeof window === 'undefined') throw new Error('브라우저에서 카카오 로그인을 시작해 주세요.');
 
   const clientId = input.clientId?.trim();
@@ -59,7 +62,7 @@ export async function startKakaoOAuth(input: StartKakaoOAuthInput): Promise<stri
     throw new Error('카카오 로그인 설정이 완료되지 않았습니다.');
   }
 
-  const redirectUri = validateRedirectUri(configuredRedirectUri);
+  const redirectUri = validateRedirectUri(configuredRedirectUri, provider);
   const state = createRandomBase64Url(32);
   const codeVerifier = createRandomBase64Url(64);
   const challengeBytes = await crypto.subtle.digest(
@@ -71,7 +74,7 @@ export async function startKakaoOAuth(input: StartKakaoOAuthInput): Promise<stri
     .replaceAll('/', '_')
     .replace(/=+$/, '');
   const transaction: KakaoOAuthTransaction = {
-    provider: 'kakao',
+    provider,
     state,
     codeVerifier,
     redirectUri,
@@ -81,22 +84,31 @@ export async function startKakaoOAuth(input: StartKakaoOAuthInput): Promise<stri
 
   try {
     window.sessionStorage.setItem(
-      `${TRANSACTION_STORAGE_PREFIX}${state}`,
+      `${TRANSACTION_STORAGE_PREFIX}${provider}.transaction.v1.${state}`,
       JSON.stringify(transaction),
     );
   } catch {
     throw new Error('브라우저 세션 저장소를 사용할 수 없어 로그인을 시작하지 못했습니다.');
   }
 
-  const authorizationUrl = new URL('https://kauth.kakao.com/oauth/authorize');
+  const authorizationUrl = new URL(
+    provider === 'kakao'
+      ? 'https://kauth.kakao.com/oauth/authorize'
+      : 'https://accounts.google.com/o/oauth2/v2/auth',
+  );
   authorizationUrl.searchParams.set('response_type', 'code');
   authorizationUrl.searchParams.set('client_id', clientId);
   authorizationUrl.searchParams.set('redirect_uri', redirectUri);
   authorizationUrl.searchParams.set('state', state);
   authorizationUrl.searchParams.set('code_challenge', codeChallenge);
   authorizationUrl.searchParams.set('code_challenge_method', 'S256');
-  authorizationUrl.searchParams.set('scope', 'account_email');
+  if (provider === 'google') authorizationUrl.searchParams.set('scope', 'openid email profile');
+  else authorizationUrl.searchParams.set('scope', 'account_email');
   return authorizationUrl.toString();
+}
+
+export function startKakaoOAuth(input: StartKakaoOAuthInput): Promise<string> {
+  return startSocialOAuth({ ...input, provider: 'kakao' });
 }
 
 /** 저장된 Kakao transaction을 state 일치 여부와 만료 시각을 검사해 한 번만 소비합니다. */
@@ -106,7 +118,7 @@ export function consumeKakaoOAuthTransaction(
 ): KakaoOAuthTransaction | null {
   if (
     typeof window === 'undefined' ||
-    provider !== 'kakao' ||
+    (provider !== 'kakao' && provider !== 'google') ||
     typeof state !== 'string' ||
     state.length < 20 ||
     state.length > 128
@@ -114,7 +126,7 @@ export function consumeKakaoOAuthTransaction(
     return null;
   }
 
-  const storageKey = `${TRANSACTION_STORAGE_PREFIX}${state}`;
+  const storageKey = `${TRANSACTION_STORAGE_PREFIX}${provider}.transaction.v1.${state}`;
   let serializedTransaction: string | null;
   try {
     serializedTransaction = window.sessionStorage.getItem(storageKey);
@@ -130,7 +142,7 @@ export function consumeKakaoOAuthTransaction(
       typeof parsedTransaction !== 'object' ||
       parsedTransaction === null ||
       !('provider' in parsedTransaction) ||
-      parsedTransaction.provider !== 'kakao' ||
+      parsedTransaction.provider !== provider ||
       !('state' in parsedTransaction) ||
       parsedTransaction.state !== state ||
       !('codeVerifier' in parsedTransaction) ||
@@ -149,7 +161,7 @@ export function consumeKakaoOAuthTransaction(
       return null;
     }
     return {
-      provider: 'kakao',
+      provider,
       state: parsedTransaction.state,
       codeVerifier: parsedTransaction.codeVerifier,
       redirectUri: parsedTransaction.redirectUri,

@@ -11,12 +11,14 @@ import { ChevronDown, LockKeyhole, MapPin, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { getWebApiConfig } from '@/lib/api-config';
+import { getShopApi } from '@/lib/shop-api';
 import { type MyPageData } from './mypage-data';
 import { profileEditGrant } from './mypage-profile-edit-grant';
 import { shouldShowPresentationRows } from './mypage-utils';
 import { DividerTitle, NoticeResult, type LocalNotice } from './mypage-ui';
 import { PasswordChangeDemoModal } from './password-change-demo-modal';
 import { ADDRESS_LAYOUT_SAMPLE_KEYS, ADDRESS_LAYOUT_SAMPLE } from './mypage-presentation-fixtures';
+import { getMemberAuth } from '@/lib/member-auth';
 
 export function ProfileView({
   member,
@@ -30,8 +32,10 @@ export function ProfileView({
   const [reauthError, setReauthError] = useState('');
   const [name, setName] = useState(member.name);
   const [phone, setPhone] = useState(member.phone ?? '');
-  const [smsOptIn, setSmsOptIn] = useState(true);
-  const [emailOptIn, setEmailOptIn] = useState(false);
+  const [marketingAgreed, setMarketingAgreed] = useState(member.marketingAgreed ?? false);
+  const [isConsentSaving, setIsConsentSaving] = useState(false);
+  const [isProfileSaving, setIsProfileSaving] = useState(false);
+  const isRealMode = getWebApiConfig().mode === 'real';
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [isPhoneModalOpen, setIsPhoneModalOpen] = useState(false);
   const [notice, setNotice] = useState<LocalNotice>(null);
@@ -85,14 +89,21 @@ export function ProfileView({
     );
   return (
     <div className="space-y-24">
-      <p className="rounded-8 bg-info-tint p-12 text-body-s text-info">
-        데모 화면입니다. 입력한 변경 내용은 현재 화면에만 반영되며 서버에는 저장되지 않습니다.
-      </p>
+      {!isRealMode ? (
+        <p className="rounded-8 bg-info-tint p-12 text-body-s text-info">
+          데모 화면입니다. 입력한 변경 내용은 현재 화면에만 반영되며 서버에는 저장되지 않습니다.
+        </p>
+      ) : null}
       <section>
         <DividerTitle>기본 정보</DividerTitle>
         <ProfileRow label="이메일">
           <TextField label="이메일" isLabelHidden type="email" value={member.email} disabled />
         </ProfileRow>
+        {member.joinedAt ? (
+          <ProfileRow label="가입일">
+            <p className="py-10 text-body-s">{new Intl.DateTimeFormat('ko-KR').format(new Date(member.joinedAt))}</p>
+          </ProfileRow>
+        ) : null}
         <ProfileRow label="이름">
           <TextField
             label="이름"
@@ -109,13 +120,13 @@ export function ProfileView({
               value={phone}
               onChange={(event) => setPhone(event.target.value)}
             />
-            <Button variant="secondary" onClick={() => setIsPhoneModalOpen(true)}>
+            <Button variant="secondary" onClick={() => setIsPhoneModalOpen(true)} disabled={isRealMode}>
               변경
             </Button>
           </div>
         </ProfileRow>
         <ProfileRow label="비밀번호">
-          <Button variant="secondary" onClick={() => setIsPasswordModalOpen(true)}>
+          <Button variant="secondary" onClick={() => setIsPasswordModalOpen(true)} disabled={isRealMode}>
             비밀번호 변경
           </Button>
         </ProfileRow>
@@ -124,11 +135,32 @@ export function ProfileView({
         <DividerTitle>수신 동의</DividerTitle>
         <div className="flex flex-wrap items-center gap-16 border-b border-line py-14">
           <span className="w-112 shrink-0 text-label-s">마케팅 정보</span>
-          <Checkbox checked={smsOptIn} onChange={(event) => setSmsOptIn(event.target.checked)}>
-            SMS 수신 동의
-          </Checkbox>
-          <Checkbox checked={emailOptIn} onChange={(event) => setEmailOptIn(event.target.checked)}>
-            이메일 수신 동의
+          <Checkbox
+            checked={marketingAgreed}
+            disabled={isConsentSaving}
+            onChange={async (event) => {
+              const agreed = event.target.checked;
+              if (getWebApiConfig().mode !== 'real') {
+                setMarketingAgreed(agreed);
+                setNotice({ tone: 'info', message: '변경 내용은 현재 화면에만 반영되며 서버에는 저장되지 않습니다.' });
+                return;
+              }
+              if (agreed === marketingAgreed) return;
+              setIsConsentSaving(true);
+              try {
+                const auth = await getMemberAuth();
+                if (!auth.updateMarketingConsent) throw new Error('마케팅 동의 API를 사용할 수 없습니다.');
+                const result = await auth.updateMarketingConsent(agreed);
+                setMarketingAgreed(result.agreed);
+                setNotice({ tone: 'info', message: `마케팅 수신 동의가 ${result.agreed ? '설정' : '철회'}되었습니다. (${new Intl.DateTimeFormat('ko-KR').format(new Date(result.changedAt))})` });
+              } catch {
+                setNotice({ tone: 'warning', message: '마케팅 동의 상태를 변경하지 못했습니다. 다시 시도해 주세요.' });
+              } finally {
+                setIsConsentSaving(false);
+              }
+            }}
+          >
+            마케팅 정보 수신 동의
           </Checkbox>
         </div>
         <p className="mt-4 text-caption text-text-3">
@@ -139,16 +171,24 @@ export function ProfileView({
         <Button variant="secondary" size="l" onClick={() => router.push('/mypage/profile')}>
           취소
         </Button>
-        <Button
-          size="l"
-          onClick={() =>
-            setNotice({
-              tone: 'info',
-              message: '변경 내용은 현재 화면에만 반영되며 서버에는 저장되지 않습니다.',
-            })
+        <Button size="l" disabled={isProfileSaving} onClick={() => void (async () => {
+          if (!isRealMode) {
+            setNotice({ tone: 'info', message: '변경 내용은 현재 화면에만 반영되며 서버에는 저장되지 않습니다.' });
+            return;
           }
-        >
-          저장
+          setIsProfileSaving(true);
+          try {
+            const updateProfile = (await getShopApi()).members.updateCurrentProfile;
+            if (!updateProfile) throw new Error('회원 정보 변경 API를 사용할 수 없습니다.');
+            await updateProfile({ name: name.trim(), phone: phone.trim() });
+            setNotice({ tone: 'info', message: '회원 정보를 서버에 저장했습니다.' });
+          } catch {
+            setNotice({ tone: 'warning', message: '회원 정보를 저장하지 못했습니다. 다시 시도해 주세요.' });
+          } finally {
+            setIsProfileSaving(false);
+          }
+        })()}>
+          {isProfileSaving ? '저장 중…' : '저장'}
         </Button>
       </div>
       <div className="flex justify-end">
@@ -157,6 +197,7 @@ export function ProfileView({
         </Button>
       </div>
       <NoticeResult notice={notice} />
+      {isRealMode ? <p className="text-center text-caption text-text-3">휴대폰 번호 인증과 비밀번호 변경은 서버 기능 준비 후 사용할 수 있습니다.</p> : null}
       <PasswordChangeDemoModal
         isOpen={isPasswordModalOpen}
         onClose={() => setIsPasswordModalOpen(false)}
@@ -278,7 +319,9 @@ export function AddressesView({
   const [form, setForm] = useState<AddressFormState>(EMPTY_ADDRESS_FORM);
   const [pendingDelete, setPendingDelete] = useState<LocalAddress | null>(null);
   const [notice, setNotice] = useState<LocalNotice>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const isPresentationMode = shouldShowPresentationRows(getWebApiConfig().mode);
+  const isRealMode = getWebApiConfig().mode === 'real';
   const openNew = useCallback(() => {
     if (addresses.length >= 7) {
       setNotice({ tone: 'warning', message: '배송지는 최대 7개까지 등록할 수 있습니다.' });
@@ -299,7 +342,7 @@ export function AddressesView({
     setForm({ ...address, isDefault: address.isDefault });
     setIsModalOpen(true);
   };
-  const save = () => {
+  const save = async () => {
     if (
       !form.label.trim() ||
       !form.recipientName.trim() ||
@@ -308,6 +351,41 @@ export function AddressesView({
       !form.address1.trim()
     )
       return;
+    const addressInput = {
+      label: form.label.trim(),
+      recipientName: form.recipientName.trim(),
+      phone: form.phone.trim(),
+      postalCode: form.postalCode.trim(),
+      address1: form.address1.trim(),
+      address2: form.address2.trim(),
+      isDefault: form.isDefault || addresses.length === 0,
+    };
+    if (isRealMode) {
+      setIsSaving(true);
+      try {
+        const addressApi = (await getShopApi()).addresses;
+        const savedAddress = editingAddressId
+          ? await addressApi.update?.(editingAddressId, addressInput)
+          : await addressApi.create?.(addressInput);
+        if (!savedAddress) throw new Error('배송지 API를 사용할 수 없습니다.');
+        const saved: LocalAddress = { ...savedAddress, deliveryNote: '' };
+        setAddresses((previous) => {
+          const normalized = saved.isDefault
+            ? previous.map((address) => ({ ...address, isDefault: false }))
+            : previous;
+          return editingAddressId
+            ? normalized.map((address) => (address.id === editingAddressId ? saved : address))
+            : [...normalized, saved];
+        });
+        setNotice({ tone: 'info', message: '배송지 정보를 서버에 저장했습니다.' });
+        setIsModalOpen(false);
+      } catch {
+        setNotice({ tone: 'warning', message: '배송지 정보를 저장하지 못했습니다. 다시 시도해 주세요.' });
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
     setAddresses((previous) => {
       const normalized = form.isDefault
         ? previous.map((address) => ({ ...address, isDefault: false }))
@@ -333,8 +411,24 @@ export function AddressesView({
     });
     setIsModalOpen(false);
   };
-  const remove = () => {
+  const remove = async () => {
     if (!pendingDelete || pendingDelete.isDefault) return;
+    if (isRealMode) {
+      setIsSaving(true);
+      try {
+        const deleteAddress = (await getShopApi()).addresses.delete;
+        if (!deleteAddress) throw new Error('배송지 삭제 API를 사용할 수 없습니다.');
+        await deleteAddress(pendingDelete.id);
+        setAddresses((previous) => previous.filter((address) => address.id !== pendingDelete.id));
+        setPendingDelete(null);
+        setNotice({ tone: 'info', message: '배송지를 서버에서 삭제했습니다.' });
+      } catch {
+        setNotice({ tone: 'warning', message: '배송지를 삭제하지 못했습니다. 다시 시도해 주세요.' });
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
     setAddresses((previous) => previous.filter((address) => address.id !== pendingDelete.id));
     setPendingDelete(null);
     setNotice({
@@ -398,6 +492,7 @@ export function AddressesView({
                       <Button
                         size="s"
                         variant="secondary"
+                        disabled={isSaving}
                         onClick={() => setPendingDelete(row.address)}
                       >
                         삭제
@@ -429,8 +524,9 @@ export function AddressesView({
         </>
       )}
       <p className="mt-12 text-caption text-text-3">
-        배송지와 요청사항 변경은 현재 화면에만 임시 보관됩니다. 배송지는 최대 7개까지 등록할 수
-        있으며, 기본 배송지는 삭제할 수 없습니다.
+        {isRealMode
+          ? '배송 요청사항은 서버 주소록 필드에 없어 저장하지 않습니다. 기본 배송지는 삭제할 수 없습니다.'
+          : '배송지와 요청사항 변경은 현재 화면에만 임시 보관됩니다. 배송지는 최대 7개까지 등록할 수 있으며, 기본 배송지는 삭제할 수 없습니다.'}
       </p>
       {addresses.length >= 7 ? (
         <NoticeInline className="mt-8" tone="warning">
@@ -445,11 +541,11 @@ export function AddressesView({
         className="relative max-w-640"
         actions={
           <>
-            <Button variant="secondary" onClick={() => setIsModalOpen(false)}>
+            <Button variant="secondary" onClick={() => setIsModalOpen(false)} disabled={isSaving}>
               취소
             </Button>
-            <Button onClick={save} disabled={!isFormReady}>
-              저장
+            <Button onClick={() => void save()} disabled={!isFormReady || isSaving}>
+              {isSaving ? '저장 중…' : '저장'}
             </Button>
           </>
         }
@@ -517,7 +613,7 @@ export function AddressesView({
             onChange={(event) => updateForm('address2', event.target.value)}
             className="sm:col-span-2"
           />
-          <label className="rounded-8 focus-within:ring-1 focus-within:ring-text-1 sm:col-span-2">
+          {!isRealMode ? <label className="rounded-8 focus-within:ring-1 focus-within:ring-text-1 sm:col-span-2">
             <span className="mb-8 block text-label-m">배송 요청사항</span>
             <div className="relative w-full">
               <select
@@ -535,7 +631,7 @@ export function AddressesView({
                 className="pointer-events-none absolute top-1/2 right-14 -translate-y-1/2 text-text-1"
               />
             </div>
-          </label>
+          </label> : null}
           <Checkbox
             checked={form.isDefault}
             onChange={(event) => updateForm('isDefault', event.target.checked)}
@@ -552,11 +648,11 @@ export function AddressesView({
         tone="danger"
         actions={
           <>
-            <Button variant="secondary" onClick={() => setPendingDelete(null)}>
+            <Button variant="secondary" onClick={() => setPendingDelete(null)} disabled={isSaving}>
               취소
             </Button>
-            <Button variant="danger" onClick={remove}>
-              삭제
+            <Button variant="danger" onClick={() => void remove()} disabled={isSaving}>
+              {isSaving ? '삭제 중…' : '삭제'}
             </Button>
           </>
         }

@@ -7,8 +7,12 @@ import { getShopApi } from '@/lib/shop-api';
 export function useProductQuestionsQuery(productId: string) {
   return useQuery({
     queryKey: ['product-questions', productId],
-    queryFn: async ({ signal }) =>
-      (await getShopApi()).products.listQuestions(productId, { signal }),
+    queryFn: async ({ signal }) => {
+      const result = await (await getShopApi()).products.listQuestions(productId, { signal });
+      return Array.isArray(result)
+        ? { items: result, page: 0, pageSize: result.length, totalCount: result.length }
+        : result;
+    },
     enabled: productId.length > 0,
   });
 }
