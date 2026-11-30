@@ -27,16 +27,15 @@ type User = ReturnType<typeof userEvent.setup>;
 const DUPLICATE_EMAIL_MESSAGE = '이미 사용 중인 이메일입니다. 다른 이메일을 입력해 주세요.';
 const REAL_MODE_NOTICE = '전화 인증 API가 준비되기 전까지 실서비스 회원가입을 이용할 수 없습니다.';
 
-/** 1단계 입력: 이메일 중복 확인 → 이메일 인증번호 받기 → 입력 → 확인까지 마칩니다. 다음 버튼은 누르지 않습니다. */
+/** 1단계 입력: 인증 번호 받기(중복 확인 포함) → 인증번호 입력 → 인증 확인까지 마칩니다. 다음 버튼은 누르지 않습니다. */
 async function verifyEmailStep(user: User, emailValue = 'member@example.com') {
   await user.type(screen.getByRole('textbox', { name: '이메일' }), emailValue);
-  await user.click(screen.getByRole('button', { name: '중복 확인' }));
+  await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
   await screen.findByText('사용 가능한 이메일입니다.', { selector: '[role="status"]' });
-  await user.click(screen.getByRole('button', { name: '이메일 인증번호 받기' }));
   const issuedMessage = await screen.findByText(/목 이메일 인증번호 \d{6}/);
   const issuedCode = issuedMessage.textContent?.match(/목 이메일 인증번호 (\d{6})/)?.[1] ?? '';
   await user.type(screen.getByRole('textbox', { name: '이메일 인증번호' }), issuedCode);
-  await user.click(screen.getByRole('button', { name: '이메일 인증 확인' }));
+  await user.click(screen.getByRole('button', { name: '인증 확인' }));
 }
 
 /** 1단계를 통과해 2단계 제목이 보일 때까지 진행합니다. */
@@ -207,7 +206,7 @@ describe('SignupPageView', () => {
     });
   });
 
-  it('renders the /signup route without account tabs, one page h1, and a step indicator on the first step', () => {
+  it('renders the /signup route without account tabs and one page h1 on the first step', () => {
     render(<SignupPageView />);
 
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
@@ -216,8 +215,30 @@ describe('SignupPageView', () => {
     expect(headings[0]).toHaveTextContent('회원가입');
     expect(headings[0]?.closest('section')).toHaveClass('max-w-480');
     expect(screen.getByRole('heading', { level: 2, name: '이메일 확인' })).toBeInTheDocument();
-    expect(screen.getByText('1 / 4')).toBeInTheDocument();
-    expect(document.querySelector('li[aria-current="step"]')).toHaveTextContent('1. 이메일');
+  });
+
+  it('gives the email and phone request and confirm buttons one fixed width and height class, also while disabled', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<SignupPageView />);
+
+    // 1단계: 인증 번호 받기와 인증 확인은 같은 규격을 씁니다. 인증 확인은 발급 전이라 비활성입니다.
+    await user.type(screen.getByRole('textbox', { name: '이메일' }), 'member@example.com');
+    await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
+    await screen.findByText('사용 가능한 이메일입니다.', { selector: '[role="status"]' });
+    for (const buttonName of ['인증 번호 받기', '인증 확인']) {
+      expect(screen.getByRole('button', { name: buttonName })).toHaveClass('w-140', 'h-48');
+    }
+    expect(screen.getByRole('button', { name: '인증 확인' })).toBeDisabled();
+    unmount();
+
+    // 3단계: 인증번호 받기와 확인도 같은 규격입니다. 확인은 인증번호 발급 전이라 비활성입니다.
+    render(<SignupPageView />);
+    await passEmailStep(user);
+    await passPasswordStep(user);
+    for (const buttonName of ['인증번호 받기', '확인']) {
+      expect(screen.getByRole('button', { name: buttonName })).toHaveClass('w-140', 'h-48');
+    }
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled();
   });
 
   it('links back to /login from the standalone signup route', () => {
@@ -236,7 +257,7 @@ describe('SignupPageView', () => {
 
     const emailInput = screen.getByRole('textbox', { name: '이메일' });
     await user.type(emailInput, 'member@example.com');
-    await user.click(screen.getByRole('button', { name: '중복 확인' }));
+    await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
 
     const duplicateMessage = DUPLICATE_EMAIL_MESSAGE;
     await waitFor(() => expect(emailInput).toHaveAttribute('aria-invalid', 'true'));
@@ -255,7 +276,7 @@ describe('SignupPageView', () => {
 
     const emailInput = screen.getByRole('textbox', { name: '이메일' });
     await user.type(emailInput, 'member@example.com');
-    await user.click(screen.getByRole('button', { name: '중복 확인' }));
+    await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
 
     await waitFor(() =>
       expect(
@@ -276,7 +297,7 @@ describe('SignupPageView', () => {
 
     const emailInput = screen.getByRole('textbox', { name: '이메일' });
     await user.type(emailInput, 'member@example.com');
-    await user.click(screen.getByRole('button', { name: '중복 확인' }));
+    await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
     const duplicateMessage = DUPLICATE_EMAIL_MESSAGE;
     await waitFor(() => expect(emailInput).toHaveAttribute('aria-invalid', 'true'));
 
@@ -302,7 +323,7 @@ describe('SignupPageView', () => {
     render(<SignupPageView />);
 
     await user.type(screen.getByRole('textbox', { name: '이메일' }), 'member@example.com');
-    await user.click(screen.getByRole('button', { name: '중복 확인' }));
+    await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '이메일을 확인하지 못했습니다. 다시 시도해 주세요.',
@@ -325,11 +346,33 @@ describe('SignupPageView', () => {
 
     const emailInput = screen.getByRole('textbox', { name: '이메일' });
     await user.type(emailInput, 'first@example.com');
-    await user.click(screen.getByRole('button', { name: '중복 확인' }));
+    await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
     await user.type(emailInput, 'x');
     await act(async () => rejectPendingCheck(new Error('network down')));
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('does not issue an email code from a late available response after the email has changed', async () => {
+    const user = userEvent.setup();
+    let resolvePendingCheck: (isAvailable: boolean) => void = () => undefined;
+    authMock.isEmailAvailable.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        resolvePendingCheck = resolve;
+      }),
+    );
+    render(<SignupPageView />);
+
+    const emailInput = screen.getByRole('textbox', { name: '이메일' });
+    await user.type(emailInput, 'first@example.com');
+    await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
+    await user.type(emailInput, 'x');
+    await act(async () => resolvePendingCheck(true));
+
+    // 이미 바뀐 이메일의 '사용 가능' 응답은 버려지므로, 인증번호는 발급되지 않고 입력란은 비활성으로 남습니다.
+    expect(screen.queryByText('사용 가능한 이메일입니다.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/목 이메일 인증번호 \d{6}/)).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '이메일 인증번호' })).toBeDisabled();
   });
 
   it('does not show a previous duplicate result after the email has been edited back', async () => {
@@ -346,7 +389,7 @@ describe('SignupPageView', () => {
 
     const emailInput = screen.getByRole('textbox', { name: '이메일' });
     await user.type(emailInput, 'first@example.com');
-    await user.click(screen.getByRole('button', { name: '중복 확인' }));
+    await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
     await user.type(emailInput, 'x');
     await act(async () => resolvePendingCheck(false));
 
@@ -377,27 +420,27 @@ describe('SignupPageView', () => {
     await user.type(screen.getByRole('textbox', { name: '이메일' }), 'member@example.com');
     await user.click(screen.getByRole('button', { name: '다음' }));
     expect(screen.getByRole('heading', { level: 2, name: '이메일 확인' })).toBeInTheDocument();
-    expect(screen.getByText('이메일 중복 확인을 완료해 주세요.')).toBeInTheDocument();
+    expect(screen.getByText('인증 번호 받기를 눌러 이메일을 확인해 주세요.')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '중복 확인' }));
+    await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
     await screen.findByText('사용 가능한 이메일입니다.', { selector: '[role="status"]' });
+    const issuedMessage = await screen.findByText(/목 이메일 인증번호 \d{6}/);
+    // 중복 확인과 인증번호 발급이 끝났어도 인증 확인 전이라 다음 단계는 막힙니다.
     await user.click(screen.getByRole('button', { name: '다음' }));
     expect(screen.getByRole('heading', { level: 2, name: '이메일 확인' })).toBeInTheDocument();
     expect(screen.getByText('이메일 인증번호를 받아 입력하고 확인해 주세요.')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '이메일 인증번호 받기' }));
-    const issuedMessage = await screen.findByText(/목 이메일 인증번호 \d{6}/);
     const issuedCode = issuedMessage.textContent?.match(/목 이메일 인증번호 (\d{6})/)?.[1] ?? '';
     const wrongCode = issuedCode === '000000' ? '111111' : '000000';
     await user.type(screen.getByRole('textbox', { name: '이메일 인증번호' }), wrongCode);
-    await user.click(screen.getByRole('button', { name: '이메일 인증 확인' }));
+    await user.click(screen.getByRole('button', { name: '인증 확인' }));
     expect(screen.getByRole('alert')).toHaveTextContent('이메일 인증번호가 일치하지 않습니다.');
     await user.click(screen.getByRole('button', { name: '다음' }));
     expect(screen.getByRole('heading', { level: 2, name: '이메일 확인' })).toBeInTheDocument();
 
     await user.clear(screen.getByRole('textbox', { name: '이메일 인증번호' }));
     await user.type(screen.getByRole('textbox', { name: '이메일 인증번호' }), issuedCode);
-    await user.click(screen.getByRole('button', { name: '이메일 인증 확인' }));
+    await user.click(screen.getByRole('button', { name: '인증 확인' }));
     expect(screen.getByText('이메일 인증이 완료되었습니다.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '다음' }));
     await screen.findByRole('heading', { level: 2, name: '비밀번호와 이름 입력' });
@@ -512,7 +555,7 @@ describe('SignupPageView', () => {
     expect(screen.queryByText('사용 가능한 이메일입니다.')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '다음' }));
     expect(screen.getByRole('heading', { level: 2, name: '이메일 확인' })).toBeInTheDocument();
-    expect(screen.getByText('이메일 중복 확인을 완료해 주세요.')).toBeInTheDocument();
+    expect(screen.getByText('인증 번호 받기를 눌러 이메일을 확인해 주세요.')).toBeInTheDocument();
 
     // 1단계 폼에 남은 제출 이벤트도 가입으로 이어지지 않습니다.
     fireEvent.submit(screen.getByRole('button', { name: '다음' }).closest('form')!);
@@ -576,14 +619,13 @@ describe('SignupPageView', () => {
     render(<SignupPageView />);
 
     await user.type(screen.getByRole('textbox', { name: '이메일' }), 'member@example.com');
-    await user.click(screen.getByRole('button', { name: '중복 확인' }));
+    await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
     await screen.findByText('사용 가능한 이메일입니다.', { selector: '[role="status"]' });
-    await user.click(screen.getByRole('button', { name: '이메일 인증번호 받기' }));
     const issuedMessage = await screen.findByText(/목 이메일 인증번호 \d{6}/);
     const issuedCode = issuedMessage.textContent?.match(/목 이메일 인증번호 (\d{6})/)?.[1] ?? '';
 
     const codeInput = screen.getByRole('textbox', { name: '이메일 인증번호' });
-    const verifyButton = screen.getByRole('button', { name: '이메일 인증 확인' });
+    const verifyButton = screen.getByRole('button', { name: '인증 확인' });
     expect(verifyButton).toBeDisabled();
     await user.type(codeInput, issuedCode);
     expect(verifyButton).toBeEnabled();
@@ -591,7 +633,7 @@ describe('SignupPageView', () => {
 
     expect(codeInput).toBeDisabled();
     expect(screen.getByText('이메일 인증이 완료되었습니다.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '이메일 인증 확인' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '인증 확인' })).toBeDisabled();
     // 인증이 끝나면 발급 안내 문구는 남지 않습니다.
     expect(screen.queryByText(/목 이메일 인증번호를 만들었습니다/)).not.toBeInTheDocument();
   });
@@ -601,9 +643,8 @@ describe('SignupPageView', () => {
     render(<SignupPageView />);
 
     await user.type(screen.getByRole('textbox', { name: '이메일' }), 'member@example.com');
-    await user.click(screen.getByRole('button', { name: '중복 확인' }));
+    await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
     await screen.findByText('사용 가능한 이메일입니다.', { selector: '[role="status"]' });
-    await user.click(screen.getByRole('button', { name: '이메일 인증번호 받기' }));
     const issuedMessage = await screen.findByText(/목 이메일 인증번호 \d{6}/);
     const issuedCode = issuedMessage.textContent?.match(/목 이메일 인증번호 (\d{6})/)?.[1] ?? '';
     const wrongCode = issuedCode === '000000' ? '111111' : '000000';
@@ -667,14 +708,19 @@ describe('SignupPageView', () => {
     expect(screen.getByRole('heading', { level: 2, name: '휴대폰 번호 입력' })).toBeInTheDocument();
   });
 
-  it('does not issue an email code before the email duplicate check passes', async () => {
+  it('does not issue an email code when the duplicate check finds the email already in use', async () => {
     const user = userEvent.setup();
+    authMock.isEmailAvailable.mockResolvedValueOnce(false);
     render(<SignupPageView />);
 
     await user.type(screen.getByRole('textbox', { name: '이메일' }), 'member@example.com');
-    await user.click(screen.getByRole('button', { name: '이메일 인증번호 받기' }));
+    await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
 
-    expect(screen.getByRole('alert')).toHaveTextContent('이메일 중복 확인을 먼저 완료해 주세요.');
+    // 인증 번호 받기는 중복 확인을 먼저 실행하므로, 이미 쓰는 이메일이면 인증번호를 보내지 않습니다.
+    expect(
+      await screen.findByText(DUPLICATE_EMAIL_MESSAGE, { selector: '[role="status"]' }),
+    ).toBeInTheDocument();
+    expect(authMock.isEmailAvailable).toHaveBeenCalledWith('member@example.com');
     expect(screen.queryByText(/목 이메일 인증번호 \d{6}/)).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '이메일 인증번호' })).toBeDisabled();
   });
@@ -691,7 +737,6 @@ describe('SignupPageView', () => {
     expect(
       await screen.findByRole('heading', { level: 2, name: '이메일 확인' }),
     ).toBeInTheDocument();
-    expect(screen.getByText('1 / 4')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '이메일' })).toHaveValue('');
   });
 
@@ -729,9 +774,8 @@ describe('SignupPageView', () => {
       expect(
         screen.getByText(REAL_MODE_NOTICE, { selector: '[role="status"]' }),
       ).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: '중복 확인' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: '이메일 인증번호 받기' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: '이메일 인증 확인' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: '인증 번호 받기' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: '인증 확인' })).toBeDisabled();
       expect(screen.getByRole('button', { name: '다음' })).toHaveAttribute('aria-disabled', 'true');
 
       await user.type(screen.getByRole('textbox', { name: '이메일' }), 'member@example.com');
