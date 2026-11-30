@@ -29,6 +29,8 @@ Web의 `real` 모드는 일부 구매자 조회와 회원 로그인을 실제 �
 
 Admin의 `real` 모드는 대시보드 집계(`dashboard.getAdminSummary`, `GET /api/v1/admin/dashboard`), 홈 편성(`home.getAdminContent`, `GET /api/v1/admin/home`; `home.saveAdminContent`, `PUT /api/v1/admin/home`), 고객지원의 1:1 문의·상품 문의·리뷰·FAQ·공지 Swagger API를 지원합니다. 조회 기간은 `TODAY`(오늘), `WEEK`(최근 7일), `MONTH`(최근 30일)이며, 결제 완료 주문 수·매출·신규 회원 수·현재 대기 문의 수를 표시합니다. 대기 문의 수는 조회 기간과 무관한 현재 값입니다. API 응답의 대기 견적 수는 제거된 견적 흐름에 따라 화면에 표시하지 않습니다. Admin 인증·token wiring·권한 연결은 아직 미구현이므로 보호 API의 실제 화면 사용과 E2E는 검증되지 않았습니다. 홈 추천 상품 편집은 상품 목록 API 연결 전까지 real mode에서 사용할 수 없으며, 기존 서버 추천 상품 ID는 전체 저장 payload에 보존됩니다. 그 밖의 연결되지 않은 API는 `NOT_IMPLEMENTED` 오류를 반환합니다.
 
+Admin real mode는 기존 고객지원 API와 함께 주문·회원 목록 및 상세 조회와 회원 상태 변경 계약을 지원합니다. 회원 상태 변경은 현재 회원 상세를 먼저 조회하며, `WITHDRAWN` 상태이거나 상세 상태를 확인할 수 없으면 PATCH하지 않습니다. 클라이언트의 사전 조회만으로 조회와 변경 사이의 상태 경쟁을 막을 수 없으므로, 서버도 상태 변경 시점에 회원 상태를 원자적으로 검증해야 합니다. 주문 상태 변경·송장 등록은 상태 전이 규칙 확인 전까지, 주문 취소는 취소 허용 상태 계약 확인 전까지 연결되지 않았습니다. 보호된 API를 실제로 사용하려면 Admin 인증과 token wiring이 먼저 연결되어야 하며, 실제 Admin OTP/MFA 인증은 별도 범위입니다.
+
 `mock` 모드에서는 화면과 로그인에 목 API·목 인증을 사용합니다. 상품명·가격·이름·전화번호처럼 서버에서 와야 할 값을 화면 코드에 하드코딩하지 않습니다.
 
 ## 기술 스택

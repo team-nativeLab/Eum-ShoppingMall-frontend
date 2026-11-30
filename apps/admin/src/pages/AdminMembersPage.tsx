@@ -76,7 +76,7 @@ async function loadMemberOrderCounts(
 }
 
 /** 회원 검색, 가입일 필터, 정렬 및 페이지 이동을 제공합니다. */
-export function AdminMembersPage() {
+function MockAdminMembersPage() {
   const [memberTab, setMemberTab] = useState<'all' | 'withdrawn'>('all');
   const [searchInput, setSearchInput] = useState('');
   const [searchKeyword, setSearchKeyword] = useState('');
@@ -426,4 +426,116 @@ export function AdminMembersPage() {
       ) : null}
     </section>
   );
+}
+
+function RealAdminMembersPage() {
+  const [input, setInput] = useState('');
+  const [keyword, setKeyword] = useState('');
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(20);
+  const query = useQuery({
+    queryKey: ['admin', 'members', 'contract-list', page, size, keyword],
+    queryFn: ({ signal }) =>
+      getShopApi().then((api) =>
+        api.adminMembers.list({ page: page - 1, size, keyword: keyword || undefined }, { signal }),
+      ),
+  });
+  if (query.isPending) return <AdminLoading label="회원 목록을 불러오고 있습니다." />;
+  if (query.isError)
+    return (
+      <AdminError
+        title="회원 목록을 불러오지 못했습니다"
+        description="회원 조회 권한과 API 연결을 확인해 주세요."
+        onRetry={() => void query.refetch()}
+      />
+    );
+  const result = query.data;
+  return (
+    <section aria-label="회원 관리">
+      <AdminPageHeader
+        title="회원 관리"
+        description={`현재 조건 전체 ${result.totalElements.toLocaleString('ko-KR')}명`}
+        descriptionPlacement="inline"
+      />
+      <AdminNotice tone="warning" className="mb-16">
+        탈퇴 회원 전용 목록은 상태별 API 필터가 없어 연결되지 않았습니다. 목록은 현재 페이지이며
+        전체 명단을 의미하지 않습니다.
+      </AdminNotice>
+      <form
+        className="mb-16 flex gap-8"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setKeyword(input.trim());
+          setPage(1);
+        }}
+      >
+        <label className="sr-only" htmlFor="admin-member-keyword">
+          회원 이름 또는 이메일 검색
+        </label>
+        <input
+          id="admin-member-keyword"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="이름 또는 이메일 검색"
+          className="rounded-8 border border-line-control px-12 py-8"
+        />
+        <Button type="submit">검색</Button>
+        <label>
+          페이지 크기{' '}
+          <select
+            value={size}
+            onChange={(e) => {
+              setSize(Number(e.target.value));
+              setPage(1);
+            }}
+          >
+            <option value={20}>20</option>
+            <option value={50}>50</option>
+            <option value={100}>100</option>
+          </select>
+        </label>
+      </form>
+      {result.content.length === 0 ? (
+        <AdminEmpty title="회원이 없습니다" />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-650 border-collapse text-left text-body-s">
+            <thead>
+              <tr>
+                {['이름', '이메일', '권한', '상태', '가입일'].map((x) => (
+                  <th key={x} className="px-12 py-10">
+                    {x}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {result.content.map((m) => (
+                <tr key={m.id} className="border-t border-line">
+                  <td className="px-12 py-12">
+                    <Link to={`/members/${m.id}`} className="text-primary underline">
+                      {m.name}
+                    </Link>
+                  </td>
+                  <td className="px-12 py-12">{m.email}</td>
+                  <td className="px-12 py-12">{m.role}</td>
+                  <td className="px-12 py-12">{m.status}</td>
+                  <td className="px-12 py-12">{formatAdminDate(m.createdAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <Pagination
+        currentPage={page}
+        totalPages={Math.max(1, result.totalPages)}
+        onPageChange={setPage}
+        className="mt-20 flex justify-center"
+      />
+    </section>
+  );
+}
+export function AdminMembersPage() {
+  return getAdminApiConfig().mode === 'real' ? <RealAdminMembersPage /> : <MockAdminMembersPage />;
 }

@@ -11,6 +11,12 @@ import type {
   AdminShopEvent,
   AdminSupplier,
   AdminOrder,
+  AdminApiPage,
+  AdminOrderSummaryDto,
+  AdminOrderApiStatus,
+  AdminOrderDetailDto,
+  AdminMemberSummaryDto,
+  AdminMemberDetailDto,
   AdminClaim,
   Brand,
   BrandSummary,
@@ -114,6 +120,15 @@ export interface PageParams {
   pageSize?: number;
 }
 
+export interface AdminApiPageParams {
+  page: number;
+  size: number;
+  keyword?: string;
+  status?: AdminOrderApiStatus;
+  memberId?: string;
+  orderNo?: string;
+}
+
 export interface AdminInquiryListParams extends PageParams {
   status?: InquiryStatus;
 }
@@ -148,6 +163,9 @@ export type AdminShopEventInput = Omit<AdminShopEvent, 'id'> & { id?: string };
 export type AdminOrderUpdate = Partial<
   Pick<AdminOrder, 'status' | 'trackingCarrier' | 'trackingNumber' | 'adminMemo'>
 >;
+export interface AdminOrderMemoUpdate {
+  adminMemo: string;
+}
 export type AdminClaimUpdate = Partial<Pick<AdminClaim, 'status' | 'adminMemo'>>;
 export type AdminCouponInput = Omit<AdminCoupon, 'id' | 'issuedCount' | 'usedCount'> & {
   id?: string;
@@ -325,6 +343,19 @@ export interface ShopApi {
     getById(orderId: string, options?: RequestOptions): Promise<Order>;
     create(input: CreateOrderInput, options?: RequestOptions): Promise<OrderReceipt>;
   };
+  adminOrders: {
+    list(
+      params: AdminApiPageParams,
+      options?: RequestOptions,
+    ): Promise<AdminApiPage<AdminOrderSummaryDto>>;
+    getById(orderId: string, options?: RequestOptions): Promise<AdminOrderDetailDto>;
+    update(
+      orderId: string,
+      update: AdminOrderMemoUpdate,
+      options?: RequestOptions,
+    ): Promise<AdminOrderDetailDto>;
+    cancel(orderId: string, reason: string, options?: RequestOptions): Promise<AdminOrderDetailDto>;
+  };
   claims: {
     adminList(options?: RequestOptions): Promise<AdminClaim[]>;
     updateAdmin(
@@ -417,5 +448,18 @@ export interface ShopApi {
     list(options?: RequestOptions): Promise<Member[]>;
     /** Admin-only member directory contract; the mock has no server-side authorization. */
     adminList(options?: RequestOptions): Promise<Member[]>;
+  };
+  adminMembers: {
+    list(
+      params: Pick<AdminApiPageParams, 'page' | 'size' | 'keyword'>,
+      options?: RequestOptions,
+    ): Promise<AdminApiPage<AdminMemberSummaryDto>>;
+    getById(memberId: string, options?: RequestOptions): Promise<AdminMemberDetailDto>;
+    updateStatus(
+      memberId: string,
+      status: 'ACTIVE' | 'SUSPENDED',
+      reason?: string,
+      options?: RequestOptions,
+    ): Promise<AdminMemberDetailDto>;
   };
 }

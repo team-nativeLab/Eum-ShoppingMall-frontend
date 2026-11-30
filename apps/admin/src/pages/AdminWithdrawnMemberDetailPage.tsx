@@ -1,4 +1,5 @@
 import { Link, useParams } from 'react-router';
+import { getAdminApiConfig } from '@/lib/api-config';
 import {
   AdminEmpty,
   AdminNotice,
@@ -11,6 +12,29 @@ import { ADMIN_WITHDRAWN_MEMBER_FIXTURES } from '@/lib/admin-preview-fixtures';
 /** synthetic fixture의 마스킹된 탈퇴 정보만 읽기 전용으로 보여 줍니다. */
 export function AdminWithdrawnMemberDetailPage() {
   const { memberId } = useParams();
+  if (getAdminApiConfig().mode === 'real')
+    return (
+      <section aria-label="탈퇴 회원 상세">
+        <AdminPageHeader
+          title="탈퇴 회원 상세"
+          action={
+            <Link
+              to="/members"
+              className="rounded-8 border border-line-strong px-12 py-8 text-body-s focus-ring"
+            >
+              회원 목록
+            </Link>
+          }
+        />
+        <AdminNotice tone="warning">
+          탈퇴 회원 전용 조회는 Swagger에 필터 API가 없어 실제 모드에서 연결되지 않았습니다.
+        </AdminNotice>
+        <AdminEmpty
+          title="실제 탈퇴 회원 조회를 지원하지 않습니다"
+          description="회원 목록에서 탈퇴 계정을 임의로 추려 표시하지 않습니다."
+        />
+      </section>
+    );
   const member = ADMIN_WITHDRAWN_MEMBER_FIXTURES.find((fixture) => fixture.id === memberId);
   if (!member)
     return (

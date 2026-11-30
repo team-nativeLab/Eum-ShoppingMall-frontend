@@ -24,6 +24,12 @@ import type {
   AdminProductReview,
   AdminBrand,
   AdminHomeContentInput,
+  AdminApiPage,
+  AdminOrderApiStatus,
+  AdminOrderSummaryDto,
+  AdminOrderDetailDto,
+  AdminMemberSummaryDto,
+  AdminMemberDetailDto,
   AdminProductDetailResponse,
   AdminProductSkuResponse,
   AdminProductStatus,
@@ -143,6 +149,262 @@ function asBoolean(input: unknown, field: string): boolean {
     throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
   }
   return input;
+}
+
+const ADMIN_ORDER_STATUSES = [
+  'PENDING',
+  'PAYMENT_PROCESSING',
+  'WAITING_DEPOSIT',
+  'PAID',
+  'PREPARING',
+  'CANCEL_REQUESTED',
+  'SHIPPED',
+  'DELIVERED',
+  'CANCELED',
+  'EXPIRED',
+] as const;
+
+function adminStatus(input: unknown, field: string): AdminOrderApiStatus {
+  const value = asString(input, field);
+  if (!(ADMIN_ORDER_STATUSES as readonly string[]).includes(value)) {
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  }
+  return value as AdminOrderApiStatus;
+}
+
+function mapAdminApiPage<T>(
+  input: unknown,
+  field: string,
+  mapItem: (value: unknown) => T,
+): AdminApiPage<T> {
+  const page = asRecord(input, field);
+  if (!Array.isArray(page.content)) {
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  }
+  return {
+    content: page.content.map(mapItem),
+    page: asNonNegativeSafeInteger(page.page, '페이지'),
+    size: asNonNegativeSafeInteger(page.size, '페이지 크기'),
+    totalElements: asNonNegativeSafeInteger(page.totalElements, '전체 항목 수'),
+    totalPages: asNonNegativeSafeInteger(page.totalPages, '전체 페이지 수'),
+  };
+}
+
+function mapAdminOrderSummary(input: unknown): AdminOrderSummaryDto {
+  const row = asRecord(input, '관리자 주문');
+  const paidAt = row.paidAt === undefined ? undefined : asNullableString(row.paidAt, '결제 시각');
+  return {
+    id: asSafeId(row.id, '주문'),
+    orderNo: asString(row.orderNo, '주문번호'),
+    memberId: asSafeId(row.memberId, '회원'),
+    status: adminStatus(row.status, '주문 상태'),
+    orderName: asString(row.orderName, '주문명'),
+    totalAmount: asNonNegativeSafeInteger(row.totalAmount, '주문 금액'),
+    createdAt: asString(row.createdAt, '주문 시각'),
+    paidAt,
+  };
+}
+
+function mapAdminMemberSummary(input: unknown): AdminMemberSummaryDto {
+  const row = asRecord(input, '관리자 회원');
+  const role = asString(row.role, '회원 권한');
+  const status = asString(row.status, '회원 상태');
+  if (
+    !['USER', 'ADMIN', 'SUPER_ADMIN'].includes(role) ||
+    !['ACTIVE', 'SUSPENDED', 'WITHDRAWN'].includes(status)
+  ) {
+    throw new ApiError(
+      'INVALID_RESPONSE',
+      '실제 API 응답(회원 상태/권한) 형식이 올바르지 않습니다.',
+    );
+  }
+  return {
+    id: asSafeId(row.id, '회원'),
+    email: asString(row.email, '이메일'),
+    name: asString(row.name, '이름'),
+    role: role as AdminMemberSummaryDto['role'],
+    status: status as AdminMemberSummaryDto['status'],
+    createdAt: asString(row.createdAt, '가입 시각'),
+  };
+}
+
+function mapAdminOrderDetail(input: unknown): AdminOrderDetailDto {
+  const row = asRecord(input, '관리자 주문 상세');
+  const optionalText = (record: JsonRecord, key: string) =>
+    record[key] === undefined ? undefined : asString(record[key], key);
+  const optionalId = (key: string, field: string) =>
+    row[key] === undefined ? undefined : asSafeId(row[key], field);
+  const optionalAmount = (record: JsonRecord, key: string) =>
+    record[key] === undefined ? undefined : asNonNegativeSafeInteger(record[key], key);
+  const optionalNullableText = (record: JsonRecord, key: string) =>
+    record[key] === undefined ? undefined : asNullableString(record[key], key);
+  const detailStatus = row.status === undefined ? undefined : adminStatus(row.status, '주문 상태');
+  const address =
+    row.shippingAddress === undefined
+      ? undefined
+      : row.shippingAddress === null
+        ? null
+        : (() => {
+            const value = asRecord(row.shippingAddress, '배송지');
+            return {
+              recipient: optionalText(value, 'recipient'),
+              recipientPhone: optionalText(value, 'recipientPhone'),
+              zipCode: optionalText(value, 'zipCode'),
+              address: optionalText(value, 'address'),
+              addressDetail: optionalText(value, 'addressDetail'),
+              deliveryRequest: optionalText(value, 'deliveryRequest'),
+            };
+          })();
+  if (
+    (row.items !== undefined && !Array.isArray(row.items)) ||
+    (row.statusHistory !== undefined && !Array.isArray(row.statusHistory))
+  ) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(주문 상세) 형식이 올바르지 않습니다.');
+  }
+  const items = row.items?.map((value) => {
+    const item = asRecord(value, '주문 품목');
+    const status = optionalText(item, 'status');
+    if (status !== undefined && !['ORDERED', 'CANCELED', 'RETURNED'].includes(status)) {
+      throw new ApiError('INVALID_RESPONSE', '주문 품목 상태가 올바르지 않습니다.');
+    }
+    return {
+      id: item.id === undefined ? undefined : asSafeId(item.id, '주문 품목'),
+      skuId:
+        item.skuId === undefined
+          ? undefined
+          : item.skuId === null
+            ? null
+            : asSafeId(item.skuId, 'SKU'),
+      productName: optionalText(item, 'productName'),
+      optionName: optionalText(item, 'optionName'),
+      orderPrice: optionalAmount(item, 'orderPrice'),
+      quantity: optionalAmount(item, 'quantity'),
+      status: status as 'ORDERED' | 'CANCELED' | 'RETURNED' | undefined,
+    };
+  });
+  const payment =
+    row.payment === undefined
+      ? undefined
+      : row.payment === null
+        ? null
+        : (() => {
+            const value = asRecord(row.payment, '결제');
+            const status = optionalText(value, 'status');
+            if (
+              status !== undefined &&
+              !['READY', 'WAITING_DEPOSIT', 'DONE', 'CANCELED', 'FAILED'].includes(status)
+            ) {
+              throw new ApiError('INVALID_RESPONSE', '결제 상태가 올바르지 않습니다.');
+            }
+            const virtualAccount =
+              value.virtualAccount === undefined
+                ? undefined
+                : value.virtualAccount === null
+                  ? null
+                  : (() => {
+                      const account = asRecord(value.virtualAccount, '가상계좌');
+                      return {
+                        bankCode: optionalText(account, 'bankCode'),
+                        accountNumber: optionalText(account, 'accountNumber'),
+                        customerName: optionalText(account, 'customerName'),
+                        dueDate: optionalText(account, 'dueDate'),
+                        expired:
+                          account.expired === undefined
+                            ? undefined
+                            : asBoolean(account.expired, '입금 기한 만료 여부'),
+                      };
+                    })();
+            return {
+              method: optionalText(value, 'method'),
+              status: status as
+                'READY' | 'WAITING_DEPOSIT' | 'DONE' | 'CANCELED' | 'FAILED' | undefined,
+              approvedAmount: optionalAmount(value, 'approvedAmount'),
+              balanceAmount: optionalAmount(value, 'balanceAmount'),
+              approvedAt: optionalNullableText(value, 'approvedAt'),
+              virtualAccount,
+            };
+          })();
+  const statusHistory = row.statusHistory?.map((entry) => {
+    const history = asRecord(entry, '상태 이력');
+    return {
+      status: optionalText(history, 'status'),
+      occurredAt: optionalText(history, 'occurredAt'),
+      note: optionalText(history, 'note'),
+    };
+  });
+  return {
+    id: optionalId('id', '주문'),
+    orderNo: optionalText(row, 'orderNo'),
+    memberId: optionalId('memberId', '회원'),
+    status: detailStatus,
+    orderName: optionalText(row, 'orderName'),
+    totalAmount: optionalAmount(row, 'totalAmount'),
+    createdAt: optionalText(row, 'createdAt'),
+    paidAt: row.paidAt === undefined ? undefined : asNullableString(row.paidAt, '결제 시각'),
+    itemAmount: optionalAmount(row, 'itemAmount'),
+    discountAmount: optionalAmount(row, 'discountAmount'),
+    shippingFee: optionalAmount(row, 'shippingFee'),
+    shippingAddress: address,
+    courier: optionalNullableText(row, 'courier'),
+    trackingNumber: optionalNullableText(row, 'trackingNumber'),
+    items,
+    payment,
+    cancelReason: optionalNullableText(row, 'cancelReason'),
+    cancelledByMemberId:
+      row.cancelledByMemberId === undefined
+        ? undefined
+        : row.cancelledByMemberId === null
+          ? null
+          : asSafeId(row.cancelledByMemberId, '취소 회원'),
+    cancelledAt: optionalNullableText(row, 'cancelledAt'),
+    adminMemo: optionalNullableText(row, 'adminMemo'),
+    statusHistory,
+  };
+}
+
+function mapAdminMemberDetail(input: unknown): AdminMemberDetailDto {
+  const row = asRecord(input, '관리자 회원 상세');
+  const optionalText = (record: JsonRecord, key: string) =>
+    record[key] === undefined ? undefined : asString(record[key], key);
+  const optionalId = (key: string, field: string) =>
+    row[key] === undefined ? undefined : asSafeId(row[key], field);
+  const role = row.role === undefined ? undefined : asString(row.role, '회원 권한');
+  const status = row.status === undefined ? undefined : asString(row.status, '회원 상태');
+  if (role !== undefined && !['USER', 'ADMIN', 'SUPER_ADMIN'].includes(role)) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(회원 권한) 형식이 올바르지 않습니다.');
+  }
+  if (status !== undefined && !['ACTIVE', 'SUSPENDED', 'WITHDRAWN'].includes(status)) {
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(회원 상태) 형식이 올바르지 않습니다.');
+  }
+  if (row.recentOrders !== undefined && !Array.isArray(row.recentOrders)) {
+    throw new ApiError('INVALID_RESPONSE', '최근 주문 형식이 올바르지 않습니다.');
+  }
+  const nullable = (key: string) => asNullableString(row[key], key);
+  return {
+    id: optionalId('id', '회원'),
+    email: optionalText(row, 'email'),
+    name: optionalText(row, 'name'),
+    role: role as AdminMemberSummaryDto['role'] | undefined,
+    status: status as AdminMemberSummaryDto['status'] | undefined,
+    createdAt: optionalText(row, 'createdAt'),
+    phone: row.phone === undefined ? undefined : nullable('phone'),
+    withdrawnAt: row.withdrawnAt === undefined ? undefined : nullable('withdrawnAt'),
+    suspensionReason: row.suspensionReason === undefined ? undefined : nullable('suspensionReason'),
+    recentOrders: row.recentOrders?.map((entry) => {
+      const order = asRecord(entry, '회원 최근 주문');
+      return {
+        id: order.id === undefined ? undefined : asSafeId(order.id, '주문'),
+        orderNo: optionalText(order, 'orderNo'),
+        status: order.status === undefined ? undefined : adminStatus(order.status, '주문 상태'),
+        orderName: optionalText(order, 'orderName'),
+        totalAmount:
+          order.totalAmount === undefined
+            ? undefined
+            : asNonNegativeSafeInteger(order.totalAmount, '주문 금액'),
+        createdAt: optionalText(order, 'createdAt'),
+      };
+    }),
+  };
 }
 
 function asImageUrl(input: unknown, field: string): string {
@@ -1726,6 +1988,56 @@ export function createRealApi(
       adminList: notImplemented('legalDocuments.adminList'),
       saveAdmin: notImplemented('legalDocuments.saveAdmin'),
     },
+    adminOrders: {
+      list: async (params, options) => {
+        const query = new URLSearchParams({
+          page: String(params.page),
+          size: String(params.size),
+          sort: 'id,DESC',
+        });
+        if (params.status) query.set('status', params.status);
+        if (params.memberId) query.set('memberId', encodeAdminId(params.memberId, '회원'));
+        if (params.orderNo?.trim()) query.set('orderNo', params.orderNo.trim());
+        return mapAdminApiPage(
+          await get(`/api/v1/admin/orders?${query}`, options?.signal, true),
+          '관리자 주문 목록',
+          mapAdminOrderSummary,
+        );
+      },
+      getById: async (id, options) =>
+        mapAdminOrderDetail(
+          await get(`/api/v1/admin/orders/${encodeAdminId(id, '주문')}`, options?.signal, true),
+        ),
+      update: async (id, update, options) => {
+        const unsupportedFields = Object.keys(update).filter((field) => field !== 'adminMemo');
+        if (unsupportedFields.length > 0) {
+          throw new ApiError(
+            'NOT_IMPLEMENTED',
+            '실제 주문 상태 변경과 송장 등록은 상태 전이 규칙 확인 전까지 연결되지 않았습니다.',
+          );
+        }
+        if (typeof update.adminMemo !== 'string') {
+          throw new ApiError('VALIDATION', '관리자 메모를 확인해 주세요.');
+        }
+        if (update.adminMemo.length > 2000) {
+          throw new ApiError('VALIDATION', '관리자 메모는 2000자 이하로 입력해 주세요.');
+        }
+        return mapAdminOrderDetail(
+          await client.request(`/api/v1/admin/orders/${encodeAdminId(id, '주문')}`, {
+            method: 'PATCH',
+            json: { adminMemo: update.adminMemo },
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        );
+      },
+      cancel: async () => {
+        throw new ApiError(
+          'NOT_IMPLEMENTED',
+          '실제 주문 취소는 상태별 허용 계약 확인 전까지 연결되지 않았습니다.',
+        );
+      },
+    },
     orders: {
       adminList: notImplemented('orders.adminList'),
       adminGetById: notImplemented('orders.adminGetById'),
@@ -1888,6 +2200,59 @@ export function createRealApi(
           { method: 'PATCH', json: body, signal: options?.signal, requireEnvelope: true },
         );
         return mapAdminInquiry(response, inquiryId);
+      },
+    },
+    adminMembers: {
+      list: async (params, options) => {
+        const query = new URLSearchParams({
+          page: String(params.page),
+          size: String(params.size),
+          sort: 'id,DESC',
+        });
+        if (params.keyword?.trim()) query.set('keyword', params.keyword.trim());
+        return mapAdminApiPage(
+          await get(`/api/v1/admin/users?${query}`, options?.signal, true),
+          '관리자 회원 목록',
+          mapAdminMemberSummary,
+        );
+      },
+      getById: async (id, options) =>
+        mapAdminMemberDetail(
+          await get(`/api/v1/admin/users/${encodeAdminId(id, '회원')}`, options?.signal, true),
+        ),
+      updateStatus: async (id, status, reason, options) => {
+        if (status !== 'ACTIVE' && status !== 'SUSPENDED') {
+          throw new ApiError('VALIDATION', '회원 상태 변경 값은 ACTIVE 또는 SUSPENDED여야 합니다.');
+        }
+        if (status === 'SUSPENDED' && !reason?.trim()) {
+          throw new ApiError('VALIDATION', '회원 정지 사유를 입력해 주세요.');
+        }
+        if (reason !== undefined && reason.length > 200) {
+          throw new ApiError('VALIDATION', '회원 상태 변경 사유는 200자 이하로 입력해 주세요.');
+        }
+        const encodedId = encodeAdminId(id, '회원');
+        const memberPath = `/api/v1/admin/users/${encodedId}`;
+        const currentMember = mapAdminMemberDetail(await get(memberPath, options?.signal, true));
+        if (currentMember.id !== encodedId) {
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '조회한 회원 ID가 요청한 회원과 일치하지 않습니다.',
+          );
+        }
+        if (currentMember.status === undefined) {
+          throw new ApiError('VALIDATION', '현재 회원 상태를 확인할 수 없어 변경할 수 없습니다.');
+        }
+        if (currentMember.status === 'WITHDRAWN') {
+          throw new ApiError('VALIDATION', '탈퇴 회원의 상태는 변경할 수 없습니다.');
+        }
+        return mapAdminMemberDetail(
+          await client.request(`${memberPath}/status`, {
+            method: 'PATCH',
+            json: { status, ...(reason !== undefined ? { reason } : {}) },
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        );
       },
     },
     members: {

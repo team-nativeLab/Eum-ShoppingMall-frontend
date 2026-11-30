@@ -2367,4 +2367,590 @@ describe('real ShopApi stubs', () => {
     );
     await expect(api.notices.deleteAdmin('9')).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
+
+  it('uses Admin order and member page contracts without coercing buyer models', async () => {
+    const page = {
+      content: [
+        {
+          id: 7,
+          orderNo: 'O-7',
+          memberId: 4,
+          status: 'WAITING_DEPOSIT',
+          orderName: '안전모',
+          totalAmount: 12000,
+          createdAt: '2026-01-01T00:00:00Z',
+          paidAt: null,
+        },
+      ],
+      page: 2,
+      size: 10,
+      totalElements: 21,
+      totalPages: 3,
+    };
+    const fetchMock = stubApiResponse(page);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const orders = await api.adminOrders.list({
+      page: 2,
+      size: 10,
+      status: 'WAITING_DEPOSIT',
+      orderNo: 'O-7',
+    });
+    expect(orders).toMatchObject({
+      page: 2,
+      size: 10,
+      totalElements: 21,
+      totalPages: 3,
+      content: [{ id: '7', memberId: '4', status: 'WAITING_DEPOSIT' }],
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+      'page=2&size=10&sort=id%2CDESC&status=WAITING_DEPOSIT&orderNo=O-7',
+    );
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            ...page,
+            content: [
+              {
+                id: 11,
+                email: 'a@example.test',
+                name: '회원',
+                role: 'SUPER_ADMIN',
+                status: 'WITHDRAWN',
+                createdAt: '2026-01-01T00:00:00Z',
+              },
+            ],
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const members = await api.adminMembers.list({ page: 0, size: 20, keyword: '회원' });
+    expect(members.content[0]).toMatchObject({
+      id: '11',
+      role: 'SUPER_ADMIN',
+      status: 'WITHDRAWN',
+    });
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain(
+      '/api/v1/admin/users?page=0&size=20&sort=id%2CDESC&keyword=',
+    );
+  });
+
+  it('accepts nullable Admin detail fields and leaves cancellation unconnected', async () => {
+    const detail = {
+      id: 7,
+      orderNo: 'O-7',
+      memberId: 4,
+      status: 'EXPIRED',
+      orderName: '안전모',
+      totalAmount: 12000,
+      createdAt: '2026-01-01T00:00:00Z',
+      paidAt: null,
+      itemAmount: 12000,
+      discountAmount: 0,
+      shippingFee: 0,
+      shippingAddress: null,
+      courier: null,
+      trackingNumber: null,
+      items: [],
+      payment: {
+        method: '가상계좌',
+        status: 'WAITING_DEPOSIT',
+        approvedAmount: 12000,
+        balanceAmount: 12000,
+        approvedAt: null,
+        virtualAccount: {
+          bankCode: 'BANK_X',
+          accountNumber: '00001234',
+          customerName: '회원',
+          dueDate: '2026-01-02T00:00:00Z',
+          expired: false,
+        },
+      },
+      cancelReason: '입금 대기 만료',
+      cancelledByMemberId: null,
+      cancelledAt: null,
+      adminMemo: null,
+      statusHistory: [],
+    };
+    const fetchMock = stubApiResponse(detail);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const loadedDetail = await api.adminOrders.getById('7');
+    expect(loadedDetail.payment?.virtualAccount?.accountNumber).toBe('00001234');
+    await expect(api.adminOrders.cancel('7', '취소 사유')).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('GET');
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: { content: [], page: -1, size: 20, totalElements: 0, totalPages: 0 },
+        }),
+        { status: 200 },
+      ),
+    );
+    await expect(api.adminOrders.list({ page: 0, size: 20 })).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+
+  it('uses detail and memo-only PATCH contracts without sending an order status', async () => {
+    const orderDetail = {
+      id: 7,
+      orderNo: 'O-7',
+      memberId: 4,
+      status: 'SHIPPED',
+      orderName: '안전모',
+      itemAmount: 12000,
+      discountAmount: 0,
+      shippingFee: 0,
+      totalAmount: 12000,
+      createdAt: '2026-01-01T00:00:00Z',
+      paidAt: null,
+      shippingAddress: null,
+      courier: '한진택배',
+      trackingNumber: '123456789',
+      items: [],
+      payment: {
+        method: '가상계좌',
+        status: 'WAITING_DEPOSIT',
+        approvedAmount: 12000,
+        balanceAmount: 12000,
+        approvedAt: null,
+        virtualAccount: {
+          bankCode: 'BANK_X',
+          accountNumber: '00001234',
+          customerName: '회원',
+          dueDate: '2026-01-02T00:00:00Z',
+          expired: false,
+        },
+      },
+      cancelReason: null,
+      cancelledByMemberId: null,
+      cancelledAt: null,
+      adminMemo: null,
+      statusHistory: [],
+    };
+    const memberDetail = {
+      id: 4,
+      email: 'member@example.test',
+      name: '회원',
+      phone: null,
+      role: 'USER',
+      status: 'SUSPENDED',
+      createdAt: '2026-01-01T00:00:00Z',
+      withdrawnAt: null,
+      suspensionReason: '정책 위반',
+      recentOrders: [],
+    };
+    const fetchMock = stubApiResponse(orderDetail);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const order = await api.adminOrders.getById('7');
+    expect(order.payment?.virtualAccount).toMatchObject({
+      bankCode: 'BANK_X',
+      accountNumber: '00001234',
+      expired: false,
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/admin/orders/7');
+    await api.adminOrders.update('7', { adminMemo: '' });
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ adminMemo: '' });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).not.toHaveProperty('status');
+    const memberReadsBefore = fetchMock.mock.calls.length;
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: memberDetail }), { status: 200 }),
+    );
+    const loadedMember = await api.adminMembers.getById('4');
+    expect(loadedMember.phone).toBeNull();
+    expect(loadedMember.recentOrders).toEqual([]);
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: memberDetail }), { status: 200 }),
+    );
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: memberDetail }), { status: 200 }),
+    );
+    await api.adminMembers.updateStatus('4', 'SUSPENDED', '정책 위반');
+    expect(String(fetchMock.mock.calls[memberReadsBefore + 1]?.[0])).toContain(
+      '/api/v1/admin/users/4',
+    );
+    expect(fetchMock.mock.calls[memberReadsBefore + 1]?.[1]?.method).toBe('GET');
+    expect(String(fetchMock.mock.calls[memberReadsBefore + 2]?.[0])).toContain(
+      '/api/v1/admin/users/4/status',
+    );
+    expect(fetchMock.mock.calls[memberReadsBefore + 2]?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchMock.mock.calls[memberReadsBefore + 2]?.[1]?.body))).toEqual({
+      status: 'SUSPENDED',
+      reason: '정책 위반',
+    });
+  });
+
+  it('blocks status changes for withdrawn members and when the preflight detail is unknown', async () => {
+    const withdrawnResponse = {
+      id: 4,
+      email: 'member@example.test',
+      name: '회원',
+      role: 'USER',
+      status: 'WITHDRAWN',
+      createdAt: '2026-01-01T00:00:00Z',
+    };
+    const withdrawnFetch = stubApiResponse(withdrawnResponse);
+    const withdrawnApi = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    await expect(withdrawnApi.adminMembers.updateStatus('4', 'ACTIVE')).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    expect(withdrawnFetch).toHaveBeenCalledTimes(1);
+    expect(withdrawnFetch.mock.calls[0]?.[1]?.method).toBe('GET');
+
+    const unknownStatusFetch = stubApiResponse({
+      ...withdrawnResponse,
+      status: 'UNKNOWN',
+    });
+    const unknownStatusApi = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    await expect(unknownStatusApi.adminMembers.updateStatus('4', 'ACTIVE')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+    expect(unknownStatusFetch).toHaveBeenCalledTimes(1);
+    expect(unknownStatusFetch.mock.calls[0]?.[1]?.method).toBe('GET');
+
+    const failedDetailFetch = stubApiResponse({});
+    failedDetailFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: false, message: '조회 권한이 없습니다.' }), {
+        status: 403,
+      }),
+    );
+    const failedDetailApi = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    await expect(failedDetailApi.adminMembers.updateStatus('4', 'ACTIVE')).rejects.toMatchObject({
+      code: 'HTTP',
+      status: 403,
+    });
+    expect(failedDetailFetch).toHaveBeenCalledTimes(1);
+    expect(failedDetailFetch.mock.calls[0]?.[1]?.method).toBe('GET');
+
+    const missingStatusFetch = stubApiResponse({
+      id: 4,
+      email: 'member@example.test',
+      name: '회원',
+      role: 'USER',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    const missingStatusApi = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    await expect(missingStatusApi.adminMembers.updateStatus('4', 'ACTIVE')).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    expect(missingStatusFetch).toHaveBeenCalledTimes(1);
+    expect(missingStatusFetch.mock.calls[0]?.[1]?.method).toBe('GET');
+  });
+
+  it('blocks status changes when preflight detail belongs to a different member', async () => {
+    const fetchMock = stubApiResponse({
+      id: 5,
+      email: 'other@example.test',
+      name: '다른 회원',
+      role: 'USER',
+      status: 'ACTIVE',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(
+      api.adminMembers.updateStatus('4', 'SUSPENDED', '정책 위반'),
+    ).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/admin/users/4');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('GET');
+  });
+
+  it('rejects unsupported member status values before making a request', async () => {
+    const fetchMock = stubApiResponse({});
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.adminMembers.updateStatus('4', 'WITHDRAWN' as 'ACTIVE')).rejects.toMatchObject(
+      { code: 'VALIDATION' },
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['blank', ' \t '],
+  ])('rejects a %s suspension reason before making a request', async (_label, reason) => {
+    const fetchMock = stubApiResponse({});
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.adminMembers.updateStatus('4', 'SUSPENDED', reason)).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('preserves absent detail fields separately from explicit null values', async () => {
+    const fetchMock = stubApiResponse({});
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const baseOrder = {
+      id: 7,
+      orderNo: 'O-7',
+      memberId: 4,
+      status: 'PAID',
+      orderName: '안전모',
+      totalAmount: 12000,
+      createdAt: '2026-01-01T00:00:00Z',
+    };
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: baseOrder }), { status: 200 }),
+    );
+    const missing = await api.adminOrders.getById('7');
+    expect(missing.paidAt).toBeUndefined();
+    expect(missing.shippingAddress).toBeUndefined();
+    expect(missing.payment).toBeUndefined();
+    expect(missing.items).toBeUndefined();
+    expect(missing.statusHistory).toBeUndefined();
+    expect(missing.adminMemo).toBeUndefined();
+    expect(missing.itemAmount).toBeUndefined();
+    expect(missing.discountAmount).toBeUndefined();
+    expect(missing.shippingFee).toBeUndefined();
+
+    const summaryFields = [
+      'id',
+      'orderNo',
+      'memberId',
+      'status',
+      'orderName',
+      'totalAmount',
+      'createdAt',
+    ];
+    const detailWithoutSummaryFields = Object.fromEntries(
+      Object.entries(baseOrder).filter(([key]) => !summaryFields.includes(key)),
+    );
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: detailWithoutSummaryFields }), {
+        status: 200,
+      }),
+    );
+    const missingSummaryFields = await api.adminOrders.getById('7');
+    expect(missingSummaryFields.id).toBeUndefined();
+    expect(missingSummaryFields.orderNo).toBeUndefined();
+    expect(missingSummaryFields.memberId).toBeUndefined();
+    expect(missingSummaryFields.status).toBeUndefined();
+    expect(missingSummaryFields.orderName).toBeUndefined();
+    expect(missingSummaryFields.totalAmount).toBeUndefined();
+    expect(missingSummaryFields.createdAt).toBeUndefined();
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            ...baseOrder,
+            itemAmount: 12000,
+            discountAmount: 0,
+            shippingFee: 0,
+            paidAt: null,
+            shippingAddress: null,
+            payment: { virtualAccount: { bankCode: 'BANK_X' } },
+            items: [{ productName: '안전모' }],
+            statusHistory: [{ status: 'PAID' }],
+            adminMemo: null,
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const explicitNulls = await api.adminOrders.getById('7');
+    expect(explicitNulls.paidAt).toBeNull();
+    expect(explicitNulls.shippingAddress).toBeNull();
+    expect(explicitNulls.payment?.virtualAccount).toEqual({ bankCode: 'BANK_X' });
+    expect(explicitNulls.items?.[0]).toMatchObject({ productName: '안전모' });
+    expect(explicitNulls.items?.[0]?.id).toBeUndefined();
+    expect(explicitNulls.statusHistory?.[0]).toMatchObject({ status: 'PAID' });
+    expect(explicitNulls.statusHistory?.[0]?.note).toBeUndefined();
+    expect(explicitNulls.adminMemo).toBeNull();
+    expect(explicitNulls.itemAmount).toBe(12000);
+    expect(explicitNulls.discountAmount).toBe(0);
+    expect(explicitNulls.shippingFee).toBe(0);
+    expect(explicitNulls.id).toBe('7');
+    expect(explicitNulls.totalAmount).toBe(12000);
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: { ...baseOrder, itemAmount: null } }), {
+        status: 200,
+      }),
+    );
+    await expect(api.adminOrders.getById('7')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            id: 4,
+            email: 'member@example.test',
+            name: '회원',
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: '2026-01-01T00:00:00Z',
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const member = await api.adminMembers.getById('4');
+    expect(member.phone).toBeUndefined();
+    expect(member.recentOrders).toBeUndefined();
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            id: 4,
+            email: 'member@example.test',
+            name: '회원',
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: '2026-01-01T00:00:00Z',
+            phone: null,
+            recentOrders: [],
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const explicitNullMember = await api.adminMembers.getById('4');
+    expect(explicitNullMember.phone).toBeNull();
+    expect(explicitNullMember.recentOrders).toEqual([]);
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: { recentOrders: [{}] } }), {
+        status: 200,
+      }),
+    );
+    const missingMemberFields = await api.adminMembers.getById('4');
+    expect(missingMemberFields.id).toBeUndefined();
+    expect(missingMemberFields.email).toBeUndefined();
+    expect(missingMemberFields.name).toBeUndefined();
+    expect(missingMemberFields.role).toBeUndefined();
+    expect(missingMemberFields.status).toBeUndefined();
+    expect(missingMemberFields.createdAt).toBeUndefined();
+    expect(missingMemberFields.recentOrders?.[0]).toEqual({
+      id: undefined,
+      orderNo: undefined,
+      status: undefined,
+      orderName: undefined,
+      totalAmount: undefined,
+      createdAt: undefined,
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: { id: 4, status: null } }), {
+        status: 200,
+      }),
+    );
+    await expect(api.adminMembers.getById('4')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('rejects unsupported Admin enum values and surfaces server errors', async () => {
+    const fetchMock = stubApiResponse({
+      content: [
+        {
+          id: 7,
+          orderNo: 'O-7',
+          memberId: 4,
+          status: 'CANCELLED',
+          orderName: '안전모',
+          totalAmount: 1,
+          createdAt: '2026-01-01T00:00:00Z',
+          paidAt: null,
+        },
+      ],
+      page: 0,
+      size: 20,
+      totalElements: 1,
+      totalPages: 1,
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    await expect(api.adminOrders.list({ page: 0, size: 20 })).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: false, message: '권한이 없습니다.' }), {
+        status: 403,
+      }),
+    );
+    await expect(api.adminMembers.list({ page: 0, size: 20 })).rejects.toMatchObject({
+      code: 'HTTP',
+      status: 403,
+    });
+  });
+
+  it('rejects real order status and invoice mutations before sending requests', async () => {
+    const fetchMock = stubApiResponse({});
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const updateWithUntrustedInput = api.adminOrders.update as unknown as (
+      orderId: string,
+      update: Record<string, unknown>,
+    ) => Promise<unknown>;
+
+    await expect(updateWithUntrustedInput('7', { status: 'SHIPPED' })).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
+    await expect(updateWithUntrustedInput('7', { courier: '한진택배' })).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
+    await expect(
+      updateWithUntrustedInput('7', { trackingNumber: '123456789' }),
+    ).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
+    await expect(api.adminOrders.cancel('7', '취소 사유')).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects oversized Admin memo and reasons before sending requests', async () => {
+    const fetchMock = stubApiResponse({});
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(
+      api.adminOrders.update('7', { adminMemo: 'm'.repeat(2001) }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(api.adminOrders.cancel('7', '취소 사유')).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
+    await expect(
+      api.adminMembers.updateStatus('7', 'SUSPENDED', 'r'.repeat(201)),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

@@ -139,7 +139,7 @@ async function loadAdminOrders(signal: AbortSignal): Promise<AdminOrdersData> {
 }
 
 /** 주문을 검색하고 상태·기간별로 좁혀서 표시합니다. */
-export function AdminOrdersPage() {
+function MockAdminOrdersPage() {
   const [orderRetryAnnouncement, setOrderRetryAnnouncement] = useState('');
   const [isRetryingOrders, setIsRetryingOrders] = useState(false);
   const [searchInput, setSearchInput] = useState('');
@@ -738,4 +738,172 @@ export function AdminOrdersPage() {
       </Modal>
     </section>
   );
+}
+
+const ADMIN_API_ORDER_STATUSES = [
+  'PENDING',
+  'PAYMENT_PROCESSING',
+  'WAITING_DEPOSIT',
+  'PAID',
+  'PREPARING',
+  'CANCEL_REQUESTED',
+  'SHIPPED',
+  'DELIVERED',
+  'CANCELED',
+  'EXPIRED',
+] as const;
+const ADMIN_API_STATUS_LABEL: Record<(typeof ADMIN_API_ORDER_STATUSES)[number], string> = {
+  PENDING: '결제 전',
+  PAYMENT_PROCESSING: '결제 확인 중',
+  WAITING_DEPOSIT: '입금 대기',
+  PAID: '결제 완료',
+  PREPARING: '상품 준비중',
+  CANCEL_REQUESTED: '취소 처리 중',
+  SHIPPED: '배송중',
+  DELIVERED: '배송완료',
+  CANCELED: '취소',
+  EXPIRED: '결제 기한 만료',
+};
+function RealAdminOrdersPage() {
+  const [searchInput, setSearchInput] = useState('');
+  const [keyword, setKeyword] = useState('');
+  const [status, setStatus] = useState<(typeof ADMIN_API_ORDER_STATUSES)[number] | ''>('');
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(20);
+  const query = useQuery({
+    queryKey: ['admin', 'orders', 'contract-list', page, size, keyword, status],
+    queryFn: ({ signal }) =>
+      getShopApi().then((api) =>
+        api.adminOrders.list(
+          { page: page - 1, size, orderNo: keyword || undefined, status: status || undefined },
+          { signal },
+        ),
+      ),
+  });
+  const data = query.data;
+  if (query.isPending) return <AdminLoading label="주문 목록을 불러오고 있습니다." />;
+  if (query.isError)
+    return (
+      <AdminError
+        title="주문 목록을 불러오지 못했습니다"
+        description="주문 조회 권한과 API 연결을 확인해 주세요."
+        onRetry={() => void query.refetch()}
+      />
+    );
+  if (!data) return <AdminLoading label="주문 목록을 불러오고 있습니다." />;
+  return (
+    <section aria-label="주문 관리">
+      <AdminPageHeader
+        title="주문 관리"
+        description={`현재 조건 전체 ${data.totalElements.toLocaleString('ko-KR')}건`}
+        descriptionPlacement="inline"
+      />
+      <AdminNotice className="mb-16">
+        실제 모드에서는 주문번호 검색과 서버 기본 정렬(id,DESC)을 사용합니다. 날짜 필터와 정렬
+        선택은 API가 지원하지 않습니다.
+      </AdminNotice>
+      <form
+        className="mb-16 flex gap-8"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setKeyword(searchInput.trim());
+          setPage(1);
+        }}
+      >
+        <label className="sr-only" htmlFor="admin-order-no-search">
+          주문번호 검색
+        </label>
+        <input
+          id="admin-order-no-search"
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+          placeholder="주문번호 검색"
+          className="rounded-8 border border-line-control px-12 py-8"
+        />
+        <Button type="submit">검색</Button>
+        <AdminSelect
+          aria-label="주문 상태"
+          value={status}
+          onChange={(e) => {
+            setStatus(e.target.value as typeof status);
+            setPage(1);
+          }}
+        >
+          <option value="">전체 상태</option>
+          {ADMIN_API_ORDER_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {ADMIN_API_STATUS_LABEL[s]}
+            </option>
+          ))}
+        </AdminSelect>
+        <label>
+          페이지 크기{' '}
+          <select
+            value={size}
+            onChange={(e) => {
+              setSize(Number(e.target.value));
+              setPage(1);
+            }}
+          >
+            <option value={20}>20</option>
+            <option value={50}>50</option>
+            <option value={100}>100</option>
+          </select>
+        </label>
+      </form>
+      <div className="mb-12 flex items-center gap-8">
+        <Button type="button" variant="secondary" disabled>
+          선택 주문 송장 등록
+        </Button>
+        <AdminNotice tone="warning">
+          주문 상태 전이 규칙이 확인될 때까지 real 모드의 송장 등록은 사용할 수 없습니다.
+        </AdminNotice>
+      </div>
+      {data.content.length === 0 ? (
+        <AdminEmpty title="주문이 없습니다" description="검색 조건에 맞는 계약 응답이 없습니다." />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-700 border-collapse text-left text-body-s">
+            <thead>
+              <tr>
+                {['선택', '주문번호', '주문명', '상태', '결제금액', '주문일', ''].map((x) => (
+                  <th key={x} className="px-12 py-10">
+                    {x}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {data.content.map((o) => (
+                <tr key={o.id} className="border-t border-line">
+                  <td className="px-12 py-12">
+                    <input type="checkbox" aria-label={`${o.orderNo} 선택`} disabled />
+                  </td>
+                  <td className="px-12 py-12">{o.orderNo}</td>
+                  <td className="px-12 py-12">{o.orderName}</td>
+                  <td className="px-12 py-12">{ADMIN_API_STATUS_LABEL[o.status]}</td>
+                  <td className="px-12 py-12 text-right">{formatAdminCurrency(o.totalAmount)}</td>
+                  <td className="px-12 py-12">{formatAdminDateTime(o.createdAt)}</td>
+                  <td className="px-12 py-12">
+                    <Link to={`/orders/${o.id}`} className="text-primary underline">
+                      상세
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <Pagination
+        currentPage={page}
+        totalPages={Math.max(1, data.totalPages)}
+        onPageChange={setPage}
+        className="mt-20 flex justify-center"
+      />
+    </section>
+  );
+}
+export function AdminOrdersPage() {
+  return getAdminApiConfig().mode === 'real' ? <RealAdminOrdersPage /> : <MockAdminOrdersPage />;
 }
