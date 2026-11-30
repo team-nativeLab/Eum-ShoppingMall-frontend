@@ -280,6 +280,40 @@ describe('W-09 login form validation', () => {
   });
 });
 
+type LoginTestUser = ReturnType<typeof userEvent.setup>;
+
+/** 가입 1단계를 통과해 2단계 제목이 보일 때까지 진행합니다. 이메일을 주면 먼저 입력하고, 생략하면 남은 값을 그대로 씁니다. */
+async function passSignupEmailStep(user: LoginTestUser, emailValue?: string) {
+  if (emailValue !== undefined) {
+    await user.type(screen.getByRole('textbox', { name: '이메일' }), emailValue);
+  }
+  await user.click(screen.getByRole('button', { name: '중복 확인' }));
+  await screen.findByText('사용 가능한 이메일입니다.', { selector: '[role="status"]' });
+  await user.click(screen.getByRole('button', { name: '이메일 인증번호 받기' }));
+  const issuedMessage = await screen.findByText(/목 이메일 인증번호 \d{6}/);
+  const issuedCode = issuedMessage.textContent?.match(/목 이메일 인증번호 (\d{6})/)?.[1] ?? '';
+  await user.type(screen.getByRole('textbox', { name: '이메일 인증번호' }), issuedCode);
+  await user.click(screen.getByRole('button', { name: '이메일 인증 확인' }));
+  await user.click(screen.getByRole('button', { name: '다음' }));
+  await screen.findByRole('heading', { level: 2, name: '비밀번호와 이름 입력' });
+}
+
+/** 2단계를 통과해 3단계 제목이 보일 때까지 진행합니다. 이름을 주면 이름도 입력합니다. */
+async function passSignupPasswordStep(user: LoginTestUser, name?: string) {
+  await user.type(screen.getByPlaceholderText('비밀번호를 입력해 주세요'), 'password123');
+  await user.type(screen.getByPlaceholderText('비밀번호를 한 번 더 입력해 주세요'), 'password123');
+  if (name !== undefined) await user.type(screen.getByLabelText(/^이름/), name);
+  await user.click(screen.getByRole('button', { name: '다음' }));
+  await screen.findByRole('heading', { level: 2, name: '휴대폰 번호 입력' });
+}
+
+/** 3단계를 통과해 4단계 제목이 보일 때까지 진행합니다. 휴대폰 번호를 주면 먼저 입력하고, 인증은 생략합니다. */
+async function passSignupPhoneStep(user: LoginTestUser, phone?: string) {
+  if (phone !== undefined) await user.type(screen.getByLabelText(/^휴대폰 번호/), phone);
+  await user.click(screen.getByRole('button', { name: '다음' }));
+  await screen.findByRole('heading', { level: 2, name: '약관 동의와 가입' });
+}
+
 describe('W-09 login and signup tab transition', () => {
   const signupTabName = '회원가입';
 
@@ -359,23 +393,9 @@ describe('W-09 login and signup tab transition', () => {
     renderLoginPage('/mypage');
 
     await user.click(screen.getByRole('tab', { name: signupTabName }));
-    await user.type(screen.getByRole('textbox', { name: '이메일' }), 'new@example.com');
-    await user.click(screen.getByRole('button', { name: '중복 확인' }));
-    await waitFor(() => expect(authMock.isEmailAvailable).toHaveBeenCalledWith('new@example.com'));
-    await user.type(screen.getByPlaceholderText('비밀번호를 입력해 주세요'), 'password123');
-    await user.type(
-      screen.getByPlaceholderText('비밀번호를 한 번 더 입력해 주세요'),
-      'password123',
-    );
-    await user.type(screen.getByLabelText(/^이름/), '테스트 회원');
-    await user.type(screen.getByLabelText(/^휴대폰 번호/), '01012345678');
-    await user.click(screen.getByRole('button', { name: '인증번호 받기' }));
-
-    const phoneCodeMessage = await screen.findByText(/목 인증번호 \d{6}/);
-    const phoneCode = phoneCodeMessage.textContent?.match(/목 인증번호 (\d{6})/)?.[1];
-    expect(phoneCode).toBeTruthy();
-    await user.type(screen.getByRole('textbox', { name: '인증번호' }), phoneCode ?? '');
-    await user.click(screen.getByRole('button', { name: '확인' }));
+    await passSignupEmailStep(user, 'new@example.com');
+    await passSignupPasswordStep(user, '테스트 회원');
+    await passSignupPhoneStep(user, '01012345678');
     await user.click(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' }));
     await user.click(screen.getByRole('checkbox', { name: '[필수] 개인정보 수집·이용 동의' }));
     await user.click(screen.getByRole('button', { name: '가입하기' }));
@@ -398,19 +418,30 @@ describe('W-09 login and signup tab transition', () => {
     expect(screen.getByRole('tab', { name: '로그인' })).toHaveFocus();
   });
 
-  it('keeps signup input values and terms consent across a tab round trip', async () => {
+  it('keeps signup input values and terms consent across a tab round trip and restarts at step 1', async () => {
     const user = userEvent.setup();
+    authMock.isEmailAvailable.mockResolvedValue(true);
     renderLoginPage();
 
     await user.click(screen.getByRole('tab', { name: signupTabName }));
-    await user.type(screen.getByRole('textbox', { name: '이메일' }), 'new@example.com');
-    await user.type(screen.getByLabelText(/^이름/), '테스트 회원');
+    await passSignupEmailStep(user, 'new@example.com');
+    await passSignupPasswordStep(user, '테스트 회원');
+    await passSignupPhoneStep(user, '01012345678');
     await user.click(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' }));
     await user.click(screen.getByRole('tab', { name: '로그인' }));
     await user.click(screen.getByRole('tab', { name: signupTabName }));
 
+    // 탭으로 돌아오면 1단계부터 시작합니다. 이메일과 이메일 인증 완료 상태, 이름·휴대폰·약관 동의는 남고 비밀번호만 비웁니다.
+    expect(screen.getByRole('heading', { level: 2, name: '이메일 확인' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '이메일' })).toHaveValue('new@example.com');
+    expect(screen.getByText('이메일 인증이 완료되었습니다.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '다음' }));
+    await screen.findByRole('heading', { level: 2, name: '비밀번호와 이름 입력' });
     expect(screen.getByLabelText(/^이름/)).toHaveValue('테스트 회원');
+    expect(screen.getByPlaceholderText('비밀번호를 입력해 주세요')).toHaveValue('');
+    await passSignupPasswordStep(user);
+    expect(screen.getByLabelText(/^휴대폰 번호/)).toHaveValue('01012345678');
+    await passSignupPhoneStep(user);
     expect(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' })).toBeChecked();
   });
   const modifierClicks = [
@@ -458,21 +489,9 @@ describe('W-09 login and signup tab transition', () => {
     renderLoginPage('/mypage');
 
     await user.click(screen.getByRole('tab', { name: signupTabName }));
-    await user.type(screen.getByRole('textbox', { name: '이메일' }), 'new@example.com');
-    await user.click(screen.getByRole('button', { name: '중복 확인' }));
-    await waitFor(() => expect(authMock.isEmailAvailable).toHaveBeenCalled());
-    await user.type(screen.getByPlaceholderText('비밀번호를 입력해 주세요'), 'password123');
-    await user.type(
-      screen.getByPlaceholderText('비밀번호를 한 번 더 입력해 주세요'),
-      'password123',
-    );
-    await user.type(screen.getByLabelText(/^이름/), '테스트 회원');
-    await user.type(screen.getByLabelText(/^휴대폰 번호/), '01012345678');
-    await user.click(screen.getByRole('button', { name: '인증번호 받기' }));
-    const phoneCodeMessage = await screen.findByText(/목 인증번호 \d{6}/);
-    const phoneCode = phoneCodeMessage.textContent?.match(/목 인증번호 (\d{6})/)?.[1];
-    await user.type(screen.getByRole('textbox', { name: '인증번호' }), phoneCode ?? '');
-    await user.click(screen.getByRole('button', { name: '확인' }));
+    await passSignupEmailStep(user, 'new@example.com');
+    await passSignupPasswordStep(user, '테스트 회원');
+    await passSignupPhoneStep(user, '01012345678');
     await user.click(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' }));
     await user.click(screen.getByRole('checkbox', { name: '[필수] 개인정보 수집·이용 동의' }));
     await user.click(screen.getByRole('button', { name: '가입하기' }));
@@ -481,9 +500,15 @@ describe('W-09 login and signup tab transition', () => {
     await user.click(screen.getByRole('tab', { name: '로그인' }));
     await user.click(screen.getByRole('tab', { name: signupTabName }));
 
+    // 가입 뒤에는 1단계에서 이메일이 비어 있고, 다시 채워 진행해도 이름·비밀번호·휴대폰·약관 동의가 남지 않습니다.
+    expect(screen.getByRole('heading', { level: 2, name: '이메일 확인' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '이메일' })).toHaveValue('');
+    await passSignupEmailStep(user, 'new@example.com');
     expect(screen.getByLabelText(/^이름/)).toHaveValue('');
+    expect(screen.getByPlaceholderText('비밀번호를 입력해 주세요')).toHaveValue('');
+    await passSignupPasswordStep(user, '테스트 회원');
     expect(screen.getByLabelText(/^휴대폰 번호/)).toHaveValue('');
+    await passSignupPhoneStep(user, '01012345678');
     expect(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' })).not.toBeChecked();
   });
 
@@ -496,6 +521,15 @@ describe('W-09 login and signup tab transition', () => {
       'post',
     );
     await user.click(screen.getByRole('tab', { name: signupTabName }));
+    expect(screen.getByRole('button', { name: '다음' }).closest('form')).toHaveAttribute(
+      'method',
+      'post',
+    );
+
+    authMock.isEmailAvailable.mockResolvedValue(true);
+    await passSignupEmailStep(user, 'new@example.com');
+    await passSignupPasswordStep(user, '테스트 회원');
+    await passSignupPhoneStep(user, '01012345678');
     expect(screen.getByRole('button', { name: '가입하기' }).closest('form')).toHaveAttribute(
       'method',
       'post',
@@ -503,30 +537,34 @@ describe('W-09 login and signup tab transition', () => {
   });
   it('clears the signup password fields when switching tabs but keeps the email and terms consent', async () => {
     const user = userEvent.setup();
+    authMock.isEmailAvailable.mockResolvedValue(true);
     renderLoginPage();
 
     await user.click(screen.getByRole('tab', { name: signupTabName }));
-    await user.type(screen.getByRole('textbox', { name: '이메일' }), 'new@example.com');
-    await user.type(screen.getByPlaceholderText('비밀번호를 입력해 주세요'), 'password123');
-    await user.type(
-      screen.getByPlaceholderText('비밀번호를 한 번 더 입력해 주세요'),
-      'password123',
-    );
+    await passSignupEmailStep(user, 'new@example.com');
+    await passSignupPasswordStep(user, '테스트 회원');
+    await passSignupPhoneStep(user, '01012345678');
     await user.click(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' }));
     await user.click(screen.getByRole('tab', { name: '로그인' }));
     await user.click(screen.getByRole('tab', { name: signupTabName }));
 
+    expect(screen.getByRole('textbox', { name: '이메일' })).toHaveValue('new@example.com');
+    await passSignupEmailStep(user);
     expect(screen.getByPlaceholderText('비밀번호를 입력해 주세요')).toHaveValue('');
     expect(screen.getByPlaceholderText('비밀번호를 한 번 더 입력해 주세요')).toHaveValue('');
-    expect(screen.getByRole('textbox', { name: '이메일' })).toHaveValue('new@example.com');
+    await passSignupPasswordStep(user);
+    await passSignupPhoneStep(user);
     expect(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' })).toBeChecked();
   });
 
   it('clears the phone verification code and issued code when switching tabs but keeps the phone number', async () => {
     const user = userEvent.setup();
+    authMock.isEmailAvailable.mockResolvedValue(true);
     renderLoginPage();
 
     await user.click(screen.getByRole('tab', { name: signupTabName }));
+    await passSignupEmailStep(user, 'new@example.com');
+    await passSignupPasswordStep(user, '테스트 회원');
     await user.type(screen.getByLabelText(/^휴대폰 번호/), '01012345678');
     await user.click(screen.getByRole('button', { name: '인증번호 받기' }));
     const issuedMessage = await screen.findByText(/목 인증번호 \d{6}/);
@@ -535,11 +573,64 @@ describe('W-09 login and signup tab transition', () => {
     await user.click(screen.getByRole('tab', { name: '로그인' }));
     await user.click(screen.getByRole('tab', { name: signupTabName }));
 
+    // 탭으로 돌아오면 인증번호와 발급 안내가 사라지고 휴대폰 번호만 남습니다.
+    await passSignupEmailStep(user);
+    await passSignupPasswordStep(user);
     expect(screen.getByRole('textbox', { name: '인증번호' })).toHaveValue('');
     expect(screen.queryByText(/목 인증번호 \d{6}/)).not.toBeInTheDocument();
     expect(screen.queryByText(/목 인증번호를 만들었습니다/)).not.toBeInTheDocument();
-    expect(screen.getByText('남은 시간 03:00')).toBeInTheDocument();
+    // 인증번호를 비웠으므로 타이머 안내도 함께 사라집니다(타이머는 인증번호를 받은 뒤에만 보입니다).
+    expect(screen.queryByText(/남은 시간/)).not.toBeInTheDocument();
     expect(screen.getByLabelText(/^휴대폰 번호/)).toHaveValue('01012345678');
+  });
+
+  it('drops the phone verified message after a tab round trip but keeps the phone number', async () => {
+    const user = userEvent.setup();
+    authMock.isEmailAvailable.mockResolvedValue(true);
+    renderLoginPage();
+
+    await user.click(screen.getByRole('tab', { name: signupTabName }));
+    await passSignupEmailStep(user, 'new@example.com');
+    await passSignupPasswordStep(user, '테스트 회원');
+    await user.type(screen.getByLabelText(/^휴대폰 번호/), '01012345678');
+    await user.click(screen.getByRole('button', { name: '인증번호 받기' }));
+    const issuedMessage = await screen.findByText(/목 인증번호 \d{6}/);
+    const issuedCode = issuedMessage.textContent?.match(/목 인증번호 (\d{6})/)?.[1] ?? '';
+    await user.type(screen.getByRole('textbox', { name: '인증번호' }), issuedCode);
+    await user.click(screen.getByRole('button', { name: '확인' }));
+    // 확인 완료 문구는 필드 안내와 하단 메시지 두 곳에 나옵니다.
+    expect(screen.getAllByText('휴대폰 확인이 완료되었습니다.').length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole('tab', { name: '로그인' }));
+    await user.click(screen.getByRole('tab', { name: signupTabName }));
+
+    expect(screen.queryAllByText('휴대폰 확인이 완료되었습니다.')).toHaveLength(0);
+    // 휴대폰 입력란은 3단계에 있으므로 1·2단계를 다시 거쳐 번호가 남았는지 확인합니다.
+    await passSignupEmailStep(user);
+    await passSignupPasswordStep(user);
+    expect(screen.getByLabelText(/^휴대폰 번호/)).toHaveValue('01012345678');
+    expect(screen.queryAllByText('휴대폰 확인이 완료되었습니다.')).toHaveLength(0);
+  });
+
+  it('keeps the email verification result across a tab round trip while clearing only the password', async () => {
+    const user = userEvent.setup();
+    authMock.isEmailAvailable.mockResolvedValue(true);
+    renderLoginPage();
+
+    await user.click(screen.getByRole('tab', { name: signupTabName }));
+    await passSignupEmailStep(user, 'new@example.com');
+    await user.type(screen.getByPlaceholderText('비밀번호를 입력해 주세요'), 'password123');
+    await user.click(screen.getByRole('tab', { name: '로그인' }));
+    await user.click(screen.getByRole('tab', { name: signupTabName }));
+
+    expect(screen.getByRole('textbox', { name: '이메일 인증번호' })).toBeDisabled();
+    expect(screen.getByText('이메일 인증이 완료되었습니다.')).toBeInTheDocument();
+    // 인증이 유지되므로 1단계의 다음 버튼은 다시 인증하지 않아도 2단계로 넘어갑니다.
+    expect(screen.getByRole('button', { name: '다음' })).not.toHaveAttribute('aria-disabled');
+    await user.click(screen.getByRole('button', { name: '다음' }));
+    await screen.findByRole('heading', { level: 2, name: '비밀번호와 이름 입력' });
+    expect(screen.getByPlaceholderText('비밀번호를 입력해 주세요')).toHaveValue('');
+    expect(screen.getByPlaceholderText('비밀번호를 한 번 더 입력해 주세요')).toHaveValue('');
   });
 
   it('clears the login password when moving to signup so it does not carry over', async () => {
