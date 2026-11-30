@@ -18,13 +18,6 @@ import { getWebApiConfig } from '@/lib/api-config';
 type SignupStep = 1 | 2 | 3 | 4;
 
 const SIGNUP_STEPS: SignupStep[] = [1, 2, 3, 4];
-const SIGNUP_STEP_COUNT = 4;
-const SIGNUP_STEP_NAMES: Record<SignupStep, string> = {
-  1: '이메일',
-  2: '비밀번호·이름',
-  3: '휴대폰',
-  4: '약관·가입',
-};
 const SIGNUP_STEP_HEADINGS: Record<SignupStep, string> = {
   1: '이메일 확인',
   2: '비밀번호와 이름 입력',
@@ -41,6 +34,8 @@ const REAL_MODE_ACTION_MESSAGE = '실서비스 회원가입은 아직 진행할 
 const SUBMIT_TERMS_MESSAGE = '이용약관과 개인정보 수집·이용에 동의해 주세요.';
 const VERIFICATION_CODE_LENGTH = 6;
 const VERIFICATION_SECONDS = 180;
+// 인증 요청·확인 버튼은 한 폭으로 고정합니다. 글자 길이에 맡기면 '확인'만 좁아집니다. 높이는 size="m"(h-48)로 함께 맞춥니다.
+const VERIFICATION_BUTTON_CLASS_NAME = 'w-140';
 
 /** 휴대폰 번호에서 숫자만 남겨 10~11자리인지 확인합니다. 인증번호 발송과 3단계 다음 조건이 이 기준을 함께 씁니다. */
 function getPhoneDigits(phoneValue: string): string {
@@ -169,8 +164,8 @@ export function SignupForm({
     if (isRealMode) return REAL_MODE_ACTION_MESSAGE;
     if (!normalizedEmail) return '이메일을 입력해 주세요.';
     if (isEmailCheckCurrent && emailAvailable === false)
-      return '사용 가능한 이메일로 바꾼 뒤 중복 확인을 완료해 주세요.';
-    if (!isEmailConfirmed) return '이메일 중복 확인을 완료해 주세요.';
+      return '사용 가능한 이메일로 바꾼 뒤 인증 번호 받기를 눌러 주세요.';
+    if (!isEmailConfirmed) return '인증 번호 받기를 눌러 이메일을 확인해 주세요.';
     if (!isEmailVerified) return '이메일 인증번호를 받아 입력하고 확인해 주세요.';
     return null;
   };
@@ -212,27 +207,19 @@ export function SignupForm({
     setError('');
   };
 
-  const handleCheckEmail = async () => {
-    setMessage('');
-    setError('');
-    if (!normalizedEmail) {
-      setError('이메일을 입력해 주세요.');
-      return;
-    }
-    if (isRealMode) {
-      setError('실제 회원가입은 서버 전화 인증 API가 준비된 뒤 이용할 수 있습니다.');
-      return;
-    }
+  // 이메일 중복 확인(isEmailAvailable)입니다. 결과는 폼 상태에 쓰고, 응답 전에 이메일이 바뀌었으면 버린 뒤 null을 돌려줍니다.
+  const checkEmailAvailability = async (): Promise<boolean | null> => {
     const requestedEmail = normalizedEmail;
     setIsEmailChecking(true);
     try {
       const isAvailable = await (await getMemberAuth()).isEmailAvailable(requestedEmail);
       // 응답 전에 이메일이 바뀌었다면 이전 이메일의 결과는 버립니다.
-      if (requestedEmail !== currentEmailRef.current) return;
+      if (requestedEmail !== currentEmailRef.current) return null;
       setCheckedEmail(requestedEmail);
       setEmailAvailable(isAvailable);
+      return isAvailable;
     } catch (checkFailure: unknown) {
-      if (requestedEmail !== currentEmailRef.current) return;
+      if (requestedEmail !== currentEmailRef.current) return null;
       const code =
         typeof checkFailure === 'object' && checkFailure !== null && 'code' in checkFailure
           ? checkFailure.code
@@ -242,22 +229,26 @@ export function SignupForm({
           ? '실제 이메일 확인 API는 아직 연결되지 않았습니다.'
           : '이메일을 확인하지 못했습니다. 다시 시도해 주세요.',
       );
+      return null;
     } finally {
       setIsEmailChecking(false);
     }
   };
 
-  const handleSendEmailCode = () => {
+  // '인증 번호 받기'는 중복 확인을 먼저 실행합니다. 이미 쓰는 이메일이면 입력란 아래 안내만 두고 인증번호를 보내지 않습니다.
+  const handleRequestEmailCode = async () => {
     setError('');
     setMessage('');
     if (isRealMode) {
       setError(REAL_MODE_ACTION_MESSAGE);
       return;
     }
-    if (!isEmailConfirmed) {
-      setError('이메일 중복 확인을 먼저 완료해 주세요.');
+    if (!normalizedEmail) {
+      setError('이메일을 입력해 주세요.');
       return;
     }
+    const isAvailable = await checkEmailAvailability();
+    if (isAvailable !== true) return;
     setGeneratedEmailCode(createMockVerificationCode());
     setEmailVerificationCode('');
     setEmailVerificationSecondsRemaining(VERIFICATION_SECONDS);
@@ -458,20 +449,6 @@ export function SignupForm({
         </p>
       ) : null}
       <form method="post" noValidate className="flex flex-col gap-16" onSubmit={handleFormSubmit}>
-        <div className="flex flex-col gap-8">
-          <p className="text-caption text-text-3">{`${step} / ${SIGNUP_STEP_COUNT}`}</p>
-          <ol aria-label="회원가입 단계" className="flex flex-wrap gap-x-12 gap-y-4 text-caption">
-            {SIGNUP_STEPS.map((stepNumber) => (
-              <li
-                key={stepNumber}
-                aria-current={stepNumber === step ? 'step' : undefined}
-                className={stepNumber === step ? 'text-label-m text-text-1' : 'text-text-3'}
-              >
-                {`${stepNumber}. ${SIGNUP_STEP_NAMES[stepNumber]}`}
-              </li>
-            ))}
-          </ol>
-        </div>
         <h2 ref={stepHeadingRef} tabIndex={-1} className="text-h3 outline-none">
           {SIGNUP_STEP_HEADINGS[step]}
         </h2>
@@ -497,26 +474,16 @@ export function SignupForm({
                 type="button"
                 variant="secondary"
                 size="m"
-                className="mt-28"
-                onClick={() => void handleCheckEmail()}
+                className={`${VERIFICATION_BUTTON_CLASS_NAME} mt-28`}
+                onClick={() => void handleRequestEmailCode()}
                 disabled={isEmailChecking || isRealMode}
               >
-                {isEmailChecking ? '확인 중…' : '중복 확인'}
+                {isEmailChecking ? '확인 중…' : '인증 번호 받기'}
               </Button>
             </div>
             <p role="status" aria-live="polite" className="sr-only">
               {duplicateEmailMessage ?? availableEmailMessage ?? ''}
             </p>
-            <Button
-              type="button"
-              variant="secondary"
-              size="m"
-              className="self-start"
-              onClick={handleSendEmailCode}
-              disabled={isRealMode}
-            >
-              이메일 인증번호 받기
-            </Button>
             <div className="grid gap-8 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
               <TextField
                 label="이메일 인증번호"
@@ -545,7 +512,7 @@ export function SignupForm({
                 type="button"
                 variant="secondary"
                 size="m"
-                className="mt-28"
+                className={`${VERIFICATION_BUTTON_CLASS_NAME} mt-28`}
                 onClick={handleVerifyEmailCode}
                 disabled={
                   isRealMode ||
@@ -555,7 +522,7 @@ export function SignupForm({
                   emailVerificationCode.length !== VERIFICATION_CODE_LENGTH
                 }
               >
-                이메일 인증 확인
+                인증 확인
               </Button>
             </div>
           </div>
@@ -639,9 +606,9 @@ export function SignupForm({
                 type="button"
                 variant="secondary"
                 size="m"
-                className="mt-28"
                 onClick={handleSendPhoneCode}
                 disabled={isRealMode}
+                className={`${VERIFICATION_BUTTON_CLASS_NAME} mt-28`}
               >
                 인증번호 받기
               </Button>
@@ -681,6 +648,7 @@ export function SignupForm({
                 type="button"
                 variant="secondary"
                 size="m"
+                className={VERIFICATION_BUTTON_CLASS_NAME}
                 onClick={handleVerifyPhoneCode}
                 disabled={
                   isRealMode ||

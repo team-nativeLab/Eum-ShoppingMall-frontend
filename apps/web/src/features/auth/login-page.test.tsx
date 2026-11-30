@@ -287,13 +287,12 @@ async function passSignupEmailStep(user: LoginTestUser, emailValue?: string) {
   if (emailValue !== undefined) {
     await user.type(screen.getByRole('textbox', { name: '이메일' }), emailValue);
   }
-  await user.click(screen.getByRole('button', { name: '중복 확인' }));
+  await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
   await screen.findByText('사용 가능한 이메일입니다.', { selector: '[role="status"]' });
-  await user.click(screen.getByRole('button', { name: '이메일 인증번호 받기' }));
   const issuedMessage = await screen.findByText(/목 이메일 인증번호 \d{6}/);
   const issuedCode = issuedMessage.textContent?.match(/목 이메일 인증번호 (\d{6})/)?.[1] ?? '';
   await user.type(screen.getByRole('textbox', { name: '이메일 인증번호' }), issuedCode);
-  await user.click(screen.getByRole('button', { name: '이메일 인증 확인' }));
+  await user.click(screen.getByRole('button', { name: '인증 확인' }));
   await user.click(screen.getByRole('button', { name: '다음' }));
   await screen.findByRole('heading', { level: 2, name: '비밀번호와 이름 입력' });
 }
