@@ -276,7 +276,10 @@ export interface ShopApi {
       update: AdminProductReviewUpdate,
       options?: RequestOptions,
     ): Promise<AdminProductReview>;
-    listQuestions(productId: string, options?: RequestOptions): Promise<ProductQuestion[] | PagedResult<ProductQuestion>>;
+    listQuestions(
+      productId: string,
+      options?: RequestOptions,
+    ): Promise<ProductQuestion[] | PagedResult<ProductQuestion>>;
     adminListQuestions(options?: RequestOptions): Promise<AdminProductQuestion[]>;
     adminListQuestionsPage(
       params?: AdminProductQuestionListParams,
@@ -346,7 +349,10 @@ export interface ShopApi {
       options?: RequestOptions,
     ): Promise<AdminOrder>;
     listByMember(memberId: string, options?: RequestOptions): Promise<Order[]>;
-    listBuyerSummaries?(page?: number, options?: RequestOptions): Promise<PagedResult<BuyerOrderSummary>>;
+    listBuyerSummaries?(
+      page?: number,
+      options?: RequestOptions,
+    ): Promise<PagedResult<BuyerOrderSummary>>;
     getBuyerDetail?(orderNo: string, options?: RequestOptions): Promise<BuyerOrderDetail>;
     cancelBuyerOrder?(orderNo: string, options?: RequestOptions): Promise<BuyerOrderDetail>;
     getById(orderId: string, options?: RequestOptions): Promise<Order>;
@@ -462,7 +468,10 @@ export interface ShopApi {
   members: {
     /** Returns only the current buyer session member. The mock does not implement real authentication. */
     getCurrent(options?: RequestOptions): Promise<BuyerSessionMember>;
-    updateCurrentProfile?(input: { name?: string; phone?: string }, options?: RequestOptions): Promise<void>;
+    updateCurrentProfile?(
+      input: { name?: string; phone?: string },
+      options?: RequestOptions,
+    ): Promise<void>;
     /** Buyer-safe single-member list; never enumerates other member records. */
     list(options?: RequestOptions): Promise<Member[]>;
     /** Admin-only member directory contract; the mock has no server-side authorization. */

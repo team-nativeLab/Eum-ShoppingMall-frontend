@@ -98,7 +98,10 @@ describe('checkout option resolution and shipping amounts', () => {
   });
 
   it('preserves null as no free shipping threshold', () => {
-    const resolved = resolveCheckoutOptions({ ...validCheckoutOptions, freeShippingThreshold: null });
+    const resolved = resolveCheckoutOptions({
+      ...validCheckoutOptions,
+      freeShippingThreshold: null,
+    });
     if (!resolved) throw new Error('Expected null threshold to remain valid.');
     expect(resolved.hasFreeShippingThreshold).toBe(false);
     expect(resolved.options.freeShippingThreshold).toBeNull();

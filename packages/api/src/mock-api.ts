@@ -2381,8 +2381,9 @@ export function createMockApi(
       async getById(noticeId, options) {
         const notices = await respondList(
           adminNotices
-            .filter((notice): notice is AdminNotice & { publishedAt: string } =>
-              notice.isVisible && typeof notice.publishedAt === 'string',
+            .filter(
+              (notice): notice is AdminNotice & { publishedAt: string } =>
+                notice.isVisible && typeof notice.publishedAt === 'string',
             )
             .map(({ isVisible: _isVisible, sortOrder: _sortOrder, ...notice }) => notice),
           options,

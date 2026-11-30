@@ -101,7 +101,10 @@ export interface MemberAuthClient extends AuthClient<BuyerSessionMember, MemberL
   login(input: MemberLoginInput, options?: MemberLoginOptions): Promise<BuyerSessionMember>;
   getCurrentUser(options?: MemberAuthRequestOptions): Promise<BuyerSessionMember | null>;
   getAuthorizationHeader?(options?: MemberAuthRequestOptions): Promise<string | null>;
-  withAuthorization?<T>(request: (authorization: string) => Promise<T>, options?: MemberAuthRequestOptions): Promise<T>;
+  withAuthorization?<T>(
+    request: (authorization: string) => Promise<T>,
+    options?: MemberAuthRequestOptions,
+  ): Promise<T>;
 }
 export type AdminAuthClient = AuthClient<AdminUser, AdminLoginInput>;
 
@@ -499,12 +502,14 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
     try {
       return await request(`Bearer ${token}`);
     } catch (requestFailure: unknown) {
-      if (requestRevision !== sessionRevision || !isAccessTokenExpired(requestFailure)) throw requestFailure;
+      if (requestRevision !== sessionRevision || !isAccessTokenExpired(requestFailure))
+        throw requestFailure;
       let refreshedToken: string | null;
       if (token !== accessToken) {
-        refreshedToken = refreshRequest?.revision === requestRevision
-          ? await waitForPromiseOrAbort(refreshRequest.promise, options?.signal)
-          : accessToken;
+        refreshedToken =
+          refreshRequest?.revision === requestRevision
+            ? await waitForPromiseOrAbort(refreshRequest.promise, options?.signal)
+            : accessToken;
       } else {
         accessToken = null;
         refreshedToken = await refreshAccessToken(options?.signal);
@@ -513,7 +518,11 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
       try {
         return await request(`Bearer ${refreshedToken}`);
       } catch (retryFailure: unknown) {
-        if (requestRevision === sessionRevision && refreshedToken === accessToken && isAccessTokenExpired(retryFailure)) {
+        if (
+          requestRevision === sessionRevision &&
+          refreshedToken === accessToken &&
+          isAccessTokenExpired(retryFailure)
+        ) {
           accessToken = null;
         }
         throw retryFailure;
@@ -700,11 +709,17 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
     isEmailAvailable: notImplemented('member.isEmailAvailable'),
     signup: notImplemented('member.signup'),
     updateMarketingConsent: async (agreed) => {
-      if (typeof agreed !== 'boolean') throw new ApiError('VALIDATION', '동의 상태를 확인해 주세요.');
-      const response = await withAuthorization((authorization) => client.request('/api/v1/me/marketing-consent', {
-        method: 'PUT', json: { agreed }, headers: { Authorization: authorization },
-        credentials: 'omit', requireEnvelope: true,
-      }));
+      if (typeof agreed !== 'boolean')
+        throw new ApiError('VALIDATION', '동의 상태를 확인해 주세요.');
+      const response = await withAuthorization((authorization) =>
+        client.request('/api/v1/me/marketing-consent', {
+          method: 'PUT',
+          json: { agreed },
+          headers: { Authorization: authorization },
+          credentials: 'omit',
+          requireEnvelope: true,
+        }),
+      );
       if (
         !isRecord(response) ||
         typeof response.agreed !== 'boolean' ||

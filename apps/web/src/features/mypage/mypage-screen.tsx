@@ -131,18 +131,29 @@ function MyPageContent({
           const page = data.buyerOrders;
           const orderPage = Array.isArray(page)
             ? { items: page, page: 0, pageSize: page.length, totalCount: page.length }
-            : page ?? { items: [], page: 0, pageSize: 20, totalCount: 0 };
+            : (page ?? { items: [], page: 0, pageSize: 20, totalCount: 0 });
           return <BuyerOrdersView orderPage={orderPage} />;
         }
         return <OrdersView orders={data.orders} />;
       case 'order-detail':
-        if (getWebApiConfig().mode === 'real') return <BuyerOrderDetailView order={data.buyerOrderDetail ?? null} />;
+        if (getWebApiConfig().mode === 'real')
+          return <BuyerOrderDetailView order={data.buyerOrderDetail ?? null} />;
         return <OrderDetailView order={data.orders.find((order) => order.id === itemId)} />;
       case 'claims':
-        if (getWebApiConfig().mode === 'real') return <NoticeInline tone="info" role="status">교환·반품 청구 API가 없어 real 모드에서 사용할 수 없습니다.</NoticeInline>;
+        if (getWebApiConfig().mode === 'real')
+          return (
+            <NoticeInline tone="info" role="status">
+              교환·반품 청구 API가 없어 real 모드에서 사용할 수 없습니다.
+            </NoticeInline>
+          );
         return <ClaimsView claims={data.claims} orders={data.orders} />;
       case 'claim-new':
-        if (getWebApiConfig().mode === 'real') return <NoticeInline tone="info" role="status">교환·반품 청구 API가 없어 real 모드에서 사용할 수 없습니다.</NoticeInline>;
+        if (getWebApiConfig().mode === 'real')
+          return (
+            <NoticeInline tone="info" role="status">
+              교환·반품 청구 API가 없어 real 모드에서 사용할 수 없습니다.
+            </NoticeInline>
+          );
         return (
           <ClaimFormView
             key={itemId ?? 'claim-form-default'}
@@ -154,7 +165,12 @@ function MyPageContent({
           />
         );
       case 'coupons':
-        if (getWebApiConfig().mode === 'real') return <NoticeInline tone="info" role="status">쿠폰 API가 없어 real 모드에서 사용할 수 없습니다.</NoticeInline>;
+        if (getWebApiConfig().mode === 'real')
+          return (
+            <NoticeInline tone="info" role="status">
+              쿠폰 API가 없어 real 모드에서 사용할 수 없습니다.
+            </NoticeInline>
+          );
         return (
           <CouponsView
             coupons={data.coupons}

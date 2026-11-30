@@ -61,19 +61,39 @@ export function useMyPageData(
       const member = await api.members.getCurrent({ signal });
       const isRealMode = getWebApiConfig().mode === 'real';
       if (isRealMode && (scope === 'orders' || scope === 'dashboard')) {
-        if (!api.orders.listBuyerSummaries) throw new Error('실제 주문 목록 API를 사용할 수 없습니다.');
+        if (!api.orders.listBuyerSummaries)
+          throw new Error('실제 주문 목록 API를 사용할 수 없습니다.');
         const buyerOrders = await api.orders.listBuyerSummaries(0, { signal });
         return {
-          member, buyerOrders, orders: [], claims: [], coupons: [], couponOffers: [], points: [],
-          addresses: [], products: [], unavailableProductIds: [], loadWarnings: [],
+          member,
+          buyerOrders,
+          orders: [],
+          claims: [],
+          coupons: [],
+          couponOffers: [],
+          points: [],
+          addresses: [],
+          products: [],
+          unavailableProductIds: [],
+          loadWarnings: [],
         };
       }
       if (isRealMode && scope === 'order-detail' && orderNo) {
         if (!api.orders.getBuyerDetail) throw new Error('실제 주문 상세 API를 사용할 수 없습니다.');
         const buyerOrderDetail = await api.orders.getBuyerDetail(orderNo, { signal });
         return {
-          member, buyerOrders: [], buyerOrderDetail, orders: [], claims: [], coupons: [], couponOffers: [], points: [],
-          addresses: [], products: [], unavailableProductIds: [], loadWarnings: [],
+          member,
+          buyerOrders: [],
+          buyerOrderDetail,
+          orders: [],
+          claims: [],
+          coupons: [],
+          couponOffers: [],
+          points: [],
+          addresses: [],
+          products: [],
+          unavailableProductIds: [],
+          loadWarnings: [],
         };
       }
 

@@ -109,19 +109,22 @@ export function MyPageShell({
 }) {
   const router = useRouter();
   const { clearMember, member, status } = useMemberSession();
-  const visibleNavigation = getWebApiConfig().mode === 'real'
-    ? MYPAGE_NAV_GROUPS.map((group) => ({
-        ...group,
-        links: group.links.filter((link) => !['coupons', 'points', 'claims', 'claim-new'].includes(link.key)),
-      })).filter((group) => group.links.length > 0)
-    : MYPAGE_NAV_GROUPS;
+  const visibleNavigation =
+    getWebApiConfig().mode === 'real'
+      ? MYPAGE_NAV_GROUPS.map((group) => ({
+          ...group,
+          links: group.links.filter(
+            (link) => !['coupons', 'points', 'claims', 'claim-new'].includes(link.key),
+          ),
+        })).filter((group) => group.links.length > 0)
+      : MYPAGE_NAV_GROUPS;
   const isLoggedIn = status === 'ready' && member !== null;
   const activeKey = SECTION_NAV_KEY[activeSection];
   const mobileNavRef = useRef<HTMLElement | null>(null);
   const activeMobileLinkRef = useRef<HTMLAnchorElement | null>(null);
-  const activeLink = visibleNavigation.flatMap((group) => group.links).find(
-    (link) => link.key === activeKey,
-  );
+  const activeLink = visibleNavigation
+    .flatMap((group) => group.links)
+    .find((link) => link.key === activeKey);
   const mobileLinks = [
     { key: 'dashboard', label: '마이페이지', href: '/mypage' },
     ...visibleNavigation.flatMap((group) => group.links),

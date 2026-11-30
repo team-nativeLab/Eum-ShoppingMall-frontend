@@ -1247,29 +1247,34 @@ function ProductDetailContent({
                 />
               ) : (
                 <>
-                {questionsQuery.data.totalCount > questionsQuery.data.items.length ? <p className="mt-16 text-caption text-text-3">상품 문의 {questionsQuery.data.items.length}건을 표시합니다. 전체 문의는 {questionsQuery.data.totalCount}건입니다.</p> : null}
-                <ul className="mt-24 divide-y divide-line rounded-8 border border-line">
-                  {questionsQuery.data.items.map((question) => (
-                    <li key={question.id} className="p-16">
-                      <div className="flex flex-wrap items-center gap-8 text-caption text-text-3">
-                        <span>{question.authorName}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{question.isPrivate ? '비밀 문의' : '공개 문의'}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{question.status === 'answered' ? '답변 완료' : '답변 대기'}</span>
-                      </div>
-                      <h3 className="mt-8 text-label-m">{question.title}</h3>
-                      <p className="mt-6 text-body-s whitespace-pre-wrap text-text-2">
-                        {question.body}
-                      </p>
-                      {question.answer ? (
-                        <p className="mt-12 border-l-2 border-line-strong pl-12 text-body-s whitespace-pre-wrap">
-                          {question.answer}
+                  {questionsQuery.data.totalCount > questionsQuery.data.items.length ? (
+                    <p className="mt-16 text-caption text-text-3">
+                      상품 문의 {questionsQuery.data.items.length}건을 표시합니다. 전체 문의는{' '}
+                      {questionsQuery.data.totalCount}건입니다.
+                    </p>
+                  ) : null}
+                  <ul className="mt-24 divide-y divide-line rounded-8 border border-line">
+                    {questionsQuery.data.items.map((question) => (
+                      <li key={question.id} className="p-16">
+                        <div className="flex flex-wrap items-center gap-8 text-caption text-text-3">
+                          <span>{question.authorName}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{question.isPrivate ? '비밀 문의' : '공개 문의'}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{question.status === 'answered' ? '답변 완료' : '답변 대기'}</span>
+                        </div>
+                        <h3 className="mt-8 text-label-m">{question.title}</h3>
+                        <p className="mt-6 text-body-s whitespace-pre-wrap text-text-2">
+                          {question.body}
                         </p>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
+                        {question.answer ? (
+                          <p className="mt-12 border-l-2 border-line-strong pl-12 text-body-s whitespace-pre-wrap">
+                            {question.answer}
+                          </p>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
                 </>
               )}
             </section>

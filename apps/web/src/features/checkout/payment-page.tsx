@@ -477,72 +477,74 @@ export function PaymentPageView() {
           </CheckoutSection>
           {isRealMode ? (
             <CheckoutSection title="혜택">
-              <NoticeInline tone="info">쿠폰과 적립금은 현재 서버에서 지원하지 않아 사용할 수 없습니다.</NoticeInline>
+              <NoticeInline tone="info">
+                쿠폰과 적립금은 현재 서버에서 지원하지 않아 사용할 수 없습니다.
+              </NoticeInline>
             </CheckoutSection>
           ) : (
-          <CheckoutSection title="할인">
-            <label className="flex flex-col gap-8 text-label-m">
-              쿠폰
-              <div className="relative">
-                <select
-                  disabled={isOrdering}
-                  value={couponId ?? ''}
-                  onChange={(event) => setCouponId(event.target.value || null)}
-                  className="h-48 w-full appearance-none rounded-8 border border-line-strong bg-bg pr-40 pl-14 text-body-m focus-ring"
-                >
-                  <option value="">사용 가능한 쿠폰을 선택해 주세요</option>
-                  {availableCoupons.map((coupon) => (
-                    <option
-                      key={coupon.id}
-                      value={coupon.id}
-                      disabled={productTotal < coupon.minOrderAmount}
-                    >
-                      {coupon.name} ·{' '}
-                      {productTotal >= coupon.minOrderAmount
-                        ? '사용 가능'
-                        : `${formatKrw(coupon.minOrderAmount)} 이상`}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  size={20}
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 right-14 -translate-y-1/2 text-text-1"
+            <CheckoutSection title="할인">
+              <label className="flex flex-col gap-8 text-label-m">
+                쿠폰
+                <div className="relative">
+                  <select
+                    disabled={isOrdering}
+                    value={couponId ?? ''}
+                    onChange={(event) => setCouponId(event.target.value || null)}
+                    className="h-48 w-full appearance-none rounded-8 border border-line-strong bg-bg pr-40 pl-14 text-body-m focus-ring"
+                  >
+                    <option value="">사용 가능한 쿠폰을 선택해 주세요</option>
+                    {availableCoupons.map((coupon) => (
+                      <option
+                        key={coupon.id}
+                        value={coupon.id}
+                        disabled={productTotal < coupon.minOrderAmount}
+                      >
+                        {coupon.name} ·{' '}
+                        {productTotal >= coupon.minOrderAmount
+                          ? '사용 가능'
+                          : `${formatKrw(coupon.minOrderAmount)} 이상`}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    size={20}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 right-14 -translate-y-1/2 text-text-1"
+                  />
+                </div>
+              </label>
+              {selectedCoupon ? (
+                <p className="mt-8 text-caption text-success">
+                  {formatKrw(couponDiscount)} 할인이 적용됩니다.
+                </p>
+              ) : null}
+              <div className="mt-16 grid gap-8 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                <TextField
+                  label="적립금"
+                  type="number"
+                  disabled={isOrdering || !hasPointBalance}
+                  inputMode="numeric"
+                  min={0}
+                  max={Math.min(pointsBalance ?? 0, canUsePoints)}
+                  value={pointsInput}
+                  onChange={(event) => setPointsInput(event.target.value.replace(/\D/g, ''))}
+                  helperText={
+                    hasPointBalance
+                      ? `보유 적립금 ${formatKrw(pointsBalance)}`
+                      : '적립금 정보가 제공되지 않아 사용할 수 없습니다.'
+                  }
                 />
+                <Button
+                  variant="secondary"
+                  size="s"
+                  className="mb-24"
+                  disabled={isOrdering || !hasPointBalance}
+                  onClick={() => setPointsInput(String(Math.min(pointsBalance ?? 0, canUsePoints)))}
+                >
+                  전액 사용
+                </Button>
               </div>
-            </label>
-            {selectedCoupon ? (
-              <p className="mt-8 text-caption text-success">
-                {formatKrw(couponDiscount)} 할인이 적용됩니다.
-              </p>
-            ) : null}
-            <div className="mt-16 grid gap-8 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-              <TextField
-                label="적립금"
-                type="number"
-                disabled={isOrdering || !hasPointBalance}
-                inputMode="numeric"
-                min={0}
-                max={Math.min(pointsBalance ?? 0, canUsePoints)}
-                value={pointsInput}
-                onChange={(event) => setPointsInput(event.target.value.replace(/\D/g, ''))}
-                helperText={
-                  hasPointBalance
-                    ? `보유 적립금 ${formatKrw(pointsBalance)}`
-                    : '적립금 정보가 제공되지 않아 사용할 수 없습니다.'
-                }
-              />
-              <Button
-                variant="secondary"
-                size="s"
-                className="mb-24"
-                disabled={isOrdering || !hasPointBalance}
-                onClick={() => setPointsInput(String(Math.min(pointsBalance ?? 0, canUsePoints)))}
-              >
-                전액 사용
-              </Button>
-            </div>
-          </CheckoutSection>
+            </CheckoutSection>
           )}
           <CheckoutSection title="결제 수단">
             <fieldset>
@@ -719,7 +721,11 @@ export function PaymentPageView() {
           }
           isPending={checkout.isOrderPending}
           onSubmit={() => void handleOrder()}
-          caption={isRealMode ? '실제 주문·결제는 결제 연동 전까지 사용할 수 없습니다.' : '결제 버튼을 눌러도 실제 주문·결제는 처리되지 않습니다.'}
+          caption={
+            isRealMode
+              ? '실제 주문·결제는 결제 연동 전까지 사용할 수 없습니다.'
+              : '결제 버튼을 눌러도 실제 주문·결제는 처리되지 않습니다.'
+          }
         />
       </div>
     </CheckoutPageShell>

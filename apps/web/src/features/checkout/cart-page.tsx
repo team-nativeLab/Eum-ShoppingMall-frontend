@@ -146,9 +146,10 @@ export function CartPageView() {
         )
       : 100
     : 0;
-  const remaining = options && options.freeShippingThreshold !== null
-    ? Math.max(0, options.freeShippingThreshold - selectedTotals.productTotal)
-    : 0;
+  const remaining =
+    options && options.freeShippingThreshold !== null
+      ? Math.max(0, options.freeShippingThreshold - selectedTotals.productTotal)
+      : 0;
   const hasFreeShipping =
     options !== undefined &&
     options.freeShippingThreshold !== null &&

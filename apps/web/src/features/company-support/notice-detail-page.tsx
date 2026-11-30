@@ -206,9 +206,12 @@ export function NoticeDetailPage({ noticeId }: { noticeId: string }) {
   });
   const cachedNotices: unknown = noticesQuery.data;
   const noticeItems: Notice[] = Array.isArray(cachedNotices)
-    ? cachedNotices as Notice[]
-    : typeof cachedNotices === 'object' && cachedNotices !== null && 'items' in cachedNotices && Array.isArray(cachedNotices.items)
-      ? cachedNotices.items as Notice[]
+    ? (cachedNotices as Notice[])
+    : typeof cachedNotices === 'object' &&
+        cachedNotices !== null &&
+        'items' in cachedNotices &&
+        Array.isArray(cachedNotices.items)
+      ? (cachedNotices.items as Notice[])
       : [];
   const notices = [...noticeItems].sort((left, right) =>
     right.publishedAt.localeCompare(left.publishedAt),
@@ -223,28 +226,36 @@ export function NoticeDetailPage({ noticeId }: { noticeId: string }) {
           공지사항을 불러오는 중입니다.
         </p>
       ) : null}
-      {noticesQuery.isError || (noticeQuery.isError && getApiFailureKind(noticeQuery.error) !== 'notFound') ? (
+      {noticesQuery.isError ||
+      (noticeQuery.isError && getApiFailureKind(noticeQuery.error) !== 'notFound') ? (
         <NoticeInline tone="danger" role="alert">
           <div className="flex flex-wrap items-center justify-between gap-12">
             <span>
-              {(noticesQuery.isError && getApiFailureKind(noticesQuery.error) === 'notImplemented') ||
+              {(noticesQuery.isError &&
+                getApiFailureKind(noticesQuery.error) === 'notImplemented') ||
               (noticeQuery.isError && getApiFailureKind(noticeQuery.error) === 'notImplemented')
                 ? '공지사항 기능을 준비하고 있습니다.'
                 : '공지사항을 불러오지 못했습니다.'}
             </span>
             {(noticesQuery.isError && getApiFailureKind(noticesQuery.error) === 'temporary') ||
             (noticeQuery.isError && getApiFailureKind(noticeQuery.error) === 'temporary') ? (
-              <Button size="s" variant="secondary" onClick={() => {
-                void noticesQuery.refetch();
-                void noticeQuery.refetch();
-              }}>
+              <Button
+                size="s"
+                variant="secondary"
+                onClick={() => {
+                  void noticesQuery.refetch();
+                  void noticeQuery.refetch();
+                }}
+              >
                 다시 시도
               </Button>
             ) : null}
           </div>
         </NoticeInline>
       ) : null}
-      {(noticesQuery.isSuccess && noticeQuery.isError && getApiFailureKind(noticeQuery.error) === 'notFound') ||
+      {(noticesQuery.isSuccess &&
+        noticeQuery.isError &&
+        getApiFailureKind(noticeQuery.error) === 'notFound') ||
       (noticesQuery.isSuccess && noticeQuery.isSuccess && !notice) ? (
         <section className="py-56 text-center" aria-labelledby="notice-missing-heading">
           <h1 id="notice-missing-heading" className="text-h3">

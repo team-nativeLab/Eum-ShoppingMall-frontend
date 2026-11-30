@@ -22,7 +22,9 @@ describe('SocialSignupForm', () => {
     expect(
       screen.getByRole('checkbox', { name: '[필수] 개인정보 수집·이용 동의' }),
     ).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: '[선택] 마케팅 정보 수신 동의' })).not.toBeChecked();
+    expect(
+      screen.getByRole('checkbox', { name: '[선택] 마케팅 정보 수신 동의' }),
+    ).not.toBeChecked();
     for (const linkName of [
       '이용약관 보기 (새 탭에서 열림)',
       '개인정보 수집·이용 안내 보기 (새 탭에서 열림)',

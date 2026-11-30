@@ -101,7 +101,9 @@ export function ProfileView({
         </ProfileRow>
         {member.joinedAt ? (
           <ProfileRow label="가입일">
-            <p className="py-10 text-body-s">{new Intl.DateTimeFormat('ko-KR').format(new Date(member.joinedAt))}</p>
+            <p className="py-10 text-body-s">
+              {new Intl.DateTimeFormat('ko-KR').format(new Date(member.joinedAt))}
+            </p>
           </ProfileRow>
         ) : null}
         <ProfileRow label="이름">
@@ -120,13 +122,21 @@ export function ProfileView({
               value={phone}
               onChange={(event) => setPhone(event.target.value)}
             />
-            <Button variant="secondary" onClick={() => setIsPhoneModalOpen(true)} disabled={isRealMode}>
+            <Button
+              variant="secondary"
+              onClick={() => setIsPhoneModalOpen(true)}
+              disabled={isRealMode}
+            >
               변경
             </Button>
           </div>
         </ProfileRow>
         <ProfileRow label="비밀번호">
-          <Button variant="secondary" onClick={() => setIsPasswordModalOpen(true)} disabled={isRealMode}>
+          <Button
+            variant="secondary"
+            onClick={() => setIsPasswordModalOpen(true)}
+            disabled={isRealMode}
+          >
             비밀번호 변경
           </Button>
         </ProfileRow>
@@ -142,19 +152,29 @@ export function ProfileView({
               const agreed = event.target.checked;
               if (getWebApiConfig().mode !== 'real') {
                 setMarketingAgreed(agreed);
-                setNotice({ tone: 'info', message: '변경 내용은 현재 화면에만 반영되며 서버에는 저장되지 않습니다.' });
+                setNotice({
+                  tone: 'info',
+                  message: '변경 내용은 현재 화면에만 반영되며 서버에는 저장되지 않습니다.',
+                });
                 return;
               }
               if (agreed === marketingAgreed) return;
               setIsConsentSaving(true);
               try {
                 const auth = await getMemberAuth();
-                if (!auth.updateMarketingConsent) throw new Error('마케팅 동의 API를 사용할 수 없습니다.');
+                if (!auth.updateMarketingConsent)
+                  throw new Error('마케팅 동의 API를 사용할 수 없습니다.');
                 const result = await auth.updateMarketingConsent(agreed);
                 setMarketingAgreed(result.agreed);
-                setNotice({ tone: 'info', message: `마케팅 수신 동의가 ${result.agreed ? '설정' : '철회'}되었습니다. (${new Intl.DateTimeFormat('ko-KR').format(new Date(result.changedAt))})` });
+                setNotice({
+                  tone: 'info',
+                  message: `마케팅 수신 동의가 ${result.agreed ? '설정' : '철회'}되었습니다. (${new Intl.DateTimeFormat('ko-KR').format(new Date(result.changedAt))})`,
+                });
               } catch {
-                setNotice({ tone: 'warning', message: '마케팅 동의 상태를 변경하지 못했습니다. 다시 시도해 주세요.' });
+                setNotice({
+                  tone: 'warning',
+                  message: '마케팅 동의 상태를 변경하지 못했습니다. 다시 시도해 주세요.',
+                });
               } finally {
                 setIsConsentSaving(false);
               }
@@ -171,23 +191,35 @@ export function ProfileView({
         <Button variant="secondary" size="l" onClick={() => router.push('/mypage/profile')}>
           취소
         </Button>
-        <Button size="l" disabled={isProfileSaving} onClick={() => void (async () => {
-          if (!isRealMode) {
-            setNotice({ tone: 'info', message: '변경 내용은 현재 화면에만 반영되며 서버에는 저장되지 않습니다.' });
-            return;
+        <Button
+          size="l"
+          disabled={isProfileSaving}
+          onClick={() =>
+            void (async () => {
+              if (!isRealMode) {
+                setNotice({
+                  tone: 'info',
+                  message: '변경 내용은 현재 화면에만 반영되며 서버에는 저장되지 않습니다.',
+                });
+                return;
+              }
+              setIsProfileSaving(true);
+              try {
+                const updateProfile = (await getShopApi()).members.updateCurrentProfile;
+                if (!updateProfile) throw new Error('회원 정보 변경 API를 사용할 수 없습니다.');
+                await updateProfile({ name: name.trim(), phone: phone.trim() });
+                setNotice({ tone: 'info', message: '회원 정보를 서버에 저장했습니다.' });
+              } catch {
+                setNotice({
+                  tone: 'warning',
+                  message: '회원 정보를 저장하지 못했습니다. 다시 시도해 주세요.',
+                });
+              } finally {
+                setIsProfileSaving(false);
+              }
+            })()
           }
-          setIsProfileSaving(true);
-          try {
-            const updateProfile = (await getShopApi()).members.updateCurrentProfile;
-            if (!updateProfile) throw new Error('회원 정보 변경 API를 사용할 수 없습니다.');
-            await updateProfile({ name: name.trim(), phone: phone.trim() });
-            setNotice({ tone: 'info', message: '회원 정보를 서버에 저장했습니다.' });
-          } catch {
-            setNotice({ tone: 'warning', message: '회원 정보를 저장하지 못했습니다. 다시 시도해 주세요.' });
-          } finally {
-            setIsProfileSaving(false);
-          }
-        })()}>
+        >
           {isProfileSaving ? '저장 중…' : '저장'}
         </Button>
       </div>
@@ -197,7 +229,11 @@ export function ProfileView({
         </Button>
       </div>
       <NoticeResult notice={notice} />
-      {isRealMode ? <p className="text-center text-caption text-text-3">휴대폰 번호 인증과 비밀번호 변경은 서버 기능 준비 후 사용할 수 있습니다.</p> : null}
+      {isRealMode ? (
+        <p className="text-center text-caption text-text-3">
+          휴대폰 번호 인증과 비밀번호 변경은 서버 기능 준비 후 사용할 수 있습니다.
+        </p>
+      ) : null}
       <PasswordChangeDemoModal
         isOpen={isPasswordModalOpen}
         onClose={() => setIsPasswordModalOpen(false)}
@@ -380,7 +416,10 @@ export function AddressesView({
         setNotice({ tone: 'info', message: '배송지 정보를 서버에 저장했습니다.' });
         setIsModalOpen(false);
       } catch {
-        setNotice({ tone: 'warning', message: '배송지 정보를 저장하지 못했습니다. 다시 시도해 주세요.' });
+        setNotice({
+          tone: 'warning',
+          message: '배송지 정보를 저장하지 못했습니다. 다시 시도해 주세요.',
+        });
       } finally {
         setIsSaving(false);
       }
@@ -423,7 +462,10 @@ export function AddressesView({
         setPendingDelete(null);
         setNotice({ tone: 'info', message: '배송지를 서버에서 삭제했습니다.' });
       } catch {
-        setNotice({ tone: 'warning', message: '배송지를 삭제하지 못했습니다. 다시 시도해 주세요.' });
+        setNotice({
+          tone: 'warning',
+          message: '배송지를 삭제하지 못했습니다. 다시 시도해 주세요.',
+        });
       } finally {
         setIsSaving(false);
       }
@@ -613,25 +655,27 @@ export function AddressesView({
             onChange={(event) => updateForm('address2', event.target.value)}
             className="sm:col-span-2"
           />
-          {!isRealMode ? <label className="rounded-8 focus-within:ring-1 focus-within:ring-text-1 sm:col-span-2">
-            <span className="mb-8 block text-label-m">배송 요청사항</span>
-            <div className="relative w-full">
-              <select
-                value={form.deliveryNote}
-                onChange={(event) => updateForm('deliveryNote', event.target.value)}
-                className="h-48 w-full appearance-none rounded-8 border border-line-strong bg-bg pr-40 pl-14 text-body-m focus-ring"
-              >
-                <option value="">선택해 주세요</option>
-                <option value="배송 전 연락 바랍니다">배송 전 연락 바랍니다</option>
-                <option value="문 앞에 놓아 주세요">문 앞에 놓아 주세요</option>
-              </select>
-              <ChevronDown
-                size={20}
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 right-14 -translate-y-1/2 text-text-1"
-              />
-            </div>
-          </label> : null}
+          {!isRealMode ? (
+            <label className="rounded-8 focus-within:ring-1 focus-within:ring-text-1 sm:col-span-2">
+              <span className="mb-8 block text-label-m">배송 요청사항</span>
+              <div className="relative w-full">
+                <select
+                  value={form.deliveryNote}
+                  onChange={(event) => updateForm('deliveryNote', event.target.value)}
+                  className="h-48 w-full appearance-none rounded-8 border border-line-strong bg-bg pr-40 pl-14 text-body-m focus-ring"
+                >
+                  <option value="">선택해 주세요</option>
+                  <option value="배송 전 연락 바랍니다">배송 전 연락 바랍니다</option>
+                  <option value="문 앞에 놓아 주세요">문 앞에 놓아 주세요</option>
+                </select>
+                <ChevronDown
+                  size={20}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-14 -translate-y-1/2 text-text-1"
+                />
+              </div>
+            </label>
+          ) : null}
           <Checkbox
             checked={form.isDefault}
             onChange={(event) => updateForm('isDefault', event.target.checked)}

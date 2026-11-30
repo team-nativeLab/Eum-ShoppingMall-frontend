@@ -374,7 +374,9 @@ export function SignupForm({
             variant="secondary"
             size="m"
             onClick={handleVerifyPhoneCode}
-            disabled={isRealMode || !generatedPhoneCode || isPhoneCodeExpired || phoneCode.length !== 6}
+            disabled={
+              isRealMode || !generatedPhoneCode || isPhoneCodeExpired || phoneCode.length !== 6
+            }
           >
             확인
           </Button>
@@ -453,7 +455,12 @@ export function SignupForm({
             전화 인증 API가 준비되기 전까지 실서비스 회원가입을 이용할 수 없습니다.
           </p>
         ) : null}
-        <Button type="submit" size="l" isFullWidth disabled={isSubmitting || !canSubmit || isRealMode}>
+        <Button
+          type="submit"
+          size="l"
+          isFullWidth
+          disabled={isSubmitting || !canSubmit || isRealMode}
+        >
           {isSubmitting ? '가입 중…' : '가입하기'}
         </Button>
       </form>

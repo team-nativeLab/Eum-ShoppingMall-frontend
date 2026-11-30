@@ -185,10 +185,12 @@ export function NoticesPage() {
     },
   });
   const noticeItems = useMemo(
-    () => Array.isArray(noticesQuery.data) ? noticesQuery.data : noticesQuery.data?.items ?? [],
+    () => (Array.isArray(noticesQuery.data) ? noticesQuery.data : (noticesQuery.data?.items ?? [])),
     [noticesQuery.data],
   );
-  const totalNoticeCount = Array.isArray(noticesQuery.data) ? noticeItems.length : noticesQuery.data?.totalCount ?? 0;
+  const totalNoticeCount = Array.isArray(noticesQuery.data)
+    ? noticeItems.length
+    : (noticesQuery.data?.totalCount ?? 0);
   const rows = useMemo(() => {
     const normalized = keyword.toLocaleLowerCase('ko-KR');
     return [...noticeItems]
@@ -232,13 +234,16 @@ export function NoticesPage() {
       {noticesQuery.isSuccess ? (
         rows.length === 0 ? (
           <p className="py-56 text-center text-body-s text-text-3">
-            {noticeItems.length === 0
-              ? '등록된 공지사항이 없습니다.'
-              : '검색 결과가 없습니다.'}
+            {noticeItems.length === 0 ? '등록된 공지사항이 없습니다.' : '검색 결과가 없습니다.'}
           </p>
         ) : (
           <>
-            {totalNoticeCount > noticeItems.length ? <p className="mb-12 text-body-s text-text-2">최근 공지 {noticeItems.length}건을 표시합니다. 전체 공지는 {totalNoticeCount}건입니다.</p> : null}
+            {totalNoticeCount > noticeItems.length ? (
+              <p className="mb-12 text-body-s text-text-2">
+                최근 공지 {noticeItems.length}건을 표시합니다. 전체 공지는 {totalNoticeCount}
+                건입니다.
+              </p>
+            ) : null}
             <div className="hidden overflow-x-auto lg:block">
               <table className="w-full table-fixed border-t border-text-1">
                 <colgroup>
@@ -477,7 +482,9 @@ function InquiryForm({
   async function handleSubmit(submitEvent: FormEvent<HTMLFormElement>) {
     submitEvent.preventDefault();
     if (isRealMode) {
-      setSubmitError('서버 문의 등록에는 문의 유형 및 연락처 입력이 필요합니다. 현재 화면에서 값을 제공할 수 없어 real 모드 문의 등록은 지원하지 않습니다.');
+      setSubmitError(
+        '서버 문의 등록에는 문의 유형 및 연락처 입력이 필요합니다. 현재 화면에서 값을 제공할 수 없어 real 모드 문의 등록은 지원하지 않습니다.',
+      );
       return;
     }
     if (isSubmitting || submittedInquiry) return;

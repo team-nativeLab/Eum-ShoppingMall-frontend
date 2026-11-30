@@ -49,37 +49,72 @@ describe('법률 문서 페이지', () => {
   it('real 배송 안내는 공개 배송 정책을 표시하고 법률 문서 404의 fixture 안내를 숨깁니다', async () => {
     mocks.mode = 'real';
     mocks.getShopApi.mockResolvedValue({
-      legalDocuments: { getPublished: async () => { throw new Error('NOT_FOUND'); } },
-      shippingPolicy: { get: async () => ({ shippingFee: 5000, freeShippingThreshold: null, updatedAt: null }) },
+      legalDocuments: {
+        getPublished: async () => {
+          throw new Error('NOT_FOUND');
+        },
+      },
+      shippingPolicy: {
+        get: async () => ({ shippingFee: 5000, freeShippingThreshold: null, updatedAt: null }),
+      },
     });
     renderLegalPage('shipping');
 
     expect(await screen.findByText('기본 배송비 5,000원')).toBeInTheDocument();
     expect(screen.getByText('무료배송 기준이 설정되어 있지 않습니다.')).toBeInTheDocument();
-    expect(screen.queryByText('상품 수령 후 교환 또는 반품이 필요한 경우 마이페이지의 취소·반품 내역에서 신청할 수 있습니다.')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        '상품 수령 후 교환 또는 반품이 필요한 경우 마이페이지의 취소·반품 내역에서 신청할 수 있습니다.',
+      ),
+    ).not.toBeInTheDocument();
   });
   it('real 배송 법률 문서가 있어도 공통 배송비 정책을 함께 표시합니다', async () => {
     mocks.mode = 'real';
     mocks.getShopApi.mockResolvedValue({
-      legalDocuments: { getPublished: async () => ({ id: 'shipping', title: '배송 약관', version: '1', effectiveAt: '2026-11-30', body: '서버 약관 내용', isPublished: true }) },
-      shippingPolicy: { get: async () => ({ shippingFee: 3000, freeShippingThreshold: 100000, updatedAt: null }) },
+      legalDocuments: {
+        getPublished: async () => ({
+          id: 'shipping',
+          title: '배송 약관',
+          version: '1',
+          effectiveAt: '2026-11-30',
+          body: '서버 약관 내용',
+          isPublished: true,
+        }),
+      },
+      shippingPolicy: {
+        get: async () => ({ shippingFee: 3000, freeShippingThreshold: 100000, updatedAt: null }),
+      },
     });
     renderLegalPage('shipping');
 
     expect(await screen.findByText('서버 약관 내용')).toBeInTheDocument();
     expect(await screen.findByText('기본 배송비 3,000원')).toBeInTheDocument();
-    expect(screen.getByText('상품 금액 합계 100,000원 이상이면 무료배송입니다.')).toBeInTheDocument();
+    expect(
+      screen.getByText('상품 금액 합계 100,000원 이상이면 무료배송입니다.'),
+    ).toBeInTheDocument();
   });
   it('real 배송 정책 실패 시 값이나 fixture 법률 안내를 성공처럼 표시하지 않습니다', async () => {
     mocks.mode = 'real';
     mocks.getShopApi.mockResolvedValue({
-      legalDocuments: { getPublished: async () => { throw new Error('NOT_FOUND'); } },
-      shippingPolicy: { get: async () => { throw new Error('NETWORK'); } },
+      legalDocuments: {
+        getPublished: async () => {
+          throw new Error('NOT_FOUND');
+        },
+      },
+      shippingPolicy: {
+        get: async () => {
+          throw new Error('NETWORK');
+        },
+      },
     });
     renderLegalPage('shipping');
 
     expect(await screen.findByText('배송비 정책을 불러오지 못했습니다.')).toBeInTheDocument();
-    expect(screen.queryByText('상품 수령 후 교환 또는 반품이 필요한 경우 마이페이지의 취소·반품 내역에서 신청할 수 있습니다.')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        '상품 수령 후 교환 또는 반품이 필요한 경우 마이페이지의 취소·반품 내역에서 신청할 수 있습니다.',
+      ),
+    ).not.toBeInTheDocument();
   });
   it('약관 페이지 제목과 탭, 문서 헤더, 목차를 Figma 순서로 표시합니다', () => {
     renderLegalPage('terms');

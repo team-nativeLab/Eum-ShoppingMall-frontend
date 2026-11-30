@@ -672,7 +672,14 @@ export interface BuyerOrderDetail extends BuyerOrderSummary {
   } | null;
   courier: string | null;
   trackingNumber: string | null;
-  items: { id: string; skuId: string; productName: string; optionName: string; orderPrice: number; quantity: number }[];
+  items: {
+    id: string;
+    skuId: string;
+    productName: string;
+    optionName: string;
+    orderPrice: number;
+    quantity: number;
+  }[];
 }
 
 /** 관리자 주문 처리 데이터. 구매자 주문 응답에서는 이 필드를 제외합니다. */

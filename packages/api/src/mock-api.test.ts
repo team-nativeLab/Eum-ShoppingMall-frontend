@@ -2344,10 +2344,10 @@ describe('상품 문의 운영 목 API', () => {
       adminMemo: '물류팀 확인 완료',
     });
     const publicQuestionResult = await api.products.listQuestions(question.productId);
-    const publicQuestions = Array.isArray(publicQuestionResult) ? publicQuestionResult : publicQuestionResult.items;
-    const publicQuestion = publicQuestions.find(
-      (item) => item.id === question.id,
-    );
+    const publicQuestions = Array.isArray(publicQuestionResult)
+      ? publicQuestionResult
+      : publicQuestionResult.items;
+    const publicQuestion = publicQuestions.find((item) => item.id === question.id);
     expect(publicQuestion).toMatchObject({
       status: 'answered',
       answer: '30켤레 혼합 주문은 영업일 기준 5일 정도 소요됩니다.',

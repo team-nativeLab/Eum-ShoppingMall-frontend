@@ -107,7 +107,12 @@ export function MemberInquiriesPage() {
           </div>
         ) : (
           <div>
-            {inquiriesQuery.data.totalCount > inquiries.length ? <p className="mb-12 text-body-s text-text-2">최근 문의 {inquiries.length}건을 표시합니다. 전체 문의는 {inquiriesQuery.data.totalCount}건입니다.</p> : null}
+            {inquiriesQuery.data.totalCount > inquiries.length ? (
+              <p className="mb-12 text-body-s text-text-2">
+                최근 문의 {inquiries.length}건을 표시합니다. 전체 문의는{' '}
+                {inquiriesQuery.data.totalCount}건입니다.
+              </p>
+            ) : null}
             <div className="hidden overflow-x-auto lg:block">
               <table className="w-full min-w-480 table-fixed border-t border-text-1">
                 <thead className="border-b border-line bg-surface text-caption text-text-2">

@@ -78,7 +78,11 @@ vi.mock('./use-related-products-query', () => ({
   useRelatedProductsQuery: detailMocks.relatedQuery,
 }));
 vi.mock('./use-product-questions-query', () => ({
-  useProductQuestionsQuery: () => ({ data: { items: [], page: 0, pageSize: 20, totalCount: 0 }, isPending: false, isError: false }),
+  useProductQuestionsQuery: () => ({
+    data: { items: [], page: 0, pageSize: 20, totalCount: 0 },
+    isPending: false,
+    isError: false,
+  }),
 }));
 
 const testProduct: Product = {

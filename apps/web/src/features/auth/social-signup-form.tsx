@@ -124,7 +124,10 @@ export function SocialSignupForm({
           </p>
         ) : null}
       </fieldset>
-      <Checkbox checked={marketingAgreed} onChange={(event) => setMarketingAgreed(event.target.checked)}>
+      <Checkbox
+        checked={marketingAgreed}
+        onChange={(event) => setMarketingAgreed(event.target.checked)}
+      >
         [선택] 마케팅 정보 수신 동의
       </Checkbox>
       {error ? (

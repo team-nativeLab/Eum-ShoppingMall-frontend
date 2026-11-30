@@ -23,7 +23,8 @@ async function loadShopApi(): Promise<ShopApi> {
     getAuthorizationHeader: async (options) =>
       (await getMemberAuth()).getAuthorizationHeader?.(options) ?? null,
     withAuthorization: async (request, options) =>
-      (await getMemberAuth()).withAuthorization?.(request, options) ?? Promise.reject(new ApiError('INVALID_CREDENTIALS', '로그인이 필요합니다.')),
+      (await getMemberAuth()).withAuthorization?.(request, options) ??
+      Promise.reject(new ApiError('INVALID_CREDENTIALS', '로그인이 필요합니다.')),
     getCurrentMember: async (options) => {
       const member = await (await getMemberAuth()).getCurrentUser(options);
       if (!member) throw new ApiError('NOT_FOUND', '로그인한 회원 정보를 찾을 수 없습니다.');

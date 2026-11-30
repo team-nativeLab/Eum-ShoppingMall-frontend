@@ -709,7 +709,10 @@ function GuideOrShippingPage({ document }: { document: GuideDocument }) {
       <>
         <PublishedLegalDocument document={publicDocumentQuery.data} />
         <PageContainer className="pb-40">
-          <ShippingPolicySummary policy={shippingPolicyQuery.data} failed={shippingPolicyQuery.isError} />
+          <ShippingPolicySummary
+            policy={shippingPolicyQuery.data}
+            failed={shippingPolicyQuery.isError}
+          />
         </PageContainer>
       </>
     );
@@ -824,11 +827,18 @@ function ShippingPolicySummary({
   policy: ShippingPolicy | undefined;
   failed: boolean;
 }) {
-  if (!policy) return failed ? <p role="status" className="mt-24 text-body-s text-text-3">배송비 정책을 불러오지 못했습니다.</p> : null;
+  if (!policy)
+    return failed ? (
+      <p role="status" className="mt-24 text-body-s text-text-3">
+        배송비 정책을 불러오지 못했습니다.
+      </p>
+    ) : null;
   return (
     <section className="mt-24 rounded-12 border border-line p-20" aria-label="공통 배송비 정책">
       <h2 className="text-h3">공통 배송비</h2>
-      <p className="mt-12 text-body-m">기본 배송비 {new Intl.NumberFormat('ko-KR').format(policy.shippingFee)}원</p>
+      <p className="mt-12 text-body-m">
+        기본 배송비 {new Intl.NumberFormat('ko-KR').format(policy.shippingFee)}원
+      </p>
       <p className="mt-8 text-body-s text-text-2">
         {policy.freeShippingThreshold === null
           ? '무료배송 기준이 설정되어 있지 않습니다.'

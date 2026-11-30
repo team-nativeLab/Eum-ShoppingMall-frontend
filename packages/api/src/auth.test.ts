@@ -217,9 +217,11 @@ describe('createRealMemberAuth 세션 경합', () => {
     setBrowserStorage();
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
-      if (url.endsWith('/auth/login')) return envelope({ accessToken: 'consent-access', expiresIn: 900 });
+      if (url.endsWith('/auth/login'))
+        return envelope({ accessToken: 'consent-access', expiresIn: 900 });
       if (url.endsWith('/me')) return envelope(member('consent-member'));
-      if (url.endsWith('/marketing-consent')) return envelope({ agreed: false, changedAt: '2026-11-30T09:00:00+09:00' });
+      if (url.endsWith('/marketing-consent'))
+        return envelope({ agreed: false, changedAt: '2026-11-30T09:00:00+09:00' });
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', fetcher);
@@ -559,8 +561,22 @@ describe('createRealMemberAuth 세션 경합', () => {
     refreshResponse.resolve(envelope({ accessToken: 'fresh-token', expiresIn: 900 }));
 
     await expect(Promise.all([first, second])).resolves.toEqual([
-      { id: 'member-1', email: 'member-1@example.test', name: 'member-1', phone: null, joinedAt: '2026-11-28T00:00:00+09:00', marketingAgreed: false },
-      { id: 'member-1', email: 'member-1@example.test', name: 'member-1', phone: null, joinedAt: '2026-11-28T00:00:00+09:00', marketingAgreed: false },
+      {
+        id: 'member-1',
+        email: 'member-1@example.test',
+        name: 'member-1',
+        phone: null,
+        joinedAt: '2026-11-28T00:00:00+09:00',
+        marketingAgreed: false,
+      },
+      {
+        id: 'member-1',
+        email: 'member-1@example.test',
+        name: 'member-1',
+        phone: null,
+        joinedAt: '2026-11-28T00:00:00+09:00',
+        marketingAgreed: false,
+      },
     ]);
   });
 
@@ -625,7 +641,8 @@ describe('createRealMemberAuth 세션 경합', () => {
     let refreshRequestCount = 0;
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
-      if (url.endsWith('/auth/login')) return envelope({ accessToken: 'stale-token', expiresIn: 900 });
+      if (url.endsWith('/auth/login'))
+        return envelope({ accessToken: 'stale-token', expiresIn: 900 });
       if (url.endsWith('/me')) return envelope(member('member'));
       if (url.endsWith('/auth/refresh')) {
         refreshRequestCount += 1;
@@ -637,13 +654,14 @@ describe('createRealMemberAuth 세션 경합', () => {
     const auth = createRealMemberAuth(config);
     await auth.login({ email: 'member@example.test', password: 'secret' }, { remember: true });
     const attempts: string[] = [];
-    const protectedCall = () => auth.withAuthorization!(async (authorization) => {
-      attempts.push(authorization);
-      if (authorization === 'Bearer stale-token') {
-        throw new ApiError('HTTP', '만료', { status: 401, serverCode: 'TOKEN_EXPIRED' });
-      }
-      return authorization;
-    });
+    const protectedCall = () =>
+      auth.withAuthorization!(async (authorization) => {
+        attempts.push(authorization);
+        if (authorization === 'Bearer stale-token') {
+          throw new ApiError('HTTP', '만료', { status: 401, serverCode: 'TOKEN_EXPIRED' });
+        }
+        return authorization;
+      });
     const results = Promise.all([protectedCall(), protectedCall()]);
     await vi.waitFor(() => expect(refreshRequestCount).toBe(1));
     refreshResponse.resolve(envelope({ accessToken: 'fresh-token', expiresIn: 900 }));
@@ -657,9 +675,13 @@ describe('createRealMemberAuth 세션 경합', () => {
     const storage = setBrowserStorage();
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
-      if (url.endsWith('/auth/login')) return envelope({ accessToken: 'expired-token', expiresIn: 900 });
+      if (url.endsWith('/auth/login'))
+        return envelope({ accessToken: 'expired-token', expiresIn: 900 });
       if (url.endsWith('/me')) return envelope(member('member'));
-      if (url.endsWith('/auth/refresh')) return new Response(JSON.stringify({ success: false, code: 'UNAUTHORIZED' }), { status: 401 });
+      if (url.endsWith('/auth/refresh'))
+        return new Response(JSON.stringify({ success: false, code: 'UNAUTHORIZED' }), {
+          status: 401,
+        });
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', fetcher);
@@ -669,7 +691,9 @@ describe('createRealMemberAuth 세션 경합', () => {
       throw new ApiError('HTTP', '만료', { status: 401, serverCode: 'TOKEN_EXPIRED' });
     });
 
-    await expect(auth.withAuthorization!(protectedRequest)).rejects.toMatchObject({ serverCode: 'TOKEN_EXPIRED' });
+    await expect(auth.withAuthorization!(protectedRequest)).rejects.toMatchObject({
+      serverCode: 'TOKEN_EXPIRED',
+    });
     expect(protectedRequest).toHaveBeenCalledTimes(1);
     expect(storage.getItem('eum.member-auth.refresh-preference.v1')).toBeNull();
   });
@@ -678,7 +702,8 @@ describe('createRealMemberAuth 세션 경합', () => {
     setBrowserStorage();
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
-      if (url.endsWith('/auth/login')) return envelope({ accessToken: 'access-token', expiresIn: 900 });
+      if (url.endsWith('/auth/login'))
+        return envelope({ accessToken: 'access-token', expiresIn: 900 });
       if (url.endsWith('/me')) return envelope(member('member'));
       throw new Error(`Unexpected request: ${url}`);
     });
@@ -689,9 +714,13 @@ describe('createRealMemberAuth 세션 경합', () => {
       throw new ApiError('HTTP', '권한 없음', { status: 401, serverCode: 'UNAUTHORIZED' });
     });
 
-    await expect(auth.withAuthorization!(protectedRequest)).rejects.toMatchObject({ serverCode: 'UNAUTHORIZED' });
+    await expect(auth.withAuthorization!(protectedRequest)).rejects.toMatchObject({
+      serverCode: 'UNAUTHORIZED',
+    });
     expect(protectedRequest).toHaveBeenCalledTimes(1);
-    expect(fetcher.mock.calls.some(([input]) => String(input).endsWith('/auth/refresh'))).toBe(false);
+    expect(fetcher.mock.calls.some(([input]) => String(input).endsWith('/auth/refresh'))).toBe(
+      false,
+    );
   });
 
   it('동시 /me 401에서 한 caller의 AbortSignal은 공유 refresh 대기만 취소합니다', async () => {
