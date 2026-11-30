@@ -43,6 +43,8 @@ function member(id: string) {
     email: `${id}@example.test`,
     name: id,
     phone: null,
+    joinedAt: '2026-11-28T00:00:00+09:00',
+    marketingAgreed: false,
     role: 'USER',
     hasPassword: true,
   };
@@ -122,6 +124,8 @@ describe('createRealMemberAuth 세션 경합', () => {
         email: 'social-member@example.test',
         name: 'social-member',
         phone: null,
+        joinedAt: '2026-11-28T00:00:00+09:00',
+        marketingAgreed: false,
       },
     });
     const meRequest = fetcher.mock.calls.find(([url]) => String(url).endsWith('/me'))?.[1];
@@ -152,7 +156,7 @@ describe('createRealMemberAuth 세션 경합', () => {
     ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
   });
 
-  it('socialSignup omits marketing, keeps phone optional, then confirms /me', async () => {
+  it('socialSignup sends the optional marketing choice, keeps phone optional, then confirms /me', async () => {
     setBrowserStorage();
     const localStorage = (window as unknown as { localStorage: Storage }).localStorage;
     const fetcher = vi.fn<typeof fetch>(async (input) => {
@@ -172,6 +176,7 @@ describe('createRealMemberAuth 세션 경합', () => {
           name: '새 회원',
           termsAgreed: true,
           privacyAgreed: true,
+          marketingAgreed: false,
         },
         { remember: true },
       ),
@@ -184,9 +189,53 @@ describe('createRealMemberAuth 세션 경합', () => {
       name: '새 회원',
       termsAgreed: true,
       privacyAgreed: true,
+      marketingAgreed: false,
     });
-    expect(String(init?.body)).not.toContain('marketing');
     expect(localStorage.getItem('eum.member-auth.refresh-preference.v1')).toBe('remember');
+  });
+
+  it('rejects /me when joinedAt or marketingAgreed is absent', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/login')) return envelope({ accessToken: 'access', expiresIn: 900 });
+      if (url.endsWith('/me')) {
+        const response: Record<string, unknown> = member('missing-fields');
+        delete response.joinedAt;
+        delete response.marketingAgreed;
+        return envelope(response);
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    await expect(
+      createRealMemberAuth(config).login({ email: 'x@example.test', password: 'secret' }),
+    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('sends the requested marketing consent with the access token and validates changedAt', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/login'))
+        return envelope({ accessToken: 'consent-access', expiresIn: 900 });
+      if (url.endsWith('/me')) return envelope(member('consent-member'));
+      if (url.endsWith('/marketing-consent'))
+        return envelope({ agreed: false, changedAt: '2026-11-30T09:00:00+09:00' });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+    await auth.login({ email: 'member@example.test', password: 'secret' });
+    await expect(auth.updateMarketingConsent?.(false)).resolves.toEqual({
+      agreed: false,
+      changedAt: '2026-11-30T09:00:00+09:00',
+    });
+    const [input, init] = fetcher.mock.calls.at(-1)!;
+    expect(String(input)).toContain('/api/v1/me/marketing-consent');
+    expect(JSON.parse(String(init?.body))).toEqual({ agreed: false });
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer consent-access');
+    expect(init?.credentials).toBe('omit');
   });
 
   it('인증 요청에만 cookie credentials를 쓰고 보호 요청에만 Bearer를 보냅니다', async () => {
@@ -283,6 +332,8 @@ describe('createRealMemberAuth 세션 경합', () => {
       email: 'buyer@example.test',
       name: 'buyer',
       phone: null,
+      joinedAt: '2026-11-28T00:00:00+09:00',
+      marketingAgreed: false,
     });
     expect(session).not.toHaveProperty('role');
   });
@@ -510,8 +561,22 @@ describe('createRealMemberAuth 세션 경합', () => {
     refreshResponse.resolve(envelope({ accessToken: 'fresh-token', expiresIn: 900 }));
 
     await expect(Promise.all([first, second])).resolves.toEqual([
-      { id: 'member-1', email: 'member-1@example.test', name: 'member-1', phone: null },
-      { id: 'member-1', email: 'member-1@example.test', name: 'member-1', phone: null },
+      {
+        id: 'member-1',
+        email: 'member-1@example.test',
+        name: 'member-1',
+        phone: null,
+        joinedAt: '2026-11-28T00:00:00+09:00',
+        marketingAgreed: false,
+      },
+      {
+        id: 'member-1',
+        email: 'member-1@example.test',
+        name: 'member-1',
+        phone: null,
+        joinedAt: '2026-11-28T00:00:00+09:00',
+        marketingAgreed: false,
+      },
     ]);
   });
 
@@ -555,15 +620,107 @@ describe('createRealMemberAuth 세션 경합', () => {
         email: 'current-member@example.test',
         name: 'current-member',
         phone: null,
+        joinedAt: '2026-11-28T00:00:00+09:00',
+        marketingAgreed: false,
       },
       {
         id: 'current-member',
         email: 'current-member@example.test',
         name: 'current-member',
         phone: null,
+        joinedAt: '2026-11-28T00:00:00+09:00',
+        marketingAgreed: false,
       },
     ]);
     expect(refreshRequestCount).toBe(1);
+  });
+
+  it('보호 API helper가 동시 TOKEN_EXPIRED 요청의 refresh를 공유하고 한 번만 재시도합니다', async () => {
+    setBrowserStorage();
+    const refreshResponse = deferred<Response>();
+    let refreshRequestCount = 0;
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/login'))
+        return envelope({ accessToken: 'stale-token', expiresIn: 900 });
+      if (url.endsWith('/me')) return envelope(member('member'));
+      if (url.endsWith('/auth/refresh')) {
+        refreshRequestCount += 1;
+        return refreshResponse.promise;
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+    await auth.login({ email: 'member@example.test', password: 'secret' }, { remember: true });
+    const attempts: string[] = [];
+    const protectedCall = () =>
+      auth.withAuthorization!(async (authorization) => {
+        attempts.push(authorization);
+        if (authorization === 'Bearer stale-token') {
+          throw new ApiError('HTTP', '만료', { status: 401, serverCode: 'TOKEN_EXPIRED' });
+        }
+        return authorization;
+      });
+    const results = Promise.all([protectedCall(), protectedCall()]);
+    await vi.waitFor(() => expect(refreshRequestCount).toBe(1));
+    refreshResponse.resolve(envelope({ accessToken: 'fresh-token', expiresIn: 900 }));
+    await expect(results).resolves.toEqual(['Bearer fresh-token', 'Bearer fresh-token']);
+    expect(attempts.filter((header) => header === 'Bearer stale-token')).toHaveLength(2);
+    expect(attempts.filter((header) => header === 'Bearer fresh-token')).toHaveLength(2);
+    expect(refreshRequestCount).toBe(1);
+  });
+
+  it('보호 API helper의 refresh가 거부되면 재시도하지 않고 refresh 선호도를 지웁니다', async () => {
+    const storage = setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/login'))
+        return envelope({ accessToken: 'expired-token', expiresIn: 900 });
+      if (url.endsWith('/me')) return envelope(member('member'));
+      if (url.endsWith('/auth/refresh'))
+        return new Response(JSON.stringify({ success: false, code: 'UNAUTHORIZED' }), {
+          status: 401,
+        });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+    await auth.login({ email: 'member@example.test', password: 'secret' }, { remember: true });
+    const protectedRequest = vi.fn(async () => {
+      throw new ApiError('HTTP', '만료', { status: 401, serverCode: 'TOKEN_EXPIRED' });
+    });
+
+    await expect(auth.withAuthorization!(protectedRequest)).rejects.toMatchObject({
+      serverCode: 'TOKEN_EXPIRED',
+    });
+    expect(protectedRequest).toHaveBeenCalledTimes(1);
+    expect(storage.getItem('eum.member-auth.refresh-preference.v1')).toBeNull();
+  });
+
+  it('보호 API helper는 TOKEN_EXPIRED가 아닌 401을 refresh하지 않습니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/login'))
+        return envelope({ accessToken: 'access-token', expiresIn: 900 });
+      if (url.endsWith('/me')) return envelope(member('member'));
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+    await auth.login({ email: 'member@example.test', password: 'secret' }, { remember: true });
+    const protectedRequest = vi.fn(async () => {
+      throw new ApiError('HTTP', '권한 없음', { status: 401, serverCode: 'UNAUTHORIZED' });
+    });
+
+    await expect(auth.withAuthorization!(protectedRequest)).rejects.toMatchObject({
+      serverCode: 'UNAUTHORIZED',
+    });
+    expect(protectedRequest).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls.some(([input]) => String(input).endsWith('/auth/refresh'))).toBe(
+      false,
+    );
   });
 
   it('동시 /me 401에서 한 caller의 AbortSignal은 공유 refresh 대기만 취소합니다', async () => {
@@ -624,6 +781,8 @@ describe('createRealMemberAuth 세션 경합', () => {
       email: 'current-member@example.test',
       name: 'current-member',
       phone: null,
+      joinedAt: '2026-11-28T00:00:00+09:00',
+      marketingAgreed: false,
     });
     expect(refreshRequestCount).toBe(1);
     const memberCalls = fetcher.mock.calls.filter(([input]) =>
@@ -765,6 +924,8 @@ describe('createRealMemberAuth 세션 경합', () => {
       email: 'shared-refresh-member@example.test',
       name: 'shared-refresh-member',
       phone: null,
+      joinedAt: '2026-11-28T00:00:00+09:00',
+      marketingAgreed: false,
     });
     const memberCalls = fetcher.mock.calls.filter(([input]) =>
       String(input).endsWith('/api/v1/me'),

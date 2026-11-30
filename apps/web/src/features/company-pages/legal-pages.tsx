@@ -7,8 +7,9 @@ import { ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { AdminLegalDocument } from '@eum/api/types';
+import type { AdminLegalDocument, ShippingPolicy } from '@eum/api/types';
 import { getShopApi } from '@/lib/shop-api';
+import { getWebApiConfig } from '@/lib/api-config';
 
 type LegalDocument = 'terms' | 'privacy' | 'guide' | 'shipping';
 type PolicyDocument = Extract<LegalDocument, 'terms' | 'privacy'>;
@@ -688,13 +689,46 @@ function PrivacyContactCard() {
 
 function GuideOrShippingPage({ document }: { document: GuideDocument }) {
   const content = GUIDE_DOCUMENTS[document];
+  const isRealMode = getWebApiConfig().mode === 'real';
   const publicDocumentQuery = useQuery({
     queryKey: ['legal-document', document],
     queryFn: async ({ signal }) =>
       (await getShopApi()).legalDocuments.getPublished(document, { signal }),
   });
+  const shippingPolicyQuery = useQuery({
+    queryKey: ['shipping-policy'],
+    queryFn: async ({ signal }) => {
+      const api = await getShopApi();
+      if (!api.shippingPolicy) throw new Error('배송비 정책 API를 사용할 수 없습니다.');
+      return api.shippingPolicy.get({ signal });
+    },
+    enabled: document === 'shipping' && isRealMode,
+  });
+  if (publicDocumentQuery.data && document === 'shipping' && isRealMode) {
+    return (
+      <>
+        <PublishedLegalDocument document={publicDocumentQuery.data} />
+        <PageContainer className="pb-40">
+          <ShippingPolicySummary
+            policy={shippingPolicyQuery.data}
+            failed={shippingPolicyQuery.isError}
+          />
+        </PageContainer>
+      </>
+    );
+  }
   if (publicDocumentQuery.data)
     return <PublishedLegalDocument document={publicDocumentQuery.data} />;
+
+  if (document === 'shipping' && isRealMode) {
+    const policy = shippingPolicyQuery.data;
+    return (
+      <PageContainer className="px-16 pt-24 pb-64 sm:px-20 lg:pt-40 lg:pb-80">
+        <h1 className="text-h1 lg:text-web-h2">배송 안내</h1>
+        <ShippingPolicySummary policy={policy} failed={shippingPolicyQuery.isError} />
+      </PageContainer>
+    );
+  }
 
   return (
     <PageContainer className="px-16 pt-24 pb-64 sm:px-20 lg:pt-40 lg:pb-80">
@@ -783,6 +817,34 @@ function GuideOrShippingPage({ document }: { document: GuideDocument }) {
         </div>
       ) : null}
     </PageContainer>
+  );
+}
+
+function ShippingPolicySummary({
+  policy,
+  failed,
+}: {
+  policy: ShippingPolicy | undefined;
+  failed: boolean;
+}) {
+  if (!policy)
+    return failed ? (
+      <p role="status" className="mt-24 text-body-s text-text-3">
+        배송비 정책을 불러오지 못했습니다.
+      </p>
+    ) : null;
+  return (
+    <section className="mt-24 rounded-12 border border-line p-20" aria-label="공통 배송비 정책">
+      <h2 className="text-h3">공통 배송비</h2>
+      <p className="mt-12 text-body-m">
+        기본 배송비 {new Intl.NumberFormat('ko-KR').format(policy.shippingFee)}원
+      </p>
+      <p className="mt-8 text-body-s text-text-2">
+        {policy.freeShippingThreshold === null
+          ? '무료배송 기준이 설정되어 있지 않습니다.'
+          : `상품 금액 합계 ${new Intl.NumberFormat('ko-KR').format(policy.freeShippingThreshold)}원 이상이면 무료배송입니다.`}
+      </p>
+    </section>
   );
 }
 

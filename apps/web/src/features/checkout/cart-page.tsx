@@ -139,18 +139,20 @@ export function CartPageView() {
 
   const unresolvedAmountLabel = hasOptionsError ? '확인 필요' : '확인 중';
   const progress = options
-    ? options.freeShippingThreshold > 0
+    ? options.freeShippingThreshold !== null && options.freeShippingThreshold > 0
       ? Math.min(
           100,
           Math.max(0, (selectedTotals.productTotal / options.freeShippingThreshold) * 100),
         )
       : 100
     : 0;
-  const remaining = options
-    ? Math.max(0, options.freeShippingThreshold - selectedTotals.productTotal)
-    : 0;
+  const remaining =
+    options && options.freeShippingThreshold !== null
+      ? Math.max(0, options.freeShippingThreshold - selectedTotals.productTotal)
+      : 0;
   const hasFreeShipping =
     options !== undefined &&
+    options.freeShippingThreshold !== null &&
     (options.freeShippingThreshold <= 0 ||
       selectedTotals.productTotal >= options.freeShippingThreshold);
   const shippingFee = options ? calculateShippingFee(selectedTotals.productTotal, options) : null;
@@ -230,7 +232,9 @@ export function CartPageView() {
                   className={cx('text-caption', hasFreeShipping ? 'text-text-3' : 'text-inverse-2')}
                 >
                   {formatKrw(selectedTotals.productTotal)} /{' '}
-                  {formatKrw(options.freeShippingThreshold)}
+                  {options.freeShippingThreshold === null
+                    ? '무료배송 기준 없음'
+                    : formatKrw(options.freeShippingThreshold)}
                 </span>
               </div>
               <div

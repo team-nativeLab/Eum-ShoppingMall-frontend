@@ -4,6 +4,7 @@ import { queryKeys } from '@eum/api/query-keys';
 import { useQuery } from '@tanstack/react-query';
 import { useMemberSession } from '@/features/auth/member-session';
 import { getShopApi } from '@/lib/shop-api';
+import { getWebApiConfig } from '@/lib/api-config';
 
 export function useCheckoutOptionsQuery() {
   return useQuery({
@@ -27,7 +28,7 @@ export function useCouponsQuery() {
   return useQuery({
     queryKey: queryKeys.coupons.byMember(memberId ?? 'anonymous'),
     queryFn: async ({ signal }) => (await getShopApi()).coupons.list({ signal }),
-    enabled: status === 'ready' && Boolean(memberId),
+    enabled: status === 'ready' && Boolean(memberId) && getWebApiConfig().mode === 'mock',
     placeholderData: status === 'ready' && !memberId ? [] : undefined,
   });
 }

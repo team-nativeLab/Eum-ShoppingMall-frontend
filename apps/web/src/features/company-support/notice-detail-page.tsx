@@ -199,36 +199,64 @@ export function NoticeDetailPage({ noticeId }: { noticeId: string }) {
     queryFn: async ({ signal }) => (await getShopApi()).notices.list({ signal }),
     enabled: noticeId.length > 0,
   });
-  const notices = [...(noticesQuery.data ?? [])].sort((left, right) =>
+  const noticeQuery = useQuery({
+    queryKey: [...queryKeys.notices.all, 'detail', noticeId],
+    queryFn: async ({ signal }) => (await getShopApi()).notices.getById(noticeId, { signal }),
+    enabled: noticeId.length > 0,
+  });
+  const cachedNotices: unknown = noticesQuery.data;
+  const noticeItems: Notice[] = Array.isArray(cachedNotices)
+    ? (cachedNotices as Notice[])
+    : typeof cachedNotices === 'object' &&
+        cachedNotices !== null &&
+        'items' in cachedNotices &&
+        Array.isArray(cachedNotices.items)
+      ? (cachedNotices.items as Notice[])
+      : [];
+  const notices = [...noticeItems].sort((left, right) =>
     right.publishedAt.localeCompare(left.publishedAt),
   );
   const index = notices.findIndex((notice) => notice.id === noticeId);
-  const notice = index < 0 ? undefined : notices[index];
+  const notice = noticeQuery.data;
 
   return (
     <SupportShell activePath="/support/notices">
-      {noticesQuery.isPending ? (
+      {noticesQuery.isPending || noticeQuery.isPending ? (
         <p role="status" className="py-56 text-center text-body-s text-text-3">
           공지사항을 불러오는 중입니다.
         </p>
       ) : null}
-      {noticesQuery.isError ? (
+      {noticesQuery.isError ||
+      (noticeQuery.isError && getApiFailureKind(noticeQuery.error) !== 'notFound') ? (
         <NoticeInline tone="danger" role="alert">
           <div className="flex flex-wrap items-center justify-between gap-12">
             <span>
-              {getApiFailureKind(noticesQuery.error) === 'notImplemented'
+              {(noticesQuery.isError &&
+                getApiFailureKind(noticesQuery.error) === 'notImplemented') ||
+              (noticeQuery.isError && getApiFailureKind(noticeQuery.error) === 'notImplemented')
                 ? '공지사항 기능을 준비하고 있습니다.'
                 : '공지사항을 불러오지 못했습니다.'}
             </span>
-            {getApiFailureKind(noticesQuery.error) === 'temporary' ? (
-              <Button size="s" variant="secondary" onClick={() => void noticesQuery.refetch()}>
+            {(noticesQuery.isError && getApiFailureKind(noticesQuery.error) === 'temporary') ||
+            (noticeQuery.isError && getApiFailureKind(noticeQuery.error) === 'temporary') ? (
+              <Button
+                size="s"
+                variant="secondary"
+                onClick={() => {
+                  void noticesQuery.refetch();
+                  void noticeQuery.refetch();
+                }}
+              >
                 다시 시도
               </Button>
             ) : null}
           </div>
         </NoticeInline>
       ) : null}
-      {noticesQuery.isSuccess && !notice ? (
+      {(noticesQuery.isSuccess &&
+        noticeQuery.isError &&
+        getApiFailureKind(noticeQuery.error) === 'notFound') ||
+      (noticesQuery.isSuccess && noticeQuery.isSuccess && !notice) ? (
         <section className="py-56 text-center" aria-labelledby="notice-missing-heading">
           <h1 id="notice-missing-heading" className="text-h3">
             요청하신 공지사항을 찾을 수 없습니다.

@@ -16,6 +16,7 @@ import { useId, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useMemberSession } from '@/features/auth/member-session';
+import { getWebApiConfig } from '@/lib/api-config';
 import { getShopApi } from '@/lib/shop-api';
 import { SupportQueryError, SupportShell } from './support-shell';
 
@@ -176,11 +177,23 @@ export function NoticesPage() {
   const [page, setPage] = useState(1);
   const noticesQuery = useQuery({
     queryKey: queryKeys.notices.all,
-    queryFn: async ({ signal }) => (await getShopApi()).notices.list({ signal }),
+    queryFn: async ({ signal }) => {
+      const api = (await getShopApi()).notices;
+      if (api.listBuyerPage) return api.listBuyerPage({ signal });
+      const items = await api.list({ signal });
+      return { items, page: 0, pageSize: items.length, totalCount: items.length };
+    },
   });
+  const noticeItems = useMemo(
+    () => (Array.isArray(noticesQuery.data) ? noticesQuery.data : (noticesQuery.data?.items ?? [])),
+    [noticesQuery.data],
+  );
+  const totalNoticeCount = Array.isArray(noticesQuery.data)
+    ? noticeItems.length
+    : (noticesQuery.data?.totalCount ?? 0);
   const rows = useMemo(() => {
     const normalized = keyword.toLocaleLowerCase('ko-KR');
-    return [...(noticesQuery.data ?? [])]
+    return [...noticeItems]
       .filter(
         (notice) =>
           !normalized ||
@@ -191,7 +204,7 @@ export function NoticesPage() {
           Number(right.isPinned) - Number(left.isPinned) ||
           right.publishedAt.localeCompare(left.publishedAt),
       );
-  }, [keyword, noticesQuery.data]);
+  }, [keyword, noticeItems]);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const currentPage = Math.min(page, pages);
   const visibleRows = rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
@@ -221,12 +234,16 @@ export function NoticesPage() {
       {noticesQuery.isSuccess ? (
         rows.length === 0 ? (
           <p className="py-56 text-center text-body-s text-text-3">
-            {noticesQuery.data.length === 0
-              ? '등록된 공지사항이 없습니다.'
-              : '검색 결과가 없습니다.'}
+            {noticeItems.length === 0 ? '등록된 공지사항이 없습니다.' : '검색 결과가 없습니다.'}
           </p>
         ) : (
           <>
+            {totalNoticeCount > noticeItems.length ? (
+              <p className="mb-12 text-body-s text-text-2">
+                최근 공지 {noticeItems.length}건을 표시합니다. 전체 공지는 {totalNoticeCount}
+                건입니다.
+              </p>
+            ) : null}
             <div className="hidden overflow-x-auto lg:block">
               <table className="w-full table-fixed border-t border-text-1">
                 <colgroup>
@@ -413,6 +430,7 @@ function InquiryForm({
   optionIds: string[];
   quantities: string[];
 }) {
+  const isRealMode = getWebApiConfig().mode === 'real';
   const [title, setTitle] = useState('');
   const [inquiryBody, setInquiryBody] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -463,6 +481,12 @@ function InquiryForm({
 
   async function handleSubmit(submitEvent: FormEvent<HTMLFormElement>) {
     submitEvent.preventDefault();
+    if (isRealMode) {
+      setSubmitError(
+        '서버 문의 등록에는 문의 유형 및 연락처 입력이 필요합니다. 현재 화면에서 값을 제공할 수 없어 real 모드 문의 등록은 지원하지 않습니다.',
+      );
+      return;
+    }
     if (isSubmitting || submittedInquiry) return;
     if (productIds.length > 20) {
       setSubmitError('상품 문의는 한 번에 최대 20개까지 포함할 수 있습니다.');
@@ -627,9 +651,9 @@ function InquiryForm({
           </span>
         </div>
         <p className="text-caption text-text-3">
-          Mock 문의는 현재 브라우저에 저장되며 같은 origin의 Preview Admin에서 확인할 수 있습니다.
-          만료되지 않으며 브라우저 사이트 데이터를 삭제하면 정리됩니다. 실제 개인정보 대신 테스트
-          내용만 입력해 주세요.
+          {isRealMode
+            ? '서버 문의 API가 요구하는 문의 유형과 연락처 입력 항목이 현재 화면에 없어 real 모드에서는 등록할 수 없습니다.'
+            : 'Mock 문의는 현재 브라우저에 저장되며 같은 origin의 Preview Admin에서 확인할 수 있습니다. 만료되지 않으며 브라우저 사이트 데이터를 삭제하면 정리됩니다. 실제 개인정보 대신 테스트 내용만 입력해 주세요.'}
         </p>
         {submitError ? (
           <p role="alert" className="rounded-8 bg-surface p-12 text-body-s text-danger">
@@ -650,6 +674,7 @@ function InquiryForm({
             size="m"
             disabled={
               isSubmitting ||
+              isRealMode ||
               productIds.length > 20 ||
               (productIds.length > 0 && (productQuery.isPending || productQuery.isError))
             }

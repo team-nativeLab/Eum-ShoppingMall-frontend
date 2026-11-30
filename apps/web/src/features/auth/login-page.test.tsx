@@ -212,7 +212,7 @@ describe('W-09 login form validation', () => {
   it('blocks social OAuth in mock mode and keeps Google disabled', () => {
     renderLoginPage();
 
-    const googleButton = screen.getByRole('button', { name: 'Google로 로그인, 설정 준비 중' });
+    const googleButton = screen.getByRole('button', { name: 'Google로 로그인' });
     const kakaoButton = screen.getByRole('button', { name: '카카오로 로그인' });
     expect(googleButton).toBeDisabled();
     expect(googleButton).toHaveClass('border-[#747775]', 'bg-white', 'text-[#1f1f1f]');
@@ -231,7 +231,7 @@ describe('W-09 login form validation', () => {
     apiModeMock.mode = 'real';
     renderLoginPage();
 
-    expect(screen.getByRole('button', { name: 'Google로 로그인, 설정 준비 중' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Google로 로그인' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '카카오로 로그인' })).toBeDisabled();
     expect(authMock.socialLogin).not.toHaveBeenCalled();
   });

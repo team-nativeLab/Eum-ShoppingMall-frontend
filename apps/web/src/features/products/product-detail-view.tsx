@@ -1238,7 +1238,7 @@ function ProductDetailContent({
                 <p role="alert" className="pt-32 text-body-s text-text-3">
                   상품 문의를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.
                 </p>
-              ) : questionsQuery.data.length === 0 ? (
+              ) : questionsQuery.data.items.length === 0 ? (
                 <EmptyState
                   icon={PackageOpen}
                   title="등록된 상품 문의가 없습니다"
@@ -1246,28 +1246,36 @@ function ProductDetailContent({
                   className="pt-48"
                 />
               ) : (
-                <ul className="mt-24 divide-y divide-line rounded-8 border border-line">
-                  {questionsQuery.data.map((question) => (
-                    <li key={question.id} className="p-16">
-                      <div className="flex flex-wrap items-center gap-8 text-caption text-text-3">
-                        <span>{question.authorName}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{question.isPrivate ? '비밀 문의' : '공개 문의'}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{question.status === 'answered' ? '답변 완료' : '답변 대기'}</span>
-                      </div>
-                      <h3 className="mt-8 text-label-m">{question.title}</h3>
-                      <p className="mt-6 text-body-s whitespace-pre-wrap text-text-2">
-                        {question.body}
-                      </p>
-                      {question.answer ? (
-                        <p className="mt-12 border-l-2 border-line-strong pl-12 text-body-s whitespace-pre-wrap">
-                          {question.answer}
+                <>
+                  {questionsQuery.data.totalCount > questionsQuery.data.items.length ? (
+                    <p className="mt-16 text-caption text-text-3">
+                      상품 문의 {questionsQuery.data.items.length}건을 표시합니다. 전체 문의는{' '}
+                      {questionsQuery.data.totalCount}건입니다.
+                    </p>
+                  ) : null}
+                  <ul className="mt-24 divide-y divide-line rounded-8 border border-line">
+                    {questionsQuery.data.items.map((question) => (
+                      <li key={question.id} className="p-16">
+                        <div className="flex flex-wrap items-center gap-8 text-caption text-text-3">
+                          <span>{question.authorName}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{question.isPrivate ? '비밀 문의' : '공개 문의'}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{question.status === 'answered' ? '답변 완료' : '답변 대기'}</span>
+                        </div>
+                        <h3 className="mt-8 text-label-m">{question.title}</h3>
+                        <p className="mt-6 text-body-s whitespace-pre-wrap text-text-2">
+                          {question.body}
                         </p>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
+                        {question.answer ? (
+                          <p className="mt-12 border-l-2 border-line-strong pl-12 text-body-s whitespace-pre-wrap">
+                            {question.answer}
+                          </p>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </>
               )}
             </section>
           </div>

@@ -2378,6 +2378,20 @@ export function createMockApi(
             .map(({ isVisible: _isVisible, sortOrder: _sortOrder, ...notice }) => notice),
           options,
         ),
+      async getById(noticeId, options) {
+        const notices = await respondList(
+          adminNotices
+            .filter(
+              (notice): notice is AdminNotice & { publishedAt: string } =>
+                notice.isVisible && typeof notice.publishedAt === 'string',
+            )
+            .map(({ isVisible: _isVisible, sortOrder: _sortOrder, ...notice }) => notice),
+          options,
+        );
+        const notice = notices.find((entry) => entry.id === noticeId);
+        if (!notice) throw new ApiError('NOT_FOUND', '공지를 찾을 수 없습니다.');
+        return notice;
+      },
       adminList: (options) =>
         respondList(
           [...adminNotices].sort((a, b) => a.sortOrder - b.sortOrder),

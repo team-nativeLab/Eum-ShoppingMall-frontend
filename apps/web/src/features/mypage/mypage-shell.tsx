@@ -6,6 +6,7 @@ import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemberSession } from '@/features/auth/member-session';
+import { getWebApiConfig } from '@/lib/api-config';
 import { PageContainer } from '@/components/page-container';
 import { useEffect, useRef, type ReactNode } from 'react';
 
@@ -108,16 +109,25 @@ export function MyPageShell({
 }) {
   const router = useRouter();
   const { clearMember, member, status } = useMemberSession();
+  const visibleNavigation =
+    getWebApiConfig().mode === 'real'
+      ? MYPAGE_NAV_GROUPS.map((group) => ({
+          ...group,
+          links: group.links.filter(
+            (link) => !['coupons', 'points', 'claims', 'claim-new'].includes(link.key),
+          ),
+        })).filter((group) => group.links.length > 0)
+      : MYPAGE_NAV_GROUPS;
   const isLoggedIn = status === 'ready' && member !== null;
   const activeKey = SECTION_NAV_KEY[activeSection];
   const mobileNavRef = useRef<HTMLElement | null>(null);
   const activeMobileLinkRef = useRef<HTMLAnchorElement | null>(null);
-  const activeLink = MYPAGE_NAV_GROUPS.flatMap((group) => group.links).find(
-    (link) => link.key === activeKey,
-  );
+  const activeLink = visibleNavigation
+    .flatMap((group) => group.links)
+    .find((link) => link.key === activeKey);
   const mobileLinks = [
     { key: 'dashboard', label: '마이페이지', href: '/mypage' },
-    ...MYPAGE_NAV_GROUPS.flatMap((group) => group.links),
+    ...visibleNavigation.flatMap((group) => group.links),
   ];
   const breadcrumbs = breadcrumbTrail ?? (activeSection === 'dashboard' ? [] : [{ label: title }]);
 
@@ -265,7 +275,7 @@ export function MyPageShell({
                 마이페이지
               </Link>
               <nav className="flex flex-col gap-24">
-                {MYPAGE_NAV_GROUPS.map((group) => (
+                {visibleNavigation.map((group) => (
                   <div key={group.label}>
                     <p className="mb-8 px-4 text-caption text-text-3">{group.label}</p>
                     <ul className="flex flex-col gap-2">

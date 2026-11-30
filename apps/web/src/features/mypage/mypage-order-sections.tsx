@@ -1,5 +1,13 @@
 'use client';
-import type { Coupon, Order, OrderStatus } from '@eum/api/types';
+import type {
+  BuyerOrderDetail,
+  BuyerOrderStatus,
+  BuyerOrderSummary,
+  Coupon,
+  Order,
+  OrderStatus,
+  PagedResult,
+} from '@eum/api/types';
 import { Badge } from '@eum/ui/components/Badge';
 import { Button } from '@eum/ui/components/Button';
 import { EmptyState } from '@eum/ui/components/EmptyState';
@@ -11,6 +19,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { getWebApiConfig } from '@/lib/api-config';
+import { getShopApi } from '@/lib/shop-api';
 import { MyPageActionLink } from './mypage-shell';
 import { formatMyPageDate, formatMyPagePrice, type MyPageData } from './mypage-data';
 import {
@@ -67,9 +76,20 @@ export function DashboardSummary({
   recentCount: number;
 }) {
   const today = dateInputValue(new Date());
+  const isRealMode = getWebApiConfig().mode === 'real';
   const availableCouponCount = coupons.filter(
     (coupon) => !coupon.isUsed && !isCouponExpired(coupon, today),
   ).length;
+  const stats = [
+    ...(!isRealMode
+      ? [{ label: '쿠폰', value: availableCouponCount, href: '/mypage/coupons' }]
+      : []),
+    ...(!isRealMode && member.pointBalance !== undefined
+      ? [{ label: '적립금', value: member.pointBalance, href: '/mypage/points' }]
+      : []),
+    { label: '찜', value: wishlistCount, href: '/mypage/wishlist' },
+    { label: '최근 본', value: recentCount, href: '/mypage/recent' },
+  ];
   return (
     <section className="mb-24 flex flex-col gap-20 rounded-12 border border-line bg-surface px-20 py-20 sm:flex-row sm:items-center sm:justify-between lg:mb-32 lg:px-32 lg:py-28">
       <div className="flex min-w-0 items-center gap-16">
@@ -84,13 +104,10 @@ export function DashboardSummary({
           <p className="mt-4 text-body-s break-all text-text-3">{member.email}</p>
         </div>
       </div>
-      <dl className="grid grid-cols-4 divide-x divide-line border-t border-line pt-16 text-center sm:w-[440px] sm:border-t-0 sm:pt-0">
-        {[
-          { label: '쿠폰', value: availableCouponCount, href: '/mypage/coupons' },
-          { label: '적립금', value: member.pointBalance, href: '/mypage/points' },
-          { label: '찜', value: wishlistCount, href: '/mypage/wishlist' },
-          { label: '최근 본', value: recentCount, href: '/mypage/recent' },
-        ].map((stat) => (
+      <dl
+        className={`grid ${stats.length === 2 ? 'grid-cols-2' : 'grid-cols-4'} divide-x divide-line border-t border-line pt-16 text-center sm:w-[440px] sm:border-t-0 sm:pt-0`}
+      >
+        {stats.map((stat) => (
           <div key={stat.label} className="px-4">
             <dt className="text-caption text-text-3">{stat.label}</dt>
             <dd className="mt-4 text-h2 tabular-nums">
@@ -114,14 +131,37 @@ export function DashboardView({
 }: {
   data: MyPageData & { member: NonNullable<MyPageData['member']> };
 }) {
+  const isRealMode = getWebApiConfig().mode === 'real';
+  const buyerOrderPage = data.buyerOrders;
+  const buyerOrders = Array.isArray(buyerOrderPage)
+    ? buyerOrderPage
+    : (buyerOrderPage?.items ?? []);
   const orderProgress = ORDER_STAGE_ORDER.map((status) => ({
     status,
-    count: data.orders.filter((order) => order.status === status).length,
+    count: isRealMode
+      ? buyerOrders.filter((order) => {
+          if (status === 'paymentPending')
+            return ['PENDING', 'PAYMENT_PROCESSING', 'WAITING_DEPOSIT'].includes(order.status);
+          if (status === 'paid') return order.status === 'PAID';
+          if (status === 'preparing') return order.status === 'PREPARING';
+          if (status === 'shipping') return order.status === 'SHIPPED';
+          return order.status === 'DELIVERED';
+        }).length
+      : data.orders.filter((order) => order.status === status).length,
   }));
   return (
     <div className="space-y-24 lg:space-y-32">
       <section className="rounded-12 border border-line px-16 py-20 lg:px-32 lg:py-28">
         <h2 className="text-h3">주문 현황</h2>
+        {isRealMode &&
+        !Array.isArray(buyerOrderPage) &&
+        buyerOrderPage &&
+        buyerOrderPage.totalCount > buyerOrders.length ? (
+          <p className="mt-8 text-caption text-text-3">
+            최근 주문 {buyerOrders.length}건을 표시합니다. 전체 주문은 {buyerOrderPage.totalCount}
+            건입니다.
+          </p>
+        ) : null}
         <ol className="mt-20 grid grid-cols-2 gap-y-20 sm:grid-cols-5 sm:gap-12">
           {orderProgress.map(({ status, count }, index) => (
             <li key={status} className="relative flex min-w-0 flex-col items-center text-center">
@@ -153,7 +193,45 @@ export function DashboardView({
             전체 보기 <ArrowRight size={16} aria-hidden="true" />
           </Link>
         </div>
-        {data.orders.length === 0 ? (
+        {isRealMode ? (
+          buyerOrders.length === 0 ? (
+            <EmptyState
+              icon={ShoppingBag}
+              title="주문 내역이 없습니다."
+              description="상품을 둘러보고 필요한 안전용품을 찾아보세요."
+              action={
+                <MyPageActionLink href="/" variant="primary">
+                  상품 보러 가기
+                </MyPageActionLink>
+              }
+            />
+          ) : (
+            <ul className="space-y-12">
+              {buyerOrders.slice(0, 2).map((order) => (
+                <li
+                  key={order.orderNo}
+                  className="rounded-12 border border-line px-16 py-16 lg:px-24 lg:py-20"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-8">
+                    <time className="text-label-m" dateTime={order.createdAt}>
+                      {formatMyPageDate(order.createdAt)}
+                    </time>
+                    <Link
+                      href={`/mypage/orders/${encodeURIComponent(order.orderNo)}`}
+                      className="rounded-4 text-label-s focus-ring hover:underline"
+                    >
+                      주문 상세
+                    </Link>
+                  </div>
+                  <p className="mt-12 text-label-m">{order.orderName}</p>
+                  <p className="mt-4 text-caption text-text-2">
+                    {formatMyPagePrice(order.totalAmount)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : data.orders.length === 0 ? (
           <EmptyState
             icon={ShoppingBag}
             title="주문 내역이 없습니다."
@@ -440,6 +518,208 @@ export function OrdersView({ orders }: { orders: Order[] }) {
         onPageChange={setCurrentPage}
       />
     </div>
+  );
+}
+
+const BUYER_ORDER_STATUS_LABEL: Record<BuyerOrderStatus, string> = {
+  PENDING: '결제 대기',
+  PAYMENT_PROCESSING: '결제 확인 중',
+  WAITING_DEPOSIT: '입금 대기',
+  PAID: '결제 완료',
+  PREPARING: '상품 준비중',
+  CANCEL_REQUESTED: '취소 처리 중',
+  SHIPPED: '배송중',
+  DELIVERED: '배송완료',
+  CANCELED: '취소',
+  EXPIRED: '결제 기한 만료',
+};
+
+export function BuyerOrdersView({
+  orderPage: initialPage,
+}: {
+  orderPage: PagedResult<BuyerOrderSummary>;
+}) {
+  const [orderPage, setOrderPage] = useState(initialPage);
+  const orders = orderPage.items;
+  const [error, setError] = useState('');
+  const [pendingOrderNo, setPendingOrderNo] = useState<string | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<BuyerOrderSummary | null>(null);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const cancelOrder = async (orderNo: string) => {
+    setPendingOrderNo(orderNo);
+    setError('');
+    try {
+      const api = await getShopApi();
+      if (!api.orders.cancelBuyerOrder) throw new Error('주문 취소 API를 사용할 수 없습니다.');
+      const updated = await api.orders.cancelBuyerOrder(orderNo);
+      setOrderPage((current) => ({
+        ...current,
+        items: current.items.map((order) =>
+          order.orderNo === orderNo
+            ? { ...order, status: updated.status, cancellable: updated.cancellable }
+            : order,
+        ),
+      }));
+      setSelectedOrder(null);
+    } catch {
+      setError('주문을 취소하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+    } finally {
+      setPendingOrderNo(null);
+    }
+  };
+  const loadMore = async () => {
+    if (isLoadingMore || orders.length >= orderPage.totalCount) return;
+    setIsLoadingMore(true);
+    setError('');
+    try {
+      const api = await getShopApi();
+      if (!api.orders.listBuyerSummaries) throw new Error('주문 목록 API를 사용할 수 없습니다.');
+      const nextPage = await api.orders.listBuyerSummaries(orderPage.page + 1);
+      setOrderPage((current) => ({
+        ...nextPage,
+        items: [...current.items, ...nextPage.items],
+      }));
+    } catch {
+      setError('다음 주문 내역을 불러오지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
+  if (!orders.length) return <EmptyState icon={ShoppingBag} title="주문 내역이 없습니다." />;
+  return (
+    <div className="space-y-16">
+      <p className="text-body-s text-text-2">
+        주문 {orders.length}건 표시 / 전체 {orderPage.totalCount}건
+      </p>
+      {error ? (
+        <p role="alert" className="rounded-8 bg-danger-tint p-12 text-body-s text-danger">
+          {error}
+        </p>
+      ) : null}
+      {orders.map((order) => (
+        <article key={order.orderNo} className="rounded-12 border border-line p-16 lg:p-24">
+          <div className="flex flex-wrap items-center justify-between gap-12">
+            <div>
+              <p className="text-label-m">{formatMyPageDate(order.createdAt)}</p>
+              <p className="mt-4 text-caption text-text-3">주문번호 {order.orderNo}</p>
+            </div>
+            <Badge tone="outline">{BUYER_ORDER_STATUS_LABEL[order.status]}</Badge>
+          </div>
+          <p className="mt-16 text-body-m">{order.orderName}</p>
+          <p className="mt-8 text-price-m">{formatMyPagePrice(order.totalAmount)}</p>
+          <div className="mt-16 flex flex-wrap gap-8">
+            <Link
+              href={`/mypage/orders/${encodeURIComponent(order.orderNo)}`}
+              className="inline-flex min-h-40 items-center rounded-8 border border-line-strong px-12 text-label-s focus-ring"
+            >
+              주문 상세
+            </Link>
+            {order.cancellable ? (
+              <Button
+                size="s"
+                variant="secondary"
+                disabled={pendingOrderNo !== null}
+                onClick={() => setSelectedOrder(order)}
+              >
+                주문 취소
+              </Button>
+            ) : null}
+          </div>
+        </article>
+      ))}
+      {orders.length < orderPage.totalCount ? (
+        <Button variant="secondary" disabled={isLoadingMore} onClick={() => void loadMore()}>
+          {isLoadingMore ? '불러오는 중…' : '더 보기'}
+        </Button>
+      ) : null}
+      <Modal
+        isOpen={selectedOrder !== null}
+        onClose={() => pendingOrderNo === null && setSelectedOrder(null)}
+        title="주문 취소 확인"
+        className="relative max-w-560"
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              disabled={pendingOrderNo !== null}
+              onClick={() => setSelectedOrder(null)}
+            >
+              닫기
+            </Button>
+            <Button
+              disabled={pendingOrderNo !== null || selectedOrder === null}
+              onClick={() => selectedOrder && void cancelOrder(selectedOrder.orderNo)}
+            >
+              {pendingOrderNo ? '취소 중…' : '취소 요청'}
+            </Button>
+          </>
+        }
+      >
+        {selectedOrder ? (
+          <div className="mt-16 space-y-8 text-body-s">
+            <p>
+              주문번호: <strong>{selectedOrder.orderNo}</strong>
+            </p>
+            <p>주문 상품: {selectedOrder.orderName}</p>
+            <p>이 주문을 취소 요청하시겠습니까?</p>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+  );
+}
+
+export function BuyerOrderDetailView({ order }: { order: BuyerOrderDetail | null }) {
+  if (!order) return <EmptyState icon={ShoppingBag} title="주문 상세를 불러오지 못했습니다." />;
+  return (
+    <article className="space-y-20 rounded-12 border border-line p-16 lg:p-24">
+      <header className="border-b border-line pb-16">
+        <p className="text-caption text-text-3">주문번호 {order.orderNo}</p>
+        <h2 className="mt-8 text-h3">{order.orderName}</h2>
+        <p className="mt-8 text-body-s">
+          {formatMyPageDate(order.createdAt)} · {BUYER_ORDER_STATUS_LABEL[order.status]}
+        </p>
+      </header>
+      <section>
+        <h3 className="text-label-m">주문 상품</h3>
+        <ul className="mt-8 divide-y divide-line">
+          {order.items.map((item) => (
+            <li key={item.id} className="flex flex-wrap justify-between gap-8 py-12">
+              <span>
+                {item.productName}
+                {item.optionName ? ` · ${item.optionName}` : ''} × {item.quantity}
+              </span>
+              <span>{formatMyPagePrice(item.orderPrice * item.quantity)}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+      {order.shippingAddress ? (
+        <section>
+          <h3 className="text-label-m">배송지</h3>
+          <p className="mt-8 text-body-s">
+            {order.shippingAddress.recipient} · {order.shippingAddress.recipientPhone}
+          </p>
+          <p className="mt-4 text-body-s">
+            {order.shippingAddress.zipCode} {order.shippingAddress.address}{' '}
+            {order.shippingAddress.addressDetail}
+          </p>
+          {order.shippingAddress.deliveryRequest ? (
+            <p className="mt-4 text-body-s text-text-2">
+              요청사항: {order.shippingAddress.deliveryRequest}
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+      <section className="border-t border-line pt-16">
+        <p>상품 금액 {formatMyPagePrice(order.itemAmount)}</p>
+        <p className="mt-4">할인 {formatMyPagePrice(order.discountAmount)}</p>
+        <p className="mt-4">배송비 {formatMyPagePrice(order.shippingFee)}</p>
+        <strong className="mt-8 block text-price-m">
+          결제 금액 {formatMyPagePrice(order.totalAmount)}
+        </strong>
+      </section>
+    </article>
   );
 }
 

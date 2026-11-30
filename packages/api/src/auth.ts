@@ -100,6 +100,11 @@ export interface AuthClient<TUser, TLoginInput> {
 export interface MemberAuthClient extends AuthClient<BuyerSessionMember, MemberLoginInput> {
   login(input: MemberLoginInput, options?: MemberLoginOptions): Promise<BuyerSessionMember>;
   getCurrentUser(options?: MemberAuthRequestOptions): Promise<BuyerSessionMember | null>;
+  getAuthorizationHeader?(options?: MemberAuthRequestOptions): Promise<string | null>;
+  withAuthorization?<T>(
+    request: (authorization: string) => Promise<T>,
+    options?: MemberAuthRequestOptions,
+  ): Promise<T>;
 }
 export type AdminAuthClient = AuthClient<AdminUser, AdminLoginInput>;
 
@@ -115,6 +120,7 @@ export interface MemberAuthClientWithSignup extends MemberAuthClient {
     input: MemberSocialSignupInput,
     options?: MemberLoginOptions,
   ) => Promise<BuyerSessionMember>;
+  updateMarketingConsent?(agreed: boolean): Promise<{ agreed: boolean; changedAt: string }>;
 }
 
 export type SocialAuthProvider = 'google' | 'kakao';
@@ -132,6 +138,7 @@ export interface MemberSocialSignupInput {
   phone?: string;
   termsAgreed: true;
   privacyAgreed: true;
+  marketingAgreed: boolean;
 }
 
 export type MemberSocialLoginResult =
@@ -171,6 +178,10 @@ function isUnauthorized(error: unknown): boolean {
       error.serverCode === 'TOKEN_EXPIRED' ||
       error.serverCode === 'UNAUTHORIZED')
   );
+}
+
+function isAccessTokenExpired(error: unknown): boolean {
+  return error instanceof ApiError && error.serverCode === 'TOKEN_EXPIRED';
 }
 
 function readMemberAccessTokenResponse(response: unknown): MemberAccessTokenResponse {
@@ -224,6 +235,9 @@ function readMemberResponse(response: unknown): BuyerSessionMember {
     typeof response.email !== 'string' ||
     typeof response.name !== 'string' ||
     (typeof response.phone !== 'string' && response.phone !== null) ||
+    typeof response.joinedAt !== 'string' ||
+    Number.isNaN(Date.parse(response.joinedAt)) ||
+    typeof response.marketingAgreed !== 'boolean' ||
     (response.role !== 'USER' && response.role !== null) ||
     typeof response.hasPassword !== 'boolean'
   ) {
@@ -234,6 +248,8 @@ function readMemberResponse(response: unknown): BuyerSessionMember {
     email: response.email,
     name: response.name,
     phone: response.phone,
+    joinedAt: response.joinedAt,
+    marketingAgreed: response.marketingAgreed,
   };
 }
 
@@ -465,6 +481,55 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
     }
   };
 
+  const getAuthorizationHeader = async (
+    options?: MemberAuthRequestOptions,
+  ): Promise<string | null> => {
+    const requestRevision = sessionRevision;
+    const token = accessToken ?? (await refreshAccessToken(options?.signal));
+    if (requestRevision !== sessionRevision || token === null || token !== accessToken) return null;
+    return `Bearer ${token}`;
+  };
+
+  const withAuthorization = async <T>(
+    request: (authorization: string) => Promise<T>,
+    options?: MemberAuthRequestOptions,
+  ): Promise<T> => {
+    const requestRevision = sessionRevision;
+    const token = accessToken ?? (await refreshAccessToken(options?.signal));
+    if (requestRevision !== sessionRevision || token === null || token !== accessToken) {
+      throw new ApiError('INVALID_CREDENTIALS', '로그인이 필요합니다.');
+    }
+    try {
+      return await request(`Bearer ${token}`);
+    } catch (requestFailure: unknown) {
+      if (requestRevision !== sessionRevision || !isAccessTokenExpired(requestFailure))
+        throw requestFailure;
+      let refreshedToken: string | null;
+      if (token !== accessToken) {
+        refreshedToken =
+          refreshRequest?.revision === requestRevision
+            ? await waitForPromiseOrAbort(refreshRequest.promise, options?.signal)
+            : accessToken;
+      } else {
+        accessToken = null;
+        refreshedToken = await refreshAccessToken(options?.signal);
+      }
+      if (requestRevision !== sessionRevision || refreshedToken === null) throw requestFailure;
+      try {
+        return await request(`Bearer ${refreshedToken}`);
+      } catch (retryFailure: unknown) {
+        if (
+          requestRevision === sessionRevision &&
+          refreshedToken === accessToken &&
+          isAccessTokenExpired(retryFailure)
+        ) {
+          accessToken = null;
+        }
+        throw retryFailure;
+      }
+    }
+  };
+
   return {
     login(input, options = {}) {
       sessionRevision += 1;
@@ -591,6 +656,7 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
             ...(input.phone === undefined ? {} : { phone: input.phone.trim() }),
             termsAgreed: true,
             privacyAgreed: true,
+            marketingAgreed: input.marketingAgreed,
           },
           credentials: 'include',
           requireEnvelope: true,
@@ -638,8 +704,32 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
       })();
     },
     getCurrentUser,
+    getAuthorizationHeader,
+    withAuthorization,
     isEmailAvailable: notImplemented('member.isEmailAvailable'),
     signup: notImplemented('member.signup'),
+    updateMarketingConsent: async (agreed) => {
+      if (typeof agreed !== 'boolean')
+        throw new ApiError('VALIDATION', '동의 상태를 확인해 주세요.');
+      const response = await withAuthorization((authorization) =>
+        client.request('/api/v1/me/marketing-consent', {
+          method: 'PUT',
+          json: { agreed },
+          headers: { Authorization: authorization },
+          credentials: 'omit',
+          requireEnvelope: true,
+        }),
+      );
+      if (
+        !isRecord(response) ||
+        typeof response.agreed !== 'boolean' ||
+        typeof response.changedAt !== 'string' ||
+        Number.isNaN(Date.parse(response.changedAt))
+      ) {
+        throw new ApiError('INVALID_RESPONSE', '마케팅 동의 응답 형식이 올바르지 않습니다.');
+      }
+      return { agreed: response.agreed, changedAt: response.changedAt };
+    },
   };
 }
 

@@ -293,6 +293,8 @@ describe('목 인증과 모드 연결', () => {
               email: 'a@example.com',
               name: '테스트 회원',
               phone: null,
+              joinedAt: '2026-11-30T09:00:00+09:00',
+              marketingAgreed: false,
               role: 'USER',
               hasPassword: true,
             },
@@ -310,6 +312,8 @@ describe('목 인증과 모드 연결', () => {
         email: 'a@example.com',
         name: '테스트 회원',
         phone: null,
+        joinedAt: '2026-11-30T09:00:00+09:00',
+        marketingAgreed: false,
       });
     } finally {
       vi.unstubAllGlobals();

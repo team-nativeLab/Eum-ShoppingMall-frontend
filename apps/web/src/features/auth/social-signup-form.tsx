@@ -11,7 +11,7 @@ export interface SocialSignupFormProps {
   email: string;
   isSubmitting: boolean;
   error?: string;
-  onSubmit: (name: string, phone?: string) => void;
+  onSubmit: (name: string, phone: string | undefined, marketingAgreed: boolean) => void;
 }
 
 export function SocialSignupForm({
@@ -25,6 +25,7 @@ export function SocialSignupForm({
   const [phone, setPhone] = useState('');
   const [termsAgreed, setTermsAgreed] = useState(false);
   const [privacyAgreed, setPrivacyAgreed] = useState(false);
+  const [marketingAgreed, setMarketingAgreed] = useState(false);
   const [nameError, setNameError] = useState('');
   const [consentError, setConsentError] = useState('');
   const providerName = provider === 'google' ? 'Google' : '카카오';
@@ -37,7 +38,7 @@ export function SocialSignupForm({
     setNameError(nextNameError);
     setConsentError(nextConsentError);
     if (nextNameError || nextConsentError) return;
-    onSubmit(name.trim(), phone.trim() === '' ? undefined : phone.trim());
+    onSubmit(name.trim(), phone.trim() === '' ? undefined : phone.trim(), marketingAgreed);
   };
 
   return (
@@ -123,6 +124,12 @@ export function SocialSignupForm({
           </p>
         ) : null}
       </fieldset>
+      <Checkbox
+        checked={marketingAgreed}
+        onChange={(event) => setMarketingAgreed(event.target.checked)}
+      >
+        [선택] 마케팅 정보 수신 동의
+      </Checkbox>
       {error ? (
         <p role="alert" className="rounded-8 bg-danger-tint p-12 text-body-s text-danger">
           {error}

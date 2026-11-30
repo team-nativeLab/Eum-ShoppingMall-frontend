@@ -34,9 +34,11 @@ const apiMocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   getShopApi: vi.fn(),
   routerPush: vi.fn(),
+  apiMode: 'mock',
 }));
 
 vi.mock('@/lib/shop-api', () => ({ getShopApi: apiMocks.getShopApi }));
+vi.mock('@/lib/api-config', () => ({ getWebApiConfig: () => ({ mode: apiMocks.apiMode }) }));
 vi.mock('@/lib/member-auth', () => ({
   getMemberAuth: async () => ({ getCurrentUser: apiMocks.getCurrentUser }),
 }));
@@ -283,6 +285,7 @@ function saveDirectPaymentIntent() {
 }
 
 beforeEach(() => {
+  apiMocks.apiMode = 'mock';
   window.localStorage.clear();
   window.sessionStorage.clear();
   apiMocks.getCurrentUser.mockResolvedValue(member);
@@ -295,6 +298,14 @@ afterEach(() => {
 });
 
 describe('PaymentPageView', () => {
+  it('real 모드에서 비활성 쿠폰 조회의 pending 상태가 결제 화면을 막지 않습니다', async () => {
+    apiMocks.apiMode = 'real';
+    savePaymentCart();
+    renderPaymentPage();
+
+    await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull());
+  });
+
   it('회원 포인트 잔액이 없으면 입력과 전액 사용을 막고 0포인트로 주문한다', async () => {
     const user = userEvent.setup();
     const createOrder = configureApi();

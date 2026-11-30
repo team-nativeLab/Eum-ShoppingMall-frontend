@@ -12,6 +12,7 @@ import type { FormEvent } from 'react';
 import { getMemberAuth } from '@/lib/member-auth';
 import type { ConsentDocument, SignupDraft } from './signup-draft';
 import { useMemberSession } from './member-session';
+import { getWebApiConfig } from '@/lib/api-config';
 
 /**
  * W-10: 이메일 중복 확인·메모리 휴대폰 코드 확인을 거치는 mock 가입 폼입니다.
@@ -71,6 +72,7 @@ export function SignupForm({
     isPhoneCodeExpired,
   } = draft;
   const redirectPath = sanitizeRedirectPath(rawRedirect, '/');
+  const isRealMode = getWebApiConfig().mode === 'real';
   const normalizedEmail = email.trim().toLowerCase();
   const isEmailCheckCurrent = checkedEmail === normalizedEmail;
   const duplicateEmailMessage =
@@ -113,6 +115,10 @@ export function SignupForm({
       setError('이메일을 입력해 주세요.');
       return;
     }
+    if (isRealMode) {
+      setError('실제 회원가입은 서버 전화 인증 API가 준비된 뒤 이용할 수 있습니다.');
+      return;
+    }
     const requestedEmail = normalizedEmail;
     setIsEmailChecking(true);
     try {
@@ -150,6 +156,10 @@ export function SignupForm({
     const normalizedPhone = phone.replace(/\D/g, '');
     setError('');
     setMessage('');
+    if (isRealMode) {
+      setError('실제 전화 인증 API가 준비되지 않아 회원가입을 진행할 수 없습니다.');
+      return;
+    }
     if (normalizedPhone.length < 10 || normalizedPhone.length > 11) {
       setError('휴대폰 번호를 확인해 주세요.');
       return;
@@ -166,6 +176,7 @@ export function SignupForm({
 
   const handleVerifyPhoneCode = () => {
     setError('');
+    if (isRealMode) return;
     if (generatedPhoneCode && !isPhoneCodeExpired && phoneCode === generatedPhoneCode) {
       setIsPhoneVerified(true);
       setMessage('휴대폰 확인이 완료되었습니다.');
@@ -254,7 +265,7 @@ export function SignupForm({
             size="m"
             className="mt-28"
             onClick={() => void handleCheckEmail()}
-            disabled={isEmailChecking}
+            disabled={isEmailChecking || isRealMode}
           >
             {isEmailChecking ? '확인 중…' : '중복 확인'}
           </Button>
@@ -330,6 +341,7 @@ export function SignupForm({
             size="m"
             className="mt-28"
             onClick={handleSendPhoneCode}
+            disabled={isRealMode}
           >
             인증번호 받기
           </Button>
@@ -362,7 +374,9 @@ export function SignupForm({
             variant="secondary"
             size="m"
             onClick={handleVerifyPhoneCode}
-            disabled={!generatedPhoneCode || isPhoneCodeExpired || phoneCode.length !== 6}
+            disabled={
+              isRealMode || !generatedPhoneCode || isPhoneCodeExpired || phoneCode.length !== 6
+            }
           >
             확인
           </Button>
@@ -436,7 +450,17 @@ export function SignupForm({
             {error}
           </p>
         ) : null}
-        <Button type="submit" size="l" isFullWidth disabled={isSubmitting || !canSubmit}>
+        {isRealMode ? (
+          <p role="status" className="rounded-8 bg-info-tint p-12 text-body-s text-info">
+            전화 인증 API가 준비되기 전까지 실서비스 회원가입을 이용할 수 없습니다.
+          </p>
+        ) : null}
+        <Button
+          type="submit"
+          size="l"
+          isFullWidth
+          disabled={isSubmitting || !canSubmit || isRealMode}
+        >
           {isSubmitting ? '가입 중…' : '가입하기'}
         </Button>
       </form>

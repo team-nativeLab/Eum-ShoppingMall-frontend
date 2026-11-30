@@ -410,8 +410,7 @@ describe('MyPageScreen profile reauthentication demo', () => {
     expect(screen.getByRole('heading', { name: '수신 동의' })).toBeInTheDocument();
     expect(screen.getByLabelText('이름')).toBeInTheDocument();
     expect(screen.getByLabelText('휴대폰 번호')).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'SMS 수신 동의' })).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: '이메일 수신 동의' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: '마케팅 정보 수신 동의' })).toBeInTheDocument();
     expect(screen.queryByText('사업자 정보')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('회사명')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('사업자등록번호')).not.toBeInTheDocument();

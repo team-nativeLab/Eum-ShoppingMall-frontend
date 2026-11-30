@@ -23,7 +23,7 @@ export interface CheckoutAmounts {
   paymentTotal: number;
 }
 
-/** Validates required checkout choices and treats only a missing/invalid threshold as zero. */
+/** Validates checkout choices while preserving the server's explicit null (no free shipping). */
 export function resolveCheckoutOptions(response: unknown): ResolvedCheckoutOptions | null {
   if (!isRecord(response) || !isFiniteNonNegativeNumber(response.shippingFee)) return null;
 
@@ -44,10 +44,12 @@ export function resolveCheckoutOptions(response: unknown): ResolvedCheckoutOptio
     return null;
 
   const hasFreeShippingThreshold = isFiniteNonNegativeNumber(response.freeShippingThreshold);
-  let freeShippingThreshold = 0;
-  if (isFiniteNonNegativeNumber(response.freeShippingThreshold)) {
-    freeShippingThreshold = response.freeShippingThreshold;
-  }
+  const freeShippingThreshold =
+    response.freeShippingThreshold === null
+      ? null
+      : hasFreeShippingThreshold
+        ? (response.freeShippingThreshold as number)
+        : 0;
 
   return {
     options: {
@@ -70,9 +72,8 @@ export function calculateShippingFee(
   discountTotal = 0,
 ): number {
   if (productTotal === 0 || options.baseFeeMode === 'included') return 0;
-  const threshold = isFiniteNonNegativeNumber(options.freeShippingThreshold)
-    ? options.freeShippingThreshold
-    : 0;
+  const threshold = options.freeShippingThreshold;
+  if (threshold === null) return options.shippingFee;
   const shippingBasis =
     options.freeShippingScope === 'cart' ? Math.max(0, productTotal - discountTotal) : productTotal;
   return shippingBasis >= threshold ? 0 : options.shippingFee;

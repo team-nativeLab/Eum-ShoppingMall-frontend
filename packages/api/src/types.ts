@@ -539,13 +539,20 @@ export type PaymentMethod =
 
 /** 배송·결제 화면에 필요한 정책 선택지. 실제 API 연결 전까지 mock 응답만 제공합니다. */
 export interface CheckoutOptions {
-  freeShippingThreshold: number;
+  freeShippingThreshold: number | null;
   shippingFee: number;
   freeShippingScope?: 'all' | 'cart';
   baseFeeMode?: 'customer' | 'included';
   deliveryRequests: { id: string; label: string }[];
   shippingMethods: { id: string; label: string; description: string }[];
   paymentMethods: { id: PaymentMethod; label: string }[];
+}
+
+/** 쇼핑몰 공통 공개 배송비 정책 */
+export interface ShippingPolicy {
+  shippingFee: number;
+  freeShippingThreshold: number | null;
+  updatedAt: string | null;
 }
 
 /** 관리자 배송·할인 정책. 목 주문의 배송비 계산과 checkout 표시에서 사용합니다. */
@@ -628,6 +635,51 @@ export interface Order {
   shippingAddress: Address;
   trackingCarrier?: string | null;
   trackingNumber?: string | null;
+}
+
+export type BuyerOrderStatus =
+  | 'PENDING'
+  | 'PAYMENT_PROCESSING'
+  | 'WAITING_DEPOSIT'
+  | 'PAID'
+  | 'PREPARING'
+  | 'CANCEL_REQUESTED'
+  | 'SHIPPED'
+  | 'DELIVERED'
+  | 'CANCELED'
+  | 'EXPIRED';
+
+export interface BuyerOrderSummary {
+  orderNo: string;
+  status: BuyerOrderStatus;
+  orderName: string;
+  totalAmount: number;
+  createdAt: string;
+  cancellable: boolean;
+}
+
+export interface BuyerOrderDetail extends BuyerOrderSummary {
+  itemAmount: number;
+  discountAmount: number;
+  shippingFee: number;
+  shippingAddress: {
+    recipient: string;
+    recipientPhone: string;
+    zipCode: string;
+    address: string;
+    addressDetail: string | null;
+    deliveryRequest: string | null;
+  } | null;
+  courier: string | null;
+  trackingNumber: string | null;
+  items: {
+    id: string;
+    skuId: string;
+    productName: string;
+    optionName: string;
+    orderPrice: number;
+    quantity: number;
+  }[];
 }
 
 /** 관리자 주문 처리 데이터. 구매자 주문 응답에서는 이 필드를 제외합니다. */
@@ -897,6 +949,7 @@ export interface BuyerSessionMember {
   phone: string | null;
   joinedAt?: string;
   pointBalance?: number;
+  marketingAgreed?: boolean;
 }
 
 /** 관리자 권한 */

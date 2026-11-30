@@ -35,18 +35,19 @@ const notice: Notice = {
   viewCount: 12,
 };
 
-const apiMocks = vi.hoisted(() => ({ list: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ list: vi.fn(), getById: vi.fn() }));
 
 beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.list.mockResolvedValue([notice]);
+  apiMocks.getById.mockResolvedValue(notice);
   vi.mocked(getShopApi).mockResolvedValue({
-    notices: { list: apiMocks.list },
+    notices: { list: apiMocks.list, getById: apiMocks.getById },
   } as unknown as ShopApi);
 });
 
-describe('공지 목록에서 상세로 이동할 때 query cache를 재사용합니다', () => {
-  it('30초 freshness 구간에서 notices.list를 다시 호출하지 않습니다', async () => {
+describe('공지 상세 데이터를 서버에서 조회합니다', () => {
+  it('상세 API를 사용하고 목록 API를 다시 호출하지 않습니다', async () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
     });
@@ -68,5 +69,6 @@ describe('공지 목록에서 상세로 이동할 때 query cache를 재사용�
     expect(await screen.findByRole('heading', { name: '배송 안내' })).toBeInTheDocument();
     expect(callsAfterList).toBe(1);
     expect(apiMocks.list).toHaveBeenCalledTimes(callsAfterList);
+    expect(apiMocks.getById).toHaveBeenCalledWith('notice-a', expect.anything());
   });
 });
