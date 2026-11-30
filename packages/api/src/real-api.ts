@@ -23,6 +23,7 @@ import type {
   AdminProductQuestion,
   AdminProductReview,
   AdminBrand,
+  AdminHomeContentInput,
   AdminApiPage,
   AdminOrderApiStatus,
   AdminOrderSummaryDto,
@@ -696,6 +697,185 @@ function mapHomeContent(input: unknown): HomeContent {
     promoBanners,
     serviceBenefits,
     featuredProducts: readArray('featuredProducts').map(mapProductSummary),
+  };
+}
+
+function adminHomeUrl(input: unknown, field: string): string {
+  const value = asString(input, field);
+  if (
+    value.includes('\\') ||
+    Array.from(value).some((character) => (character.codePointAt(0) ?? 0) < 32)
+  ) {
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  }
+  if (value.startsWith('/') && !value.startsWith('//')) return value;
+  try {
+    const parsedUrl = new URL(value);
+    if (
+      /^https:\/\//i.test(value) &&
+      parsedUrl.protocol === 'https:' &&
+      !parsedUrl.username &&
+      !parsedUrl.password
+    ) {
+      return value;
+    }
+  } catch {
+    // The contract accepts only local paths and absolute HTTPS URLs.
+  }
+  throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+}
+
+function adminHomeArray(input: JsonRecord, field: string, maximum: number): unknown[] {
+  const value = input[field];
+  if (!Array.isArray(value) || value.length > maximum) {
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  }
+  return value;
+}
+
+function adminHomeContentId(input: unknown, field: string): string {
+  if (typeof input !== 'string' || !/^[A-Za-z0-9_-]{1,50}$/.test(input)) {
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) ID 형식이 올바르지 않습니다.`);
+  }
+  return input;
+}
+
+function mapAdminHomeLayout(input: unknown): AdminHomeContentInput {
+  const layout = asRecord(input, '관리자 홈 편성');
+  const heroSlides = adminHomeArray(layout, 'heroSlides', 5).map((entry) => {
+    const slide = asRecord(entry, '히어로 슬라이드');
+    const title = slide.title;
+    if (!Array.isArray(title) || !title.every((line) => typeof line === 'string')) {
+      throw new ApiError(
+        'INVALID_RESPONSE',
+        '실제 API 응답(히어로 제목) 형식이 올바르지 않습니다.',
+      );
+    }
+    const tagline = slide.tagline;
+    if (
+      tagline !== undefined &&
+      (!Array.isArray(tagline) || !tagline.every((line) => typeof line === 'string'))
+    ) {
+      throw new ApiError(
+        'INVALID_RESPONSE',
+        '실제 API 응답(히어로 태그라인) 형식이 올바르지 않습니다.',
+      );
+    }
+    const secondary = slide.secondaryCta;
+    let secondaryCta: AdminHomeContentInput['heroSlides'][number]['secondaryCta'];
+    if (secondary === null) secondaryCta = null;
+    else if (secondary !== undefined) {
+      const link = asRecord(secondary, '보조 링크');
+      secondaryCta = {
+        label: asString(link.label, '보조 링크 이름'),
+        destination: adminHomeUrl(link.destination, '보조 링크 경로'),
+      };
+    }
+    return {
+      id: adminHomeContentId(slide.id, '히어로 슬라이드'),
+      eyebrow: asString(slide.eyebrow, '히어로 문구'),
+      title: title as string[],
+      ...(slide.description === undefined
+        ? {}
+        : { description: asString(slide.description, '히어로 설명') }),
+      ...(tagline === undefined ? {} : { tagline: tagline as string[] }),
+      imageUrl: asImageUrl(slide.imageUrl, '히어로 이미지'),
+      destination: adminHomeUrl(slide.destination, '히어로 경로'),
+      ctaLabel: asString(slide.ctaLabel, '히어로 버튼'),
+      ...(secondary === undefined ? {} : { secondaryCta }),
+    };
+  });
+  const promoBanners = adminHomeArray(layout, 'promoBanners', 6).map((entry) => {
+    const banner = asRecord(entry, '프로모션 배너');
+    const title = banner.title;
+    const tone = asString(banner.tone, '프로모션 스타일');
+    if (
+      !Array.isArray(title) ||
+      !title.every((line) => typeof line === 'string') ||
+      (tone !== 'dark' && tone !== 'light')
+    ) {
+      throw new ApiError(
+        'INVALID_RESPONSE',
+        '실제 API 응답(프로모션 배너) 형식이 올바르지 않습니다.',
+      );
+    }
+    return {
+      id: adminHomeContentId(banner.id, '프로모션 배너'),
+      title: title as string[],
+      ...(banner.description === undefined
+        ? {}
+        : { description: asString(banner.description, '프로모션 설명') }),
+      imageUrl: asImageUrl(banner.imageUrl, '프로모션 이미지'),
+      tone: tone as 'dark' | 'light',
+      destination: adminHomeUrl(banner.destination, '프로모션 경로'),
+    };
+  });
+  const serviceBenefits = adminHomeArray(layout, 'serviceBenefits', 8).map((entry) => {
+    const benefit = asRecord(entry, '서비스 혜택');
+    if (benefit.visible !== undefined && typeof benefit.visible !== 'boolean') {
+      throw new ApiError(
+        'INVALID_RESPONSE',
+        '실제 API 응답(혜택 표시 여부) 형식이 올바르지 않습니다.',
+      );
+    }
+    return {
+      id: adminHomeContentId(benefit.id, '서비스 혜택'),
+      title: asString(benefit.title, '서비스 혜택 제목'),
+      ...(benefit.description === undefined
+        ? {}
+        : { description: asString(benefit.description, '서비스 혜택 설명') }),
+      ...(benefit.visible === undefined ? {} : { isVisible: benefit.visible }),
+    };
+  });
+  const featuredIds = adminHomeArray(layout, 'featuredProductIds', 100).map((id) => {
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0) {
+      throw new ApiError(
+        'INVALID_RESPONSE',
+        '실제 API 응답(추천 상품 ID) 형식이 올바르지 않습니다.',
+      );
+    }
+    return String(id);
+  });
+  return { heroSlides, promoBanners, serviceBenefits, featuredProductIds: featuredIds };
+}
+
+function serializeAdminHomeLayout(input: AdminHomeContentInput): JsonRecord {
+  return {
+    heroSlides: input.heroSlides.map((slide) => ({
+      id: slide.id,
+      eyebrow: slide.eyebrow,
+      title: slide.title,
+      ...(slide.description === undefined ? {} : { description: slide.description }),
+      ...(slide.tagline === undefined ? {} : { tagline: slide.tagline }),
+      imageUrl: slide.imageUrl,
+      destination: slide.destination,
+      ctaLabel: slide.ctaLabel,
+      ...(slide.secondaryCta === undefined ? {} : { secondaryCta: slide.secondaryCta }),
+    })),
+    promoBanners: input.promoBanners.map((banner) => ({
+      id: banner.id,
+      title: banner.title,
+      ...(banner.description === undefined ? {} : { description: banner.description }),
+      imageUrl: banner.imageUrl,
+      tone: banner.tone,
+      destination: banner.destination,
+    })),
+    serviceBenefits: input.serviceBenefits.map((benefit) => ({
+      id: benefit.id,
+      title: benefit.title,
+      ...(benefit.description === undefined ? {} : { description: benefit.description }),
+      ...(benefit.isVisible === undefined ? {} : { visible: benefit.isVisible }),
+    })),
+    featuredProductIds: input.featuredProductIds.map((id) => {
+      if (!/^(0|[1-9]\d*)$/.test(id)) {
+        throw new ApiError('INVALID_RESPONSE', '추천 상품 ID는 안전한 숫자 문자열이어야 합니다.');
+      }
+      const numericId = Number(id);
+      if (!Number.isSafeInteger(numericId)) {
+        throw new ApiError('INVALID_RESPONSE', '추천 상품 ID는 안전한 숫자 문자열이어야 합니다.');
+      }
+      return numericId;
+    }),
   };
 }
 
@@ -1784,8 +1964,19 @@ export function createRealApi(
     home: {
       getContent: async (options): Promise<HomeContent> =>
         mapHomeContent(await get('/api/v1/home', options?.signal, true)),
-      getAdminContent: notImplemented('home.getAdminContent'),
-      saveAdminContent: notImplemented('home.saveAdminContent'),
+      getAdminContent: async (options): Promise<AdminHomeContentInput> =>
+        mapAdminHomeLayout(await get('/api/v1/admin/home', options?.signal, true)),
+      saveAdminContent: async (input, options): Promise<AdminHomeContentInput> => {
+        const body = serializeAdminHomeLayout(input);
+        mapAdminHomeLayout(body);
+        const response = await client.request('/api/v1/admin/home', {
+          method: 'PUT',
+          json: body,
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
+        return mapAdminHomeLayout(response);
+      },
     },
     company: {
       getInfo: notImplemented('company.getInfo'),

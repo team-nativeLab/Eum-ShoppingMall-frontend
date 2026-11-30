@@ -1,7 +1,7 @@
 import { Button } from '@eum/ui/components/Button';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type SetStateAction } from 'react';
+import { useRef, useState, type SetStateAction } from 'react';
 import {
   AdminEmpty,
   AdminError,
@@ -24,6 +24,7 @@ function moveItem<T>(items: T[], index: number, offset: -1 | 1): T[] {
 }
 
 export function AdminHomePage() {
+  const isRealMode = import.meta.env.VITE_API_MODE === 'real';
   const queryClient = useQueryClient();
   const contentQuery = useQuery({
     queryKey: homeQueryKey,
@@ -32,32 +33,37 @@ export function AdminHomePage() {
   const productsQuery = useQuery({
     queryKey: ['admin', 'products'],
     queryFn: async ({ signal }) => (await getShopApi()).products.adminList({ signal }),
+    enabled: !isRealMode,
   });
   const [draftState, setDraftState] = useState<AdminHomeContentInput | null>(null);
   const draft = draftState ?? contentQuery.data ?? null;
   const setDraft = (action: SetStateAction<AdminHomeContentInput | null>) => {
+    if (savingRef.current) return;
     setDraftState((current) => {
       const base = current ?? contentQuery.data ?? null;
       return typeof action === 'function' ? action(base) : action;
     });
   };
   const [message, setMessage] = useState('');
+  const [syncError, setSyncError] = useState(false);
+  const [retryingSync, setRetryingSync] = useState(false);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [productSearch, setProductSearch] = useState('');
-  if (contentQuery.isPending || productsQuery.isPending)
+  if (contentQuery.isPending || (!isRealMode && productsQuery.isPending))
     return <AdminLoading label="홈 편성을 불러오는 중입니다." />;
-  if (contentQuery.isError || productsQuery.isError)
+  if ((contentQuery.isError && !draftState) || (!isRealMode && productsQuery.isError))
     return (
       <AdminError
         title="홈 편성을 불러오지 못했습니다"
         onRetry={() => {
           void contentQuery.refetch();
-          void productsQuery.refetch();
+          if (!isRealMode) void productsQuery.refetch();
         }}
       />
     );
   if (!draft) return <AdminEmpty title="홈 편성 데이터를 사용할 수 없습니다" />;
-  const products = productsQuery.data;
+  const products = productsQuery.data ?? [];
   const updateHero = (
     index: number,
     update: (
@@ -104,24 +110,54 @@ export function AdminHomePage() {
         },
     );
   const save = async () => {
-    if (saving) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setMessage('');
     try {
-      const saved = await (await getShopApi()).home.saveAdminContent(draft);
-      setDraft(saved);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: homeQueryKey }),
-        queryClient.invalidateQueries({ queryKey: ['home', 'content'] }),
-        queryClient.invalidateQueries({ queryKey: ['products'] }),
-      ]);
-      setMessage(
-        '배송·서비스 혜택은 Preview 브라우저 저장소에, 나머지 홈 편성은 목 API에 저장했습니다.',
-      );
+      const saved = await (await getShopApi()).home.saveAdminContent(structuredClone(draft));
+      setDraftState(saved);
+      try {
+        const refreshed = await contentQuery.refetch({ throwOnError: true });
+        if (!refreshed.data) throw new Error('저장 후 서버 값을 다시 읽지 못했습니다.');
+        setDraftState(refreshed.data);
+        setSyncError(false);
+        void queryClient.invalidateQueries({ queryKey: ['home', 'content'] });
+        void queryClient.invalidateQueries({ queryKey: ['products'] });
+        setMessage(
+          isRealMode
+            ? '홈 편성을 서버에 저장하고 최신 서버 값으로 동기화했습니다. 추천 상품 ID 편집은 현재 real API에서 지원하지 않습니다.'
+            : '홈 편성은 목 API에, 배송·서비스 혜택은 Preview 브라우저 저장소에 저장하고 최신 값으로 동기화했습니다.',
+        );
+      } catch {
+        setDraftState(saved);
+        setSyncError(true);
+        setMessage(
+          '저장은 완료했지만 최신 서버 값을 다시 읽지 못했습니다. 저장 성공 응답을 표시합니다.',
+        );
+      }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '홈 편성을 저장하지 못했습니다.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
+    }
+  };
+  const retrySync = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setRetryingSync(true);
+    try {
+      const refreshed = await contentQuery.refetch({ throwOnError: true });
+      if (!refreshed.data) throw new Error('서버 값을 다시 읽지 못했습니다.');
+      setDraftState(refreshed.data);
+      setSyncError(false);
+      setMessage('저장된 홈 편성을 서버의 최신 값으로 동기화했습니다.');
+    } catch {
+      setMessage('저장은 완료됐습니다. 최신 서버 값을 불러오지 못해 다시 시도해 주세요.');
+    } finally {
+      savingRef.current = false;
+      setRetryingSync(false);
     }
   };
   const updateSelectedProduct = (product: AdminProduct, checked: boolean) => {
@@ -191,15 +227,26 @@ export function AdminHomePage() {
         title="홈 편성"
         description="홈 배너, 추천 상품, 이벤트와 배송 혜택을 편집합니다."
         action={
-          <Button type="button" disabled={saving} onClick={() => void save()}>
+          <Button type="button" disabled={saving || retryingSync} onClick={() => void save()}>
             {saving ? '저장 중…' : '변경 사항 저장'}
           </Button>
         }
       />
       {message ? (
-        <p role="status" className="mb-12 text-body-s text-text-2">
-          {message}
-        </p>
+        <div className="mb-12 flex items-center gap-8 text-body-s text-text-2">
+          <p role="status">{message}</p>
+          {syncError ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="s"
+              disabled={retryingSync}
+              onClick={() => void retrySync()}
+            >
+              {retryingSync ? '다시 불러오는 중…' : '서버 값 다시 불러오기'}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       <nav
         aria-label="홈 편성 섹션 바로가기"
@@ -220,7 +267,8 @@ export function AdminHomePage() {
           </a>
         ))}
       </nav>
-      <div className="grid gap-16">
+      <fieldset disabled={saving || retryingSync} className="grid min-w-0 gap-16 border-0 p-0">
+        <legend className="sr-only">홈 편성 편집 항목</legend>
         <AdminPanel
           id="home-hero"
           title={`히어로 슬라이드 (${draft.heroSlides.length})`}
@@ -297,7 +345,7 @@ export function AdminHomePage() {
                 <label className="grid gap-4 text-label-s">
                   설명
                   <textarea
-                    value={slide.description}
+                    value={slide.description ?? ''}
                     onChange={(event) =>
                       updateHero(index, (value) => ({ ...value, description: event.target.value }))
                     }
@@ -343,7 +391,7 @@ export function AdminHomePage() {
                   <label className="grid gap-4 text-label-s">
                     세로 태그라인
                     <input
-                      value={slide.tagline.join(' / ')}
+                      value={(slide.tagline ?? []).join(' / ')}
                       onChange={(event) =>
                         updateHero(index, (value) => ({
                           ...value,
@@ -443,7 +491,7 @@ export function AdminHomePage() {
                 <label className="grid gap-4 text-label-s">
                   설명
                   <textarea
-                    value={banner.description}
+                    value={banner.description ?? ''}
                     onChange={(event) =>
                       updatePromo(index, (value) => ({ ...value, description: event.target.value }))
                     }
@@ -526,10 +574,16 @@ export function AdminHomePage() {
         >
           <div className="grid gap-10 p-16">
             <NoticeInline tone="warning">
-              혜택은 Preview에서 Web과 Admin을 같은 주소로 열 때 공유되며 이 브라우저에 저장됩니다.
-              로컬 Web과 Admin은 포트가 달라 공유되지 않고, 실제 운영 서버에도 저장되지 않습니다.
-              자동 만료되지 않으며 브라우저의 사이트 데이터를 삭제하면 초기화됩니다. 테스트 문구만
-              사용하세요.
+              {isRealMode
+                ? '서비스 혜택은 관리자 홈 API에 저장됩니다. 관리자 인증 연결 전에는 실제 운영 API 요청이 인증 오류로 실패할 수 있습니다.'
+                : '혜택은 Preview에서 Web과 Admin을 같은 주소로 열 때 공유되며 이 브라우저에 저장됩니다.'}
+              {!isRealMode ? (
+                <>
+                  로컬 Web과 Admin은 포트가 달라 공유되지 않고, 실제 운영 서버에도 저장되지
+                  않습니다. 자동 만료되지 않으며 브라우저의 사이트 데이터를 삭제하면 초기화됩니다.
+                  테스트 문구만 사용하세요.
+                </>
+              ) : null}
             </NoticeInline>
             {draft.serviceBenefits.map((benefit, index) => (
               <div
@@ -549,7 +603,7 @@ export function AdminHomePage() {
                 <label className="grid gap-4 text-label-s">
                   혜택 설명
                   <input
-                    value={benefit.description}
+                    value={benefit.description ?? ''}
                     onChange={(event) =>
                       updateBenefit(index, (value) => ({
                         ...value,
@@ -634,10 +688,17 @@ export function AdminHomePage() {
           description="웹 홈의 베스트셀러 영역에서 표시할 상품을 선택합니다."
         >
           <div className="px-16 pt-16">
+            {isRealMode ? (
+              <NoticeInline tone="warning">
+                추천 상품 목록 API는 아직 연결되지 않았습니다. 서버에서 받은 추천 상품 ID는 저장 시
+                보존되며 이 영역은 편집할 수 없습니다.
+              </NoticeInline>
+            ) : null}
             <label className="grid gap-4 text-label-s">
               상품 검색
               <input
                 type="search"
+                disabled={isRealMode}
                 value={productSearch}
                 onChange={(event) => setProductSearch(event.target.value)}
                 placeholder="상품명 또는 브랜드를 검색해 주세요"
@@ -646,34 +707,36 @@ export function AdminHomePage() {
             </label>
           </div>
           <div className="grid gap-8 p-16 md:grid-cols-2">
-            {products
-              .filter((product) => product.isVisible !== false)
-              .filter((product) =>
-                `${product.name} ${product.brand}`
-                  .toLocaleLowerCase('ko-KR')
-                  .includes(productSearch.trim().toLocaleLowerCase('ko-KR')),
-              )
-              .map((product) => (
-                <label
-                  key={product.id}
-                  className="flex items-center gap-8 rounded-8 border border-line px-12 py-10"
-                >
-                  <input
-                    type="checkbox"
-                    checked={draft.featuredProductIds.includes(product.id)}
-                    onChange={(event) => updateSelectedProduct(product, event.target.checked)}
-                  />
-                  <span>
-                    {product.name}
-                    <small className="ml-8 text-text-3">{product.brand}</small>
-                  </span>
-                </label>
-              ))}
+            {!isRealMode
+              ? products
+                  .filter((product) => product.isVisible !== false)
+                  .filter((product) =>
+                    `${product.name} ${product.brand}`
+                      .toLocaleLowerCase('ko-KR')
+                      .includes(productSearch.trim().toLocaleLowerCase('ko-KR')),
+                  )
+                  .map((product) => (
+                    <label
+                      key={product.id}
+                      className="flex items-center gap-8 rounded-8 border border-line px-12 py-10"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draft.featuredProductIds.includes(product.id)}
+                        onChange={(event) => updateSelectedProduct(product, event.target.checked)}
+                      />
+                      <span>
+                        {product.name}
+                        <small className="ml-8 text-text-3">{product.brand}</small>
+                      </span>
+                    </label>
+                  ))
+              : null}
           </div>
         </AdminPanel>
-      </div>
+      </fieldset>
       <div className="mt-16 flex justify-end">
-        <Button type="button" disabled={saving} onClick={() => void save()}>
+        <Button type="button" disabled={saving || retryingSync} onClick={() => void save()}>
           {saving ? '저장 중…' : '변경 사항 저장'}
         </Button>
       </div>

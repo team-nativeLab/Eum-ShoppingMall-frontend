@@ -97,6 +97,39 @@ function homeResponse(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function adminHomeLayoutResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    heroSlides: [
+      {
+        id: 'hero-main',
+        eyebrow: '현장 안전',
+        title: ['안전한 하루'],
+        description: '설명',
+        tagline: ['안전', '신뢰'],
+        imageUrl: '/assets/hero.jpg',
+        destination: 'https://shop.example.test/safety',
+        ctaLabel: '둘러보기',
+        secondaryCta: { label: '안내', destination: 'https://shop.example.test/guide' },
+      },
+    ],
+    promoBanners: [
+      {
+        id: 'promo-spring',
+        title: ['프로모션'],
+        description: '프로모션 설명',
+        imageUrl: 'https://images.example.test/promo.jpg',
+        tone: 'dark',
+        destination: '/events',
+      },
+    ],
+    serviceBenefits: [
+      { id: 'shipping-benefit', title: '배송 안내', description: '서비스 설명', visible: false },
+    ],
+    featuredProductIds: [12, 34],
+    ...overrides,
+  };
+}
+
 function adminDashboardResponse(overrides: Record<string, unknown> = {}) {
   return {
     period: 'WEEK',
@@ -307,6 +340,265 @@ describe('real ShopApi stubs', () => {
       serverCode: 'HOME_UNAVAILABLE',
       message: '일시 오류',
     });
+  });
+
+  it('maps the admin home layout contract without changing ids, external destinations, order, or optional fields', async () => {
+    const upperCaseHttpsHero = {
+      ...adminHomeLayoutResponse().heroSlides[0],
+      destination: 'HTTPS://shop.example.test/safety',
+      secondaryCta: {
+        label: '안내',
+        destination: 'HTTPS://shop.example.test/guide',
+      },
+    };
+    const response = adminHomeLayoutResponse({
+      heroSlides: [
+        {
+          id: 'hero-second',
+          eyebrow: '',
+          title: [],
+          imageUrl: '/assets/empty.jpg',
+          destination: '/',
+          ctaLabel: '',
+          secondaryCta: null,
+        },
+        upperCaseHttpsHero,
+      ],
+      promoBanners: [],
+      serviceBenefits: [{ id: 'benefit-1', title: '안내' }],
+      featuredProductIds: [34, 12],
+    });
+    const fetchMock = stubApiResponse(response);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const abortController = new AbortController();
+
+    const content = await api.home.getAdminContent({ signal: abortController.signal });
+
+    expect(content).toEqual({
+      heroSlides: [
+        {
+          id: 'hero-second',
+          eyebrow: '',
+          title: [],
+          imageUrl: '/assets/empty.jpg',
+          destination: '/',
+          ctaLabel: '',
+          secondaryCta: null,
+        },
+        upperCaseHttpsHero,
+      ],
+      promoBanners: [],
+      serviceBenefits: [{ id: 'benefit-1', title: '안내' }],
+      featuredProductIds: ['34', '12'],
+    });
+    const requestUrl = new URL(fetchMock.mock.calls[0]?.[0] as string);
+    expect(requestUrl.pathname).toBe('/api/v1/admin/home');
+    expect(fetchMock.mock.calls[0]?.[1]?.method ?? 'GET').toBe('GET');
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(abortController.signal);
+  });
+
+  it('saves the complete admin home layout and translates only contract-specific fields', async () => {
+    const fetchMock = stubApiResponse(adminHomeLayoutResponse());
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const abortController = new AbortController();
+    const content = {
+      heroSlides: [
+        {
+          id: 'hero-main',
+          eyebrow: '현장 안전',
+          title: ['안전한 하루'],
+          description: '설명',
+          tagline: ['안전', '신뢰'],
+          imageUrl: '/assets/hero.jpg',
+          destination: 'HTTPS://shop.example.test/safety',
+          ctaLabel: '둘러보기',
+          secondaryCta: { label: '안내', destination: 'HTTPS://shop.example.test/guide' },
+        },
+      ],
+      promoBanners: [
+        {
+          id: 'promo-spring',
+          title: ['프로모션'],
+          description: '프로모션 설명',
+          imageUrl: 'https://images.example.test/promo.jpg',
+          tone: 'dark' as const,
+          destination: '/events',
+        },
+      ],
+      serviceBenefits: [
+        {
+          id: 'shipping-benefit',
+          title: '배송 안내',
+          description: '서비스 설명',
+          isVisible: false,
+        },
+      ],
+      featuredProductIds: ['12', '34'],
+    };
+
+    await api.home.saveAdminContent(content, { signal: abortController.signal });
+
+    const requestUrl = new URL(fetchMock.mock.calls[0]?.[0] as string);
+    const requestOptions = fetchMock.mock.calls[0]?.[1];
+    expect(requestUrl.pathname).toBe('/api/v1/admin/home');
+    expect(requestOptions?.method).toBe('PUT');
+    expect(requestOptions?.signal).toBe(abortController.signal);
+    expect(JSON.parse(String(requestOptions?.body))).toEqual(
+      adminHomeLayoutResponse({
+        heroSlides: [
+          {
+            ...adminHomeLayoutResponse().heroSlides[0],
+            destination: 'HTTPS://shop.example.test/safety',
+            secondaryCta: {
+              label: '안내',
+              destination: 'HTTPS://shop.example.test/guide',
+            },
+          },
+        ],
+      }),
+    );
+  });
+
+  it('rejects malformed admin home layouts and unsafe featured product ids', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const invalidLayouts = [
+      adminHomeLayoutResponse({ heroSlides: null }),
+      adminHomeLayoutResponse({ featuredProductIds: [Number.MAX_SAFE_INTEGER + 1] }),
+      adminHomeLayoutResponse({ featuredProductIds: [-1] }),
+      adminHomeLayoutResponse({ featuredProductIds: [1.5] }),
+      adminHomeLayoutResponse({
+        heroSlides: [{ ...adminHomeLayoutResponse().heroSlides[0], id: 'invalid id' }],
+      }),
+      adminHomeLayoutResponse({
+        heroSlides: [
+          { ...adminHomeLayoutResponse().heroSlides[0], destination: 'javascript:alert(1)' },
+        ],
+      }),
+      adminHomeLayoutResponse({
+        promoBanners: [
+          { ...adminHomeLayoutResponse().promoBanners[0], destination: '//evil.example.test' },
+        ],
+      }),
+      adminHomeLayoutResponse({
+        heroSlides: [
+          {
+            ...adminHomeLayoutResponse().heroSlides[0],
+            destination: 'https://user:pass@shop.example.test/path',
+          },
+        ],
+      }),
+      adminHomeLayoutResponse({ serviceBenefits: [{ id: 'benefit', title: 12 }] }),
+    ];
+
+    for (const layout of invalidLayouts) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, data: layout }), { status: 200 }),
+      );
+      await expect(api.home.getAdminContent()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(invalidLayouts.length);
+  });
+
+  it('rejects admin home layouts beyond Swagger collection limits', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const hero = adminHomeLayoutResponse().heroSlides[0];
+    const promo = adminHomeLayoutResponse().promoBanners[0];
+    const benefit = adminHomeLayoutResponse().serviceBenefits[0];
+    const invalidLayouts = [
+      adminHomeLayoutResponse({ heroSlides: Array.from({ length: 6 }, () => hero) }),
+      adminHomeLayoutResponse({ promoBanners: Array.from({ length: 7 }, () => promo) }),
+      adminHomeLayoutResponse({ serviceBenefits: Array.from({ length: 9 }, () => benefit) }),
+      adminHomeLayoutResponse({
+        featuredProductIds: Array.from({ length: 101 }, (_, index) => index),
+      }),
+    ];
+
+    for (const layout of invalidLayouts) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, data: layout }), { status: 200 }),
+      );
+      await expect(api.home.getAdminContent()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    }
+  });
+
+  it('requires the success/data envelope for admin home get and save calls', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const content = {
+      heroSlides: [],
+      promoBanners: [],
+      serviceBenefits: [],
+      featuredProductIds: [],
+    };
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify(adminHomeLayoutResponse()), { status: 200 }),
+    );
+    await expect(api.home.getAdminContent()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify(adminHomeLayoutResponse()), { status: 200 }),
+    );
+    await expect(api.home.saveAdminContent(content)).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+
+  it('propagates Admin home API failure responses for reads and writes', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ success: false, code: 'FORBIDDEN', message: '권한이 없습니다.' }),
+        {
+          status: 403,
+        },
+      ),
+    );
+    await expect(api.home.getAdminContent()).rejects.toMatchObject({
+      code: 'HTTP',
+      status: 403,
+      serverCode: 'FORBIDDEN',
+    });
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: false,
+          code: 'INVALID_HOME',
+          message: '홈 편성이 올바르지 않습니다.',
+        }),
+        {
+          status: 400,
+        },
+      ),
+    );
+    await expect(
+      api.home.saveAdminContent({
+        heroSlides: [],
+        promoBanners: [],
+        serviceBenefits: [],
+        featuredProductIds: [],
+      }),
+    ).rejects.toMatchObject({ code: 'HTTP', status: 400, serverCode: 'INVALID_HOME' });
   });
 
   it('requires a success/data envelope for popups and rejects raw, missing, and malformed envelopes', async () => {

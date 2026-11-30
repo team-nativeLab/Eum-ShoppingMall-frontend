@@ -66,6 +66,7 @@ describe('홈 편성 및 이벤트 운영', () => {
   });
 
   beforeEach(() => {
+    vi.unstubAllEnvs();
     home = {
       heroSlides: [
         {
@@ -159,6 +160,91 @@ describe('홈 편성 및 이벤트 운영', () => {
     await waitFor(() => expect(firstToggle).not.toBeChecked());
     expect(screen.getByRole('checkbox', { name: '당일 출고 노출' })).toBeChecked();
     await waitFor(() => expect(getAdminContent.mock.calls.length).toBeGreaterThanOrEqual(2));
+  });
+
+  it('저장 후 서버가 정규화한 실제 홈 응답을 다시 읽어 화면에 반영한다', async () => {
+    const user = userEvent.setup();
+    const normalized = {
+      ...structuredClone(home),
+      heroSlides: [{ ...home.heroSlides[0]!, eyebrow: '서버 정규화 문구' }],
+    };
+    saveAdminContent.mockImplementationOnce(async () => {
+      home = structuredClone(normalized);
+      return structuredClone(home);
+    });
+    renderAdmin('/home-content');
+
+    await screen.findByRole('navigation', { name: '홈 편성 섹션 바로가기' });
+    await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
+
+    await waitFor(() => expect(getAdminContent).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByLabelText('상단 문구')).toHaveValue('서버 정규화 문구'));
+  });
+
+  it('저장은 성공하고 재조회가 실패해도 편집 화면을 유지하며 재시도 응답을 반영한다', async () => {
+    const user = userEvent.setup();
+    let resolveRetry!: (content: AdminHomeContentInput) => void;
+    const normalized = {
+      ...structuredClone(home),
+      heroSlides: [{ ...home.heroSlides[0]!, eyebrow: '재시도 서버 정규화 값' }],
+    };
+    getAdminContent
+      .mockResolvedValueOnce(structuredClone(home))
+      .mockRejectedValueOnce(new Error('일시적인 재조회 실패'))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRetry = resolve;
+          }),
+      );
+    saveAdminContent.mockImplementationOnce(async (input) => {
+      home = structuredClone(input);
+      return structuredClone(home);
+    });
+    renderAdmin('/home-content');
+
+    await screen.findByRole('navigation', { name: '홈 편성 섹션 바로가기' });
+    await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
+
+    const retryButton = await screen.findByRole('button', { name: '서버 값 다시 불러오기' });
+    expect(screen.getByRole('navigation', { name: '홈 편성 섹션 바로가기' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '저장은 완료했지만 최신 서버 값을 다시 읽지 못했습니다.',
+    );
+    expect(saveAdminContent).toHaveBeenCalledTimes(1);
+
+    await user.click(retryButton);
+
+    const eyebrowInput = screen.getByLabelText('상단 문구');
+    expect(eyebrowInput).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]).toBeDisabled();
+    resolveRetry(structuredClone(normalized));
+
+    await waitFor(() => expect(eyebrowInput).toHaveValue('재시도 서버 정규화 값'));
+    expect(eyebrowInput).toBeEnabled();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '저장된 홈 편성을 서버의 최신 값으로 동기화했습니다.',
+    );
+    expect(screen.queryByRole('button', { name: '서버 값 다시 불러오기' })).not.toBeInTheDocument();
+  });
+
+  it('real mode에서 미지원 추천 상품 선택을 막고 서버 상품 ID를 전체 저장에 보존한다', async () => {
+    const user = userEvent.setup();
+    vi.stubEnv('VITE_API_MODE', 'real');
+    home.featuredProductIds = ['42', '87'];
+    renderAdmin('/home-content');
+
+    const search = await screen.findByRole('searchbox', { name: '상품 검색' });
+    expect(search).toBeDisabled();
+    expect(screen.getByText(/추천 상품 목록 API는 아직 연결되지 않았습니다/)).toBeInTheDocument();
+    await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
+
+    await waitFor(() =>
+      expect(saveAdminContent).toHaveBeenCalledWith(
+        expect.objectContaining({ featuredProductIds: ['42', '87'] }),
+      ),
+    );
+    expect(getAdminContent).toHaveBeenCalledTimes(2);
   });
 
   it('새 혜택은 기본 노출로 추가한다', async () => {
