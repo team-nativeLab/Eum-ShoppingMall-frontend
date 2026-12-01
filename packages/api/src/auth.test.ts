@@ -156,7 +156,7 @@ describe('createRealMemberAuth 세션 경합', () => {
     ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
   });
 
-  it('socialSignup sends the optional marketing choice, keeps phone optional, then confirms /me', async () => {
+  it('socialSignup sends name, terms and marketing choice without phone, then confirms /me', async () => {
     setBrowserStorage();
     const localStorage = (window as unknown as { localStorage: Storage }).localStorage;
     const fetcher = vi.fn<typeof fetch>(async (input) => {
@@ -184,13 +184,15 @@ describe('createRealMemberAuth 세션 경합', () => {
     const [url, init] = fetcher.mock.calls[0]!;
     expect(String(url)).toContain('/auth/social/signup');
     expect(init?.credentials).toBe('include');
-    expect(JSON.parse(String(init?.body))).toEqual({
+    const signupBody: unknown = JSON.parse(String(init?.body));
+    expect(signupBody).toEqual({
       signupToken: 'signup-token',
       name: '새 회원',
       termsAgreed: true,
       privacyAgreed: true,
       marketingAgreed: false,
     });
+    expect(signupBody).not.toHaveProperty('phone');
     expect(localStorage.getItem('eum.member-auth.refresh-preference.v1')).toBe('remember');
   });
 

@@ -104,18 +104,22 @@ const POPUP_DATA_URL_PREFIXES = [
   'data:image/webp;base64,',
 ];
 
-type MockMember = Member & {
-  phone: string;
+// 목 회원 가드는 화면이 쓰는 필드(가입일·포인트)만 봅니다. 휴대폰은 UI에서 쓰지 않아 조건에서 뺍니다.
+type MockMember = Omit<Member, 'phone'> & {
   joinedAt: string;
   pointBalance: number;
 };
 
 function isMockMember(member: BuyerSessionMember): member is MockMember {
-  return (
-    typeof member.phone === 'string' &&
-    typeof member.joinedAt === 'string' &&
-    typeof member.pointBalance === 'number'
-  );
+  return typeof member.joinedAt === 'string' && typeof member.pointBalance === 'number';
+}
+
+// Member 계약(회원 목록·관리자 회원 목록)은 휴대폰 필드를 요구합니다. MockMember 타입은 휴대폰을 빼지만,
+// 목 픽스처 회원은 structuredClone과 전개 복사를 거치며 런타임 객체에 휴대폰이 그대로 남아 있습니다.
+// 그래서 픽스처에서 값을 다시 찾아 넣고, 가입으로 만든 목 회원은 픽스처에 없으므로 빈 값을 넣습니다.
+function toMemberContract(member: MockMember): Member {
+  const fixtureMember = mockMembers.find((candidate) => candidate.id === member.id);
+  return { ...member, phone: fixtureMember?.phone ?? '' };
 }
 
 function requireMockMember(member: BuyerSessionMember): MockMember {
@@ -2675,9 +2679,9 @@ export function createMockApi(
         return respondOne(await getCurrentMember(), '구매자 회원', options);
       },
       async list(options) {
-        return respondList([await getCurrentMember()], options);
+        return respondList([toMemberContract(await getCurrentMember())], options);
       },
-      adminList: (options) => respondList(members, options),
+      adminList: (options) => respondList(members.map(toMemberContract), options),
     },
   };
 }

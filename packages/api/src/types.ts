@@ -946,7 +946,8 @@ export interface BuyerSessionMember {
   id: string;
   email: string;
   name: string;
-  phone: string | null;
+  // 서버 계약 확인 전 유지, UI 미사용(휴대폰 UI·로직은 제거됨).
+  phone?: string | null;
   joinedAt?: string;
   pointBalance?: number;
   marketingAgreed?: boolean;

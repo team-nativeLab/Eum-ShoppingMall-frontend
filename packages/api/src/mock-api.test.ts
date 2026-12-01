@@ -3,6 +3,7 @@ import { createMemoryStore, HOME_SERVICE_BENEFITS_STORAGE_KEY } from './auth';
 import type { BrandImageSettings } from './types';
 import { ApiConfigError } from './errors';
 import { createMockApi, isBuyerVisibleProduct } from './mock-api';
+import { createMemberMockAuth } from './mock-auth';
 import { calculateCartTotals, createCartOptionId, groupCartItems } from './cart';
 import { mockBrands } from './mock/brands';
 import { mockProducts } from './mock/products';
@@ -167,6 +168,30 @@ describe('목 API 시나리오', () => {
     const addresses = await api.addresses.list();
     expect(addresses).toHaveLength(2);
     expect(addresses.every((address) => !('memberId' in address))).toBe(true);
+  });
+
+  it('목 가입 직후 구매자 주소·주문 API는 휴대폰 없이도 INVALID_RESPONSE로 실패하지 않습니다', async () => {
+    const memberAuth = createMemberMockAuth(testConfig, createMemoryStore());
+    const signedUpMember = await memberAuth.signup({
+      email: 'signup-buyer-api@example.test',
+      password: 'password123',
+      name: '가입 직후 회원',
+      accountType: 'personal',
+    });
+    const api = createMockApi(testConfig, { getCurrentMember: () => memberAuth.getCurrentUser() });
+
+    await expect(api.members.getCurrent()).resolves.toMatchObject({ id: signedUpMember.id });
+    await expect(api.addresses.list()).resolves.toEqual([]);
+    await expect(api.orders.listByMember(signedUpMember.id)).resolves.toEqual([]);
+    await expect(api.points.list()).resolves.toEqual([]);
+  });
+
+  it('목 mem-001 배송지 목록은 서버 응답 그대로 두 주소를 모두 돌려줍니다', async () => {
+    const api = createMockApi(testConfig);
+
+    const addresses = await api.addresses.list();
+
+    expect(addresses.map((address) => address.id)).toEqual(['addr-001', 'addr-002']);
   });
 
   it('buyer mock scopes private order, point and coupon data to the active mock session', async () => {

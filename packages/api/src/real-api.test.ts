@@ -513,14 +513,41 @@ describe('real ShopApi stubs', () => {
       },
     );
 
-    await api.members.updateCurrentProfile?.({ name: '이름', phone: '01012345678' });
+    await api.members.updateCurrentProfile?.({ name: '이름' });
 
     const [input, init] = fetchMock.mock.calls[0]!;
     expect(String(input)).toContain('/api/v1/me');
     expect(init?.method).toBe('PATCH');
-    expect(JSON.parse(String(init?.body))).toEqual({ name: '이름', phone: '01012345678' });
+    // 휴대폰은 프로필 변경 입력에서 빠졌으므로 요청 body에도 없어야 합니다.
+    expect(JSON.parse(String(init?.body))).toEqual({ name: '이름' });
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer member-access');
     expect(init?.credentials).toBe('omit');
+  });
+
+  it('does not send profile fields outside the allowlist in the PATCH body', async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({ success: true, data: { id: 7, name: '이름', phone: '01012345678' } }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      {
+        getAuthorizationHeader: async () => 'Bearer member-access',
+      },
+    );
+
+    // 변수로 넘겨 호출 타입의 초과 속성 검사를 피하고, 런타임 허용 목록만 검증한다.
+    const profileInputWithExtraField = { name: '이름', phone: '01012345678' };
+    await api.members.updateCurrentProfile?.(profileInputWithExtraField);
+
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(JSON.parse(String(init?.body))).toEqual({ name: '이름' });
+    expect(String(init?.body)).not.toContain('phone');
+    expect(String(init?.body)).not.toContain('01012345678');
   });
 
   it('maps buyer checkout choices and preserves a null free shipping threshold', async () => {

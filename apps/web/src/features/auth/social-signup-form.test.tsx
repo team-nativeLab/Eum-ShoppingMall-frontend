@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { SocialSignupForm } from './social-signup-form';
 
 describe('SocialSignupForm', () => {
-  it('requires direct name input and each consent, with optional phone', async () => {
+  it('requires direct name input and each consent, without a phone field', async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     render(
@@ -17,7 +17,7 @@ describe('SocialSignupForm', () => {
     );
 
     expect(screen.getByRole('textbox', { name: '이름' })).toHaveValue('');
-    expect(screen.getByRole('textbox', { name: '휴대전화 (선택)' })).toHaveValue('');
+    expect(screen.queryByRole('textbox', { name: '휴대전화 (선택)' })).not.toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' })).not.toBeChecked();
     expect(
       screen.getByRole('checkbox', { name: '[필수] 개인정보 수집·이용 동의' }),
@@ -46,10 +46,10 @@ describe('SocialSignupForm', () => {
 
     await user.click(screen.getByRole('checkbox', { name: '[필수] 개인정보 수집·이용 동의' }));
     await user.click(screen.getByRole('button', { name: '가입 완료' }));
-    expect(onSubmit).toHaveBeenCalledWith('홍길동', undefined, false);
+    expect(onSubmit).toHaveBeenCalledWith('홍길동', false);
   });
 
-  it('submits optional phone only when provided and reflects submitting/error states', async () => {
+  it('submits name and marketing choice only and reflects submitting/error states', async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     const firstView = render(
@@ -63,7 +63,6 @@ describe('SocialSignupForm', () => {
     );
     expect(screen.getByRole('alert')).toHaveTextContent('가입에 실패했습니다.');
     expect(screen.getByRole('button', { name: '가입 중…' })).toBeDisabled();
-    expect(screen.getByRole('textbox', { name: '휴대전화 (선택)' })).toBeEnabled();
     firstView.unmount();
 
     const view = render(
@@ -75,10 +74,9 @@ describe('SocialSignupForm', () => {
       />,
     );
     await user.type(screen.getByRole('textbox', { name: '이름' }), '김테스트');
-    await user.type(screen.getByRole('textbox', { name: '휴대전화 (선택)' }), '01012345678');
     await user.click(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' }));
     await user.click(screen.getByRole('checkbox', { name: '[필수] 개인정보 수집·이용 동의' }));
     fireEvent.submit(view.container.querySelector('form')!);
-    expect(onSubmit).toHaveBeenCalledWith('김테스트', '01012345678', false);
+    expect(onSubmit).toHaveBeenCalledWith('김테스트', false);
   });
 });

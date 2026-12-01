@@ -96,8 +96,12 @@ function MockAdminMemberDetailPage() {
               <dl className="grid grid-cols-[92px_minmax(0,1fr)] gap-x-12 gap-y-10 px-20 py-16 text-body-s">
                 <dt className="text-text-3">이메일</dt>
                 <dd className="break-all">{member.email}</dd>
-                <dt className="text-text-3">연락처</dt>
-                <dd>{member.phone}</dd>
+                {member.phone.trim() === '' ? null : (
+                  <>
+                    <dt className="text-text-3">연락처</dt>
+                    <dd>{member.phone}</dd>
+                  </>
+                )}
                 <dt className="text-text-3">가입일</dt>
                 <dd>{formatAdminDate(member.joinedAt)}</dd>
                 <dt className="text-text-3">보유 포인트</dt>
@@ -301,10 +305,10 @@ function RealAdminMemberDetailPage() {
                 <dd>{member.email}</dd>
               </>
             ) : null}
-            {member.phone !== undefined ? (
+            {member.phone?.trim() ? (
               <>
                 <dt>연락처</dt>
-                <dd>{member.phone ?? '미제공'}</dd>
+                <dd>{member.phone}</dd>
               </>
             ) : null}
             {member.role !== undefined ? (

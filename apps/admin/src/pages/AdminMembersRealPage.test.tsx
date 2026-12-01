@@ -107,6 +107,8 @@ describe('Admin members real mode', () => {
     expect(await screen.findByText('ORD-31')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /권한 변경|역할 변경/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('미제공').length).toBeGreaterThan(0);
+    // phone이 null인 회원은 연락처 행 자체가 렌더되지 않아야 합니다(미제공 문구가 아님).
+    expect(screen.queryByText('연락처')).not.toBeInTheDocument();
     const suspend = screen.getByRole('button', { name: '정지' });
     expect(suspend).toBeDisabled();
     await user.type(screen.getByLabelText(/정지 사유/), '정책 위반');

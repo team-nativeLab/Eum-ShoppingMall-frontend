@@ -7,9 +7,11 @@ import type {
   OrderReceipt,
   Product,
 } from '@eum/api/types';
+import type { ApiConfig } from '@eum/api/config';
+import { createMockApi } from '@eum/api/mock-api';
 import type { ShopApi } from '@eum/api/shop-api';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -155,17 +157,19 @@ function configureApi({
   listCoupons = async () => [],
   createOrder = vi.fn(async (_input: CreateOrderInput) => receipt),
   productResponses = productById,
+  listAddresses = async () => [shippingAddress],
 }: {
   getOptions?: () => Promise<CheckoutOptions>;
   listCoupons?: () => Promise<Coupon[]>;
   createOrder?: (input: CreateOrderInput) => Promise<OrderReceipt>;
   productResponses?: ReadonlyMap<string, Product>;
+  listAddresses?: () => Promise<Address[]>;
 } = {}) {
   const shopApi = {
     checkout: { getOptions },
     coupons: { list: listCoupons },
     orders: { create: createOrder },
-    addresses: { list: async () => [shippingAddress] },
+    addresses: { list: listAddresses },
     products: {
       getById: async (productId: string) => {
         const foundProduct = productResponses.get(productId);
@@ -328,6 +332,29 @@ describe('PaymentPageView', () => {
     await waitFor(() =>
       expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ pointsToUse: 0 })),
     );
+  });
+
+  it('현금영수증 소득공제용에는 식별 번호 입력이 없고, 지출증빙용에서만 사업자등록번호를 받는다', async () => {
+    const user = userEvent.setup();
+    savePaymentCart();
+    renderPaymentPage();
+
+    expect(await screen.findByRole('radio', { name: '소득공제용' })).toBeChecked();
+    expect(
+      screen.getByText('소득공제용은 결제 후 고객센터에서 발급 방법을 안내해 드립니다.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '휴대폰 번호' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '사업자등록번호' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: '지출증빙용' }));
+    expect(screen.getByRole('textbox', { name: '사업자등록번호' })).toBeInTheDocument();
+    expect(
+      screen.queryByText('소득공제용은 결제 후 고객센터에서 발급 방법을 안내해 드립니다.'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '휴대폰 번호' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: '신청 안 함' }));
+    expect(screen.queryByRole('textbox', { name: '사업자등록번호' })).not.toBeInTheDocument();
   });
 
   it('shows a session error instead of remaining in the pending-coupon skeleton', async () => {
@@ -862,5 +889,70 @@ describe('PaymentPageView', () => {
     expect(couponSelect).toBeEnabled();
     expect(deliveryRequestSelect).toBeEnabled();
     expect(recipientField).toBeEnabled();
+  });
+});
+
+describe('ShippingPageView 저장 배송지 목록', () => {
+  // packages/api/src/mock/members.ts의 mem-001과 같은 값입니다(mock 패키지 하위 경로는 export되지 않음).
+  const mockBuyer: Member = {
+    id: 'mem-001',
+    email: 'buyer@example.com',
+    name: '김구매',
+    phone: '010-0000-0001',
+    joinedAt: '2026-03-02T09:00:00+09:00',
+    pointBalance: 3200,
+  };
+  const mockApiConfig: ApiConfig = {
+    mode: 'mock',
+    baseUrl: '',
+    mockLatencyMs: 0,
+    mockScenario: 'normal',
+    isProduction: false,
+    isMockAllowedInProduction: false,
+  };
+
+  function renderShippingPageOnly() {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <MemberSessionProvider>
+          <CheckoutProvider>
+            <CartProvider>
+              <ShippingPageView />
+            </CartProvider>
+          </CheckoutProvider>
+        </MemberSessionProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('shows both mock addresses of mem-001 in the saved address list', async () => {
+    const user = userEvent.setup();
+    apiMocks.getCurrentUser.mockResolvedValue(mockBuyer);
+    // 목 API가 로그인 회원(mem-001) 기준으로 돌려주는 배송지를 그대로 씁니다.
+    const mockApi = createMockApi(mockApiConfig, { getCurrentMember: async () => mockBuyer });
+    configureApi({ listAddresses: () => mockApi.addresses.list() });
+    savePaymentCart();
+    renderShippingPageOnly();
+
+    await user.click(await screen.findByRole('button', { name: '변경' }));
+    const savedAddressGroup = await screen.findByRole('group', { name: '저장 배송지' });
+
+    // packages/api/src/mock/addresses.ts의 addr-001(본사, 기본 배송지)과 addr-002(현장 사무소)
+    const savedAddressRadios = within(savedAddressGroup).getAllByRole('radio');
+    expect(savedAddressRadios).toHaveLength(2);
+    expect(within(savedAddressGroup).getByRole('radio', { name: /김구매/ })).toBeChecked();
+    expect(within(savedAddressGroup).getByText('김구매')).toBeInTheDocument();
+    expect(within(savedAddressGroup).getByText('010-0000-0001')).toBeInTheDocument();
+    expect(
+      within(savedAddressGroup).getByText('서울특별시 예시구 예시로 1', { exact: false }),
+    ).toBeInTheDocument();
+    expect(within(savedAddressGroup).getByText('이현장')).toBeInTheDocument();
+    expect(within(savedAddressGroup).getByText('010-0000-0002')).toBeInTheDocument();
+    expect(
+      within(savedAddressGroup).getByText('경기도 예시시 현장길 22', { exact: false }),
+    ).toBeInTheDocument();
   });
 });

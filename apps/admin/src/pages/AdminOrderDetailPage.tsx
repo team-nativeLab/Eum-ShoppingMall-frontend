@@ -266,7 +266,9 @@ function MockAdminOrderDetailPage() {
               <dt className="text-text-3">주문자</dt>
               <dd>
                 {memberQuery.data
-                  ? `${memberQuery.data.name} · ${memberQuery.data.phone}`
+                  ? memberQuery.data.phone.trim() === ''
+                    ? memberQuery.data.name
+                    : `${memberQuery.data.name} · ${memberQuery.data.phone}`
                   : memberQuery.isPending
                     ? '회원 정보 조회 중'
                     : memberQuery.isError

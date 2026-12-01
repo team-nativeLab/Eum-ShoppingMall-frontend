@@ -409,7 +409,9 @@ describe('MyPageScreen profile reauthentication demo', () => {
     expect(screen.getByRole('heading', { name: '기본 정보' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '수신 동의' })).toBeInTheDocument();
     expect(screen.getByLabelText('이름')).toBeInTheDocument();
-    expect(screen.getByLabelText('휴대폰 번호')).toBeInTheDocument();
+    // 프로필 수정에는 휴대폰 번호 행과 변경 모달이 없습니다.
+    expect(screen.queryByLabelText('휴대폰 번호')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '변경' })).not.toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: '마케팅 정보 수신 동의' })).toBeInTheDocument();
     expect(screen.queryByText('사업자 정보')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('회사명')).not.toBeInTheDocument();

@@ -279,11 +279,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
     }
   };
 
-  const handleSocialSignup = async (
-    name: string,
-    phone: string | undefined,
-    marketingAgreed: boolean,
-  ) => {
+  const handleSocialSignup = async (name: string, marketingAgreed: boolean) => {
     if (!socialSignup) return;
     setIsSocialSubmitting(true);
     setSocialError('');
@@ -294,7 +290,6 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
         {
           signupToken: socialSignup.signupToken,
           name,
-          ...(phone === undefined ? {} : { phone }),
           termsAgreed: true,
           privacyAgreed: true,
           marketingAgreed,
@@ -396,9 +391,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
           email={socialSignup.email}
           isSubmitting={isSocialSubmitting}
           error={socialError || undefined}
-          onSubmit={(name, phone, marketingAgreed) =>
-            void handleSocialSignup(name, phone, marketingAgreed)
-          }
+          onSubmit={(name, marketingAgreed) => void handleSocialSignup(name, marketingAgreed)}
         />
       ) : isSignup ? (
         <SignupForm
