@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ellipsis } from 'lucide-react';
 import { Link } from 'react-router';
+import { queryKeys } from '@eum/api/query-keys';
 import { Button } from '@eum/ui/components/Button';
 import { Pagination } from '@eum/ui/components/Pagination';
 import { Modal } from '@eum/ui/components/Modal';
@@ -48,7 +49,8 @@ interface AdminOrdersData {
   orderListUnavailable: boolean;
 }
 
-const ADMIN_ORDERS_QUERY_KEY = ['admin', 'orders', 'list'] as const;
+// 발주 관리 화면도 이 키를 무효화하므로 공용 query-keys 한 곳에서 정의합니다.
+const ADMIN_ORDERS_QUERY_KEY = queryKeys.orders.adminList;
 
 const ORDER_TABS: { value: OrderTab; label: string }[] = [
   { value: 'all', label: '전체' },

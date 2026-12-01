@@ -66,5 +66,12 @@ export const queryKeys = {
     allByMember: ['orders', 'member'] as const,
     byMember: (memberId: string) => ['orders', 'member', memberId] as const,
     detail: (orderId: string) => ['orders', 'detail', orderId] as const,
+    /** 관리자 주문 목록(AdminOrdersPage와 발주 관리가 같이 무효화합니다). */
+    adminList: ['admin', 'orders', 'list'] as const,
+  },
+  /** 관리자 발주 관리(목 전용). 발주 전송 처리 후 all을 무효화합니다. */
+  purchaseOrders: {
+    all: ['admin', 'purchase-orders'] as const,
+    collection: ['admin', 'purchase-orders', 'collection'] as const,
   },
 };

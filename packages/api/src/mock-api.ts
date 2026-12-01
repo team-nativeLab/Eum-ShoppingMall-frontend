@@ -17,6 +17,14 @@ import { mockClaims, mockOrders } from './mock/orders';
 import { mockProducts } from './mock/products';
 import { mockReviews } from './mock/reviews';
 import { mockSuppliers } from './mock/suppliers';
+import {
+  buildPurchaseLineKey,
+  DEFAULT_ORDER_DEADLINE_DAYS,
+  getPurchaseStage,
+  groupPurchaseLinesBySupplier,
+  MAX_ORDER_DEADLINE_DAYS,
+  MIN_ORDER_DEADLINE_DAYS,
+} from './supplier-order-grouping';
 import { mockRecommendedKeywords } from './mock/search';
 import { HOME_SERVICE_BENEFITS_STORAGE_KEY, type KeyValueStore } from './auth';
 import {
@@ -40,6 +48,7 @@ import type {
   AdminPopupInput,
   AdminProductInput,
   AdminSupplierInput,
+  PurchaseMarkSentInput,
   ProductFacetParams,
   PageParams,
   RequestOptions,
@@ -88,6 +97,7 @@ import type {
   ProductReviewSummary,
   ShopEvent,
   ServiceBenefit,
+  PurchaseSupplierGroup,
 } from './types';
 
 const mockBuyerPopup: ShopPopup = {
@@ -673,6 +683,41 @@ export function createMockApi(
     adminMemo: '',
     statusHistory: [{ status: order.status, occurredAt: order.orderedAt, note: '주문 접수' }],
   }));
+  // 주문 생성 시점에 라인별 발주처를 스냅샷으로 남깁니다(키: buildPurchaseLineKey).
+  // 구매자 응답 투영(toBuyerOrder)에 새 필드가 새지 않도록 주문 객체 밖의 Map으로 보관합니다.
+  const purchaseSupplierSnapshots = new Map<string, string | null>();
+  // 라인별 발주 전송 시각. 한 번 기록된 라인은 다시 전송 처리하지 않습니다(멱등).
+  const purchaseSentAtByLineKey = new Map<string, string>();
+  // 스냅샷이 없는 시드 주문은 현재 상품의 발주처로 대체하고, 상품이 없으면 null입니다.
+  const resolvePurchaseLineSupplierId = (
+    orderId: string,
+    lineIndex: number,
+    productId: string,
+  ): string | null => {
+    const lineKey = buildPurchaseLineKey(orderId, lineIndex);
+    if (purchaseSupplierSnapshots.has(lineKey)) {
+      return purchaseSupplierSnapshots.get(lineKey) ?? null;
+    }
+    return products.find((product) => product.id === productId)?.supplierId ?? null;
+  };
+  const buildPurchaseCollection = (): PurchaseSupplierGroup[] => {
+    const lineSupplierIds = new Map<string, string | null>();
+    for (const order of orders) {
+      order.lines.forEach((line, lineIndex) => {
+        lineSupplierIds.set(
+          buildPurchaseLineKey(order.id, lineIndex),
+          resolvePurchaseLineSupplierId(order.id, lineIndex, line.productId),
+        );
+      });
+    }
+    return groupPurchaseLinesBySupplier({
+      orders,
+      lineSupplierIds,
+      suppliers,
+      sentAtByLineKey: purchaseSentAtByLineKey,
+      now: new Date(),
+    });
+  };
   const claims: AdminClaim[] = structuredClone(mockClaims).map((claim) => ({
     ...claim,
     adminMemo: '',
@@ -978,6 +1023,20 @@ export function createMockApi(
         ) {
           throw new ApiError('VALIDATION', '발주처 필수 정보를 입력해 주세요.');
         }
+        const orderDeadlineDays = input.orderDeadlineDays ?? DEFAULT_ORDER_DEADLINE_DAYS;
+        if (
+          !Number.isInteger(orderDeadlineDays) ||
+          orderDeadlineDays < MIN_ORDER_DEADLINE_DAYS ||
+          orderDeadlineDays > MAX_ORDER_DEADLINE_DAYS
+        ) {
+          throw new ApiError(
+            'VALIDATION',
+            `발주 마감 기한은 ${MIN_ORDER_DEADLINE_DAYS}~${MAX_ORDER_DEADLINE_DAYS}일 사이의 정수로 입력해 주세요.`,
+          );
+        }
+        if (input.autoOrderEnabled !== undefined && typeof input.autoOrderEnabled !== 'boolean') {
+          throw new ApiError('VALIDATION', '자동 발주 설정 값을 확인해 주세요.');
+        }
         const currentIndex = input.id
           ? suppliers.findIndex((supplier) => supplier.id === input.id)
           : -1;
@@ -986,6 +1045,8 @@ export function createMockApi(
         const nextSupplier: AdminSupplier = {
           ...structuredClone(input),
           id: input.id ?? `sup-${String(supplierSequence++).padStart(3, '0')}`,
+          orderDeadlineDays,
+          autoOrderEnabled: input.autoOrderEnabled ?? false,
           orderEmail: input.orderChannel === 'email' ? (input.orderEmail?.trim() ?? null) : null,
           orderFax: input.orderChannel === 'fax' ? (input.orderFax?.trim() ?? null) : null,
         };
@@ -1001,6 +1062,36 @@ export function createMockApi(
           throw new ApiError('VALIDATION', '상품에 연결된 발주처는 삭제할 수 없습니다.');
         }
         suppliers.splice(supplierIndex, 1);
+      },
+    },
+    purchaseOrders: {
+      getCollection: (options) => respondList(buildPurchaseCollection(), options),
+      async markSent(input: PurchaseMarkSentInput, options) {
+        await prepareMutation(options, '발주');
+        const supplier = suppliers.find((item) => item.id === input.supplierId);
+        if (!supplier) throw new ApiError('NOT_FOUND', '발주처를 찾을 수 없습니다.');
+        const sentAt = new Date().toISOString();
+        let updated = 0;
+        let skipped = 0;
+        for (const lineKey of input.lineKeys) {
+          const order = orders.find((item) => item.id === lineKey.orderId);
+          const line = order?.lines[lineKey.lineIndex];
+          const storageKey = buildPurchaseLineKey(lineKey.orderId, lineKey.lineIndex);
+          // 대기(waiting) 상태이고 이 발주처 소속인 라인만 전송 처리합니다. 나머지는 건너뜁니다.
+          if (
+            !order ||
+            !line ||
+            getPurchaseStage(order.status, purchaseSentAtByLineKey.get(storageKey)) !== 'waiting' ||
+            resolvePurchaseLineSupplierId(order.id, lineKey.lineIndex, line.productId) !==
+              supplier.id
+          ) {
+            skipped += 1;
+            continue;
+          }
+          purchaseSentAtByLineKey.set(storageKey, sentAt);
+          updated += 1;
+        }
+        return { updated, skipped };
       },
     },
     products: {
@@ -1795,6 +1886,8 @@ export function createMockApi(
             { product: AdminProduct; skuId: string; quantity: number }
           >();
           const orderLines: Order['lines'] = [];
+          // orderLines와 같은 인덱스로, 주문 시점의 라인별 발주처 ID를 모읍니다.
+          const orderLineSupplierIds: (string | null)[] = [];
           for (const orderLine of input.lines) {
             if (!Number.isInteger(orderLine.quantity) || orderLine.quantity < 1) {
               throw new ApiError('VALIDATION', '상품 수량을 확인해 주세요.');
@@ -1833,6 +1926,7 @@ export function createMockApi(
               });
             }
             productTotal += ((product.price ?? 0) + option.priceDelta) * orderLine.quantity;
+            orderLineSupplierIds.push(adminProduct.supplierId ?? null);
             orderLines.push({
               productId: product.id,
               productName: product.name,
@@ -1955,6 +2049,10 @@ export function createMockApi(
             buyerMember.pointBalance -= pointsUsed;
           }
           orders.unshift(newOrder);
+          // 주문이 확정된 뒤에만 스냅샷을 남깁니다. 이후 상품 발주처를 바꿔도 이 주문은 원래 발주처로 묶입니다.
+          orderLineSupplierIds.forEach((supplierId, lineIndex) => {
+            purchaseSupplierSnapshots.set(buildPurchaseLineKey(newOrder.id, lineIndex), supplierId);
+          });
           const receipt = {
             orderNumber,
             productTotal,

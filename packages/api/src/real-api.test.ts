@@ -1672,6 +1672,45 @@ describe('real ShopApi stubs', () => {
     await expect(api.events.getById('event-a')).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
   });
 
+  it('reports purchase order endpoints as NOT_IMPLEMENTED until the server contract exists', async () => {
+    const api = createRealApi(buildMockConfig());
+
+    await expect(api.purchaseOrders.getCollection()).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
+    await expect(
+      api.purchaseOrders.markSent({
+        supplierId: '39',
+        lineKeys: [{ orderId: 'ord-1', lineIndex: 0 }],
+      }),
+    ).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
+  });
+
+  it('keeps mapping admin supplier responses that omit the mock-only purchase settings', async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(JSON.stringify({ success: true, data: [adminSupplierResponse()] }), {
+          status: 200,
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    const suppliers = await api.suppliers.adminList();
+
+    expect(suppliers).toHaveLength(1);
+    expect(suppliers[0]).toMatchObject({
+      id: '39',
+      orderChannel: 'email',
+      orderEmail: 'orders@example.test',
+      orderFax: null,
+    });
+    expect(suppliers[0]?.orderDeadlineDays).toBeUndefined();
+    expect(suppliers[0]?.autoOrderEnabled).toBeUndefined();
+  });
+
   it('keeps inquiry submission as a real API stub', async () => {
     const api = createRealApi(buildMockConfig());
     await expect(

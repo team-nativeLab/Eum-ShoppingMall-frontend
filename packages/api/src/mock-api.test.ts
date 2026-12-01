@@ -2390,3 +2390,275 @@ describe('회사 정보·법률 문서 운영 목 API', () => {
     });
   });
 });
+
+/** 목 prd-1004 상품으로 주문을 만들고 관리자 목록에서 주문을 찾아 돌려줍니다. 새 주문은 paymentPending입니다. */
+async function placeMockOrder(api: ReturnType<typeof createMockApi>) {
+  const receipt = await api.orders.create({
+    lines: [{ productId: 'prd-1004', quantity: 1, optionId: null }],
+    shippingAddress: mockAddresses[0]!,
+    deliveryRequest: '',
+    paymentMethod: 'creditCard',
+    couponId: null,
+    pointsToUse: 0,
+  });
+  const order = (await api.orders.adminList()).find(
+    (item) => item.orderNumber === receipt.orderNumber,
+  );
+  if (!order) throw new Error('새 주문이 관리자 목록에 없습니다.');
+  return order;
+}
+
+async function supplierIdOfMockProduct(api: ReturnType<typeof createMockApi>, productId: string) {
+  const product = (await api.products.adminList()).find((item) => item.id === productId);
+  if (!product?.supplierId) throw new Error('목 상품에 발주처가 없습니다.');
+  return product.supplierId;
+}
+
+describe('관리자 발주 관리 목 API', () => {
+  it('keeps purchase supplier data out of buyer order responses', async () => {
+    const api = createMockApi(testConfig);
+    const order = await placeMockOrder(api);
+    await api.orders.updateAdmin(order.id, { status: 'paid' });
+
+    const buyerOrder = await api.orders.getById(order.id);
+    const buyerOrderFromList = (await api.orders.listByMember('mem-001')).find(
+      (item) => item.id === order.id,
+    );
+    expect(buyerOrderFromList).toBeDefined();
+    for (const candidate of [buyerOrder, buyerOrderFromList]) {
+      expect(JSON.stringify(candidate)).not.toMatch(
+        /supplier|purchase|orderDeadline|autoOrder|sentAt/i,
+      );
+    }
+  });
+
+  it('groups an order by the supplier snapshot taken at order time even after the product supplier changes', async () => {
+    const api = createMockApi(testConfig);
+    const originalSupplierId = await supplierIdOfMockProduct(api, 'prd-1004');
+    const order = await placeMockOrder(api);
+    await api.orders.updateAdmin(order.id, { status: 'paid' });
+
+    const newSupplier = await api.suppliers.saveAdmin({
+      companyName: '변경 후 발주처',
+      contactName: '담당자',
+      contactPhone: '02-0000-0004',
+      contactEmail: 'new@example.test',
+      orderChannel: 'email',
+      orderEmail: 'new-orders@example.test',
+      orderFax: null,
+      address: '',
+      memo: '',
+    });
+    const product = (await api.products.adminList()).find((item) => item.id === 'prd-1004');
+    if (!product) throw new Error('목 상품 prd-1004가 필요합니다.');
+    await api.products.saveAdmin({ ...product, supplierId: newSupplier.id });
+
+    const groups = await api.purchaseOrders.getCollection();
+    const linesOfOrder = (supplierId: string | null) =>
+      groups
+        .find((group) => group.supplierId === supplierId)
+        ?.lines.filter((line) => line.orderNumber === order.orderNumber) ?? [];
+    expect(linesOfOrder(originalSupplierId)).toHaveLength(1);
+    expect(linesOfOrder(newSupplier.id)).toHaveLength(0);
+  });
+
+  it('marks each waiting line as sent once and skips repeats or other suppliers', async () => {
+    const api = createMockApi(testConfig);
+    const supplierId = await supplierIdOfMockProduct(api, 'prd-1004');
+    const order = await placeMockOrder(api);
+    await api.orders.updateAdmin(order.id, { status: 'paid' });
+    const lineKey = { orderId: order.id, lineIndex: 0 };
+    const otherSupplier = await api.suppliers.saveAdmin({
+      companyName: '다른 발주처',
+      contactName: '담당자',
+      contactPhone: '02-0000-0005',
+      contactEmail: 'other@example.test',
+      orderChannel: 'fax',
+      orderEmail: null,
+      orderFax: '02-0000-0006',
+      address: '',
+      memo: '',
+    });
+
+    await expect(
+      api.purchaseOrders.markSent({ supplierId: otherSupplier.id, lineKeys: [lineKey] }),
+    ).resolves.toEqual({ updated: 0, skipped: 1 });
+    await expect(
+      api.purchaseOrders.markSent({ supplierId, lineKeys: [lineKey, lineKey] }),
+    ).resolves.toEqual({ updated: 1, skipped: 1 });
+    await expect(api.purchaseOrders.markSent({ supplierId, lineKeys: [lineKey] })).resolves.toEqual(
+      { updated: 0, skipped: 1 },
+    );
+
+    const sentLine = (await api.purchaseOrders.getCollection())
+      .find((group) => group.supplierId === supplierId)
+      ?.lines.find((line) => line.orderNumber === order.orderNumber);
+    expect(sentLine).toMatchObject({ purchaseStage: 'sent', sentAt: expect.any(String) });
+  });
+
+  it('closes the purchase window at the supplier deadline and not one millisecond earlier', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-28T12:00:00.000Z'));
+    try {
+      const api = createMockApi(testConfig);
+      const supplierId = await supplierIdOfMockProduct(api, 'prd-1004');
+      const order = await placeMockOrder(api);
+      await api.orders.updateAdmin(order.id, { status: 'paid' });
+      const findSupplierGroup = async () =>
+        (await api.purchaseOrders.getCollection()).find((group) => group.supplierId === supplierId);
+
+      const openGroup = await findSupplierGroup();
+      if (!openGroup?.windowClosesAt) throw new Error('수집 창 마감 시각이 필요합니다.');
+      expect(openGroup.windowState).toBe('waiting');
+
+      vi.setSystemTime(new Date(Date.parse(openGroup.windowClosesAt) - 1));
+      expect((await findSupplierGroup())?.windowState).toBe('waiting');
+
+      vi.setSystemTime(new Date(Date.parse(openGroup.windowClosesAt)));
+      const closedGroup = await findSupplierGroup();
+      expect(closedGroup?.windowState).toBe(
+        closedGroup?.autoOrderEnabled ? 'auto_target' : 'closed',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('seeds and defaults the purchase settings and rejects out-of-range deadlines', async () => {
+    const api = createMockApi(testConfig);
+    const seeded = (await api.suppliers.adminList())[0];
+    expect(seeded).toMatchObject({ orderDeadlineDays: 2, autoOrderEnabled: false });
+
+    const base = {
+      companyName: '설정 검증 발주처',
+      contactName: '담당자',
+      contactPhone: '02-0000-0007',
+      contactEmail: 'settings@example.test',
+      orderChannel: 'email' as const,
+      orderEmail: 'settings-orders@example.test',
+      orderFax: null,
+      address: '',
+      memo: '',
+    };
+    await expect(api.suppliers.saveAdmin(base)).resolves.toMatchObject({
+      orderDeadlineDays: 2,
+      autoOrderEnabled: false,
+    });
+    await expect(api.suppliers.saveAdmin({ ...base, orderDeadlineDays: 1 })).resolves.toMatchObject(
+      { orderDeadlineDays: 1 },
+    );
+    await expect(
+      api.suppliers.saveAdmin({ ...base, orderDeadlineDays: 14 }),
+    ).resolves.toMatchObject({ orderDeadlineDays: 14 });
+
+    for (const invalidDays of [0, 15, 2.5, -1]) {
+      await expect(
+        api.suppliers.saveAdmin({ ...base, orderDeadlineDays: invalidDays }),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+    }
+  });
+
+  it('rejects a non-boolean autoOrderEnabled value when saving a supplier', async () => {
+    const api = createMockApi(testConfig);
+
+    await expect(
+      api.suppliers.saveAdmin({
+        companyName: '자동 발주 검증 발주처',
+        contactName: '담당자',
+        contactPhone: '02-0000-0008',
+        contactEmail: 'auto@example.test',
+        orderChannel: 'email',
+        orderEmail: 'auto-orders@example.test',
+        orderFax: null,
+        address: '',
+        memo: '',
+        autoOrderEnabled: 'yes' as unknown as boolean,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+  });
+
+  it('does not keep a purchase snapshot when order creation fails', async () => {
+    const api = createMockApi(testConfig);
+    const supplierId = await supplierIdOfMockProduct(api, 'prd-1004');
+    const countPurchaseLines = async () =>
+      (await api.purchaseOrders.getCollection()).reduce(
+        (total, group) => total + group.lines.length,
+        0,
+      );
+    const linesBefore = await countPurchaseLines();
+
+    // 적립금 검증은 스냅샷을 남기기 전에 실패하므로 실패한 주문의 발주처는 어디에도 남지 않아야 합니다.
+    await expect(
+      api.orders.create({
+        lines: [{ productId: 'prd-1004', quantity: 1, optionId: null }],
+        shippingAddress: mockAddresses[0]!,
+        deliveryRequest: '',
+        paymentMethod: 'creditCard',
+        couponId: null,
+        pointsToUse: Number.MAX_SAFE_INTEGER,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(await countPurchaseLines()).toBe(linesBefore);
+
+    const order = await placeMockOrder(api);
+    await api.orders.updateAdmin(order.id, { status: 'paid' });
+    const owningGroup = (await api.purchaseOrders.getCollection()).find((group) =>
+      group.lines.some((line) => line.orderNumber === order.orderNumber),
+    );
+    expect(owningGroup?.supplierId).toBe(supplierId);
+  });
+
+  it('keeps purchase snapshot and sent fields out of buyer order responses', async () => {
+    const api = createMockApi(testConfig);
+    const order = await placeMockOrder(api);
+    await api.orders.updateAdmin(order.id, { status: 'paid' });
+    await api.purchaseOrders.markSent({
+      supplierId: await supplierIdOfMockProduct(api, 'prd-1004'),
+      lineKeys: [{ orderId: order.id, lineIndex: 0 }],
+    });
+
+    const buyerOrder = await api.orders.getById(order.id);
+    const listedOrder = (await api.orders.listByMember('mem-001')).find(
+      (item) => item.id === order.id,
+    );
+    if (!listedOrder) throw new Error('구매자 주문 목록에 새 주문이 없습니다.');
+    const forbiddenKeys = [
+      'supplierId',
+      'purchaseStage',
+      'sentAt',
+      'orderDeadlineDays',
+      'autoOrderEnabled',
+    ];
+    for (const candidate of [buyerOrder, listedOrder]) {
+      for (const forbiddenKey of forbiddenKeys) {
+        expect(candidate).not.toHaveProperty(forbiddenKey);
+        for (const line of candidate.lines) {
+          expect(line).not.toHaveProperty(forbiddenKey);
+        }
+      }
+    }
+  });
+
+  it('does not mark lines of unpaid or canceled orders as sent', async () => {
+    const api = createMockApi(testConfig);
+    const supplierId = await supplierIdOfMockProduct(api, 'prd-1004');
+    const pendingOrder = await placeMockOrder(api);
+    const canceledOrder = await placeMockOrder(api);
+    await api.orders.updateAdmin(canceledOrder.id, { status: 'canceled' });
+    const pendingLineKey = { orderId: pendingOrder.id, lineIndex: 0 };
+    const canceledLineKey = { orderId: canceledOrder.id, lineIndex: 0 };
+
+    await expect(
+      api.purchaseOrders.markSent({
+        supplierId,
+        lineKeys: [pendingLineKey, canceledLineKey],
+      }),
+    ).resolves.toEqual({ updated: 0, skipped: 2 });
+
+    // 결제 대기 주문도 결제 완료로 바뀌면 같은 라인이 정상 전송 처리되어, 위의 건너뜀이 상태 때문이었음을 확인합니다.
+    await api.orders.updateAdmin(pendingOrder.id, { status: 'paid' });
+    await expect(
+      api.purchaseOrders.markSent({ supplierId, lineKeys: [pendingLineKey] }),
+    ).resolves.toEqual({ updated: 1, skipped: 0 });
+  });
+});

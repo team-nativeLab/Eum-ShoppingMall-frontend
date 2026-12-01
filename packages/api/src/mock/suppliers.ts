@@ -13,5 +13,7 @@ export const mockSuppliers: AdminSupplier[] = [
     orderFax: null,
     address: '',
     memo: '',
+    orderDeadlineDays: 2,
+    autoOrderEnabled: false,
   },
 ];
