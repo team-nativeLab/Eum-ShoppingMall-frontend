@@ -33,7 +33,6 @@ describe('일반 회원 목 인증', () => {
         email: fixtureEmail,
         password: 'non-empty-placeholder',
         name: '테스트 가입자',
-        phone: '010-9999-0003',
         accountType: 'personal',
       }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
@@ -99,12 +98,13 @@ describe('일반 회원 목 인증', () => {
       email,
       password: 'password-value-123',
       name: '데모 가입자',
-      phone: '010-1234-5678',
       accountType: 'personal',
     });
 
     expect(signupMember.email).toBe(email);
     expect(signupMember.accountType).toBe('personal');
+    // 휴대폰은 가입 입력에서 받지 않으므로 가입 결과에도 없습니다.
+    expect(signupMember).not.toHaveProperty('phone');
     expect(await memberAuth.isEmailAvailable(email)).toBe(false);
     const currentMember = await memberAuth.getCurrentUser();
     expect(currentMember?.id).toBe(signupMember.id);
@@ -113,7 +113,6 @@ describe('일반 회원 목 인증', () => {
     expect(JSON.parse(rawSession)).toEqual({ version: 1, userId: signupMember.id });
     expect(rawSession).not.toContain('password-value-123');
     expect(rawSession).not.toContain(email);
-    expect(rawSession).not.toContain('010-1234-5678');
   });
 
   it('타입을 우회한 사업자 가입 입력은 회원을 만들거나 세션을 저장하지 않습니다', async () => {
@@ -124,7 +123,6 @@ describe('일반 회원 목 인증', () => {
       email,
       password: 'password-value-123',
       name: '사업자 가입 시도',
-      phone: '010-1234-5678',
       accountType: 'business',
     } as never;
 
@@ -140,7 +138,6 @@ describe('일반 회원 목 인증', () => {
         email: sampleMember.email,
         password: 'password123',
         name: '중복 가입자',
-        phone: '010-1234-5678',
         accountType: 'personal',
       }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
@@ -149,7 +146,6 @@ describe('일반 회원 목 인증', () => {
         email: 'empty-password@example.test',
         password: ' ',
         name: '가입자',
-        phone: '010-1234-5678',
         accountType: 'personal',
       }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
@@ -166,7 +162,6 @@ describe('일반 회원 목 인증', () => {
         email: ` ${reservedEmail.toUpperCase()} `,
         password: 'password123',
         name: '일반 가입자',
-        phone: '010-1234-5678',
         accountType: 'personal',
       }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });

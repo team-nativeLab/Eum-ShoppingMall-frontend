@@ -109,11 +109,11 @@ export function createMemberMockAuth(
       );
       return !hasFixture && !hasAdminReservation && !transientSignupMembers.has(normalizedEmail);
     },
-    async signup({ email, password, name, phone, accountType }) {
+    async signup({ email, password, name, accountType }) {
       if (accountType !== 'personal') {
         throw new ApiError('VALIDATION', '개인 회원만 가입할 수 있습니다.');
       }
-      assertFilled([email, password, name, phone]);
+      assertFilled([email, password, name]);
       const normalizedEmail = email.trim().toLowerCase();
       const isEmailTaken = mockMembers.some(
         (candidate) => candidate.email.toLowerCase() === normalizedEmail,
@@ -128,12 +128,11 @@ export function createMemberMockAuth(
         id: `mem-demo-${++transientSignupSequence}`,
         email: normalizedEmail,
         name: name.trim(),
-        phone: phone.trim(),
         joinedAt: new Date().toISOString(),
         pointBalance: 0,
         accountType,
       };
-      // 가입한 회원의 연락처는 브라우저 저장소에 기록하지 않고 현재 목 앱 수명 동안만 보관합니다.
+      // 가입한 회원 정보는 브라우저 저장소에 기록하지 않고 현재 목 앱 수명 동안만 보관합니다.
       transientSignupMembers.set(normalizedEmail, member);
       writeSession(store, MEMBER_SESSION_KEY, member.id);
       return structuredClone(member);

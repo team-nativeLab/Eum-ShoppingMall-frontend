@@ -9,7 +9,7 @@ import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { TextField } from '@eum/ui/components/TextField';
 import { ChevronDown, LockKeyhole, MapPin, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { getWebApiConfig } from '@/lib/api-config';
 import { getShopApi } from '@/lib/shop-api';
 import { type MyPageData } from './mypage-data';
@@ -31,13 +31,11 @@ export function ProfileView({
   const [password, setPassword] = useState('');
   const [reauthError, setReauthError] = useState('');
   const [name, setName] = useState(member.name);
-  const [phone, setPhone] = useState(member.phone ?? '');
   const [marketingAgreed, setMarketingAgreed] = useState(member.marketingAgreed ?? false);
   const [isConsentSaving, setIsConsentSaving] = useState(false);
   const [isProfileSaving, setIsProfileSaving] = useState(false);
   const isRealMode = getWebApiConfig().mode === 'real';
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
-  const [isPhoneModalOpen, setIsPhoneModalOpen] = useState(false);
   const [notice, setNotice] = useState<LocalNotice>(null);
   if (!editable)
     return (
@@ -113,23 +111,6 @@ export function ProfileView({
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
-        </ProfileRow>
-        <ProfileRow label="휴대폰 번호">
-          <div className="flex gap-8">
-            <TextField
-              label="휴대폰 번호"
-              isLabelHidden
-              value={phone}
-              onChange={(event) => setPhone(event.target.value)}
-            />
-            <Button
-              variant="secondary"
-              onClick={() => setIsPhoneModalOpen(true)}
-              disabled={isRealMode}
-            >
-              변경
-            </Button>
-          </div>
         </ProfileRow>
         <ProfileRow label="비밀번호">
           <Button
@@ -207,7 +188,7 @@ export function ProfileView({
               try {
                 const updateProfile = (await getShopApi()).members.updateCurrentProfile;
                 if (!updateProfile) throw new Error('회원 정보 변경 API를 사용할 수 없습니다.');
-                await updateProfile({ name: name.trim(), phone: phone.trim() });
+                await updateProfile({ name: name.trim() });
                 setNotice({ tone: 'info', message: '회원 정보를 서버에 저장했습니다.' });
               } catch {
                 setNotice({
@@ -231,77 +212,14 @@ export function ProfileView({
       <NoticeResult notice={notice} />
       {isRealMode ? (
         <p className="text-center text-caption text-text-3">
-          휴대폰 번호 인증과 비밀번호 변경은 서버 기능 준비 후 사용할 수 있습니다.
+          비밀번호 변경은 서버 기능 준비 후 사용할 수 있습니다.
         </p>
       ) : null}
       <PasswordChangeDemoModal
         isOpen={isPasswordModalOpen}
         onClose={() => setIsPasswordModalOpen(false)}
       />
-      <PhoneChangeDemoModal isOpen={isPhoneModalOpen} onClose={() => setIsPhoneModalOpen(false)} />
     </div>
-  );
-}
-
-function PhoneChangeDemoModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
-  const [phoneInput, setPhoneInput] = useState('');
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
-
-  function closeModal() {
-    setPhoneInput('');
-    setMessage('');
-    setError('');
-    onClose();
-  }
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const digits = phoneInput.replace(/\D/g, '');
-    if (digits.length < 10 || digits.length > 11) {
-      setError('휴대폰 번호 형식을 확인해 주세요.');
-      return;
-    }
-    setPhoneInput('');
-    setError('');
-    setMessage('데모 입력을 확인했습니다. 실제 문자 인증이나 번호 변경은 진행되지 않았습니다.');
-  }
-
-  return (
-    <Modal
-      isOpen={isOpen}
-      onClose={closeModal}
-      title="휴대폰 번호 변경"
-      description="데모 전용 화면입니다. 실제 문자를 보내거나 번호를 인증·변경하지 않습니다."
-      actions={
-        message ? (
-          <Button onClick={closeModal}>확인</Button>
-        ) : (
-          <Button type="submit" form="phone-change-demo-form">
-            데모 확인
-          </Button>
-        )
-      }
-    >
-      {message ? (
-        <p role="status" className="mt-20 rounded-8 bg-info-tint p-12 text-body-s text-info">
-          {message}
-        </p>
-      ) : (
-        <form id="phone-change-demo-form" onSubmit={handleSubmit} className="mt-20 space-y-12">
-          <TextField
-            label="새 휴대폰 번호"
-            type="tel"
-            inputMode="tel"
-            autoComplete="off"
-            value={phoneInput}
-            onChange={(event) => setPhoneInput(event.target.value)}
-            errorMessage={error || undefined}
-            required
-          />
-        </form>
-      )}
-    </Modal>
   );
 }
 

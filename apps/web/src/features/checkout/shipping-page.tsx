@@ -77,8 +77,8 @@ export function ShippingPageView() {
 
   const memberAddresses = useMemo(() => {
     if (!member || !addressesQuery.data) return [];
-    // Mock API의 전체 주소 목록은 현재 목 회원의 휴대폰 번호와 일치하는 합성 주소만 표시합니다.
-    return addressesQuery.data.filter((address) => address.phone === member.phone);
+    // 배송지 목록은 서버(목 API) 응답을 그대로 씁니다. 회원 휴대폰 번호로 거르지 않습니다.
+    return addressesQuery.data;
   }, [addressesQuery.data, member]);
   const defaultAddress =
     memberAddresses.find((address) => address.isDefault) ?? memberAddresses[0] ?? null;
@@ -321,8 +321,6 @@ export function ShippingPageView() {
             <dl className="grid grid-cols-[88px_minmax(0,1fr)] gap-x-16 gap-y-12 text-body-s">
               <dt className="text-text-2">이름</dt>
               <dd>{member.name}</dd>
-              <dt className="text-text-2">연락처</dt>
-              <dd>{member.phone ?? '연락처 정보 없음'}</dd>
               <dt className="text-text-2">이메일</dt>
               <dd>{member.email}</dd>
             </dl>

@@ -25,15 +25,15 @@ describe('계정 복구 데모 화면', () => {
     const user = userEvent.setup();
     render(<AccountRecoveryPage mode="email" />);
 
+    // 이메일 찾기는 이름만 받습니다. 휴대폰 입력란은 없습니다.
+    expect(screen.queryByRole('textbox', { name: '휴대폰 번호' })).not.toBeInTheDocument();
     await user.type(screen.getByRole('textbox', { name: '이름' }), '홍길동');
-    await user.type(screen.getByRole('textbox', { name: '휴대폰 번호' }), '01012345678');
     await user.click(screen.getByRole('button', { name: '이메일 찾기' }));
 
     expect(await screen.findByText('요청 내용을 확인했습니다.')).toBeInTheDocument();
     expect(
-      screen.getByText(/계정 존재 여부나 이메일·휴대폰 번호를 안내하지 않습니다/),
+      screen.getByText(/계정 존재 여부나 이메일 주소를 안내하지 않습니다/),
     ).toBeInTheDocument();
-    expect(screen.queryByText('01012345678')).not.toBeInTheDocument();
     expect(screen.queryByText('홍길동')).not.toBeInTheDocument();
     expect(window.localStorage.length).toBe(0);
   });
@@ -43,10 +43,7 @@ describe('계정 복구 데모 화면', () => {
     render(<AccountRecoveryPage mode="password" />);
 
     await user.type(screen.getByRole('textbox', { name: '이름' }), '홍길동');
-    await user.type(
-      screen.getByRole('textbox', { name: '이메일 또는 휴대폰 번호' }),
-      'person@example.com',
-    );
+    await user.type(screen.getByRole('textbox', { name: '이메일' }), 'person@example.com');
     await user.click(screen.getByRole('button', { name: '비밀번호 찾기' }));
     await user.click(screen.getByRole('button', { name: '데모 재설정 화면 보기' }));
     const passwordField = screen.getByLabelText('새 비밀번호');
@@ -68,7 +65,6 @@ describe('계정 복구 데모 화면', () => {
     const user = userEvent.setup();
     render(<AccountRecoveryPage mode="email" />);
     await user.type(screen.getByRole('textbox', { name: '이름' }), '이름');
-    await user.type(screen.getByRole('textbox', { name: '휴대폰 번호' }), '01012345678');
     const form = screen.getByRole('button', { name: '이메일 찾기' }).closest('form');
     expect(form).not.toBeNull();
     fireEvent.submit(form!);
@@ -84,19 +80,33 @@ describe('계정 복구 데모 화면', () => {
     await user.click(screen.getByRole('button', { name: '이메일 찾기' }));
 
     const nameField = screen.getByRole('textbox', { name: '이름' });
-    const contactField = screen.getByRole('textbox', { name: '휴대폰 번호' });
     expect(nameField).toHaveAttribute('aria-invalid', 'true');
     expect(
       document.getElementById(nameField.getAttribute('aria-describedby') ?? ''),
     ).toHaveTextContent('이름을 입력해 주세요.');
-    expect(contactField).toHaveAttribute('aria-invalid', 'true');
     await waitFor(() => expect(nameField).toHaveFocus());
-    expect(contactField).toHaveAttribute('type', 'tel');
-    expect(contactField).toHaveAttribute('autocomplete', 'tel');
+    expect(screen.queryByRole('textbox', { name: '이메일' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: '로그인으로' })).toHaveAttribute(
       'href',
       '/login?redirect=%2Fmypage%2Fclaims%2Fclm-001',
     );
+  });
+
+  it('비밀번호 찾기의 이메일 입력은 이메일 전용 필드로 오류를 연결하고 포커스를 받습니다', async () => {
+    const user = userEvent.setup();
+    render(<AccountRecoveryPage mode="password" />);
+
+    await user.type(screen.getByRole('textbox', { name: '이름' }), '홍길동');
+    await user.click(screen.getByRole('button', { name: '비밀번호 찾기' }));
+
+    const emailField = screen.getByRole('textbox', { name: '이메일' });
+    expect(emailField).toHaveAttribute('type', 'email');
+    expect(emailField).toHaveAttribute('autocomplete', 'email');
+    expect(emailField).toHaveAttribute('aria-invalid', 'true');
+    expect(
+      document.getElementById(emailField.getAttribute('aria-describedby') ?? ''),
+    ).toHaveTextContent('이메일을 입력해 주세요.');
+    await waitFor(() => expect(emailField).toHaveFocus());
   });
 
   it('복구 링크의 외부 redirect는 내부 루트로 정리합니다', () => {

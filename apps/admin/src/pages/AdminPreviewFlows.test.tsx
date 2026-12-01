@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { AdminMemberDetailPage } from './AdminMemberDetailPage';
+import { AdminMembersPage } from './AdminMembersPage';
 import { AdminOrderDetailPage } from './AdminOrderDetailPage';
 import { AdminCouponsPage } from './AdminCouponsPage';
 import { AdminSettingsPage } from './AdminSettingsPage';
@@ -248,6 +249,48 @@ describe('Admin demo preview flows', () => {
     expect(await screen.findByText('주문 이력 (1)')).toBeInTheDocument();
     expect(screen.getByText('20261018-0001')).toBeInTheDocument();
     expect(screen.queryByText('20261018-0002')).not.toBeInTheDocument();
+    expect(screen.queryByText('연락처')).not.toBeInTheDocument();
+  });
+
+  it('leaves the member contact cell empty only for members without a phone number', async () => {
+    shopMocks.membersList.mockResolvedValue([
+      {
+        id: 'member-a',
+        name: '회원 A',
+        email: 'a@example.com',
+        phone: '',
+        joinedAt: '2025-01-01T00:00:00Z',
+        pointBalance: 0,
+      },
+      {
+        id: 'member-b',
+        name: '회원 B',
+        email: 'b@example.com',
+        phone: '010-1234-5678',
+        joinedAt: '2025-01-02T00:00:00Z',
+        pointBalance: 0,
+      },
+    ]);
+    shopMocks.getShopApi.mockResolvedValue({
+      members: { adminList: shopMocks.membersList },
+      orders: { listByMember: vi.fn().mockResolvedValue([]) },
+    });
+    const router = createMemoryRouter([{ path: '/members', element: <AdminMembersPage /> }], {
+      initialEntries: ['/members'],
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('회원 B')).toBeInTheDocument();
+    expect(screen.getByText('010-****-5678')).toBeInTheDocument();
+    // 휴대폰이 있는 회원 한 명만 마스킹 값을 가져야 하며, 빈 회원 칸에는 대체 문구가 없어야 합니다.
+    expect(screen.getAllByText(/-\*\*\*\*-/)).toHaveLength(1);
+    expect(screen.queryByText('연락처 형식 확인 필요')).not.toBeInTheDocument();
   });
 
   it('shows a settled error state when member order history requests fail', async () => {

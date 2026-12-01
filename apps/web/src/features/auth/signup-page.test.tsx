@@ -25,7 +25,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 type User = ReturnType<typeof userEvent.setup>;
 
 const DUPLICATE_EMAIL_MESSAGE = '이미 사용 중인 이메일입니다. 다른 이메일을 입력해 주세요.';
-const REAL_MODE_NOTICE = '전화 인증 API가 준비되기 전까지 실서비스 회원가입을 이용할 수 없습니다.';
+const REAL_MODE_NOTICE = '실서비스 회원가입은 아직 연결되지 않았습니다.';
 
 /** 1단계 입력: 인증 번호 받기(중복 확인 포함) → 인증번호 입력 → 인증 확인까지 마칩니다. 다음 버튼은 누르지 않습니다. */
 async function verifyEmailStep(user: User, emailValue = 'member@example.com') {
@@ -45,18 +45,11 @@ async function passEmailStep(user: User, emailValue = 'member@example.com') {
   await screen.findByRole('heading', { level: 2, name: '비밀번호와 이름 입력' });
 }
 
-/** 2단계 입력값을 채우고 3단계 제목이 보일 때까지 진행합니다. */
+/** 2단계 입력값을 채우고 3단계(약관 동의와 가입) 제목이 보일 때까지 진행합니다. */
 async function passPasswordStep(user: User) {
   await user.type(screen.getByPlaceholderText('비밀번호를 입력해 주세요'), 'password123');
   await user.type(screen.getByPlaceholderText('비밀번호를 한 번 더 입력해 주세요'), 'password123');
   await user.type(screen.getByLabelText(/^이름/), '테스트 회원');
-  await user.click(screen.getByRole('button', { name: '다음' }));
-  await screen.findByRole('heading', { level: 2, name: '휴대폰 번호 입력' });
-}
-
-/** 3단계 휴대폰 번호를 입력하고 4단계 제목이 보일 때까지 진행합니다. 인증은 기본으로 생략합니다. */
-async function passPhoneStep(user: User) {
-  await user.type(screen.getByLabelText(/^휴대폰 번호/), '01012345678');
   await user.click(screen.getByRole('button', { name: '다음' }));
   await screen.findByRole('heading', { level: 2, name: '약관 동의와 가입' });
 }
@@ -69,7 +62,6 @@ async function acceptRequiredTerms(user: User) {
 async function goToTermsStep(user: User) {
   await passEmailStep(user);
   await passPasswordStep(user);
-  await passPhoneStep(user);
 }
 
 describe('SignupPageView', () => {
@@ -81,7 +73,6 @@ describe('SignupPageView', () => {
       id: 'mem-signup-test',
       email: 'member@example.com',
       name: '테스트 회원',
-      phone: '01012345678',
       joinedAt: '2026-11-22T00:00:00+09:00',
       pointBalance: 0,
       accountType: 'personal',
@@ -128,17 +119,10 @@ describe('SignupPageView', () => {
     );
     await user.type(screen.getByLabelText(/^이름/), '테스트 회원');
     await user.click(screen.getByRole('button', { name: '다음' }));
-    await screen.findByRole('heading', { level: 2, name: '휴대폰 번호 입력' });
-    expectRequiredLabel('phone', '휴대폰 번호');
-    const verificationCode = document.querySelector<HTMLInputElement>(
-      'input[name="verificationCode"]',
-    );
-    if (!verificationCode) throw new Error('인증번호 필드를 찾지 못했습니다.');
-    const verificationLabel = verificationCode.parentElement?.querySelector('label');
-    expect(verificationLabel).toHaveClass('sr-only');
-    expect(verificationCode).toHaveAccessibleName('인증번호');
-    expect(verificationCode).toHaveAttribute('aria-required', 'true');
-    expect(verificationCode).not.toHaveAttribute('required');
+    await screen.findByRole('heading', { level: 2, name: '약관 동의와 가입' });
+    // 휴대폰 번호 입력과 휴대폰 인증번호 입력은 어느 단계에도 없습니다.
+    expect(document.querySelector('input[name="phone"]')).toBeNull();
+    expect(document.querySelector('input[name="verificationCode"]')).toBeNull();
   });
 
   it('blocks signup at the terms step until both required terms are accepted', async () => {
@@ -160,35 +144,24 @@ describe('SignupPageView', () => {
     expect(authMock.signup).not.toHaveBeenCalled();
   });
 
-  it('submits only a personal account after the phone verification and required consents', async () => {
+  it('shows the terms gate caption and keeps signup disabled until both required terms are accepted', async () => {
     const user = userEvent.setup();
     render(<SignupPageView />);
 
-    await passEmailStep(user);
-    await passPasswordStep(user);
-    await user.type(screen.getByLabelText(/^휴대폰 번호/), '01012345678');
-    await user.click(screen.getByRole('button', { name: '인증번호 받기' }));
-    const phoneCodeMessage = await screen.findByText(/목 인증번호 \d{6}/);
-    const phoneCode = phoneCodeMessage.textContent?.match(/목 인증번호 (\d{6})/)?.[1];
-    expect(phoneCode).toBeTruthy();
-    await user.type(screen.getByRole('textbox', { name: '인증번호' }), phoneCode ?? '');
-    await user.click(screen.getByRole('button', { name: '확인' }));
-    await user.click(screen.getByRole('button', { name: '다음' }));
-    await screen.findByRole('heading', { level: 2, name: '약관 동의와 가입' });
-    await acceptRequiredTerms(user);
-    await user.click(screen.getByRole('button', { name: '가입하기' }));
+    await goToTermsStep(user);
 
-    await waitFor(() => expect(authMock.signup).toHaveBeenCalled());
-    expect(authMock.signup).toHaveBeenCalledWith({
-      email: 'member@example.com',
-      password: 'password123',
-      name: '테스트 회원',
-      phone: '01012345678',
-      accountType: 'personal',
-    });
+    const termsGateCaption = '필수 약관 두 가지에 동의하면 가입할 수 있습니다.';
+    expect(screen.getByText(termsGateCaption)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '가입하기' })).toBeDisabled();
+
+    await acceptRequiredTerms(user);
+
+    expect(screen.queryByText(termsGateCaption)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '가입하기' })).toBeEnabled();
+    expect(authMock.signup).not.toHaveBeenCalled();
   });
 
-  it('allows signup without phone verification because the code step is optional', async () => {
+  it('submits name, email, password and a personal account after the required consents', async () => {
     const user = userEvent.setup();
     render(<SignupPageView />);
 
@@ -201,9 +174,10 @@ describe('SignupPageView', () => {
       email: 'member@example.com',
       password: 'password123',
       name: '테스트 회원',
-      phone: '01012345678',
       accountType: 'personal',
     });
+    // 가입 입력에는 휴대폰 번호 키가 없습니다.
+    expect(authMock.signup.mock.calls[0]?.[0]).not.toHaveProperty('phone');
   });
 
   it('renders the /signup route without account tabs and one page h1 on the first step', () => {
@@ -217,9 +191,9 @@ describe('SignupPageView', () => {
     expect(screen.getByRole('heading', { level: 2, name: '이메일 확인' })).toBeInTheDocument();
   });
 
-  it('gives the email and phone request and confirm buttons one fixed width and height class, also while disabled', async () => {
+  it('gives the email request and confirm buttons one fixed width and height class, also while disabled', async () => {
     const user = userEvent.setup();
-    const { unmount } = render(<SignupPageView />);
+    render(<SignupPageView />);
 
     // 1단계: 인증 번호 받기와 인증 확인은 같은 규격을 씁니다. 인증 확인은 발급 전이라 비활성입니다.
     await user.type(screen.getByRole('textbox', { name: '이메일' }), 'member@example.com');
@@ -229,16 +203,6 @@ describe('SignupPageView', () => {
       expect(screen.getByRole('button', { name: buttonName })).toHaveClass('w-140', 'h-48');
     }
     expect(screen.getByRole('button', { name: '인증 확인' })).toBeDisabled();
-    unmount();
-
-    // 3단계: 인증번호 받기와 확인도 같은 규격입니다. 확인은 인증번호 발급 전이라 비활성입니다.
-    render(<SignupPageView />);
-    await passEmailStep(user);
-    await passPasswordStep(user);
-    for (const buttonName of ['인증번호 받기', '확인']) {
-      expect(screen.getByRole('button', { name: buttonName })).toHaveClass('w-140', 'h-48');
-    }
-    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled();
   });
 
   it('links back to /login from the standalone signup route', () => {
@@ -476,67 +440,7 @@ describe('SignupPageView', () => {
 
     await user.type(screen.getByLabelText(/^이름/), '테스트 회원');
     await user.click(screen.getByRole('button', { name: '다음' }));
-    await screen.findByRole('heading', { level: 2, name: '휴대폰 번호 입력' });
-  });
-
-  it.each(['abc', '123456', '123456789', '123456789012'])(
-    'rejects the phone number %s at step 3 because it is not 10 to 11 digits',
-    async (invalidPhone) => {
-      const user = userEvent.setup();
-      render(<SignupPageView />);
-
-      await passEmailStep(user);
-      await passPasswordStep(user);
-      await user.type(screen.getByLabelText(/^휴대폰 번호/), invalidPhone);
-      await user.click(screen.getByRole('button', { name: '다음' }));
-
-      expect(
-        screen.getByRole('heading', { level: 2, name: '휴대폰 번호 입력' }),
-      ).toBeInTheDocument();
-      // 형식 오류는 필드 자체에 알려 aria-invalid가 붙고, 하단 안내는 다른 문장으로 둡니다.
-      expect(screen.getByLabelText(/^휴대폰 번호/)).toHaveAttribute('aria-invalid', 'true');
-      expect(screen.getByText('휴대폰 번호는 숫자 10~11자리로 입력해 주세요.')).toBeInTheDocument();
-      expect(screen.getByText('휴대폰 번호 형식을 확인해 주세요.')).toBeInTheDocument();
-    },
-  );
-
-  it('shows the phone code timer only after a verification code has been issued', async () => {
-    const user = userEvent.setup();
-    render(<SignupPageView />);
-
-    await passEmailStep(user);
-    await passPasswordStep(user);
-    expect(screen.queryByText(/남은 시간/)).not.toBeInTheDocument();
-
-    await user.type(screen.getByLabelText(/^휴대폰 번호/), '01012345678');
-    expect(screen.queryByText(/남은 시간/)).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: '인증번호 받기' }));
-    expect(await screen.findByText(/남은 시간 03:00/)).toBeInTheDocument();
-  });
-
-  it('sends only the digits of a hyphenated phone number when signing up', async () => {
-    const user = userEvent.setup();
-    render(<SignupPageView />);
-
-    await passEmailStep(user);
-    await passPasswordStep(user);
-    await user.type(screen.getByLabelText(/^휴대폰 번호/), '010-1234-5678');
-    expect(screen.getByLabelText(/^휴대폰 번호/)).not.toHaveAttribute('aria-invalid', 'true');
-    await user.click(screen.getByRole('button', { name: '다음' }));
     await screen.findByRole('heading', { level: 2, name: '약관 동의와 가입' });
-    await acceptRequiredTerms(user);
-    await user.click(screen.getByRole('button', { name: '가입하기' }));
-
-    await waitFor(() =>
-      expect(authMock.signup).toHaveBeenCalledWith({
-        email: 'member@example.com',
-        password: 'password123',
-        name: '테스트 회원',
-        phone: '01012345678',
-        accountType: 'personal',
-      }),
-    );
   });
 
   it('blocks the next step with the email reason after the email is edited on an earlier step, so signup cannot be reached', async () => {
@@ -545,7 +449,6 @@ describe('SignupPageView', () => {
 
     await goToTermsStep(user);
     await acceptRequiredTerms(user);
-    await user.click(screen.getByRole('button', { name: '이전' }));
     await user.click(screen.getByRole('button', { name: '이전' }));
     await user.click(screen.getByRole('button', { name: '이전' }));
     await screen.findByRole('heading', { level: 2, name: '이메일 확인' });
@@ -597,6 +500,24 @@ describe('SignupPageView', () => {
     expect(
       screen.getByText('비밀번호는 영문과 숫자를 포함해 8자 이상 입력해 주세요.'),
     ).toBeInTheDocument();
+    expect(authMock.signup).not.toHaveBeenCalled();
+  });
+
+  it('moves from the password and name step to the terms step on Enter in a filled input', async () => {
+    const user = userEvent.setup();
+    render(<SignupPageView />);
+
+    await passEmailStep(user);
+    await user.type(screen.getByPlaceholderText('비밀번호를 입력해 주세요'), 'password123');
+    await user.type(
+      screen.getByPlaceholderText('비밀번호를 한 번 더 입력해 주세요'),
+      'password123',
+    );
+    // user.type이 이름 입력란에 포커스를 두므로, 이어지는 Enter는 이름 입력란에서 눌립니다.
+    await user.type(screen.getByLabelText(/^이름/), '테스트 회원');
+    await user.keyboard('{Enter}');
+
+    await screen.findByRole('heading', { level: 2, name: '약관 동의와 가입' });
     expect(authMock.signup).not.toHaveBeenCalled();
   });
 
@@ -673,41 +594,6 @@ describe('SignupPageView', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('does not verify the phone code on Enter until six digits are entered, and keeps step 3', async () => {
-    const user = userEvent.setup();
-    render(<SignupPageView />);
-
-    await passEmailStep(user);
-    await passPasswordStep(user);
-    await user.type(screen.getByLabelText(/^휴대폰 번호/), '01012345678');
-    await user.click(screen.getByRole('button', { name: '인증번호 받기' }));
-    const issuedMessage = await screen.findByText(/목 인증번호 \d{6}/);
-    const issuedCode = issuedMessage.textContent?.match(/목 인증번호 (\d{6})/)?.[1] ?? '';
-    const wrongCode = issuedCode === '000000' ? '111111' : '000000';
-    const codeInput = screen.getByRole('textbox', { name: '인증번호' });
-
-    // 6자리가 안 찼을 때 Enter는 다음 단계로 가지 않고 인증도 하지 않습니다.
-    await user.type(codeInput, '123');
-    await user.keyboard('{Enter}');
-    expect(screen.getByRole('heading', { level: 2, name: '휴대폰 번호 입력' })).toBeInTheDocument();
-    expect(screen.queryByText('휴대폰 확인이 완료되었습니다.')).not.toBeInTheDocument();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-
-    await user.clear(codeInput);
-    await user.type(codeInput, wrongCode);
-    await user.keyboard('{Enter}');
-    expect(screen.getByRole('alert')).toHaveTextContent('인증번호가 일치하지 않습니다.');
-    expect(screen.getByRole('heading', { level: 2, name: '휴대폰 번호 입력' })).toBeInTheDocument();
-
-    await user.clear(codeInput);
-    await user.type(codeInput, issuedCode);
-    await user.keyboard('{Enter}');
-    // 완료 문구는 필드 안내와 하단 메시지 두 곳에 나옵니다.
-    expect((await screen.findAllByText('휴대폰 확인이 완료되었습니다.')).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 2, name: '휴대폰 번호 입력' })).toBeInTheDocument();
-  });
-
   it('does not issue an email code when the duplicate check finds the email already in use', async () => {
     const user = userEvent.setup();
     authMock.isEmailAvailable.mockResolvedValueOnce(false);
@@ -744,7 +630,7 @@ describe('SignupPageView', () => {
     const user = userEvent.setup();
     const { rerender } = render(<SignupPageView />);
 
-    // 1~4단계 조건을 mock 모드에서 모두 통과한 뒤 실서비스 모드로 바꿉니다.
+    // 1~3단계 조건을 mock 모드에서 모두 통과한 뒤 실서비스 모드로 바꿉니다.
     await goToTermsStep(user);
     await acceptRequiredTerms(user);
     apiModeMock.mode = 'real';
@@ -754,7 +640,7 @@ describe('SignupPageView', () => {
     expect(screen.getByRole('button', { name: '가입하기' })).toBeDisabled();
     fireEvent.submit(screen.getByRole('button', { name: '가입하기' }).closest('form')!);
 
-    // 게이트 검사 경로였다면 1단계로 돌아갔을 것입니다. 4단계에 머물고 실서비스 안내가 나와야 handleSubmit 가드가 막은 것입니다.
+    // 게이트 검사 경로였다면 1단계로 돌아갔을 것입니다. 3단계에 머물고 실서비스 안내가 나와야 handleSubmit 가드가 막은 것입니다.
     expect(screen.getByRole('alert')).toHaveTextContent(
       '실서비스 회원가입은 아직 진행할 수 없습니다.',
     );

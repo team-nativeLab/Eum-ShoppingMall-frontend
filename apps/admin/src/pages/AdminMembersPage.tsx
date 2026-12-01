@@ -29,9 +29,14 @@ interface MemberOrderCounts {
   orderCountApiUnavailable: boolean;
 }
 
-/** 관리자 목록의 연락처 가운데 자리를 가려 노출 범위를 줄입니다. */
-function maskPhone(phone: string): string {
-  const match = phone.trim().match(/^(\d{2,3})[-\s]?(\d{3,4})[-\s]?(\d{4})$/);
+/**
+ * 관리자 목록의 연락처 가운데 자리를 가려 노출 범위를 줄입니다.
+ * 휴대폰이 비어 있으면 null을 돌려 연락처 칸을 비웁니다.
+ */
+function maskPhone(phone: string): string | null {
+  const trimmedPhone = phone.trim();
+  if (trimmedPhone === '') return null;
+  const match = trimmedPhone.match(/^(\d{2,3})[-\s]?(\d{3,4})[-\s]?(\d{4})$/);
   return match ? `${match[1]}-****-${match[3]}` : '연락처 형식 확인 필요';
 }
 

@@ -15,37 +15,26 @@ import type { ConsentDocument, SignupDraft } from './signup-draft';
 import { useMemberSession } from './member-session';
 import { getWebApiConfig } from '@/lib/api-config';
 
-type SignupStep = 1 | 2 | 3 | 4;
+type SignupStep = 1 | 2 | 3;
 
-const SIGNUP_STEPS: SignupStep[] = [1, 2, 3, 4];
+const SIGNUP_STEPS: SignupStep[] = [1, 2, 3];
 const SIGNUP_STEP_HEADINGS: Record<SignupStep, string> = {
   1: '이메일 확인',
   2: '비밀번호와 이름 입력',
-  3: '휴대폰 번호 입력',
-  4: '약관 동의와 가입',
+  3: '약관 동의와 가입',
 };
-// 이전·다음 이동 표입니다. 4단계의 다음은 가입 제출이라 같은 단계를 가리킵니다.
-const PREVIOUS_STEP: Record<SignupStep, SignupStep> = { 1: 1, 2: 1, 3: 2, 4: 3 };
-const NEXT_STEP: Record<SignupStep, SignupStep> = { 1: 2, 2: 3, 3: 4, 4: 4 };
+// 이전·다음 이동 표입니다. 3단계의 다음은 가입 제출이라 같은 단계를 가리킵니다.
+const PREVIOUS_STEP: Record<SignupStep, SignupStep> = { 1: 1, 2: 1, 3: 2 };
+const NEXT_STEP: Record<SignupStep, SignupStep> = { 1: 2, 2: 3, 3: 3 };
 
 const SIGNUP_STEP_ISSUE_ID = 'signup-step-issue';
-const REAL_MODE_NOTICE = '전화 인증 API가 준비되기 전까지 실서비스 회원가입을 이용할 수 없습니다.';
+const REAL_MODE_NOTICE = '실서비스 회원가입은 아직 연결되지 않았습니다.';
 const REAL_MODE_ACTION_MESSAGE = '실서비스 회원가입은 아직 진행할 수 없습니다.';
 const SUBMIT_TERMS_MESSAGE = '이용약관과 개인정보 수집·이용에 동의해 주세요.';
 const VERIFICATION_CODE_LENGTH = 6;
 const VERIFICATION_SECONDS = 180;
 // 인증 요청·확인 버튼은 한 폭으로 고정합니다. 글자 길이에 맡기면 '확인'만 좁아집니다. 높이는 size="m"(h-48)로 함께 맞춥니다.
 const VERIFICATION_BUTTON_CLASS_NAME = 'w-140';
-
-/** 휴대폰 번호에서 숫자만 남겨 10~11자리인지 확인합니다. 인증번호 발송과 3단계 다음 조건이 이 기준을 함께 씁니다. */
-function getPhoneDigits(phoneValue: string): string {
-  return phoneValue.replace(/\D/g, '');
-}
-
-function isValidPhoneNumber(phoneValue: string): boolean {
-  const digitCount = getPhoneDigits(phoneValue).length;
-  return digitCount >= 10 && digitCount <= 11;
-}
 
 /** mock 인증번호 6자리를 만듭니다. 화면에 그대로 보여 주는 목 값이라 실제 발송·확인 API와 무관합니다. */
 function createMockVerificationCode(): string {
@@ -58,7 +47,7 @@ function formatCountdown(secondsRemaining: number): string {
   return `남은 시간 ${String(Math.floor(secondsRemaining / 60)).padStart(2, '0')}:${String(secondsRemaining % 60).padStart(2, '0')}`;
 }
 
-/** W-10: 이메일 중복 확인과 mock 인증을 거쳐 4단계로 가입하는 폼입니다. 입력값은 draft가 가지고, 제목과 탭은 AuthFrame이 맡습니다. 로그인 화면에 임베드되면 onBackToLogin으로 전환합니다. */
+/** W-10: 이메일 중복 확인과 mock 인증을 거쳐 3단계로 가입하는 폼입니다. 입력값은 draft가 가지고, 제목과 탭은 AuthFrame이 맡습니다. 로그인 화면에 임베드되면 onBackToLogin으로 전환합니다. */
 export function SignupForm({
   draft,
   rawRedirect,
@@ -93,16 +82,6 @@ export function SignupForm({
     setPasswordConfirmation,
     name,
     setName,
-    phone,
-    setPhone,
-    generatedPhoneCode,
-    setGeneratedPhoneCode,
-    phoneCode,
-    setPhoneCode,
-    phoneCodeSecondsRemaining,
-    setPhoneCodeSecondsRemaining,
-    isPhoneVerified,
-    setIsPhoneVerified,
     isEmailChecking,
     setIsEmailChecking,
     isSubmitting,
@@ -119,7 +98,6 @@ export function SignupForm({
     setMessage,
     error,
     setError,
-    isPhoneCodeExpired,
   } = draft;
   // 단계는 이 폼이 가집니다. 탭을 오가면 폼이 언마운트되므로 다시 열 때 1단계로 돌아갑니다.
   const [step, setStep] = useState<SignupStep>(1);
@@ -146,17 +124,6 @@ export function SignupForm({
       ? `${formatCountdown(emailVerificationSecondsRemaining)} · 목 이메일 인증번호 ${generatedEmailCode}`
       : undefined;
   const isPasswordValid = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/.test(password);
-  const phoneCodeTimerText = formatCountdown(phoneCodeSecondsRemaining);
-  // 타이머는 인증번호를 실제로 받은 뒤에만 보입니다. 받기 전 3단계에는 시간 안내를 두지 않습니다.
-  const phoneCodeHelperText =
-    isPhoneVerified || !generatedPhoneCode
-      ? undefined
-      : `${phoneCodeTimerText} · 목 인증번호 ${generatedPhoneCode}`;
-  // 휴대폰 형식 오류는 필드 errorMessage로 알려 aria-invalid를 붙이고, 아래 단계 안내는 다른 문장으로 둡니다(같은 문장을 두 번 쓰지 않도록).
-  const phoneFormatErrorMessage =
-    phone.length > 0 && !isValidPhoneNumber(phone)
-      ? '휴대폰 번호는 숫자 10~11자리로 입력해 주세요.'
-      : undefined;
   const areAllTermsAccepted = acceptedTerms && acceptedPrivacy && acceptedMarketing;
 
   // 단계별 막힘 사유입니다. null이면 그 단계 조건을 충족합니다. 제출 시에도 같은 함수로 다시 확인합니다.
@@ -176,19 +143,14 @@ export function SignupForm({
     if (name.trim().length === 0) return '이름을 입력해 주세요.';
     return null;
   };
-  const getPhoneStepIssue = (): string | null => {
-    if (phone.trim().length === 0) return '휴대폰 번호를 입력해 주세요.';
-    return isValidPhoneNumber(phone) ? null : '휴대폰 번호 형식을 확인해 주세요.';
-  };
-  // 휴대폰 인증은 선택이라 4단계 조건에서 빼고, 약관 두 가지만 확인합니다.
+  // 3단계 조건은 필수 약관 두 가지입니다.
   const getTermsStepIssue = (): string | null =>
     acceptedTerms && acceptedPrivacy ? null : '필수 약관 두 가지에 동의하면 가입할 수 있습니다.';
 
   const stepIssues: Record<SignupStep, string | null> = {
     1: getEmailStepIssue(),
     2: getPasswordStepIssue(),
-    3: getPhoneStepIssue(),
-    4: getTermsStepIssue(),
+    3: getTermsStepIssue(),
   };
   const currentStepIssue = stepIssues[step];
   const canSubmit = SIGNUP_STEPS.every((stepNumber) => stepIssues[stepNumber] === null);
@@ -276,45 +238,6 @@ export function SignupForm({
     setError('이메일 인증번호가 일치하지 않습니다.');
   };
 
-  const handlePhoneChange = (nextPhone: string) => {
-    setPhone(nextPhone);
-    setGeneratedPhoneCode('');
-    setPhoneCode('');
-    setPhoneCodeSecondsRemaining(VERIFICATION_SECONDS);
-    setIsPhoneVerified(false);
-    setMessage('');
-  };
-
-  const handleSendPhoneCode = () => {
-    setError('');
-    setMessage('');
-    if (isRealMode) {
-      setError('실제 전화 인증 API가 준비되지 않아 회원가입을 진행할 수 없습니다.');
-      return;
-    }
-    if (!isValidPhoneNumber(phone)) {
-      setError('휴대폰 번호를 확인해 주세요.');
-      return;
-    }
-    setGeneratedPhoneCode(createMockVerificationCode());
-    setPhoneCode('');
-    setPhoneCodeSecondsRemaining(VERIFICATION_SECONDS);
-    setIsPhoneVerified(false);
-    setMessage('목 인증번호를 만들었습니다. 화면에 표시된 번호를 입력해 주세요.');
-  };
-
-  const handleVerifyPhoneCode = () => {
-    setError('');
-    if (isRealMode) return;
-    if (generatedPhoneCode && !isPhoneCodeExpired && phoneCode === generatedPhoneCode) {
-      setIsPhoneVerified(true);
-      setMessage('휴대폰 확인이 완료되었습니다.');
-      return;
-    }
-    setIsPhoneVerified(false);
-    setError('인증번호가 일치하지 않습니다.');
-  };
-
   // 단계를 옮길 때 이전 단계의 안내·오류 문구를 지우고, 새 단계 제목으로 포커스를 옮깁니다.
   const moveToStep = (nextStep: SignupStep) => {
     flushSync(() => {
@@ -327,7 +250,7 @@ export function SignupForm({
 
   const handleNextStep = () => {
     // 막힌 이유는 아래 안내 문구로 보여 주므로 여기서는 이동만 막습니다.
-    if (step === 4 || currentStepIssue !== null) return;
+    if (step === 3 || currentStepIssue !== null) return;
     moveToStep(NEXT_STEP[step]);
   };
 
@@ -347,7 +270,7 @@ export function SignupForm({
     // 버튼 disabled에만 기대지 않도록 모든 단계 조건을 제출 시점에 다시 확인합니다. 막힌 첫 단계로 돌아갑니다.
     for (const checkedStep of SIGNUP_STEPS) {
       if (stepIssues[checkedStep] === null) continue;
-      if (checkedStep === 4) {
+      if (checkedStep === 3) {
         setError(SUBMIT_TERMS_MESSAGE);
         return;
       }
@@ -360,8 +283,6 @@ export function SignupForm({
         email: normalizedEmail,
         password,
         name: name.trim(),
-        // 입력에 하이픈이 있어도 서버에는 숫자만 보냅니다(형식 검사와 같은 기준).
-        phone: getPhoneDigits(phone),
         accountType: 'personal',
       };
       const member = await (await getMemberAuth()).signup(signupInput);
@@ -369,8 +290,6 @@ export function SignupForm({
       // 즉시 참조 해제해 비밀번호와 입력 코드를 화면 상태에 더 오래 두지 않습니다.
       setPassword('');
       setPasswordConfirmation('');
-      setPhoneCode('');
-      setGeneratedPhoneCode('');
       setEmailVerificationCode('');
       setGeneratedEmailCode('');
       setEmailVerificationSecondsRemaining(VERIFICATION_SECONDS);
@@ -381,9 +300,6 @@ export function SignupForm({
       setCheckedEmail('');
       setEmailAvailable(null);
       setName('');
-      setPhone('');
-      setPhoneCodeSecondsRemaining(VERIFICATION_SECONDS);
-      setIsPhoneVerified(false);
       setAcceptedTerms(false);
       setAcceptedPrivacy(false);
       setAcceptedMarketing(false);
@@ -404,9 +320,9 @@ export function SignupForm({
     }
   };
 
-  // 1~3단계에서 제출 이벤트는 가입이 아니라 다음 단계 게이트로 처리합니다.
+  // 1~2단계에서 제출 이벤트는 가입이 아니라 다음 단계 게이트로 처리합니다.
   const handleFormSubmit = (submitEvent: FormEvent<HTMLFormElement>) => {
-    if (step !== 4) {
+    if (step !== 3) {
       submitEvent.preventDefault();
       handleNextStep();
       return;
@@ -414,13 +330,13 @@ export function SignupForm({
     void handleSubmit(submitEvent);
   };
 
-  // 1~3단계 입력란의 Enter는 '다음'과 같습니다. 입력란이 여러 개면 브라우저가 자동 제출하지 않으므로 직접 처리합니다.
+  // 1~2단계 입력란의 Enter는 '다음'과 같습니다. 입력란이 여러 개면 브라우저가 자동 제출하지 않으므로 직접 처리합니다.
   // 한글 조합 중 Enter는 글자를 확정하는 입력이라 넘어갑니다. Safari는 조합 확정 Enter가 isComposing 없이 keyCode 229로 오므로 함께 봅니다.
   const isSubmitEnterKey = (keyEvent: KeyboardEvent<HTMLInputElement>): boolean =>
     keyEvent.key === 'Enter' && !keyEvent.nativeEvent.isComposing && keyEvent.keyCode !== 229;
 
   const handleStepInputKeyDown = (keyEvent: KeyboardEvent<HTMLInputElement>) => {
-    if (!isSubmitEnterKey(keyEvent) || step === 4) return;
+    if (!isSubmitEnterKey(keyEvent) || step === 3) return;
     keyEvent.preventDefault();
     handleNextStep();
   };
@@ -431,14 +347,6 @@ export function SignupForm({
     keyEvent.preventDefault();
     if (emailVerificationCode.length !== VERIFICATION_CODE_LENGTH) return;
     handleVerifyEmailCode();
-  };
-
-  // 휴대폰 인증번호 입력란의 Enter도 다음 단계가 아니라 인증 확인입니다. 6자리가 안 차면 아무것도 하지 않습니다.
-  const handlePhoneCodeKeyDown = (keyEvent: KeyboardEvent<HTMLInputElement>) => {
-    if (!isSubmitEnterKey(keyEvent)) return;
-    keyEvent.preventDefault();
-    if (phoneCode.length !== VERIFICATION_CODE_LENGTH) return;
-    handleVerifyPhoneCode();
   };
 
   return (
@@ -585,85 +493,6 @@ export function SignupForm({
         ) : null}
 
         {step === 3 ? (
-          <div className="flex flex-col gap-16">
-            <div className="grid gap-8 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
-              <TextField
-                label="휴대폰 번호"
-                showRequiredIndicator
-                name="phone"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                placeholder="숫자만 입력해 주세요"
-                required
-                value={phone}
-                onKeyDown={handleStepInputKeyDown}
-                onChange={(event) => handlePhoneChange(event.target.value)}
-                errorMessage={phoneFormatErrorMessage}
-                successMessage={isPhoneVerified ? '휴대폰 확인이 완료되었습니다.' : undefined}
-              />
-              <Button
-                type="button"
-                variant="secondary"
-                size="m"
-                onClick={handleSendPhoneCode}
-                disabled={isRealMode}
-                className={`${VERIFICATION_BUTTON_CLASS_NAME} mt-28`}
-              >
-                인증번호 받기
-              </Button>
-            </div>
-            <p className="text-caption text-text-3">
-              휴대폰 인증은 선택 사항입니다. 인증하지 않아도 다음 단계로 갈 수 있습니다.
-            </p>
-            <div className="grid gap-8 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
-              <div className="min-w-0">
-                <TextField
-                  label="인증번호"
-                  isLabelHidden
-                  showRequiredIndicator
-                  name="verificationCode"
-                  aria-required="true"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={VERIFICATION_CODE_LENGTH}
-                  placeholder="인증번호 6자리"
-                  value={phoneCode}
-                  disabled={!generatedPhoneCode || isPhoneCodeExpired}
-                  onKeyDown={handlePhoneCodeKeyDown}
-                  onChange={(event) =>
-                    setPhoneCode(
-                      event.target.value.replace(/\D/g, '').slice(0, VERIFICATION_CODE_LENGTH),
-                    )
-                  }
-                  helperText={phoneCodeHelperText}
-                />
-                <p role="status" aria-atomic="true" className="sr-only">
-                  {generatedPhoneCode && isPhoneCodeExpired && !isPhoneVerified
-                    ? '인증번호 유효 시간이 만료되었습니다. 인증번호를 다시 받아 주세요.'
-                    : ''}
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="secondary"
-                size="m"
-                className={VERIFICATION_BUTTON_CLASS_NAME}
-                onClick={handleVerifyPhoneCode}
-                disabled={
-                  isRealMode ||
-                  !generatedPhoneCode ||
-                  isPhoneCodeExpired ||
-                  phoneCode.length !== VERIFICATION_CODE_LENGTH
-                }
-              >
-                확인
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        {step === 4 ? (
           <fieldset className="flex flex-col gap-12 rounded-12 border border-line bg-bg-subtle p-20">
             <legend className="sr-only">약관 동의</legend>
             <Checkbox
@@ -755,7 +584,7 @@ export function SignupForm({
               이전
             </Button>
           ) : null}
-          {step < 4 ? (
+          {step < 3 ? (
             <Button
               type="button"
               size="l"
@@ -806,7 +635,7 @@ export function SignupForm({
         </Link>
       </p>
       <p className="text-caption text-text-3">
-        목 가입과 이메일·휴대폰 확인은 화면 흐름용이며 실제 계정이나 인증 문자는 생성되지 않습니다.
+        목 가입과 이메일 인증 확인은 화면 흐름용이며 실제 계정이나 인증 메일은 생성되지 않습니다.
       </p>
       <ConsentDocumentModal document={consentDocument} onClose={() => setConsentDocument(null)} />
     </div>
@@ -831,7 +660,7 @@ function ConsentDocumentModal({
       ? '회원 가입과 상품 주문, 결제 및 고객지원 서비스 이용에 필요한 내용을 안내합니다. 서비스 이용 시 상품과 주문 화면에 표시되는 안내를 확인해 주세요.'
       : document === 'privacy'
         ? '회원 관리와 주문·배송, 고객 문의 처리를 위해 필요한 개인정보를 처리합니다. 항목과 보유 기간은 개인정보처리방침에서 확인해 주세요.'
-        : '이벤트와 상품 소식 등 마케팅 정보를 이메일 또는 문자로 받을 수 있습니다. 동의는 선택 사항이며 언제든지 변경할 수 있습니다.';
+        : '이벤트와 상품 소식 등 마케팅 정보를 이메일로 받을 수 있습니다. 동의는 선택 사항이며 언제든지 변경할 수 있습니다.';
   return (
     <Modal
       isOpen={document !== null}

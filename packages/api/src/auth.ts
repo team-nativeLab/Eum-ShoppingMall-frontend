@@ -75,12 +75,11 @@ export interface MemberAuthRequestOptions {
 /** 회원가입 입력은 호출 중에만 전달하며 목 인증도 비밀번호를 보관하지 않습니다. */
 export interface MemberSignupInput extends MemberLoginInput {
   name: string;
-  phone: string;
   accountType: 'personal';
 }
 
-/** 목 가입 결과에만 회원 유형을 되돌려 보여 주는 좁은 결과 타입입니다. */
-export type MemberSignupResult = Member & {
+/** 목 가입 결과에만 회원 유형을 되돌려 보여 주는 좁은 결과 타입입니다. 휴대폰은 가입 결과에 포함하지 않습니다. */
+export type MemberSignupResult = Omit<Member, 'phone'> & {
   accountType: MemberSignupInput['accountType'];
 };
 
@@ -135,7 +134,6 @@ export interface MemberSocialLoginInput {
 export interface MemberSocialSignupInput {
   signupToken: string;
   name: string;
-  phone?: string;
   termsAgreed: true;
   privacyAgreed: true;
   marketingAgreed: boolean;
@@ -639,7 +637,6 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
       if (
         input.signupToken.trim() === '' ||
         input.name.trim() === '' ||
-        (input.phone !== undefined && input.phone.trim() === '') ||
         input.termsAgreed !== true ||
         input.privacyAgreed !== true
       ) {
@@ -653,7 +650,6 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
           json: {
             signupToken: input.signupToken,
             name: input.name.trim(),
-            ...(input.phone === undefined ? {} : { phone: input.phone.trim() }),
             termsAgreed: true,
             privacyAgreed: true,
             marketingAgreed: input.marketingAgreed,

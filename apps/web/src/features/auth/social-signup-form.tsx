@@ -11,7 +11,7 @@ export interface SocialSignupFormProps {
   email: string;
   isSubmitting: boolean;
   error?: string;
-  onSubmit: (name: string, phone: string | undefined, marketingAgreed: boolean) => void;
+  onSubmit: (name: string, marketingAgreed: boolean) => void;
 }
 
 export function SocialSignupForm({
@@ -22,7 +22,6 @@ export function SocialSignupForm({
   onSubmit,
 }: SocialSignupFormProps) {
   const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
   const [termsAgreed, setTermsAgreed] = useState(false);
   const [privacyAgreed, setPrivacyAgreed] = useState(false);
   const [marketingAgreed, setMarketingAgreed] = useState(false);
@@ -38,7 +37,7 @@ export function SocialSignupForm({
     setNameError(nextNameError);
     setConsentError(nextConsentError);
     if (nextNameError || nextConsentError) return;
-    onSubmit(name.trim(), phone.trim() === '' ? undefined : phone.trim(), marketingAgreed);
+    onSubmit(name.trim(), marketingAgreed);
   };
 
   return (
@@ -59,15 +58,6 @@ export function SocialSignupForm({
             setName(event.target.value);
             setNameError('');
           }}
-        />
-        <TextField
-          label="휴대전화 (선택)"
-          name="phone"
-          type="tel"
-          autoComplete="tel"
-          inputMode="tel"
-          value={phone}
-          onChange={(event) => setPhone(event.target.value)}
         />
       </div>
       <fieldset className="flex flex-col gap-12 rounded-12 border border-line bg-bg-subtle p-20">

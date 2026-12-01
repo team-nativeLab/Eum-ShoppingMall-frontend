@@ -90,7 +90,7 @@ export function PaymentPageView() {
     checkout.pointsToUse ? String(checkout.pointsToUse) : '0',
   );
   const [receiptType, setReceiptType] = useState<ReceiptType>('cash');
-  const [receiptPhone, setReceiptPhone] = useState('');
+  const [businessNumber, setBusinessNumber] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState<Record<RequiredTerm, boolean>>({
     order: false,
     privacy: false,
@@ -400,10 +400,6 @@ export function PaymentPageView() {
 
   const couponDiscount = selectedCoupon ? getCouponDiscount(selectedCoupon, productTotal) : 0;
   const canUsePoints = Math.max(0, productTotal - couponDiscount);
-  const receiptPhoneError =
-    receiptType === 'cash' &&
-    receiptPhone.length > 0 &&
-    receiptPhone.replace(/\D/g, '').length < 10;
 
   return (
     <CheckoutPageShell>
@@ -604,19 +600,23 @@ export function PaymentPageView() {
                 </Radio>
               </div>
             </fieldset>
-            {receiptType !== 'none' ? (
+            {receiptType === 'tax' ? (
               <TextField
                 className="mt-16 max-w-360"
-                label={receiptType === 'tax' ? '사업자등록번호' : '휴대폰 번호'}
+                label="사업자등록번호"
                 type="tel"
                 disabled={isOrdering}
                 inputMode="numeric"
                 autoComplete="off"
-                value={receiptPhone}
-                onChange={(event) => setReceiptPhone(event.target.value)}
+                value={businessNumber}
+                onChange={(event) => setBusinessNumber(event.target.value)}
                 helperText="입력 값은 저장하지 않으며 목 화면에서만 사용합니다."
-                errorMessage={receiptPhoneError ? '번호를 확인해 주세요.' : undefined}
               />
+            ) : null}
+            {receiptType === 'cash' ? (
+              <p className="mt-16 text-caption text-text-2">
+                소득공제용은 결제 후 고객센터에서 발급 방법을 안내해 드립니다.
+              </p>
             ) : null}
           </CheckoutSection>
           <CheckoutSection
@@ -714,7 +714,6 @@ export function PaymentPageView() {
           buttonDisabled={
             isRealMode ||
             !areTermsAccepted ||
-            receiptPhoneError ||
             pointsToUse > (pointsBalance ?? 0) ||
             isOrdering ||
             !selectedPaymentMethod

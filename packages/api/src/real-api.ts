@@ -2828,9 +2828,10 @@ export function createRealApi(
     members: {
       getCurrent: options.getCurrentMember ?? notImplemented('members.getCurrent'),
       updateCurrentProfile: async (input, requestOptions) => {
+        // 허용 목록: 서버가 받는 필드만 전송한다. 호출부가 넘긴 다른 필드(예: phone)는 body에 싣지 않는다.
         await requestAuthenticated('/api/v1/me', {
           method: 'PATCH',
-          json: input,
+          json: { name: input.name },
           signal: requestOptions?.signal,
           requireEnvelope: true,
         });

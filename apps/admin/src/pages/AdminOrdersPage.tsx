@@ -604,6 +604,9 @@ function MockAdminOrdersPage() {
               <tbody>
                 {visibleOrders.map((order) => {
                   const member = ordersQuery.data.membersById.get(order.memberId);
+                  // 휴대폰이 없거나 공백뿐인 회원은 연락처 줄 자체를 숨긴다(대체 문구를 쓰지 않음).
+                  const memberPhone = member?.phone ?? '';
+                  const hasMemberPhone = memberPhone.trim() !== '';
                   const firstLine = order.lines[0];
                   const additionalLineCount = Math.max(0, order.lines.length - 1);
                   const productSummary = firstLine
@@ -638,9 +641,9 @@ function MockAdminOrdersPage() {
                       </td>
                       <td className="px-12 py-12">
                         <span className="block">{member?.name ?? '회원 정보 없음'}</span>
-                        <span className="mt-2 block text-caption text-text-3">
-                          {member?.phone ?? '연락처 미제공'}
-                        </span>
+                        {hasMemberPhone && (
+                          <span className="mt-2 block text-caption text-text-3">{memberPhone}</span>
+                        )}
                       </td>
                       <td className="max-w-240 truncate px-12 py-12" title={productSummary}>
                         {productSummary}

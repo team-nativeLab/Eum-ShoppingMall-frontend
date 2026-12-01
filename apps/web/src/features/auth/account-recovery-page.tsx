@@ -20,11 +20,11 @@ export function AccountRecoveryPage({
 }) {
   const [stage, setStage] = useState<RecoveryStage>('form');
   const [name, setName] = useState('');
-  const [contact, setContact] = useState('');
+  const [email, setEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [nameError, setNameError] = useState('');
-  const [contactError, setContactError] = useState('');
+  const [emailError, setEmailError] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [confirmationError, setConfirmationError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -36,18 +36,19 @@ export function AccountRecoveryPage({
 
   function clearRecoveryInputs() {
     setName('');
-    setContact('');
+    setEmail('');
   }
 
   function handleLookup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitLock.current) return;
     const nextNameError = name.trim() ? '' : '이름을 입력해 주세요.';
-    const nextContactError = contact.trim() ? '' : '연락처를 입력해 주세요.';
+    // 이메일 찾기는 이름만 받으므로 이메일 확인은 비밀번호 찾기에만 적용합니다.
+    const nextEmailError = mode === 'password' && !email.trim() ? '이메일을 입력해 주세요.' : '';
     setNameError(nextNameError);
-    setContactError(nextContactError);
-    if (nextNameError || nextContactError) {
-      const firstInvalidId = nextNameError ? 'recovery-name' : 'recovery-contact';
+    setEmailError(nextEmailError);
+    if (nextNameError || nextEmailError) {
+      const firstInvalidId = nextNameError ? 'recovery-name' : 'recovery-email';
       window.requestAnimationFrame(() => document.getElementById(firstInvalidId)?.focus());
       return;
     }
@@ -117,19 +118,21 @@ export function AccountRecoveryPage({
               errorMessage={nameError || undefined}
               required
             />
-            <TextField
-              id="recovery-contact"
-              label={mode === 'email' ? '휴대폰 번호' : '이메일 또는 휴대폰 번호'}
-              type={mode === 'email' ? 'tel' : 'text'}
-              value={contact}
-              onChange={(event) => {
-                setContact(event.target.value);
-                setContactError('');
-              }}
-              autoComplete={mode === 'email' ? 'tel' : 'username'}
-              errorMessage={contactError || undefined}
-              required
-            />
+            {mode === 'password' ? (
+              <TextField
+                id="recovery-email"
+                label="이메일"
+                type="email"
+                value={email}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  setEmailError('');
+                }}
+                autoComplete="email"
+                errorMessage={emailError || undefined}
+                required
+              />
+            ) : null}
             <Button type="submit" size="l" isFullWidth disabled={isSubmitting}>
               {isSubmitting ? '확인 중…' : mode === 'email' ? '이메일 찾기' : '비밀번호 찾기'}
             </Button>
@@ -144,8 +147,8 @@ export function AccountRecoveryPage({
               요청 내용을 확인했습니다.
             </h2>
             <p className="mt-12 text-body-s text-text-2">
-              개인정보 보호를 위해 계정 존재 여부나 이메일·휴대폰 번호를 안내하지 않습니다. 이
-              데모에서는 실제 조회나 인증이 이루어지지 않았습니다.
+              개인정보 보호를 위해 계정 존재 여부나 이메일 주소를 안내하지 않습니다. 이 데모에서는
+              실제 조회나 인증이 이루어지지 않았습니다.
             </p>
             {mode === 'password' ? (
               <Button className="mt-20" variant="secondary" onClick={showResetPreview}>
