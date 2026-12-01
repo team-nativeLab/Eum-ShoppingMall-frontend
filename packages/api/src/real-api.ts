@@ -1,5 +1,5 @@
 import type { ApiConfig } from './config';
-import { ApiError } from './errors';
+import { ApiError, INQUIRY_EMAIL_PATTERN, InquirySubmitUnconfirmedError } from './errors';
 import { createApiClient, type ApiClient } from './http-client';
 import type {
   AdminBrandInput,
@@ -15,6 +15,8 @@ import type {
   RequestOptions,
   ShopApi,
   AddressInput,
+  InquirySubmitInput,
+  InquirySubmitResult,
 } from './shop-api';
 import type {
   Address,
@@ -42,6 +44,8 @@ import type {
   ApiProductDetailSku,
   AdminDashboardPeriod,
   AdminDashboardSummary,
+  Brand,
+  BrandImageSettings,
   BrandSummary,
   BuyerSessionMember,
   BuyerOrderDetail,
@@ -304,6 +308,121 @@ function mapBuyerInquiry(input: unknown, memberId: string): Inquiry {
   return {
     id: asSafeId(inquiry.id, '문의'),
     memberId,
+    title: asString(inquiry.title, '문의 제목'),
+    body: asString(inquiry.content, '문의 내용'),
+    answer: asNullableString(inquiry.answer, '문의 답변'),
+    status: status === 'RECEIVED' ? 'waiting' : 'answered',
+    createdAt,
+  };
+}
+
+/**
+ * 비회원 문의 접수 허용 여부. 개인정보 수집·이용 동의 문구가 확정되기 전까지 false입니다.
+ * false인 동안 아래 비회원 검증 코드는 도달하지 않으며, 확정 후 이 값을 바꾸고 테스트를 함께 바꿉니다.
+ */
+const GUEST_INQUIRY_ENABLED = false;
+
+/** 서버 계약(InquiryCreateRequest)을 전송 전에 확인하고 요청 본문을 만듭니다. memberId는 본문에 넣지 않습니다. 길이 기준은 errors.ts 주석을 따릅니다. */
+function toInquirySubmitRequest(input: InquirySubmitInput): JsonRecord {
+  // 비회원 접수는 개인정보 동의 문구가 확정될 때까지 제출 단계에서도 막습니다(화면 게이트와 함께 이중 방어).
+  if (!GUEST_INQUIRY_ENABLED && input.memberId === undefined) {
+    throw new ApiError(
+      'VALIDATION',
+      '비회원 문의는 아직 지원하지 않습니다. 회원으로 로그인해 주세요.',
+    );
+  }
+  const inquiryType = (input.inquiryType ?? '').trim();
+  const title = input.title.trim();
+  const content = input.body.trim();
+  if (!inquiryType || inquiryType.length > 50) {
+    throw new ApiError('VALIDATION', '문의 유형을 선택해 주세요.');
+  }
+  if (!title || title.length > 200) {
+    throw new ApiError('VALIDATION', '제목은 1~200자로 입력해 주세요.');
+  }
+  if (!content || content.length > 5000) {
+    throw new ApiError('VALIDATION', '문의 내용은 1~5,000자로 입력해 주세요.');
+  }
+  // 회원 접수는 개인정보 동의 필드를 보내지 않습니다(회원 선택 동의는 확정 문구 이후 설계).
+  if (input.memberId !== undefined) {
+    return { inquiryType, title, content };
+  }
+  const contactEmail = (input.contactEmail ?? '').trim();
+  if (!contactEmail || contactEmail.length > 255 || !INQUIRY_EMAIL_PATTERN.test(contactEmail)) {
+    throw new ApiError('VALIDATION', '답변 받을 이메일을 확인해 주세요.');
+  }
+  if (input.privacyAgreed !== true) {
+    throw new ApiError('VALIDATION', '개인정보 수집·이용에 동의해 주세요.');
+  }
+  return { inquiryType, title, content, contactEmail, privacyAgreed: true };
+}
+
+/**
+ * fetch 호출 뒤의 실패 중 접수 여부를 확인할 수 없는 실패인지 판단합니다(잠금 대상).
+ * - 잠금: 모든 NETWORK(응답 헤더 전 포함, 요청이 서버에 닿았을 수 있음), AbortError(취소),
+ *   상태가 있는 INVALID_RESPONSE(응답 형식 오류), 5xx, 분류되지 않은 오류
+ * - 잠금 제외: 요청 전 실패(인증 없음 INVALID_CREDENTIALS, 설정 오류처럼 상태 없는 INVALID_RESPONSE),
+ *   서버가 응답으로 거절한 4xx(400·401·429 등, 상태가 있음)
+ * 요청 전 검증 실패(VALIDATION)는 이 함수에 도달하지 않습니다(toInquirySubmitRequest에서 fetch 전에 던짐).
+ */
+function mayHaveReachedServer(error: unknown): boolean {
+  // 상태 없는 실패(NETWORK, AbortError, 상태 없는 오류)는 요청이 나갔을 수 있으므로 잠급니다.
+  // 단 fetch 호출 전에 끝나는 검증 실패와 인증 없음은 요청이 나가지 않으므로 잠그지 않습니다.
+  if (!(error instanceof ApiError)) return true;
+  if (error.status === undefined) {
+    return error.code !== 'VALIDATION' && error.code !== 'INVALID_CREDENTIALS';
+  }
+  // 상태가 있으면 상태 기준입니다. 2xx·3xx는 envelope의 success:false여도 서버가 처리했을 수 있으므로 잠급니다.
+  // 4xx는 서버의 명시적 거절이므로 재시도를 허용합니다. 5xx는 잠급니다.
+  return error.status < 400 || error.status >= 500;
+}
+
+/** 문의 등록 실패 상태를 화면 문구로 바꿉니다. 요청 본문이나 이메일은 메시지에 넣지 않습니다. */
+/**
+ * 문의 등록 실패를 화면에 보일 고정 문구의 ApiError로 바꿉니다.
+ * 서버의 message와 fieldErrors reason 원문은 화면 문구로 쓰지 않습니다. 필드 이름만 전달합니다.
+ * 분기는 상태 코드로 합니다. 4xx 비JSON 본문(code INVALID_RESPONSE)도 같은 문구로 나옵니다.
+ */
+function toInquirySubmitError(error: unknown): unknown {
+  if (mayHaveReachedServer(error)) return new InquirySubmitUnconfirmedError();
+  if (!(error instanceof ApiError)) return error;
+  // fetch 호출 전 실패(인증 없음 등)는 상태가 없으므로 고정 문구를 그대로 둡니다.
+  if (error.status === undefined) return error;
+  if (error.status === 400) {
+    return new ApiError('VALIDATION', '입력 내용을 확인해 주세요.', {
+      status: 400,
+      serverCode: error.serverCode,
+      fieldErrors: error.fieldErrors?.map(({ field }) => ({ field, reason: '' })),
+    });
+  }
+  if (error.status === 401) {
+    return new ApiError('INVALID_CREDENTIALS', '로그인 상태를 확인한 뒤 다시 시도해 주세요.', {
+      status: 401,
+      serverCode: error.serverCode,
+    });
+  }
+  if (error.status === 429) {
+    return new ApiError('HTTP', '요청이 많습니다. 잠시 후 다시 시도해 주세요.', {
+      status: 429,
+      serverCode: error.serverCode,
+    });
+  }
+  return new ApiError('HTTP', '문의 접수에 실패했습니다. 다시 시도해 주세요.', {
+    status: error.status,
+    serverCode: error.serverCode,
+  });
+}
+
+function mapCreatedInquiry(input: unknown): InquirySubmitResult {
+  const inquiry = asRecord(input, '1:1 문의 접수');
+  const status = asString(inquiry.status, '문의 상태');
+  if (status !== 'RECEIVED' && status !== 'ANSWERED')
+    throw new ApiError('INVALID_RESPONSE', '문의 상태 형식이 올바르지 않습니다.');
+  const createdAt = asString(inquiry.createdAt, '문의 시각');
+  if (Number.isNaN(Date.parse(createdAt)))
+    throw new ApiError('INVALID_RESPONSE', '문의 시각 형식이 올바르지 않습니다.');
+  return {
+    id: asSafeId(inquiry.id, '문의'),
     title: asString(inquiry.title, '문의 제목'),
     body: asString(inquiry.content, '문의 내용'),
     answer: asNullableString(inquiry.answer, '문의 답변'),
@@ -1639,6 +1758,65 @@ function mapAdminBrand(input: unknown): AdminBrand {
   return mapped;
 }
 
+/** 상세 전용 이미지 설정. 값이 없으면 호출 측이 화면 기본값을 씁니다. */
+function asBrandImageSettings(input: unknown, label: string): BrandImageSettings {
+  const settings = asRecord(input, label);
+  const fit = asString(settings.fit, `${label} 맞춤 방식`);
+  if (fit !== 'contain' && fit !== 'cover') {
+    throw new ApiError(
+      'INVALID_RESPONSE',
+      `실제 API 응답(${label} 맞춤 방식)이 올바르지 않습니다.`,
+    );
+  }
+  return {
+    fit,
+    width: asNumber(settings.width, `${label} 너비`),
+    height: asNumber(settings.height, `${label} 높이`),
+  };
+}
+
+/** 스토리는 제목과 본문이 모두 있을 때만 보여 줍니다. 형식이 어긋나도 상세 화면을 막지 않습니다. */
+function mapBrandStory(input: unknown): Brand['story'] {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return null;
+  const story = input as JsonRecord;
+  const title = story.title;
+  const body = story.body;
+  if (typeof title !== 'string' || typeof body !== 'string') return null;
+  if (!title.trim() || !body.trim()) return null;
+  return { title, body };
+}
+
+/** 구매자 브랜드 상세(W-33) 응답을 매핑합니다. 목록용 mapBrand를 감싸고 상세 필드를 채웁니다. */
+function mapBrandDetail(input: unknown): Brand {
+  const brand = asRecord(input, '브랜드 상세');
+  return {
+    ...mapBrand(brand),
+    coverImageUrl:
+      brand.coverImageUrl === undefined
+        ? null
+        : asNullableImageUrl(brand.coverImageUrl, '브랜드 커버 이미지'),
+    ...(brand.coverSettings === undefined || brand.coverSettings === null
+      ? {}
+      : { coverSettings: asBrandImageSettings(brand.coverSettings, '브랜드 커버 설정') }),
+    mainField:
+      brand.mainField === undefined ? null : asNullableString(brand.mainField, '브랜드 주력 분야'),
+    originCountry:
+      brand.originCountry === undefined
+        ? null
+        : asNullableString(brand.originCountry, '브랜드 원산지'),
+    certification:
+      brand.certification === undefined
+        ? null
+        : asNullableString(brand.certification, '브랜드 인증 문구'),
+    story: mapBrandStory(brand.story),
+  };
+}
+
+/** 브랜드 ID는 안전한 숫자 형식만 서버에 보냅니다. 그 밖의 값은 없는 브랜드로 봅니다. */
+function isSafeNumericId(id: string): boolean {
+  return /^(0|[1-9]\d*)$/.test(id) && Number.isSafeInteger(Number(id));
+}
+
 function mapAdminSupplier(input: unknown): AdminSupplier {
   const supplier = asRecord(input, '발주처');
   const orderChannel = asString(supplier.orderChannel, '발주처 주문 수신 방식');
@@ -2218,7 +2396,18 @@ export function createRealApi(
           );
         return response.map(mapBrand);
       },
-      getById: notImplemented('brands.getById'),
+      getById: async (brandId, options): Promise<Brand> => {
+        // 숫자가 아닌 ID는 서버 호출 없이 NOT_FOUND로 처리해 "다시 시도" 대신 없음 안내를 띄웁니다.
+        if (!isSafeNumericId(brandId))
+          throw new ApiError('NOT_FOUND', '브랜드를 찾을 수 없습니다.');
+        // 브랜드 상세는 익명 공개 API이므로 토큰을 붙이지 않습니다.
+        const response = await get(
+          `/api/v1/brands/${encodeAdminId(brandId, '브랜드')}`,
+          options?.signal,
+          true,
+        );
+        return mapBrandDetail(response);
+      },
       adminList: async (options): Promise<AdminBrand[]> => {
         const response = await get('/api/v1/admin/brands', options?.signal, true);
         if (!Array.isArray(response)) {
@@ -2716,7 +2905,36 @@ export function createRealApi(
       },
     },
     inquiries: {
-      submit: notImplemented('inquiries.submit'),
+      submit: async (input, options): Promise<InquirySubmitResult> => {
+        // 전송 전 검증 실패는 네트워크 호출 없이 끝냅니다.
+        const requestBody = toInquirySubmitRequest(input);
+        const path = '/api/v1/support/inquiries';
+        let response: unknown;
+        try {
+          response =
+            input.memberId === undefined
+              ? await client.request(path, {
+                  method: 'POST',
+                  json: requestBody,
+                  signal: options?.signal,
+                  credentials: 'omit',
+                  requireEnvelope: true,
+                })
+              : await requestAuthenticated(path, {
+                  method: 'POST',
+                  json: requestBody,
+                  signal: options?.signal,
+                  requireEnvelope: true,
+                });
+        } catch (error) {
+          throw toInquirySubmitError(error);
+        }
+        try {
+          return mapCreatedInquiry(response);
+        } catch {
+          throw new InquirySubmitUnconfirmedError();
+        }
+      },
       listByMember: async (memberId, options) => {
         const page = await mapBuyerPage(
           await getAuthenticated('/api/v1/support/inquiries?page=0&size=20', options?.signal, true),
