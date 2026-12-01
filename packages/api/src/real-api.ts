@@ -1947,6 +1947,11 @@ export function createRealApi(
         });
       },
     },
+    // 발주 관리는 목 전용이며 real 서버 계약이 없어 아직 연결하지 않습니다.
+    purchaseOrders: {
+      getCollection: notImplemented('purchaseOrders.getCollection'),
+      markSent: notImplemented('purchaseOrders.markSent'),
+    },
     products: {
       list: notImplemented('products.list'),
       listCatalog: async (params, options): Promise<PagedResult<ProductListItem>> =>

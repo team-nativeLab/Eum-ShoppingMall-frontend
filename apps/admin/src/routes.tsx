@@ -89,6 +89,11 @@ const AdminCompanyPoliciesPage = lazy(() =>
 const AdminSuppliersPage = lazy(() =>
   import('./pages/AdminSuppliersPage').then((module) => ({ default: module.AdminSuppliersPage })),
 );
+const AdminPurchaseOrdersPage = lazy(() =>
+  import('./pages/AdminPurchaseOrdersPage').then((module) => ({
+    default: module.AdminPurchaseOrdersPage,
+  })),
+);
 
 function AdminPageError() {
   return (
@@ -175,7 +180,7 @@ export const adminRoutes: RouteObject[] = [
         },
         {
           path: 'suppliers',
-          handle: { title: '발주 관리', section: '상품 관리' },
+          handle: { title: '발주처 관리', section: '상품 관리' },
           element: (
             <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
               <AdminSuppliersPage />
@@ -323,6 +328,15 @@ export const adminRoutes: RouteObject[] = [
           element: (
             <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
               <AdminOrderDetailPage />
+            </Suspense>
+          ),
+        },
+        {
+          path: 'purchase-orders',
+          handle: { title: '발주 관리', section: '주문 관리' },
+          element: (
+            <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
+              <AdminPurchaseOrdersPage />
             </Suspense>
           ),
         },

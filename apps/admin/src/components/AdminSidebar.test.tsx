@@ -6,7 +6,7 @@ import { AdminSidebar } from './AdminSidebar';
 
 const expectedGroups = {
   '상품 관리': ['상품 관리', '카테고리 관리', '브랜드 관리'],
-  '주문 관리': ['주문 관리', '취소·반품·교환'],
+  '주문 관리': ['주문 관리', '발주 관리', '취소·반품·교환'],
   '회원 관리': ['회원 관리'],
   콘텐츠: [
     '팝업 관리',
@@ -37,7 +37,7 @@ function renderSidebar(path = '/') {
 }
 
 describe('관리자 사이드바 그룹 탐색', () => {
-  it('대시보드를 단독으로 두고 18개 업무 메뉴를 Figma 그룹으로 나눈다', () => {
+  it('대시보드를 단독으로 두고 19개 업무 메뉴를 Figma 그룹으로 나눈다', () => {
     renderSidebar();
 
     const dashboardGroup = screen.getByRole('region', { name: '대시보드' });
@@ -58,7 +58,24 @@ describe('관리자 사이드바 그룹 탐색', () => {
       }
     }
 
-    expect(screen.getAllByRole('link')).toHaveLength(18);
+    expect(screen.getAllByRole('link')).toHaveLength(19);
+  });
+
+  it('발주 관리 링크는 /purchase-orders로 이동하고 주문 관리 메뉴와 따로 활성화된다', () => {
+    renderSidebar('/purchase-orders');
+
+    const orderGroup = screen.getByRole('region', { name: '주문 관리' });
+    expect(within(orderGroup).getByRole('link', { name: '발주 관리' })).toHaveAttribute(
+      'href',
+      '/purchase-orders',
+    );
+    expect(within(orderGroup).getByRole('link', { name: '발주 관리' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(orderGroup).getByRole('link', { name: '주문 관리' })).not.toHaveAttribute(
+      'aria-current',
+    );
   });
 
   it('상품 하위 경로에서 상품 메뉴와 현재 하위 링크만 활성화하고 대시보드는 비활성으로 둔다', () => {
@@ -86,11 +103,11 @@ describe('관리자 사이드바 그룹 탐색', () => {
     expect(screen.getByRole('link', { name: '대시보드' })).not.toHaveAttribute('aria-current');
   });
 
-  it('발주처 경로에서 상품 관리 하위 메뉴를 유지하고 발주 관리를 활성화한다', () => {
+  it('발주처 경로에서 상품 관리 하위 메뉴를 유지하고 발주처 관리를 활성화한다', () => {
     renderSidebar('/suppliers/supplier-42');
 
     const productGroup = screen.getByRole('region', { name: '상품 관리' });
-    expect(within(productGroup).getByRole('link', { name: '발주 관리' })).toHaveAttribute(
+    expect(within(productGroup).getByRole('link', { name: '발주처 관리' })).toHaveAttribute(
       'aria-current',
       'page',
     );
@@ -133,7 +150,7 @@ describe('관리자 사이드바 그룹 탐색', () => {
     renderSidebar('/');
 
     expect(screen.getByRole('link', { name: '대시보드' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getAllByRole('link')).toHaveLength(18);
+    expect(screen.getAllByRole('link')).toHaveLength(19);
   });
 
   it('Tab으로 링크에 초점을 이동하고 Enter로 라우트를 연다', async () => {

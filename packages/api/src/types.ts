@@ -208,6 +208,16 @@ export interface AdminSupplier {
   orderFax: string | null;
   address: string;
   memo: string;
+  /**
+   * 목 전용, real 계약 확정 전: 발주 수집 마감 기한(일). 정수 1~14, 기본 2.
+   * 서버 응답에 이 필드가 없으면 기본값으로 계산합니다.
+   */
+  orderDeadlineDays?: number;
+  /**
+   * 목 전용, real 계약 확정 전: 수집 창이 닫히면 자동 발주 대상으로 표시할지 여부. 기본 false.
+   * 실제 자동 발송은 하지 않습니다.
+   */
+  autoOrderEnabled?: boolean;
 }
 
 /** 구매자에게 공개할 옵션 조합별 판매 정보 */
@@ -691,6 +701,64 @@ export interface AdminOrder extends Order {
   statusHistory: { status: OrderStatus; occurredAt: string; note: string }[];
   /** Internal mock ownership key of a coupon consumed by this order. */
   usedCouponId?: string | null;
+}
+
+/**
+ * 발주 관리 대상 주문 상태. 결제 완료 이후 상태만 포함하며,
+ * paymentPending·canceled 주문은 발주 관리 응답에 나오지 않습니다(목 전용 모델).
+ */
+export type PurchaseOrderStatus = Extract<
+  OrderStatus,
+  'paid' | 'preparing' | 'shipping' | 'delivered'
+>;
+
+/**
+ * 발주 진행 단계(라인별 파생값, 목 전용). 저장하지 않고 주문 상태와 발주 전송 시각에서 계산합니다.
+ * waiting: 발주 전송 전 · sent: 발주 전송 완료(주문 paid/preparing) · shipping · delivered
+ */
+export type PurchaseStage = 'waiting' | 'sent' | 'shipping' | 'delivered';
+
+/**
+ * 발주처별 수집 창 상태(목 전용).
+ * waiting: 창 안에서 수집 중 · closed: 마감 후 수동 처리 대상 · auto_target: 마감 후 자동 발주 대상(발송 안 함) · empty: 수집 대상 없음
+ */
+export type PurchaseWindowState = 'waiting' | 'closed' | 'auto_target' | 'empty';
+
+/** 주문 라인 식별자. 같은 주문 안에서는 OrderLine 배열 인덱스(lineIndex)로 구분합니다. */
+export interface PurchaseLineKey {
+  orderId: string;
+  lineIndex: number;
+}
+
+/** 발주 관리 화면의 주문 라인 한 줄 */
+export interface PurchaseLine {
+  key: PurchaseLineKey;
+  orderNumber: string;
+  orderedAt: string;
+  productName: string;
+  quantity: number;
+  orderStatus: PurchaseOrderStatus;
+  /** 발주 전송 시각(ISO). 전송 전이면 null. */
+  sentAt: string | null;
+  purchaseStage: PurchaseStage;
+}
+
+/**
+ * 발주처별 수집 묶음(목 전용).
+ * supplierId가 null이면 상품 삭제 등으로 발주처를 알 수 없는 '발주처 미지정' 버킷입니다.
+ * 미지정 버킷은 마감 기한·자동 발주 대상이 없어 orderDeadlineDays가 null이고 windowClosesAt도 null입니다.
+ */
+export interface PurchaseSupplierGroup {
+  supplierId: string | null;
+  supplierName: string;
+  orderDeadlineDays: number | null;
+  autoOrderEnabled: boolean;
+  /** 수집 대상(waiting) 라인 중 가장 이른 주문 시각(ISO). 수집 대상이 없으면 null. */
+  windowStartedAt: string | null;
+  /** windowStartedAt + orderDeadlineDays × 24시간(ISO). 마감이 없으면 null. */
+  windowClosesAt: string | null;
+  windowState: PurchaseWindowState;
+  lines: PurchaseLine[];
 }
 
 /** Swagger 관리자 주문 목록 DTO. 구매자 주문 타입과 별개로 유지합니다. */

@@ -7,6 +7,7 @@ import {
   CalendarDays,
   CircleDollarSign,
   CircleHelp,
+  ClipboardList,
   FolderTree,
   LayoutDashboard,
   Megaphone,
@@ -59,6 +60,7 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
     label: '주문 관리',
     items: [
       { label: '주문 관리', to: '/orders', icon: Receipt },
+      { label: '발주 관리', to: '/purchase-orders', icon: ClipboardList },
       { label: '취소·반품·교환', to: '/claims', icon: RotateCcw },
     ],
   },
@@ -160,7 +162,7 @@ function AdminMenuLink({ menuItem }: { menuItem: AdminMenuItem }) {
                     )
                   }
                 >
-                  발주 관리
+                  발주처 관리
                 </NavLink>
               </li>
             </>

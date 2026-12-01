@@ -63,6 +63,8 @@ import type {
   ProductQuestionStatus,
   ProductReviewSummary,
   ProductSuggestion,
+  PurchaseLineKey,
+  PurchaseSupplierGroup,
   ShopEvent,
   ShopPopup,
 } from './types';
@@ -163,6 +165,16 @@ export type AdminProductInput = Omit<
   id?: string;
 };
 export type AdminSupplierInput = Omit<AdminSupplier, 'id'> & { id?: string };
+/** 발주 전송 처리 입력(목 전용). lineKeys 중 supplierId 소속이 아니거나 이미 전송된 라인은 건너뜁니다. */
+export interface PurchaseMarkSentInput {
+  supplierId: string;
+  lineKeys: PurchaseLineKey[];
+}
+/** 발주 전송 처리 결과. updated는 이번에 전송 처리한 라인 수, skipped는 건너뛴 라인 수입니다. */
+export interface PurchaseMarkSentResult {
+  updated: number;
+  skipped: number;
+}
 export type AdminBrandInput = Omit<AdminBrand, 'id' | 'productCount'> & { id?: string };
 export type AdminShopEventInput = Omit<AdminShopEvent, 'id'> & { id?: string };
 export type AdminOrderUpdate = Partial<
@@ -202,6 +214,16 @@ export interface ShopApi {
     adminList(options?: RequestOptions): Promise<AdminSupplier[]>;
     saveAdmin(input: AdminSupplierInput, options?: RequestOptions): Promise<AdminSupplier>;
     deleteAdmin(supplierId: string, options?: RequestOptions): Promise<void>;
+  };
+  /** 발주 관리(목 전용, real 계약 확정 전). 결제 완료 주문 라인을 발주처별로 모아 보고 발주 전송을 기록합니다. */
+  purchaseOrders: {
+    /** 발주처별 수집 묶음 목록. 수집 대상이 없는 발주처도 windowState empty로 포함하며, 발주처 미지정 라인이 있으면 supplierId null 버킷을 마지막에 붙입니다. */
+    getCollection(options?: RequestOptions): Promise<PurchaseSupplierGroup[]>;
+    /** 같은 발주처의 대기(waiting) 라인만 발주 전송 처리합니다. 멱등이며 두 번째 호출은 skipped로 집계됩니다. */
+    markSent(
+      input: PurchaseMarkSentInput,
+      options?: RequestOptions,
+    ): Promise<PurchaseMarkSentResult>;
   };
   products: {
     list(params?: ProductListParams, options?: RequestOptions): Promise<PagedResult<Product>>;
