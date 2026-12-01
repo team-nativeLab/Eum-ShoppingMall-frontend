@@ -1,10 +1,12 @@
 import type { ShopApi } from '@eum/api/shop-api';
 import { queryKeys } from '@eum/api/query-keys';
+import { ApiError, InquirySubmitUnconfirmedError } from '@eum/api/errors';
+import type { InquirySubmitInput, InquirySubmitResult } from '@eum/api/shop-api';
 import type { CompanyInfo, Faq, Inquiry, Member, Notice } from '@eum/api/types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useMemberSession } from '@/features/auth/member-session';
 import { MemberInquiryDetailPage, MemberInquiriesPage } from '@/features/mypage/member-inquiries';
 import { getShopApi } from '@/lib/shop-api';
@@ -12,6 +14,14 @@ import { FaqPage, InquiryPage, NoticesPage } from './support-pages';
 
 vi.mock('@/lib/shop-api', () => ({ getShopApi: vi.fn() }));
 vi.mock('@/features/auth/member-session', () => ({ useMemberSession: vi.fn() }));
+const apiModeMock = vi.hoisted(() => ({ mode: 'mock' as 'mock' | 'real' }));
+vi.mock('@/lib/api-config', () => ({
+  getWebApiConfig: () => ({
+    mode: apiModeMock.mode,
+    baseUrl: apiModeMock.mode === 'real' ? 'https://api.example.test' : '',
+    mockLatencyMs: 0,
+  }),
+}));
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), search: '' }));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: routerMock.push }),
@@ -546,5 +556,348 @@ describe('company support routes', () => {
     renderWithQuery(<InquiryPage />);
 
     expect(await screen.findByText('등록된 문의가 없습니다.')).toBeInTheDocument();
+  });
+});
+
+describe('real 모드 문의 접수', () => {
+  const acceptedInquiry: InquirySubmitResult = {
+    id: 'inq-real',
+    title: '배송 문의',
+    body: '내용',
+    status: 'waiting',
+    createdAt: '2026-12-01T09:00:00+09:00',
+    answer: null,
+  };
+  const validMemberValues = { type: '배송', title: '배송 문의', body: '내용' };
+
+  beforeEach(() => {
+    apiModeMock.mode = 'real';
+    window.sessionStorage.clear();
+    routerMock.search = '';
+  });
+
+  afterEach(() => {
+    apiModeMock.mode = 'mock';
+  });
+
+  function renderRealInquiry(
+    submit: (input: InquirySubmitInput) => Promise<InquirySubmitResult>,
+    member: Member | null = createMember('mem-001'),
+  ) {
+    mockMemberSession(member);
+    vi.mocked(getShopApi).mockResolvedValue({
+      ...createApi([]),
+      inquiries: { listByMember: vi.fn(async () => []), submit },
+    } as unknown as ShopApi);
+    return renderWithQuery(<InquiryPage />);
+  }
+
+  function fillInquiry(values: { type?: string; title?: string; body?: string }) {
+    if (values.type !== undefined) {
+      fireEvent.change(screen.getByLabelText(/문의 유형/), { target: { value: values.type } });
+    }
+    if (values.title !== undefined) {
+      fireEvent.change(screen.getByLabelText(/제목/), { target: { value: values.title } });
+    }
+    if (values.body !== undefined) {
+      fireEvent.change(screen.getByRole('textbox', { name: /문의 내용/ }), {
+        target: { value: values.body },
+      });
+    }
+  }
+
+  it('비회원 real에서는 문의 폼 대신 준비 중 안내와 로그인 링크를 보여 줍니다', async () => {
+    renderRealInquiry(
+      vi.fn(async () => acceptedInquiry),
+      null,
+    );
+
+    const notice = await screen.findByText(/비회원 문의는 준비 중입니다/);
+    expect(within(notice).getByRole('link', { name: '로그인' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/login?redirect='),
+    );
+    expect(screen.queryByRole('heading', { name: '문의 작성' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: /문의 내용/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/답변 받을 이메일/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/개인정보 수집·이용에 동의합니다/)).not.toBeInTheDocument();
+  });
+
+  it('회원 real 접수는 문의 유형과 제목·본문만 보내고 동의 체크박스를 두지 않습니다', async () => {
+    const submit = vi.fn(async (_input: InquirySubmitInput) => acceptedInquiry);
+    const { queryClient } = renderRealInquiry(submit);
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    await screen.findByRole('heading', { name: '문의 작성' });
+    expect(screen.queryByLabelText(/답변 받을 이메일/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/개인정보 수집·이용에 동의합니다/)).not.toBeInTheDocument();
+    fillInquiry({ ...validMemberValues, type: '상품' });
+
+    fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+
+    expect(await screen.findByRole('link', { name: '접수 내역 보기' })).toHaveAttribute(
+      'href',
+      '/mypage/inquiries/inq-real',
+    );
+    expect(submit).toHaveBeenCalledWith({
+      memberId: 'mem-001',
+      title: '배송 문의',
+      body: '내용',
+      inquiryType: '상품',
+    });
+    expect(submit.mock.calls[0]?.[0]).not.toHaveProperty('privacyAgreed');
+    expect(submit.mock.calls[0]?.[0]).not.toHaveProperty('contactEmail');
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['support', 'inquiries', 'mem-001'] });
+  });
+
+  it('문의 유형을 고르지 않으면 제출하지 않고 필드 문구를 보여 줍니다', async () => {
+    const submit = vi.fn(async () => acceptedInquiry);
+    renderRealInquiry(submit);
+    await screen.findByRole('heading', { name: '문의 작성' });
+    fillInquiry({ ...validMemberValues, type: '' });
+
+    fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('입력 내용을 확인해 주세요.');
+    expect(screen.getByText('문의 유형을 선택해 주세요.')).toBeInTheDocument();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('문의 내용 5,000자 초과와 제목 200자 초과를 필드 오류로 막습니다', async () => {
+    const submit = vi.fn(async () => acceptedInquiry);
+    renderRealInquiry(submit);
+    await screen.findByRole('heading', { name: '문의 작성' });
+
+    fillInquiry({ ...validMemberValues, body: 'x'.repeat(5001) });
+    fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+    expect(
+      await screen.findByText('문의 내용은 5,000자 이내로 입력해 주세요.'),
+    ).toBeInTheDocument();
+
+    fillInquiry({ body: '내용', title: 'a'.repeat(201) });
+    fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+    expect(await screen.findByText('제목은 200자 이하로 입력해 주세요.')).toBeInTheDocument();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('제목 200자와 본문 5000자는 경계값에서 통과합니다', async () => {
+    const submit = vi.fn(async (_input: InquirySubmitInput) => acceptedInquiry);
+    renderRealInquiry(submit);
+    await screen.findByRole('heading', { name: '문의 작성' });
+    fillInquiry({ type: '배송', title: 'a'.repeat(200), body: 'x'.repeat(5000) });
+
+    fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+
+    expect(await screen.findByRole('heading', { name: '문의 접수 완료' })).toBeInTheDocument();
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('입력값이 바뀌면 그 필드의 오류 문구를 지웁니다', async () => {
+    renderRealInquiry(vi.fn(async () => acceptedInquiry));
+    await screen.findByRole('heading', { name: '문의 작성' });
+    fillInquiry({ ...validMemberValues, title: 'a'.repeat(201) });
+    fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+    expect(await screen.findByText('제목은 200자 이하로 입력해 주세요.')).toBeInTheDocument();
+
+    fillInquiry({ title: '배송 문의' });
+
+    expect(screen.queryByText('제목은 200자 이하로 입력해 주세요.')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/제목/)).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('접수 여부를 확인하지 못한 뒤에는 재제출과 초기화를 막고 중립 안내를 보여 줍니다', async () => {
+    const submit = vi.fn(async (_input: InquirySubmitInput): Promise<InquirySubmitResult> => {
+      throw new InquirySubmitUnconfirmedError();
+    });
+    renderRealInquiry(submit);
+    await screen.findByRole('heading', { name: '문의 작성' });
+    fillInquiry(validMemberValues);
+
+    fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '접수 여부를 확인하지 못했습니다. 문의 내역을 확인하거나 고객센터에 문의해 주세요.',
+    );
+    expect(screen.getByRole('button', { name: '문의 등록' })).toBeDisabled();
+    // 잠금 중에는 초기화도 막아 입력이 비워지지 않게 합니다.
+    expect(screen.getByRole('button', { name: '초기화' })).toBeDisabled();
+    expect(screen.getByLabelText(/제목/)).toHaveValue('배송 문의');
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('초기화 버튼은 입력 상태를 비우고 완료 문구를 보여 줍니다', async () => {
+    renderRealInquiry(vi.fn(async () => acceptedInquiry));
+    await screen.findByRole('heading', { name: '문의 작성' });
+    fillInquiry(validMemberValues);
+
+    fireEvent.click(screen.getByRole('button', { name: '초기화' }));
+
+    expect(screen.getByLabelText(/제목/)).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: /문의 내용/ })).toHaveValue('');
+    expect(screen.getByLabelText(/문의 유형/)).toHaveValue('');
+    expect(screen.getByText('작성 내용을 초기화했습니다.')).toBeInTheDocument();
+  });
+
+  it('연속 제출은 한 번만 접수 요청을 보냅니다', async () => {
+    let resolvePending: (value: InquirySubmitResult) => void = () => undefined;
+    const submit = vi.fn(
+      (_input: InquirySubmitInput) =>
+        new Promise<InquirySubmitResult>((resolve) => {
+          resolvePending = resolve;
+        }),
+    );
+    renderRealInquiry(submit);
+    await screen.findByRole('heading', { name: '문의 작성' });
+    fillInquiry(validMemberValues);
+    const form = screen.getByRole('button', { name: '문의 등록' }).closest('form');
+    if (!form) throw new Error('문의 폼을 찾지 못했습니다.');
+
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    resolvePending(acceptedInquiry);
+    expect(await screen.findByRole('heading', { name: '문의 접수 완료' })).toBeInTheDocument();
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('접수 실패 시 입력값을 유지하고 서버 필드 오류를 고정 문구로 연결합니다', async () => {
+    const submit = vi.fn(async (_input: InquirySubmitInput): Promise<InquirySubmitResult> => {
+      throw new ApiError('VALIDATION', '서버 원문 메시지', {
+        status: 400,
+        fieldErrors: [{ field: 'title', reason: '서버 원문 사유' }],
+      });
+    });
+    renderRealInquiry(submit);
+    await screen.findByRole('heading', { name: '문의 작성' });
+    fillInquiry(validMemberValues);
+
+    fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+
+    expect(await screen.findByText('제목을 확인해 주세요.')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('입력 내용을 확인해 주세요.');
+    expect(screen.queryByText(/서버 원문/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/제목/)).toHaveValue('배송 문의');
+    expect(screen.getByRole('textbox', { name: /문의 내용/ })).toHaveValue('내용');
+    expect(screen.queryByRole('heading', { name: '문의 접수 완료' })).not.toBeInTheDocument();
+  });
+
+  it('실 모드 실패 문구는 서버 message 원문 대신 고정 문구를 보여 줍니다', async () => {
+    const submit = vi.fn(async (_input: InquirySubmitInput): Promise<InquirySubmitResult> => {
+      throw new ApiError('HTTP', '서버 원문 메시지 429', { status: 429 });
+    });
+    renderRealInquiry(submit);
+    await screen.findByRole('heading', { name: '문의 작성' });
+    fillInquiry(validMemberValues);
+
+    fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '요청이 많습니다. 잠시 후 다시 시도해 주세요.',
+    );
+    expect(screen.queryByText(/서버 원문/)).not.toBeInTheDocument();
+  });
+
+  it('잠금 후 폼을 Enter로 다시 제출해도 접수 요청이 늘지 않습니다', async () => {
+    const submit = vi.fn(async (_input: InquirySubmitInput): Promise<InquirySubmitResult> => {
+      throw new InquirySubmitUnconfirmedError();
+    });
+    renderRealInquiry(submit);
+    await screen.findByRole('heading', { name: '문의 작성' });
+    fillInquiry(validMemberValues);
+    const form = screen.getByRole('button', { name: '문의 등록' }).closest('form');
+    if (!form) throw new Error('문의 폼을 찾지 못했습니다.');
+
+    fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('접수 여부를 확인하지 못했습니다');
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('같은 탭에서 잠긴 뒤 다시 열면 폼 대신 잠금 안내만 보여 줍니다', async () => {
+    const submit = vi.fn(async (_input: InquirySubmitInput): Promise<InquirySubmitResult> => {
+      throw new InquirySubmitUnconfirmedError();
+    });
+    const first = renderRealInquiry(submit);
+    await screen.findByRole('heading', { name: '문의 작성' });
+    fillInquiry(validMemberValues);
+    fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('접수 여부를 확인하지 못했습니다');
+    first.unmount();
+
+    renderRealInquiry(vi.fn(async () => acceptedInquiry));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '접수 여부를 확인하지 못했습니다. 문의 내역을 확인하거나 고객센터에 문의해 주세요.',
+    );
+    expect(screen.queryByRole('button', { name: '문의 등록' })).not.toBeInTheDocument();
+  });
+
+  it('저장된 잠금 값에는 제목·본문·이메일이 없고 잠금 사실과 시각만 있습니다', async () => {
+    const submit = vi.fn(async (_input: InquirySubmitInput): Promise<InquirySubmitResult> => {
+      throw new InquirySubmitUnconfirmedError();
+    });
+    renderRealInquiry(submit);
+    await screen.findByRole('heading', { name: '문의 작성' });
+    fillInquiry({ type: '배송', title: 'secret-title-text', body: 'secret-body-text' });
+    fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('접수 여부를 확인하지 못했습니다');
+
+    const stored = window.sessionStorage.getItem('inquiry-submit-unconfirmed');
+    expect(stored).not.toBeNull();
+    expect(Object.keys(JSON.parse(String(stored)) as Record<string, unknown>)).toEqual([
+      'lockedAt',
+    ]);
+    expect(String(stored)).not.toContain('secret-title-text');
+    expect(String(stored)).not.toContain('secret-body-text');
+    expect(String(stored)).not.toContain('@');
+  });
+
+  it('storage 접근이 throw해도 화면은 정상으로 렌더되고 잠금 흐름도 동작합니다', async () => {
+    const getSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage blocked');
+    });
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage blocked');
+    });
+    try {
+      const submit = vi.fn(async (_input: InquirySubmitInput): Promise<InquirySubmitResult> => {
+        throw new InquirySubmitUnconfirmedError();
+      });
+      renderRealInquiry(submit);
+      expect(await screen.findByRole('heading', { name: '문의 작성' })).toBeInTheDocument();
+      fillInquiry(validMemberValues);
+      fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('접수 여부를 확인하지 못했습니다');
+      expect(screen.getByRole('button', { name: '문의 등록' })).toBeDisabled();
+    } finally {
+      getSpy.mockRestore();
+      setSpy.mockRestore();
+    }
+  });
+
+  it('does not refresh the member inquiry list in mock mode after a member submission', async () => {
+    // 이 describe는 real 모드가 기본이므로 이 테스트만 mock 모드로 되돌립니다.
+    apiModeMock.mode = 'mock';
+    mockMemberSession(createMember('mem-001'));
+    const submit = vi.fn(async (_input: InquirySubmitInput) => acceptedInquiry);
+    vi.mocked(getShopApi).mockResolvedValue({
+      ...createApi([]),
+      inquiries: { listByMember: vi.fn(async () => []), submit },
+    } as unknown as ShopApi);
+    const { queryClient } = renderWithQuery(<InquiryPage />);
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    await screen.findByRole('heading', { name: '문의 작성' });
+    fireEvent.change(screen.getByLabelText(/제목/), { target: { value: '배송 문의' } });
+    fireEvent.change(screen.getByRole('textbox', { name: /문의 내용/ }), {
+      target: { value: '내용' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
+
+    expect(await screen.findByRole('heading', { name: '문의 접수 완료' })).toBeInTheDocument();
+    expect(invalidate).not.toHaveBeenCalled();
   });
 });

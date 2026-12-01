@@ -67,6 +67,26 @@ export function shouldRetryQuery(failureCount: number, error: unknown, maxRetryC
   return failureCount < maxRetryCount && isRetryableError(error);
 }
 
+/**
+ * 문의 접수 입력 검증에 쓰는 공용 상수. 화면(사전 검증)과 real 구현(전송 전 검증)이 같은 기준을 씁니다.
+ * 길이는 JS string length(UTF-16 code unit) 기준입니다. 서버의 글자 수 기준(코드포인트·바이트)은
+ * 확인되지 않아 이 값을 바꾸지 않았습니다. 서버 기준이 확인되면 두 검증을 함께 바꿔야 합니다.
+ */
+export const INQUIRY_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * 문의 접수(201) 뒤 응답을 해석하지 못한 상태. 서버에는 이미 접수됐을 수 있으므로
+ * 호출 측은 페이지를 다시 열기 전까지 재제출을 막습니다.
+ */
+export class InquirySubmitUnconfirmedError extends ApiError {
+  constructor() {
+    super('INVALID_RESPONSE', '문의 접수 여부를 확인하지 못했습니다. 문의 내역을 확인해 주세요.', {
+      status: 201,
+    });
+    this.name = 'InquirySubmitUnconfirmedError';
+  }
+}
+
 /** 화면에 보여 줄 조회 실패 문구 종류 */
 export type ApiFailureKind = 'config' | 'notImplemented' | 'notFound' | 'temporary';
 
