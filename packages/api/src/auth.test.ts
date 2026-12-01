@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './errors';
-import { createRealMemberAuth } from './auth';
+import {
+  SignupAutoLoginError,
+  SignupOutcomeUnknownError,
+  createRealAdminAuth,
+  createRealMemberAuth,
+  type MemberSignupInput,
+} from './auth';
 import type { ApiConfig } from './config';
 
 const config: ApiConfig = {
@@ -59,6 +65,432 @@ function deferred<T>() {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+const signupInput: MemberSignupInput = {
+  email: ' New@Example.test ',
+  password: 'secret123',
+  name: ' 신규 회원 ',
+  accountType: 'personal',
+  termsAgreed: true,
+  privacyAgreed: true,
+  marketingAgreed: false,
+  emailVerificationToken: 'verified-token',
+};
+
+function serverError(status: number, code: string): Response {
+  return new Response(JSON.stringify({ success: false, code, message: code }), { status });
+}
+
+// 실연결 전용 선택 메서드를 꺼냅니다. 없으면 테스트를 바로 실패시켜 단언 없이 넘어가지 않게 합니다.
+function requireOptional<T>(method: T | undefined, methodName: string): T {
+  if (method === undefined) throw new Error(`${methodName} 메서드가 구현되어 있지 않습니다.`);
+  return method;
+}
+
+describe('createRealMemberAuth 회원가입과 이메일 인증', () => {
+  it('signup은 동의·인증 토큰만 보내고 쿠키 없이 가입한 뒤 같은 계정으로 자동 로그인해 /me를 돌려줍니다', async () => {
+    setBrowserStorage();
+    const requests: { url: string; init?: RequestInit }[] = [];
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      requests.push({ url, init });
+      if (url.endsWith('/api/v1/auth/signup')) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            code: 'SUCCESS',
+            data: { id: 7, email: 'New@Example.test', name: '신규 회원' },
+          }),
+          { status: 201 },
+        );
+      }
+      if (url.endsWith('/api/v1/auth/login')) {
+        return envelope({ accessToken: 'signup-access', expiresIn: 900 });
+      }
+      if (url.endsWith('/api/v1/me')) return envelope(member('new-member'));
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    const session = await createRealMemberAuth(config).signup(signupInput);
+
+    expect(requests.map(({ url }) => new URL(url).pathname)).toEqual([
+      '/api/v1/auth/signup',
+      '/api/v1/auth/login',
+      '/api/v1/me',
+    ]);
+    const signupRequest = requests[0]?.init;
+    expect(signupRequest?.credentials).toBe('omit');
+    expect(new Headers(signupRequest?.headers).has('authorization')).toBe(false);
+    expect(JSON.parse(String(signupRequest?.body))).toEqual({
+      email: 'New@Example.test',
+      password: 'secret123',
+      name: '신규 회원',
+      termsAgreed: true,
+      privacyAgreed: true,
+      marketingAgreed: false,
+      emailVerificationToken: 'verified-token',
+    });
+    expect(requests[1]?.init?.credentials).toBe('include');
+    expect(JSON.parse(String(requests[1]?.init?.body))).toEqual({
+      email: 'New@Example.test',
+      password: 'secret123',
+    });
+    // 가입 응답이나 목 값으로 합성하지 않고 /me 결과만 돌려줍니다.
+    expect(session).toEqual({
+      id: 'new-member',
+      email: 'new-member@example.test',
+      name: 'new-member',
+      phone: null,
+      joinedAt: '2026-11-28T00:00:00+09:00',
+      marketingAgreed: false,
+    });
+    expect(session).not.toHaveProperty('pointBalance');
+  });
+
+  it.each([
+    ['terms not agreed', { termsAgreed: false }],
+    ['privacy consent missing', { privacyAgreed: undefined }],
+    ['verification token missing', { emailVerificationToken: undefined }],
+    ['verification token blank', { emailVerificationToken: '   ' }],
+  ])('signup은 %s이면 서버로 보내기 전에 거절합니다', async (_label, overrides) => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetcher);
+
+    await expect(
+      createRealMemberAuth(config).signup({ ...signupInput, ...overrides }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('signup 409 EMAIL_ALREADY_EXISTS는 서버 코드를 보존하고 로그인을 시도하지 않습니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async () => serverError(409, 'EMAIL_ALREADY_EXISTS'));
+    vi.stubGlobal('fetch', fetcher);
+
+    await expect(createRealMemberAuth(config).signup(signupInput)).rejects.toMatchObject({
+      status: 409,
+      serverCode: 'EMAIL_ALREADY_EXISTS',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('signup 2xx 응답 본문이 JSON이 아니어도 가입은 성공으로 보고 자동 로그인합니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/auth/signup')) {
+        return new Response('<html>created</html>', { status: 201 });
+      }
+      if (url.endsWith('/api/v1/auth/login')) {
+        return envelope({ accessToken: 'signup-access', expiresIn: 900 });
+      }
+      if (url.endsWith('/api/v1/me')) return envelope(member('new-member'));
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    await expect(createRealMemberAuth(config).signup(signupInput)).resolves.toMatchObject({
+      id: 'new-member',
+    });
+    // 본문을 읽지 못해도 가입 요청은 한 번만 보내고, 이어서 로그인과 /me를 호출합니다.
+    expect(fetcher.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
+      '/api/v1/auth/signup',
+      '/api/v1/auth/login',
+      '/api/v1/me',
+    ]);
+  });
+
+  it('signup이 201이 아닌 2xx이고 본문이 HTML이면 가입 여부를 알 수 없으므로 자동 로그인 없이 거절합니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(
+      async () => new Response('<html>ok</html>', { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+
+    await expect(createRealMemberAuth(config).signup(signupInput)).rejects.toBeInstanceOf(
+      SignupOutcomeUnknownError,
+    );
+    expect(fetcher.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
+      '/api/v1/auth/signup',
+    ]);
+  });
+
+  it('가입은 성공했지만 자동 로그인이 실패하면 SignupAutoLoginError를 내고 가입을 다시 보내지 않습니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/auth/signup')) {
+        return new Response(JSON.stringify({ success: true, code: 'SUCCESS' }), { status: 201 });
+      }
+      if (url.endsWith('/api/v1/auth/login')) return serverError(401, 'LOGIN_FAILED');
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    await expect(createRealMemberAuth(config).signup(signupInput)).rejects.toBeInstanceOf(
+      SignupAutoLoginError,
+    );
+    const signupCalls = fetcher.mock.calls.filter(([input]) =>
+      String(input).endsWith('/api/v1/auth/signup'),
+    );
+    expect(signupCalls).toHaveLength(1);
+  });
+
+  it('인증번호 발송은 이메일만 보내고 쿠키 없이 서버 만료 시각을 돌려줍니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      envelope({ expiresAt: '2026-12-01T00:03:00+09:00' }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+
+    const result = await requireOptional(
+      createRealMemberAuth(config).sendSignupEmailCode,
+      'sendSignupEmailCode',
+    )({
+      email: ' new@example.test ',
+    });
+
+    expect(result).toEqual({ expiresAt: '2026-12-01T00:03:00+09:00' });
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(new URL(String(url)).pathname).toBe('/api/v1/auth/email-verifications');
+    expect(init?.credentials).toBe('omit');
+    expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    expect(JSON.parse(String(init?.body))).toEqual({ email: 'new@example.test' });
+  });
+
+  it.each([
+    [429, 'VERIFICATION_RESEND_TOO_SOON'],
+    [429, 'VERIFICATION_DAILY_LIMIT_EXCEEDED'],
+    [400, 'CAPTCHA_REQUIRED'],
+    [503, 'EMAIL_SEND_FAILED'],
+  ])('인증번호 발송 %i %s는 서버 코드를 그대로 보존합니다', async (status, code) => {
+    setBrowserStorage();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => serverError(status, code)),
+    );
+
+    await expect(
+      requireOptional(
+        createRealMemberAuth(config).sendSignupEmailCode,
+        'sendSignupEmailCode',
+      )({ email: 'new@example.test' }),
+    ).rejects.toMatchObject({ status, serverCode: code });
+  });
+
+  it('인증번호 확인은 영숫자 코드를 그대로 보내고 가입용 토큰을 돌려줍니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      envelope({ verificationToken: 'vt-1', expiresAt: '2026-12-01T00:30:00+09:00' }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+
+    const result = await requireOptional(
+      createRealMemberAuth(config).confirmSignupEmailCode,
+      'confirmSignupEmailCode',
+    )({
+      email: 'new@example.test',
+      code: 'aB3dE9',
+    });
+
+    expect(result).toEqual({
+      verificationToken: 'vt-1',
+      expiresAt: '2026-12-01T00:30:00+09:00',
+    });
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(new URL(String(url)).pathname).toBe('/api/v1/auth/email-verifications/confirm');
+    expect(init?.credentials).toBe('omit');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      email: 'new@example.test',
+      code: 'aB3dE9',
+    });
+  });
+
+  it('인증번호 확인은 영숫자 6자가 아니면 서버로 보내지 않습니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetcher);
+
+    await expect(
+      requireOptional(
+        createRealMemberAuth(config).confirmSignupEmailCode,
+        'confirmSignupEmailCode',
+      )({
+        email: 'new@example.test',
+        code: '12-345',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('인증번호 확인 400 VERIFICATION_CODE_INVALID는 서버 코드를 보존합니다', async () => {
+    setBrowserStorage();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => serverError(400, 'VERIFICATION_CODE_INVALID')),
+    );
+
+    await expect(
+      requireOptional(
+        createRealMemberAuth(config).confirmSignupEmailCode,
+        'confirmSignupEmailCode',
+      )({
+        email: 'new@example.test',
+        code: 'aB3dE9',
+      }),
+    ).rejects.toMatchObject({ status: 400, serverCode: 'VERIFICATION_CODE_INVALID' });
+  });
+
+  it('인증번호 확인 응답에 토큰이 없으면 INVALID_RESPONSE로 거절합니다', async () => {
+    setBrowserStorage();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => envelope({ expiresAt: '2026-12-01T00:30:00+09:00' })),
+    );
+
+    await expect(
+      requireOptional(
+        createRealMemberAuth(config).confirmSignupEmailCode,
+        'confirmSignupEmailCode',
+      )({
+        email: 'new@example.test',
+        code: 'aB3dE9',
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('회원 로그아웃이 Bearer 요청에서 401이면 토큰 없이 한 번 더 보냅니다', async () => {
+    const storage = setBrowserStorage();
+    const logoutRequests: {
+      authorization: string | null;
+      contentType: string | null;
+      body: unknown;
+    }[] = [];
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/auth/login'))
+        return envelope({ accessToken: 'access', expiresIn: 900 });
+      if (url.endsWith('/api/v1/me')) return envelope(member('member'));
+      if (url.endsWith('/api/v1/auth/logout')) {
+        const headers = new Headers(init?.headers);
+        logoutRequests.push({
+          authorization: headers.get('authorization'),
+          contentType: headers.get('content-type'),
+          body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+        });
+        // 첫 요청은 만료된 Access 토큰 때문에 401, 재시도는 성공합니다.
+        return logoutRequests.length === 1
+          ? serverError(401, 'TOKEN_EXPIRED')
+          : new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+    await auth.login({ email: 'm@example.test', password: 'secret' });
+
+    await expect(auth.logout()).resolves.toBeUndefined();
+
+    // 두 요청 모두 빈 JSON 객체를 application/json으로 보냅니다. 첫 요청만 Bearer를 붙입니다.
+    expect(logoutRequests).toEqual([
+      { authorization: 'Bearer access', contentType: 'application/json', body: {} },
+      { authorization: null, contentType: 'application/json', body: {} },
+    ]);
+    expect(storage.getItem('eum.member-auth.refresh-preference.v1')).toBeNull();
+    await expect(auth.getCurrentUser()).resolves.toBeNull();
+  });
+
+  it('회원 로그아웃은 메모리에 토큰이 없으면 Authorization 없이 보냅니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetcher);
+
+    await createRealMemberAuth(config).logout();
+
+    const [, init] = fetcher.mock.calls[0]!;
+    expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    expect(init?.credentials).toBe('include');
+    expect(init?.body).toBe('{}');
+    expect(new Headers(init?.headers).get('content-type')).toBe('application/json');
+  });
+
+  it('관리자 로그아웃은 관리자 경로에 쿠키로만 POST하고 Authorization을 보내지 않습니다', async () => {
+    const fetcher = vi.fn<typeof fetch>(
+      async () => new Response(JSON.stringify({ success: true, code: 'SUCCESS' }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+
+    await expect(createRealAdminAuth(config).logout()).resolves.toBeUndefined();
+
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(new URL(String(url)).pathname).toBe('/api/v1/admin/auth/logout');
+    expect(init?.method).toBe('POST');
+    expect(init?.credentials).toBe('include');
+    expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    // 빈 JSON 객체를 application/json으로 보냅니다.
+    expect(init?.body).toBe('{}');
+    expect(new Headers(init?.headers).get('content-type')).toBe('application/json');
+  });
+
+  it('관리자 로그아웃은 2xx 빈 본문(204)을 성공으로 봅니다', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => new Response(null, { status: 204 })),
+    );
+
+    await expect(createRealAdminAuth(config).logout()).resolves.toBeUndefined();
+  });
+
+  it('관리자 로그아웃은 빈 200 본문을 성공으로 봅니다', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => new Response('', { status: 200 })),
+    );
+
+    await expect(createRealAdminAuth(config).logout()).resolves.toBeUndefined();
+  });
+
+  it('관리자 로그아웃은 success가 true이고 data가 null인 envelope을 성공으로 봅니다', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(
+        async () =>
+          new Response(JSON.stringify({ success: true, code: 'SUCCESS', data: null }), {
+            status: 200,
+          }),
+      ),
+    );
+
+    await expect(createRealAdminAuth(config).logout()).resolves.toBeUndefined();
+  });
+
+  it('관리자 로그아웃은 빈 본문이 아닌 data 없는 응답 형식을 거절합니다', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(
+        async () => new Response(JSON.stringify({ unexpected: true }), { status: 200 }),
+      ),
+    );
+
+    await expect(createRealAdminAuth(config).logout()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+
+  it('관리자 로그아웃 서버 실패는 호출부로 전달합니다', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => serverError(500, 'INTERNAL_ERROR')),
+    );
+
+    await expect(createRealAdminAuth(config).logout()).rejects.toMatchObject({
+      status: 500,
+      serverCode: 'INTERNAL_ERROR',
+    });
+  });
+});
 
 describe('createRealMemberAuth 세션 경합', () => {
   it('socialLogin returns signup requirements without persisting tokens', async () => {
@@ -296,7 +728,8 @@ describe('createRealMemberAuth 세션 경합', () => {
     expect(new Headers(me?.headers).get('authorization')).toBe('Bearer access');
     expect(logout?.method).toBe('POST');
     expect(logout?.credentials).toBe('include');
-    expect(new Headers(logout?.headers).has('authorization')).toBe(false);
+    // 서버는 Authorization의 Access 토큰도 바로 폐기하므로 로그아웃 시점의 토큰을 보냅니다.
+    expect(new Headers(logout?.headers).get('authorization')).toBe('Bearer access');
   });
 
   it.each([
