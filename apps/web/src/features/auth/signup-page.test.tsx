@@ -144,6 +144,23 @@ describe('SignupPageView', () => {
     expect(authMock.signup).not.toHaveBeenCalled();
   });
 
+  it('shows the terms gate caption and keeps signup disabled until both required terms are accepted', async () => {
+    const user = userEvent.setup();
+    render(<SignupPageView />);
+
+    await goToTermsStep(user);
+
+    const termsGateCaption = '필수 약관 두 가지에 동의하면 가입할 수 있습니다.';
+    expect(screen.getByText(termsGateCaption)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '가입하기' })).toBeDisabled();
+
+    await acceptRequiredTerms(user);
+
+    expect(screen.queryByText(termsGateCaption)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '가입하기' })).toBeEnabled();
+    expect(authMock.signup).not.toHaveBeenCalled();
+  });
+
   it('submits name, email, password and a personal account after the required consents', async () => {
     const user = userEvent.setup();
     render(<SignupPageView />);
@@ -483,6 +500,24 @@ describe('SignupPageView', () => {
     expect(
       screen.getByText('비밀번호는 영문과 숫자를 포함해 8자 이상 입력해 주세요.'),
     ).toBeInTheDocument();
+    expect(authMock.signup).not.toHaveBeenCalled();
+  });
+
+  it('moves from the password and name step to the terms step on Enter in a filled input', async () => {
+    const user = userEvent.setup();
+    render(<SignupPageView />);
+
+    await passEmailStep(user);
+    await user.type(screen.getByPlaceholderText('비밀번호를 입력해 주세요'), 'password123');
+    await user.type(
+      screen.getByPlaceholderText('비밀번호를 한 번 더 입력해 주세요'),
+      'password123',
+    );
+    // user.type이 이름 입력란에 포커스를 두므로, 이어지는 Enter는 이름 입력란에서 눌립니다.
+    await user.type(screen.getByLabelText(/^이름/), '테스트 회원');
+    await user.keyboard('{Enter}');
+
+    await screen.findByRole('heading', { level: 2, name: '약관 동의와 가입' });
     expect(authMock.signup).not.toHaveBeenCalled();
   });
 

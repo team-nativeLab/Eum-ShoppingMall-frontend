@@ -186,6 +186,35 @@ describe('목 API 시나리오', () => {
     await expect(api.points.list()).resolves.toEqual([]);
   });
 
+  it('회원 계약은 픽스처 회원의 휴대폰을 채우고, 목 가입 회원은 휴대폰을 빈 문자열로 둡니다', async () => {
+    const fixtureMember = mockMembers.find((member) => member.id === 'mem-001');
+    if (!fixtureMember) throw new Error('mem-001 fixture가 필요합니다.');
+    expect(fixtureMember.phone).not.toBe('');
+    const api = createMockApi(testConfig);
+
+    expect(await api.members.list()).toEqual([
+      expect.objectContaining({ id: 'mem-001', phone: fixtureMember.phone }),
+    ]);
+    expect((await api.members.adminList()).find((member) => member.id === 'mem-001')).toMatchObject(
+      { id: 'mem-001', phone: fixtureMember.phone },
+    );
+
+    const memberAuth = createMemberMockAuth(testConfig, createMemoryStore());
+    const signedUpMember = await memberAuth.signup({
+      email: 'signup-phone-contract@example.test',
+      password: 'password123',
+      name: '휴대폰 없는 가입 회원',
+      accountType: 'personal',
+    });
+    const signedUpApi = createMockApi(testConfig, {
+      getCurrentMember: () => memberAuth.getCurrentUser(),
+    });
+
+    expect(await signedUpApi.members.list()).toEqual([
+      expect.objectContaining({ id: signedUpMember.id, phone: '' }),
+    ]);
+  });
+
   it('목 mem-001 배송지 목록은 서버 응답 그대로 두 주소를 모두 돌려줍니다', async () => {
     const api = createMockApi(testConfig);
 

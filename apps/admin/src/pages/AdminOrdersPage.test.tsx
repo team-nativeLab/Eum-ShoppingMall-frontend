@@ -102,4 +102,45 @@ describe('AdminOrdersPage row actions', () => {
     expect(await screen.findByRole('heading', { name: '주문 상세: order-1' })).toBeInTheDocument();
     await waitFor(() => expect(router.state.location.pathname).toBe('/orders/order-1'));
   });
+
+  it('renders the member phone only when it is present and omits the contact line otherwise', async () => {
+    apiMocks.listMembers.mockResolvedValue([{ ...member, phone: '   ' }]);
+    apiMocks.listOrders.mockResolvedValue([order]);
+    apiMocks.getShopApi.mockResolvedValue({
+      members: { adminList: apiMocks.listMembers },
+      orders: { adminList: apiMocks.listOrders },
+    });
+    const router = createMemoryRouter([{ path: '/orders', element: <AdminOrdersPage /> }], {
+      initialEntries: ['/orders'],
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 0 } },
+    });
+    const { unmount } = render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    const nameCell = (await screen.findByText('테스트 회원')).closest('td');
+    // 공백을 정규화하지 않는 textContent로 비교해, 공백만 남은 연락처 줄도 실패하게 한다.
+    expect(nameCell?.textContent).toBe('테스트 회원');
+    expect(screen.queryByText('연락처 미제공')).not.toBeInTheDocument();
+    unmount();
+
+    apiMocks.listMembers.mockResolvedValue([member]);
+    const phoneRouter = createMemoryRouter([{ path: '/orders', element: <AdminOrdersPage /> }], {
+      initialEntries: ['/orders'],
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <RouterProvider router={phoneRouter} />
+      </QueryClientProvider>,
+    );
+
+    const phoneNameCell = (await screen.findByText('테스트 회원')).closest('td');
+    expect(phoneNameCell?.textContent).toBe('테스트 회원010-0000-0000');
+  });
 });

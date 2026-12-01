@@ -196,6 +196,34 @@ describe('createRealMemberAuth 세션 경합', () => {
     expect(localStorage.getItem('eum.member-auth.refresh-preference.v1')).toBe('remember');
   });
 
+  it('socialSignup never sends a phone key even when one is passed past the input type', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/social/signup'))
+        return envelope({ accessToken: 'signup-access', expiresIn: 900 });
+      if (url.endsWith('/me')) return envelope(member('social-signup-phone'));
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+
+    // 변수로 넘겨 호출 타입의 초과 속성 검사를 피하고, 런타임에 섞인 phone이 요청 본문에 남지 않는지만 확인합니다.
+    const signupInputWithPhone = {
+      signupToken: 'signup-token',
+      name: '새 회원',
+      termsAgreed: true as const,
+      privacyAgreed: true as const,
+      marketingAgreed: false,
+      phone: '01012345678',
+    };
+    await auth.socialSignup?.(signupInputWithPhone, { remember: true });
+
+    const [, init] = fetcher.mock.calls[0]!;
+    expect(String(init?.body)).not.toContain('phone');
+    expect(String(init?.body)).not.toContain('01012345678');
+  });
+
   it('rejects /me when joinedAt or marketingAgreed is absent', async () => {
     setBrowserStorage();
     const fetcher = vi.fn<typeof fetch>(async (input) => {
