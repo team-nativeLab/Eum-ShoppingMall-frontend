@@ -6,6 +6,7 @@ import type {
   Member,
   OrderReceipt,
   Product,
+  ProductDetailItem,
 } from '@eum/api/types';
 import type { ApiConfig } from '@eum/api/config';
 import { ApiError } from '@eum/api/errors';
@@ -200,7 +201,7 @@ function configureApi({
     orders: { create: createOrder },
     addresses: { list: listAddresses },
     products: {
-      getById: async (productId: string) => {
+      getDetailById: async (productId: string): Promise<ProductDetailItem> => {
         const foundProduct = productResponses.get(productId);
         if (!foundProduct) throw new Error(`Unknown product: ${productId}`);
         return foundProduct;
@@ -629,7 +630,7 @@ describe('PaymentPageView', () => {
   it('subtracts only the submitted cart quantity after a cross-tab add and ignores stale restore events', async () => {
     const user = userEvent.setup();
     let resolveOrder: ((orderReceipt: OrderReceipt) => void) | undefined;
-    let resolveStaleProduct: ((restoredProduct: Product) => void) | undefined;
+    let resolveStaleProduct: ((restoredProduct: ProductDetailItem) => void) | undefined;
     const createOrder = vi.fn(
       () =>
         new Promise<OrderReceipt>((resolve) => {
@@ -646,16 +647,16 @@ describe('PaymentPageView', () => {
     await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
 
     const currentShopApi = await getShopApi();
-    const pendingGetById = vi.fn(
+    const pendingGetDetailById = vi.fn(
       () =>
-        new Promise<Product>((resolve) => {
+        new Promise<ProductDetailItem>((resolve) => {
           resolveStaleProduct = resolve;
         }),
     );
-    pendingGetById.mockResolvedValue(product);
-    pendingGetById.mockImplementationOnce(
+    pendingGetDetailById.mockResolvedValue(product);
+    pendingGetDetailById.mockImplementationOnce(
       () =>
-        new Promise<Product>((resolve) => {
+        new Promise<ProductDetailItem>((resolve) => {
           resolveStaleProduct = resolve;
         }),
     );
@@ -663,7 +664,7 @@ describe('PaymentPageView', () => {
       ...currentShopApi,
       products: {
         ...currentShopApi.products,
-        getById: pendingGetById,
+        getDetailById: pendingGetDetailById,
       },
     };
     vi.mocked(getShopApi).mockResolvedValue(pendingProductApi);
@@ -706,7 +707,7 @@ describe('PaymentPageView', () => {
         new StorageEvent('storage', { key: CART_STORAGE_KEY, newValue: crossTabCartValue }),
       );
     });
-    await waitFor(() => expect(pendingGetById).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(pendingGetDetailById).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByTestId('cart-total-quantity')).toHaveTextContent('3'));
     expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([
       { productId: product.id, quantity: 3, optionId: null, optionLabel: null },
