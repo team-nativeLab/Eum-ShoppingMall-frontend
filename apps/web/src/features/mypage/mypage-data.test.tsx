@@ -273,6 +273,36 @@ describe('useMyPageData', () => {
     expect(result.current.error).toEqual(new Error('실제 주문 목록 API를 사용할 수 없습니다.'));
   });
 
+  it('keeps the member order query when an order detail has no order number', async () => {
+    apiModeMock.mode = 'real';
+    const memberOrders = [{ id: 'legacy-order' }];
+    apiMocks.ordersList.mockResolvedValue(memberOrders);
+    apiMocks.listBuyerSummaries.mockResolvedValue({
+      items: [],
+      page: 0,
+      pageSize: 20,
+      totalCount: 0,
+    });
+    apiMocks.getShopApi.mockResolvedValue({
+      members: { getCurrent: apiMocks.currentMember },
+      orders: {
+        listByMember: apiMocks.ordersList,
+        listBuyerSummaries: apiMocks.listBuyerSummaries,
+      },
+    });
+
+    const { Wrapper } = createWrapper();
+    const { result } = renderHook(() => useMyPageData([], 'order-detail', 'member-a'), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(result.current.data?.orders).toEqual(memberOrders);
+    expect(result.current.data?.buyerOrders).toBeUndefined();
+    expect(apiMocks.ordersList).toHaveBeenCalledOnce();
+    expect(apiMocks.listBuyerSummaries).not.toHaveBeenCalled();
+  });
+
   it('does not request point history when the member balance is not provided', async () => {
     apiMocks.currentMember.mockResolvedValue({
       id: 'real-member',

@@ -177,15 +177,8 @@ export function useMyPageData(
       const needsCoupons = !isRealMode && (scope === 'dashboard' || scope === 'coupons');
       const needsPoints = !isRealMode && scope === 'points' && member.pointBalance !== undefined;
       const needsAddresses = scope === 'addresses' || scope === 'claim-new';
-      const buyerOrders =
-        needsOrders && api.orders.listBuyerSummaries
-          ? await api.orders.listBuyerSummaries(0, { signal })
-          : undefined;
-
       const [orders, claims, coupons, points, addresses] = await Promise.all([
-        needsOrders && !api.orders.listBuyerSummaries
-          ? api.orders.listByMember(member.id, { signal })
-          : Promise.resolve([]),
+        needsOrders ? api.orders.listByMember(member.id, { signal }) : Promise.resolve([]),
         needsClaims ? api.claims.listByMember(member.id, { signal }) : Promise.resolve([]),
         needsCoupons
           ? scope === 'coupons'
@@ -199,7 +192,6 @@ export function useMyPageData(
 
       return {
         member,
-        ...(buyerOrders ? { buyerOrders } : {}),
         orders,
         claims,
         coupons,
