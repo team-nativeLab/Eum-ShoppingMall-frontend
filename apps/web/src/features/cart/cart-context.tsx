@@ -13,7 +13,7 @@ import {
 } from '@eum/api/cart';
 import { ApiError } from '@eum/api/errors';
 import { queryKeys } from '@eum/api/query-keys';
-import type { CartItem, Product } from '@eum/api/types';
+import type { ApiProductDetail, CartItem, Product, ProductDetailItem } from '@eum/api/types';
 import {
   createContext,
   use,
@@ -86,6 +86,71 @@ interface CartState {
 
 function createCartItemId(productId: string, optionId: string | null): string {
   return `cart-${productId}-${optionId ?? 'default'}`;
+}
+
+function mapApiProductDetailToProduct(detail: ApiProductDetail): Product {
+  const optionId = 'server-sku';
+  const getSkuPriceDelta = (skuPrice: number | null) =>
+    detail.price !== null && skuPrice !== null ? skuPrice - detail.price : 0;
+  const options =
+    detail.skus.length > 1
+      ? [
+          {
+            id: optionId,
+            label: '옵션',
+            required: true,
+            choices: detail.skus.map((sku) => ({
+              id: sku.id,
+              label: sku.optionName,
+              priceDelta: getSkuPriceDelta(sku.price),
+            })),
+          },
+        ]
+      : [];
+
+  return {
+    id: detail.id,
+    name: detail.name,
+    brand: detail.brand ?? '',
+    categoryId: detail.categoryId ?? '',
+    price: detail.price,
+    listPrice: detail.listPrice,
+    priceVisible: detail.priceVisible,
+    stockStatus: detail.stockStatus,
+    thumbnailUrl: detail.thumbnailUrl,
+    summary: detail.summary ?? '',
+    detailDescription: detail.detailDescription,
+    detailDescriptionFormat: detail.detailDescriptionFormat,
+    modelName: detail.modelName,
+    images: detail.images,
+    options,
+    skus: detail.skus.map((sku) => ({
+      id: sku.id,
+      optionLabels: detail.skus.length > 1 ? [`옵션: ${sku.optionName}`] : [],
+      priceDelta: getSkuPriceDelta(sku.price),
+      isAvailable: !sku.soldOut && sku.price !== null,
+      imageUrl: null,
+    })),
+    specifications: detail.specifications,
+    certifications: detail.certifications,
+    shipping: {
+      method: '',
+      estimate: detail.shippingEstimate ?? '',
+      // 레거시 Product 타입이 숫자를 요구하지만 장바구니 화면은 배송비를 사용하지 않습니다.
+      fee: 0,
+      countryOfOrigin: detail.countryOfOrigin ?? '',
+      policy: '',
+    },
+    purchaseNotices: [],
+    rating: detail.rating,
+    reviewCount: detail.reviewCount,
+    createdAt: '',
+    isFeatured: detail.isFeatured,
+  };
+}
+
+function toCartProduct(detail: ProductDetailItem): Product {
+  return 'kind' in detail ? mapApiProductDetailToProduct(detail) : detail;
 }
 
 function serializeStoredCartSnapshot(storedLines: readonly StoredCartLine[]): string {
@@ -299,13 +364,17 @@ export function CartProvider({ children }: { children: ReactNode }) {
       const restoredResults = await Promise.all(
         storedLines.map(async (storedLine) => {
           try {
-            const product = await queryClient.fetchQuery({
+            const productDetail = await queryClient.fetchQuery({
               queryKey: queryKeys.products.detail(storedLine.productId),
               queryFn: async ({ signal }) =>
-                (await getShopApi()).products.getById(storedLine.productId, { signal }),
+                (await getShopApi()).products.getDetailById(storedLine.productId, { signal }),
               // 복원 시 캐시가 신선해도 최신 옵션 가용성을 확인하려고 다시 조회합니다.
               staleTime: 0,
             });
+            if ('kind' in productDetail && productDetail.skus.length === 0) {
+              return { status: 'failed' as const };
+            }
+            const product = toCartProduct(productDetail);
             // 옵션 문구는 최신 상품 기준으로 갱신합니다. 옵션이 사라졌으면 저장 문구를 남기고,
             // groupCartItems가 '주문할 수 없는 상품'(optionUnavailable)으로 분리합니다.
             const optionResolution = resolveCartOption(product, storedLine.optionId);

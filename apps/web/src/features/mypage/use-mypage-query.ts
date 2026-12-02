@@ -1,9 +1,74 @@
 'use client';
 import { queryKeys } from '@eum/api/query-keys';
 import { useQuery } from '@tanstack/react-query';
+import type { ApiProductDetail, Product, ProductDetailItem } from '@eum/api/types';
 import { getShopApi } from '@/lib/shop-api';
 import { getWebApiConfig } from '@/lib/api-config';
 import type { MyPageData, MyPageDataScope } from './mypage-data';
+
+function mapApiProductDetailToProduct(detail: ApiProductDetail): Product {
+  const optionId = 'server-sku';
+  const getSkuPriceDelta = (skuPrice: number | null) =>
+    detail.price !== null && skuPrice !== null ? skuPrice - detail.price : 0;
+  const options =
+    detail.skus.length > 1
+      ? [
+          {
+            id: optionId,
+            label: '옵션',
+            required: true,
+            choices: detail.skus.map((sku) => ({
+              id: sku.id,
+              label: sku.optionName,
+              priceDelta: getSkuPriceDelta(sku.price),
+            })),
+          },
+        ]
+      : [];
+
+  return {
+    id: detail.id,
+    name: detail.name,
+    brand: detail.brand ?? '',
+    categoryId: detail.categoryId ?? '',
+    price: detail.price,
+    listPrice: detail.listPrice,
+    priceVisible: detail.priceVisible,
+    stockStatus: detail.stockStatus,
+    thumbnailUrl: detail.thumbnailUrl,
+    summary: detail.summary ?? '',
+    detailDescription: detail.detailDescription,
+    detailDescriptionFormat: detail.detailDescriptionFormat,
+    modelName: detail.modelName,
+    images: detail.images,
+    options,
+    skus: detail.skus.map((sku) => ({
+      id: sku.id,
+      optionLabels: detail.skus.length > 1 ? [`옵션: ${sku.optionName}`] : [],
+      priceDelta: getSkuPriceDelta(sku.price),
+      isAvailable: !sku.soldOut && sku.price !== null,
+      imageUrl: null,
+    })),
+    specifications: detail.specifications,
+    certifications: detail.certifications,
+    shipping: {
+      method: '',
+      estimate: detail.shippingEstimate ?? '',
+      fee: 0,
+      countryOfOrigin: detail.countryOfOrigin ?? '',
+      policy: '',
+    },
+    purchaseNotices: [],
+    rating: detail.rating,
+    reviewCount: detail.reviewCount,
+    createdAt: '',
+    isFeatured: detail.isFeatured,
+  };
+}
+
+function toCollectionProduct(detail: ProductDetailItem): Product {
+  return 'kind' in detail ? mapApiProductDetailToProduct(detail) : detail;
+}
 
 /** 현재 화면에서 사용하는 API만 요청해 무관한 실패가 화면에 섞이지 않게 합니다. */
 export function useMyPageData(
@@ -25,19 +90,25 @@ export function useMyPageData(
 
       if (isCollection) {
         const productResults = await Promise.allSettled(
-          uniqueProductIds.map((productId) => api.products.getById(productId, { signal })),
+          uniqueProductIds.map((productId) => api.products.getDetailById(productId, { signal })),
         );
         if (signal.aborted) {
           const rejectedProduct = productResults.find((result) => result.status === 'rejected');
           if (rejectedProduct?.status === 'rejected') throw rejectedProduct.reason;
         }
-        const products = productResults.flatMap((result) =>
-          result.status === 'fulfilled' ? [result.value] : [],
-        );
+        const products: Product[] = [];
         const unavailableProductIds: string[] = [];
         productResults.forEach((result, index) => {
           const productId = uniqueProductIds[index];
-          if (result.status === 'rejected' && productId) unavailableProductIds.push(productId);
+          if (result.status === 'rejected') {
+            if (productId) unavailableProductIds.push(productId);
+            return;
+          }
+          if ('kind' in result.value && result.value.skus.length === 0) {
+            if (productId) unavailableProductIds.push(productId);
+            return;
+          }
+          products.push(toCollectionProduct(result.value));
         });
 
         return {
@@ -106,9 +177,15 @@ export function useMyPageData(
       const needsCoupons = !isRealMode && (scope === 'dashboard' || scope === 'coupons');
       const needsPoints = !isRealMode && scope === 'points' && member.pointBalance !== undefined;
       const needsAddresses = scope === 'addresses' || scope === 'claim-new';
+      const buyerOrders =
+        needsOrders && api.orders.listBuyerSummaries
+          ? await api.orders.listBuyerSummaries(0, { signal })
+          : undefined;
 
       const [orders, claims, coupons, points, addresses] = await Promise.all([
-        needsOrders ? api.orders.listByMember(member.id, { signal }) : Promise.resolve([]),
+        needsOrders && !api.orders.listBuyerSummaries
+          ? api.orders.listByMember(member.id, { signal })
+          : Promise.resolve([]),
         needsClaims ? api.claims.listByMember(member.id, { signal }) : Promise.resolve([]),
         needsCoupons
           ? scope === 'coupons'
@@ -122,6 +199,7 @@ export function useMyPageData(
 
       return {
         member,
+        ...(buyerOrders ? { buyerOrders } : {}),
         orders,
         claims,
         coupons,

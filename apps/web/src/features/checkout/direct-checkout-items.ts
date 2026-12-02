@@ -57,9 +57,32 @@ export function getCartItemIdsToRemoveAfterCheckout(
 
 /** cart와 direct checkout 줄을 서버 주문 입력의 공통 상품 형태로 바꿉니다. */
 export function buildCheckoutOrderLines(items: readonly CartItem[]): CreateOrderInput['lines'] {
-  return items.map(({ productId, quantity, optionId }) => ({
-    productId,
-    quantity,
-    optionId,
-  }));
+  return items.map((item) => {
+    const { product, productId, quantity, optionId } = item;
+    const isServerSkuProduct = product.options.some((option) => option.id === 'server-sku');
+    const onlySku = product.skus?.length === 1 ? product.skus[0] : undefined;
+    const hasImplicitServerSku =
+      product.options.length === 0 &&
+      onlySku?.optionLabels.length === 0 &&
+      onlySku !== undefined &&
+      /^[1-9]\d*$/.test(onlySku.id) &&
+      Number.isSafeInteger(Number(onlySku.id));
+
+    if (!isServerSkuProduct && !hasImplicitServerSku) {
+      return { productId, quantity, optionId };
+    }
+
+    const option = resolveCartOption(product, optionId);
+    const skuId = option.isAvailable ? option.sku?.id : undefined;
+    const hasValidSkuId =
+      skuId !== undefined && /^[1-9]\d*$/.test(skuId) && Number.isSafeInteger(Number(skuId));
+
+    return {
+      productId,
+      quantity,
+      optionId,
+      // Real API rejects a missing SKU ID before sending the order request; null keeps this fail-closed.
+      skuId: hasValidSkuId ? skuId : null,
+    };
+  });
 }

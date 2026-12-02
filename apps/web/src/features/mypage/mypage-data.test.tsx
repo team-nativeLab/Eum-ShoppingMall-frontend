@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { queryKeys } from '@eum/api/query-keys';
 import { renderHook, waitFor } from '@testing-library/react';
+import type { ApiProductDetail } from '@eum/api/types';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCollectionProductIds, useMyPageData } from './mypage-data';
@@ -14,11 +15,16 @@ const apiMocks = vi.hoisted(() => ({
   couponsList: vi.fn(),
   pointsList: vi.fn(),
   addressesList: vi.fn(),
-  productById: vi.fn(),
+  productDetailById: vi.fn(),
+  listBuyerSummaries: vi.fn(),
 }));
+const apiModeMock = vi.hoisted(() => ({ mode: 'mock' as 'mock' | 'real' }));
 
 vi.mock('@/lib/shop-api', () => ({
   getShopApi: apiMocks.getShopApi,
+}));
+vi.mock('@/lib/api-config', () => ({
+  getWebApiConfig: () => ({ mode: apiModeMock.mode }),
 }));
 
 function createWrapper() {
@@ -34,6 +40,7 @@ function createWrapper() {
 describe('useMyPageData', () => {
   beforeEach(() => {
     Object.values(apiMocks).forEach((mock) => mock.mockReset());
+    apiModeMock.mode = 'mock';
     apiMocks.membersList.mockResolvedValue([
       { id: 'member-a', name: '목 회원', email: 'member@example.com', pointBalance: 0 },
     ]);
@@ -48,7 +55,7 @@ describe('useMyPageData', () => {
     apiMocks.couponsList.mockResolvedValue([]);
     apiMocks.pointsList.mockResolvedValue([]);
     apiMocks.addressesList.mockResolvedValue([]);
-    apiMocks.productById.mockResolvedValue({ id: 'product-a', name: '목 상품' });
+    apiMocks.productDetailById.mockResolvedValue({ id: 'product-a', name: '목 상품' });
     apiMocks.getShopApi.mockResolvedValue({
       members: { getCurrent: apiMocks.currentMember, list: apiMocks.membersList },
       orders: { listByMember: apiMocks.ordersList },
@@ -60,7 +67,7 @@ describe('useMyPageData', () => {
       },
       points: { list: apiMocks.pointsList },
       addresses: { list: apiMocks.addressesList },
-      products: { getById: apiMocks.productById },
+      products: { getDetailById: apiMocks.productDetailById },
     });
   });
 
@@ -85,11 +92,11 @@ describe('useMyPageData', () => {
     expect(result.current.data?.products).toEqual([{ id: 'product-a', name: '목 상품' }]);
     expect(apiMocks.membersList).not.toHaveBeenCalled();
     expect(apiMocks.ordersList).not.toHaveBeenCalled();
-    expect(apiMocks.productById).toHaveBeenCalledWith('product-a', expect.anything());
+    expect(apiMocks.productDetailById).toHaveBeenCalledWith('product-a', expect.anything());
   });
 
   it('a failed product lookup remains visible and can be retried from its warning', async () => {
-    apiMocks.productById
+    apiMocks.productDetailById
       .mockRejectedValueOnce(new Error('상품 API 실패'))
       .mockResolvedValueOnce({ id: 'product-b', name: '목 상품 B' });
 
@@ -124,7 +131,143 @@ describe('useMyPageData', () => {
     expect(apiMocks.couponsList).not.toHaveBeenCalled();
     expect(apiMocks.pointsList).not.toHaveBeenCalled();
     expect(apiMocks.addressesList).not.toHaveBeenCalled();
-    expect(apiMocks.productById).not.toHaveBeenCalled();
+    expect(apiMocks.productDetailById).not.toHaveBeenCalled();
+  });
+
+  it('maps real detail SKU fields for a collection product without changing mock Product shape', async () => {
+    const apiProductDetail: ApiProductDetail = {
+      kind: 'api-detail',
+      id: 'product-api',
+      name: '실제 상품',
+      brand: null,
+      categoryId: null,
+      price: 12000,
+      listPrice: null,
+      priceVisible: true,
+      stockStatus: 'inStock',
+      thumbnailUrl: null,
+      summary: null,
+      detailDescription: '',
+      detailDescriptionFormat: 'plain',
+      modelName: null,
+      images: [],
+      skus: [{ id: 'sku-large', optionName: '대형', price: 14500, soldOut: false }],
+      specifications: [],
+      certifications: [],
+      countryOfOrigin: null,
+      shippingEstimate: null,
+      rating: null,
+      reviewCount: 0,
+      isFeatured: false,
+      todayDeal: false,
+    };
+    apiMocks.productDetailById.mockResolvedValue(apiProductDetail);
+
+    const { Wrapper } = createWrapper();
+    const { result } = renderHook(() => useMyPageData(['product-api'], 'wishlist', 'member-a'), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(result.current.data?.products).toMatchObject([
+      {
+        id: 'product-api',
+        price: 12000,
+        options: [],
+        skus: [{ id: 'sku-large', optionLabels: [], priceDelta: 2500, isAvailable: true }],
+      },
+    ]);
+    expect(result.current.data?.unavailableProductIds).toEqual([]);
+  });
+
+  it('marks a real collection product with no SKUs unavailable instead of returning a purchasable product', async () => {
+    apiMocks.productDetailById.mockResolvedValue({
+      kind: 'api-detail',
+      id: 'product-no-skus',
+      name: '판매 옵션 없는 상품',
+      brand: null,
+      categoryId: null,
+      price: 12000,
+      listPrice: null,
+      priceVisible: true,
+      stockStatus: 'inStock',
+      thumbnailUrl: null,
+      summary: null,
+      detailDescription: '',
+      detailDescriptionFormat: 'plain',
+      modelName: null,
+      images: [],
+      skus: [],
+      specifications: [],
+      certifications: [],
+      countryOfOrigin: null,
+      shippingEstimate: null,
+      rating: null,
+      reviewCount: 0,
+      isFeatured: false,
+      todayDeal: false,
+    } satisfies ApiProductDetail);
+
+    const { Wrapper } = createWrapper();
+    const { result } = renderHook(() => useMyPageData(['product-no-skus'], 'wishlist', 'member-a'), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(result.current.data?.products).toEqual([]);
+    expect(result.current.data?.unavailableProductIds).toEqual(['product-no-skus']);
+  });
+
+  it('keeps buyer orders page based so the screen can request later pages on demand', async () => {
+    apiModeMock.mode = 'real';
+    const buyerOrders = {
+      items: [
+        {
+          orderNo: 'ORD-001',
+          status: 'PAID' as const,
+          orderName: '안전모 외 1건',
+          totalAmount: 10000,
+          createdAt: '2026-11-30T09:00:00',
+          cancellable: true,
+        },
+      ],
+      page: 0,
+      pageSize: 20,
+      totalCount: 21,
+    };
+    apiMocks.listBuyerSummaries.mockResolvedValue(buyerOrders);
+    apiMocks.getShopApi.mockResolvedValue({
+      members: { getCurrent: apiMocks.currentMember },
+      orders: { listBuyerSummaries: apiMocks.listBuyerSummaries },
+    });
+
+    const { Wrapper } = createWrapper();
+    const { result } = renderHook(() => useMyPageData([], 'orders', 'member-a'), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(result.current.data?.buyerOrders).toEqual(buyerOrders);
+    expect(apiMocks.listBuyerSummaries).toHaveBeenCalledWith(
+      0,
+      expect.objectContaining({ signal: expect.anything() }),
+    );
+  });
+
+  it('keeps the real order API unavailable guard when the optional method is missing', async () => {
+    apiModeMock.mode = 'real';
+    apiMocks.getShopApi.mockResolvedValue({
+      members: { getCurrent: apiMocks.currentMember },
+      orders: {},
+    });
+
+    const { Wrapper } = createWrapper();
+    const { result } = renderHook(() => useMyPageData([], 'orders', 'member-a'), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    expect(result.current.error).toEqual(new Error('실제 주문 목록 API를 사용할 수 없습니다.'));
   });
 
   it('does not request point history when the member balance is not provided', async () => {

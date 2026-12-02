@@ -4,7 +4,7 @@ import { ApiError, INQUIRY_EMAIL_PATTERN, InquirySubmitUnconfirmedError } from '
 import { queryKeys } from '@eum/api/query-keys';
 import { resolveCartOption } from '@eum/api/cart';
 import type { InquirySubmitInput } from '@eum/api/shop-api';
-import type { Faq, Inquiry, Notice, Product } from '@eum/api/types';
+import type { ApiProductDetail, Faq, Inquiry, Notice, ProductDetailItem } from '@eum/api/types';
 import { Badge } from '@eum/ui/components/Badge';
 import { Button } from '@eum/ui/components/Button';
 import { Checkbox } from '@eum/ui/components/Checkbox';
@@ -24,9 +24,14 @@ import { getShopApi } from '@/lib/shop-api';
 import { SupportQueryError, SupportShell } from './support-shell';
 
 interface InquiryProductContext {
-  product: Product;
+  productId: string;
+  productName: string;
   optionLabel: string | null;
   quantity: number;
+}
+
+function isApiProductDetail(product: ProductDetailItem): product is ApiProductDetail {
+  return 'kind' in product && product.kind === 'api-detail';
 }
 
 const PAGE_SIZE = 10;
@@ -623,34 +628,56 @@ function InquiryForm({
     queryFn: async ({ signal }): Promise<InquiryProductContext[]> => {
       const api = await getShopApi();
       const products = await Promise.all(
-        productIds.slice(0, 20).map((productId) => api.products.getById(productId, { signal })),
+        productIds
+          .slice(0, 20)
+          .map((productId) => api.products.getDetailById(productId, { signal })),
       );
       return products.map((product, index) => {
         const rawOptionId = optionIds[index] || null;
-        const option = rawOptionId ? resolveCartOption(product, rawOptionId) : null;
-        if (rawOptionId && !option?.isAvailable) {
-          throw new Error(
-            '선택한 상품 옵션을 확인할 수 없습니다. 상품 페이지에서 다시 문의해 주세요.',
-          );
+        let optionLabel: string | null = null;
+        if (isApiProductDetail(product)) {
+          const onlySku = product.skus.length === 1 ? product.skus[0] : undefined;
+          const selectedSku = rawOptionId
+            ? product.skus.find(
+                (candidate) =>
+                  candidate.id === rawOptionId || `server-sku:${candidate.id}` === rawOptionId,
+              )
+            : onlySku;
+          if (rawOptionId && !selectedSku) {
+            throw new Error(
+              '선택한 상품 옵션을 확인할 수 없습니다. 상품 페이지에서 다시 문의해 주세요.',
+            );
+          }
+          if (selectedSku) {
+            optionLabel = selectedSku.optionName;
+          }
+        } else if (rawOptionId) {
+          const option = resolveCartOption(product, rawOptionId);
+          if (!option.isAvailable)
+            throw new Error(
+              '선택한 상품 옵션을 확인할 수 없습니다. 상품 페이지에서 다시 문의해 주세요.',
+            );
+          optionLabel = option.optionLabel;
         }
         const rawQuantity = Number(quantities[index]);
         const quantity = Number.isFinite(rawQuantity)
           ? Math.min(999, Math.max(1, Math.floor(rawQuantity)))
           : 1;
         return {
-          product,
-          optionLabel: option?.isAvailable ? option.optionLabel : null,
+          productId: product.id,
+          productName: product.name,
+          optionLabel,
           quantity,
         };
       });
     },
   });
   const productContext = productQuery.data ?? [];
-  const productNames = [...new Set(productContext.map(({ product }) => product.name))];
+  const productNames = [...new Set(productContext.map(({ productName }) => productName))];
   const canonicalProductText = productContext
     .map(
-      ({ product, optionLabel, quantity }) =>
-        `- ${product.name}${optionLabel ? ` (${optionLabel})` : ''} · 수량 ${quantity}`,
+      ({ productName, optionLabel, quantity }) =>
+        `- ${productName}${optionLabel ? ` (${optionLabel})` : ''} · 수량 ${quantity}`,
     )
     .join('\n');
 
@@ -876,9 +903,9 @@ function InquiryForm({
             ) : null}
             {productContext.length ? (
               <ul className="mt-8 space-y-4 text-body-s text-text-2">
-                {productContext.map(({ product, optionLabel, quantity }, index) => (
-                  <li key={`${product.id}-${optionIds[index] || 'default'}-${index}`}>
-                    {product.name}
+                {productContext.map(({ productId, productName, optionLabel, quantity }, index) => (
+                  <li key={`${productId}-${optionIds[index] || 'default'}-${index}`}>
+                    {productName}
                     {optionLabel ? ` · ${optionLabel}` : ''} · 수량 {quantity}
                   </li>
                 ))}
