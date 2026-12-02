@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tan
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { acceptedOrderNoticeStorageKey } from '@/features/checkout/accepted-order-notice';
+import { orderRetryStorageKey } from '@/features/checkout/order-idempotency-storage';
 import { getMemberAuth } from '@/lib/member-auth';
 import { MemberSessionProvider, useMemberSession } from './member-session';
 import { MyPageShell } from '@/features/mypage/mypage-shell';
@@ -155,6 +157,78 @@ describe('member inquiry cache privacy', () => {
       expect(queryClient.getQueryData(queryKeys.coupons.byMember(firstMember.id))).toBeUndefined();
       expect(queryClient.getQueryData(queryKeys.coupons.byMember(secondMember.id))).toBeUndefined();
     });
+  });
+
+  /** 미확인 표식과 접수 알림을 회원별 키에 넣습니다. 일반 재시도 키는 페이지 메모리에만 있어 저장하지 않습니다. */
+  function seedOrderRetryState() {
+    const unknownAttempt = {
+      memberId: firstMember.id,
+      state: 'unknown',
+      attemptedAt: '2026-12-01T10:00:00.000Z',
+    };
+    window.localStorage.setItem(
+      orderRetryStorageKey(firstMember.id),
+      JSON.stringify(unknownAttempt),
+    );
+    window.localStorage.setItem(
+      acceptedOrderNoticeStorageKey(firstMember.id),
+      JSON.stringify({
+        kind: 'accepted',
+        memberId: firstMember.id,
+        orderNo: 'ORDER-ACCEPTED-1',
+        createdAt: '2026-12-01T10:00:00.000Z',
+      }),
+    );
+    return unknownAttempt;
+  }
+
+  function readRecord(storageKey: string): unknown {
+    const raw = window.localStorage.getItem(storageKey);
+    return raw === null ? undefined : JSON.parse(raw);
+  }
+
+  it('로그아웃하면 일반 재시도 키와 이전 회원의 접수 알림은 지우고 확인 필요 기록은 남긴다', async () => {
+    renderSession(<SessionProbe />);
+    await screen.findByText('첫 회원');
+    const unknownAttempt = seedOrderRetryState();
+
+    fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
+
+    await waitFor(() => {
+      expect(readRecord(acceptedOrderNoticeStorageKey(firstMember.id))).toBeUndefined();
+    });
+    expect(readRecord(orderRetryStorageKey(firstMember.id))).toEqual(unknownAttempt);
+  });
+
+  it('회원이 전환되면 일반 재시도 키와 이전 회원의 접수 알림은 지우고 확인 필요 기록은 남긴다', async () => {
+    renderSession(<SessionProbe />);
+    await screen.findByText('첫 회원');
+    const unknownAttempt = seedOrderRetryState();
+
+    fireEvent.click(screen.getByRole('button', { name: '회원 전환' }));
+
+    await screen.findByText('다른 회원');
+    expect(readRecord(acceptedOrderNoticeStorageKey(firstMember.id))).toBeUndefined();
+    expect(readRecord(orderRetryStorageKey(firstMember.id))).toEqual(unknownAttempt);
+  });
+
+  it('세션이 만료되면 일반 재시도 키와 이전 회원의 접수 알림은 지우고 확인 필요 기록은 남긴다', async () => {
+    renderSession(<SessionProbe />);
+    await screen.findByText('첫 회원');
+    const unknownAttempt = seedOrderRetryState();
+    vi.mocked(getMemberAuth).mockResolvedValue({
+      getCurrentUser: vi.fn(async (): Promise<Member> => {
+        throw new Error('session expired');
+      }),
+      logout: vi.fn(async () => undefined),
+    } as never);
+
+    fireEvent.click(screen.getByRole('button', { name: '세션 다시 확인' }));
+
+    await waitFor(() => {
+      expect(readRecord(acceptedOrderNoticeStorageKey(firstMember.id))).toBeUndefined();
+    });
+    expect(readRecord(orderRetryStorageKey(firstMember.id))).toEqual(unknownAttempt);
   });
 
   it('switching member removes the previous member inquiry cache', async () => {

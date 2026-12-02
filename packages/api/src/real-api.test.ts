@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRealApi } from './real-api';
+import { ApiError } from './errors';
 import { buildMockConfig } from './test-fixtures';
 import type { AdminBrandInput, AdminSupplierInput } from './shop-api';
+import type { Address, CreateOrderInput } from './types';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -3444,6 +3446,570 @@ describe('real ShopApi stubs', () => {
     await expect(
       api.adminMembers.updateStatus('7', 'SUSPENDED', 'r'.repeat(201)),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('real ShopApi orders.create', () => {
+  const baseUrl = 'https://api.example.test';
+  const shippingAddress: Address = {
+    id: 'address-1',
+    label: '집',
+    recipientName: '홍길동',
+    phone: '010-1234-5678',
+    postalCode: '12345',
+    address1: '서울시 강남구',
+    address2: '101동',
+    isDefault: true,
+  };
+
+  function createInput(overrides: Partial<CreateOrderInput> = {}): CreateOrderInput {
+    return {
+      idempotencyKey: 'order-key-1',
+      lines: [{ productId: '12', quantity: 2, optionId: 'size:m', skuId: '1201' }],
+      shippingAddress,
+      deliveryRequest: '문 앞에 놓아 주세요',
+      paymentMethod: 'bankTransfer',
+      couponId: null,
+      pointsToUse: 0,
+      ...overrides,
+    };
+  }
+
+  function jsonResponse(body: unknown, status = 200) {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+
+  function envelope(data: unknown) {
+    return { success: true, code: 'SUCCESS', message: 'OK', data };
+  }
+
+  const createdOrder = {
+    orderNo: 'EUM-ORDER-1',
+    orderName: '안전모 외 1건',
+    amount: 15000,
+    expiresAt: '2026-12-02T10:00:00+09:00',
+  };
+
+  function orderDetail(overrides: Record<string, unknown> = {}) {
+    return {
+      orderNo: 'EUM-ORDER-1',
+      status: 'PENDING',
+      orderName: '안전모 외 1건',
+      totalAmount: 15000,
+      createdAt: '2026-12-01T10:00:00+09:00',
+      cancellable: false,
+      itemAmount: 12000,
+      discountAmount: 0,
+      shippingFee: 3000,
+      shippingAddress: null,
+      courier: null,
+      trackingNumber: null,
+      items: [],
+      ...overrides,
+    };
+  }
+
+  /** POST 응답은 주문 생성 결과, GET 응답은 상세 응답을 돌려주는 fetch 대역 */
+  function stubOrderFetch(
+    detailResponse: () => Response = () => jsonResponse(envelope(orderDetail())),
+  ) {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      if (String(input).endsWith('/api/v1/orders/EUM-ORDER-1')) return detailResponse();
+      return jsonResponse(envelope(createdOrder), 201);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  function createApi(options: Parameters<typeof createRealApi>[1] = {}) {
+    return createRealApi(buildMockConfig({ mode: 'real', baseUrl }), {
+      getAuthorizationHeader: async () => 'Bearer member-access',
+      ...options,
+    });
+  }
+
+  function postCalls(fetchMock: ReturnType<typeof stubOrderFetch>) {
+    return fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
+  }
+
+  it('sends only items and delivery to POST /api/v1/orders', async () => {
+    const fetchMock = stubOrderFetch();
+    const api = createApi();
+
+    await expect(api.orders.create(createInput())).resolves.toMatchObject({
+      orderNumber: 'EUM-ORDER-1',
+    });
+
+    const [postUrl, postInit] = fetchMock.mock.calls[0] ?? [];
+    expect(String(postUrl)).toBe(`${baseUrl}/api/v1/orders`);
+    expect(postInit?.method).toBe('POST');
+    expect(JSON.parse(String(postInit?.body))).toEqual({
+      items: [{ skuId: 1201, quantity: 2 }],
+      delivery: {
+        recipient: '홍길동',
+        recipientPhone: '010-1234-5678',
+        zipCode: '12345',
+        address: '서울시 강남구',
+        addressDetail: '101동',
+        deliveryRequest: '문 앞에 놓아 주세요',
+      },
+    });
+  });
+
+  it('omits empty addressDetail and deliveryRequest keys from the delivery body', async () => {
+    const fetchMock = stubOrderFetch();
+    const api = createApi();
+
+    await api.orders.create(
+      createInput({
+        shippingAddress: { ...shippingAddress, address2: '   ' },
+        deliveryRequest: '',
+      }),
+    );
+
+    const body: unknown = JSON.parse(String(postCalls(fetchMock)[0]?.[1]?.body));
+    expect(body).toMatchObject({ delivery: { recipient: '홍길동' } });
+    expect(body).toEqual({
+      items: [{ skuId: 1201, quantity: 2 }],
+      delivery: {
+        recipient: '홍길동',
+        recipientPhone: '010-1234-5678',
+        zipCode: '12345',
+        address: '서울시 강남구',
+      },
+    });
+  });
+
+  it('sends the delivery request text as typed without changing it', async () => {
+    const fetchMock = stubOrderFetch();
+    const api = createApi();
+
+    await api.orders.create(createInput({ deliveryRequest: '경비실에 맡겨 주세요' }));
+
+    expect(JSON.parse(String(postCalls(fetchMock)[0]?.[1]?.body))).toMatchObject({
+      delivery: { deliveryRequest: '경비실에 맡겨 주세요' },
+    });
+  });
+
+  it('sends the Idempotency-Key, Authorization header, and omit credentials on the POST', async () => {
+    const fetchMock = stubOrderFetch();
+    const api = createApi();
+
+    await api.orders.create(createInput());
+
+    const [, postInit] = postCalls(fetchMock)[0] ?? [];
+    const headers = new Headers(postInit?.headers);
+    expect(headers.get('idempotency-key')).toBe('order-key-1');
+    expect(headers.get('authorization')).toBe('Bearer member-access');
+    expect(postInit?.credentials).toBe('omit');
+  });
+
+  it('reuses the same Idempotency-Key when the authorization retry runs again after 401', async () => {
+    let postAttempt = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      if (String(input).endsWith('/api/v1/orders/EUM-ORDER-1'))
+        return jsonResponse(envelope(orderDetail()));
+      postAttempt += 1;
+      if (postAttempt === 1)
+        return jsonResponse(
+          { success: false, code: 'TOKEN_EXPIRED', message: '만료', data: null },
+          401,
+        );
+      return jsonResponse(envelope(createdOrder), 201);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const withAuthorization = async <T>(request: (authorization: string) => Promise<T>) => {
+      try {
+        return await request('Bearer expired-token');
+      } catch (error) {
+        if (error instanceof ApiError && error.serverCode === 'TOKEN_EXPIRED')
+          return request('Bearer fresh-token');
+        throw error;
+      }
+    };
+    const api = createApi({ withAuthorization });
+
+    await expect(api.orders.create(createInput())).resolves.toMatchObject({
+      orderNumber: 'EUM-ORDER-1',
+    });
+
+    const attempts = postCalls(fetchMock);
+    expect(attempts).toHaveLength(2);
+    expect(attempts.map(([, init]) => new Headers(init?.headers).get('idempotency-key'))).toEqual([
+      'order-key-1',
+      'order-key-1',
+    ]);
+    expect(new Headers(attempts[1]?.[1]?.headers).get('authorization')).toBe('Bearer fresh-token');
+  });
+
+  it.each([
+    ['undefined', undefined],
+    ['빈 문자열', ''],
+    ['공백만', '   '],
+  ])(
+    'fails with VALIDATION and makes no request when the idempotency key is %s',
+    async (_label, key) => {
+      const fetchMock = stubOrderFetch();
+      const api = createApi();
+
+      await expect(api.orders.create(createInput({ idempotencyKey: key }))).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['빈 주문 줄', { lines: [] }],
+    [
+      '51개 줄',
+      {
+        lines: Array.from({ length: 51 }, (_, index) => ({
+          productId: '12',
+          quantity: 1,
+          optionId: null,
+          skuId: String(1000 + index),
+        })),
+      },
+    ],
+    [
+      '같은 skuId 중복',
+      {
+        lines: [
+          { productId: '12', quantity: 1, optionId: null, skuId: '1201' },
+          { productId: '13', quantity: 1, optionId: null, skuId: '1201' },
+        ],
+      },
+    ],
+    ['수량 0', { lines: [{ productId: '12', quantity: 0, optionId: null, skuId: '1201' }] }],
+    [
+      '수량 1000000001',
+      { lines: [{ productId: '12', quantity: 1000000001, optionId: null, skuId: '1201' }] },
+    ],
+    ['skuId 누락', { lines: [{ productId: '12', quantity: 1, optionId: null, skuId: undefined }] }],
+    [
+      'skuId가 양의 정수가 아님',
+      { lines: [{ productId: '12', quantity: 1, optionId: null, skuId: '0' }] },
+    ],
+    [
+      'skuId가 숫자가 아닌 문자열',
+      { lines: [{ productId: '12', quantity: 1, optionId: null, skuId: 'size:m' }] },
+    ],
+  ])(
+    'fails with VALIDATION and makes no request for line problem: %s',
+    async (_label, overrides) => {
+      const fetchMock = stubOrderFetch();
+      const api = createApi();
+
+      await expect(api.orders.create(createInput(overrides))).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['쿠폰 적용', { couponId: 'coupon-1' }],
+    ['적립금 사용', { pointsToUse: 500 }],
+  ])(
+    'fails with VALIDATION and makes no request when %s is requested',
+    async (_label, overrides) => {
+      const fetchMock = stubOrderFetch();
+      const api = createApi();
+
+      await expect(api.orders.create(createInput(overrides))).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['잘못된 연락처', { phone: '02-12' }, 'delivery.recipientPhone'],
+    ['잘못된 우편번호', { postalCode: '1234' }, 'delivery.zipCode'],
+    ['받는 분 이름 51자', { recipientName: '가'.repeat(51) }, 'delivery.recipient'],
+    ['주소 201자', { address1: '가'.repeat(201) }, 'delivery.address'],
+    ['상세 주소 201자', { address2: '나'.repeat(201) }, 'delivery.addressDetail'],
+  ])(
+    'fails with VALIDATION and makes no request for %s',
+    async (_label, addressOverrides, field) => {
+      const fetchMock = stubOrderFetch();
+      const api = createApi();
+
+      await expect(
+        api.orders.create(
+          createInput({ shippingAddress: { ...shippingAddress, ...addressOverrides } }),
+        ),
+      ).rejects.toMatchObject({
+        code: 'VALIDATION',
+        fieldErrors: [{ field }],
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['201 data 누락', { success: true, code: 'SUCCESS', message: 'OK' }],
+    ['amount 음수', envelope({ ...createdOrder, amount: -1 })],
+    ['amount 소수', envelope({ ...createdOrder, amount: 1.5 })],
+    ['expiresAt 잘못됨', envelope({ ...createdOrder, expiresAt: 'not-a-date' })],
+    ['orderNo 빈 문자열', envelope({ ...createdOrder, orderNo: '' })],
+  ])('rejects a 201 response with %s as INVALID_RESPONSE', async (_label, responseBody) => {
+    const fetchMock = vi.fn(async () => jsonResponse(responseBody, 201));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createApi();
+
+    await expect(api.orders.create(createInput())).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a non-JSON 201 response as INVALID_RESPONSE', async () => {
+    const fetchMock = vi.fn(async () => new Response('<html>created</html>', { status: 201 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createApi();
+
+    await expect(api.orders.create(createInput())).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the server field errors of a 400 response', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          success: false,
+          code: 'INVALID_INPUT',
+          message: '입력값이 올바르지 않습니다.',
+          data: null,
+          errors: [{ field: 'delivery.zipCode', reason: '우편번호 형식이 올바르지 않습니다.' }],
+        },
+        400,
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createApi();
+
+    await expect(api.orders.create(createInput())).rejects.toMatchObject({
+      code: 'HTTP',
+      status: 400,
+      fieldErrors: [{ field: 'delivery.zipCode', reason: '우편번호 형식이 올바르지 않습니다.' }],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      '429',
+      () =>
+        jsonResponse(
+          { success: false, code: 'TOO_MANY_REQUESTS', message: '요청이 많습니다.', data: null },
+          429,
+        ),
+    ],
+    [
+      '500',
+      () =>
+        jsonResponse({ success: false, code: 'INTERNAL', message: '서버 오류', data: null }, 500),
+    ],
+    [
+      '네트워크 실패',
+      () => {
+        throw new TypeError('fetch failed');
+      },
+    ],
+  ])('does not retry the POST automatically after %s', async (_label, respond) => {
+    const fetchMock = vi.fn(async () => respond());
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createApi();
+
+    await expect(api.orders.create(createInput())).rejects.toBeInstanceOf(ApiError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes the caller AbortSignal to the POST request', async () => {
+    const fetchMock = stubOrderFetch();
+    const api = createApi();
+    const controller = new AbortController();
+
+    await api.orders.create(createInput(), { signal: controller.signal });
+
+    expect(postCalls(fetchMock)[0]?.[1]?.signal).toBe(controller.signal);
+  });
+
+  it('loads the order detail after 201 with auth and maps the amount breakdown into the receipt', async () => {
+    const fetchMock = stubOrderFetch();
+    const api = createApi();
+
+    await expect(api.orders.create(createInput())).resolves.toEqual({
+      orderNumber: 'EUM-ORDER-1',
+      paymentTotal: 15000,
+      expiresAt: '2026-12-02T10:00:00+09:00',
+      pointsUsed: 0,
+      productTotal: 12000,
+      discountTotal: 0,
+      shippingFee: 3000,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [detailUrl, detailInit] = fetchMock.mock.calls[1] ?? [];
+    expect(String(detailUrl)).toBe(`${baseUrl}/api/v1/orders/EUM-ORDER-1`);
+    expect(detailInit?.method).toBe('GET');
+    expect(new Headers(detailInit?.headers).get('authorization')).toBe('Bearer member-access');
+    expect(detailInit?.credentials).toBe('omit');
+  });
+
+  it.each([
+    [
+      '상세 조회 500',
+      () =>
+        jsonResponse({ success: false, code: 'INTERNAL', message: '서버 오류', data: null }, 500),
+    ],
+    ['상세 금액 불일치', () => jsonResponse(envelope(orderDetail({ totalAmount: 15001 })))],
+  ])(
+    'still reports the order as created when %s, without breakdown fields',
+    async (_label, detailResponse) => {
+      const fetchMock = stubOrderFetch(detailResponse);
+      const api = createApi();
+
+      const receipt = await api.orders.create(createInput());
+
+      expect(receipt).toEqual({
+        orderNumber: 'EUM-ORDER-1',
+        paymentTotal: 15000,
+        expiresAt: '2026-12-02T10:00:00+09:00',
+        pointsUsed: 0,
+      });
+      expect(receipt).not.toHaveProperty('productTotal');
+      expect(receipt).not.toHaveProperty('discountTotal');
+      expect(receipt).not.toHaveProperty('shippingFee');
+      expect(postCalls(fetchMock)).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ['점 하나', '.'],
+    ['점 두 개', '..'],
+    ['빈 문자열', ''],
+  ])(
+    'treats a 201 with an unsafe orderNo (%s) as accepted-but-unverified and never loads the detail',
+    async (_label, orderNo) => {
+      const fetchMock = vi.fn(async () =>
+        jsonResponse(envelope({ ...createdOrder, orderNo }), 201),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi();
+
+      await expect(api.orders.create(createInput())).rejects.toMatchObject({
+        code: 'INVALID_RESPONSE',
+        serverCode: 'ORDER_ACCEPTED_UNVERIFIED',
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    ['40자', 'A'.repeat(40)],
+    ['밑줄과 하이픈', 'EUM_ORDER-2026_01'],
+    // 길이·문자 집합은 서버 계약이 확인되지 않아 검사하지 않습니다. 경로에는 encodeURIComponent로 넣습니다.
+    ['41자', 'A'.repeat(41)],
+    ['공백 포함', 'EUM ORDER'],
+    ['슬래시 포함', 'EUM/1'],
+  ])('accepts a 201 orderNo of an allowed shape (%s)', async (_label, orderNo) => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? jsonResponse(envelope({ ...createdOrder, orderNo }), 201)
+        : jsonResponse(envelope(orderDetail({ orderNo })), 200),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createApi();
+
+    await expect(api.orders.create(createInput())).resolves.toMatchObject({
+      orderNumber: orderNo,
+    });
+  });
+
+  it('marks a 201 whose body cannot be mapped as accepted-but-unverified', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(envelope({ ...createdOrder, expiresAt: 'not-a-date' }), 201),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createApi();
+
+    await expect(api.orders.create(createInput())).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+      serverCode: 'ORDER_ACCEPTED_UNVERIFIED',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not mark a POST network failure as accepted-but-unverified', async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError('fetch failed');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createApi();
+
+    await expect(api.orders.create(createInput())).rejects.toMatchObject({
+      code: 'NETWORK',
+      serverCode: undefined,
+    });
+  });
+});
+
+describe('real ShopApi buyer order paths', () => {
+  // 상세·취소 경로는 "."과 ".."만 거부하고, 나머지 값은 encodeURIComponent로 경로에 넣습니다(길이·문자 집합 검사 없음).
+  it('상세 조회와 취소는 주문번호를 encodeURIComponent한 기존 경로로 요청한다', async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _options?: RequestInit) =>
+        new Response(JSON.stringify({ success: true, data: {} }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      {
+        getAuthorizationHeader: async () => 'Bearer member-access',
+      },
+    );
+
+    await api.orders.getBuyerDetail?.('EUM-123').catch(() => undefined);
+    await api.orders.cancelBuyerOrder?.('EUM/123').catch(() => undefined);
+
+    const requestedUrls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(requestedUrls).toEqual([
+      'https://api.example.test/api/v1/orders/EUM-123',
+      'https://api.example.test/api/v1/orders/EUM%2F123/cancel',
+    ]);
+  });
+
+  it('주문번호가 "." 또는 ".."이면 상세와 취소 모두 fetch 전에 VALIDATION으로 막는다', async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _options?: RequestInit) =>
+        new Response(JSON.stringify({ success: true, data: {} }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      {
+        getAuthorizationHeader: async () => 'Bearer member-access',
+      },
+    );
+
+    const errors = await Promise.all(
+      ['.', '..'].flatMap((orderNo) => [
+        api.orders.getBuyerDetail?.(orderNo).catch((error: unknown) => error),
+        api.orders.cancelBuyerOrder?.(orderNo).catch((error: unknown) => error),
+      ]),
+    );
+
+    expect(errors).toHaveLength(4);
+    for (const error of errors) expect(error).toMatchObject({ code: 'VALIDATION' });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { acceptedOrderNoticeStorageKey } from '@/features/checkout/accepted-order-notice';
+import { orderRetryStorageKey } from '@/features/checkout/order-idempotency-storage';
 import { WithdrawalPage } from './withdrawal-page';
 
 const sessionMock = vi.hoisted(() => ({
@@ -56,6 +58,36 @@ describe('회원 탈퇴 데모 화면', () => {
       expect(sessionMock.clearMember).toHaveBeenCalledOnce();
       expect(routerMock.replace).toHaveBeenCalledWith('/login');
     });
+  });
+
+  it('데모 탈퇴 확인 뒤에도 이 회원의 미확인 주문 표식과 주문 알림은 지우지 않는다', async () => {
+    const user = userEvent.setup();
+    const attemptedAt = '2026-12-01T10:00:00.000Z';
+    const unknownRecord = { memberId: 'member-a', state: 'unknown', attemptedAt, inFlight: false };
+    window.localStorage.setItem(orderRetryStorageKey('member-a'), JSON.stringify(unknownRecord));
+    window.localStorage.setItem(
+      acceptedOrderNoticeStorageKey('member-a'),
+      JSON.stringify({
+        kind: 'accepted',
+        memberId: 'member-a',
+        orderNo: 'EUM-A-1',
+        createdAt: attemptedAt,
+      }),
+    );
+    render(<WithdrawalPage />);
+
+    await user.click(screen.getByRole('radio', { name: '서비스 이용이 불편함' }));
+    await user.click(screen.getByRole('button', { name: '다음' }));
+    await user.click(screen.getByRole('button', { name: '데모 탈퇴 흐름 확인' }));
+    await user.click(screen.getByRole('button', { name: '확인' }));
+
+    await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/login'));
+    expect(
+      JSON.parse(window.localStorage.getItem(orderRetryStorageKey('member-a')) ?? 'null'),
+    ).toEqual(unknownRecord);
+    expect(
+      JSON.parse(window.localStorage.getItem(acceptedOrderNoticeStorageKey('member-a')) ?? 'null'),
+    ).toMatchObject({ kind: 'accepted', orderNo: 'EUM-A-1' });
   });
 
   it('회원 조회 실패에서는 다시 시도를 제공합니다', () => {

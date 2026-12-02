@@ -8,6 +8,7 @@ import type {
   Product,
 } from '@eum/api/types';
 import type { ApiConfig } from '@eum/api/config';
+import { ApiError } from '@eum/api/errors';
 import { createMockApi } from '@eum/api/mock-api';
 import type { ShopApi } from '@eum/api/shop-api';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -24,11 +25,24 @@ import {
   writePendingOrderedCartCleanup,
 } from '@/features/cart/cart-storage';
 import { getShopApi } from '@/lib/shop-api';
+import { queryKeys } from '@eum/api/query-keys';
+import {
+  ACCEPTED_ORDER_NOTICE_STORAGE_PREFIX,
+  acceptedOrderNoticeStorageKey,
+} from './accepted-order-notice';
+import type * as CheckoutContextModule from './checkout-context';
 import { CheckoutProvider, useCheckout } from './checkout-context';
 import {
   CHECKOUT_SELECTION_STORAGE_KEY,
   parseCheckoutSelection,
 } from './checkout-selection-storage';
+import {
+  ORDER_RECORD_STORAGE_PREFIX,
+  ORDER_REQUEST_TIMEOUT_MS,
+  orderRetryStorageKey,
+  readUnconfirmedOrderState,
+  resetOrderRetryMemoryForTests,
+} from './order-idempotency-storage';
 import { PaymentPageView } from './payment-page';
 import { ShippingPageView } from './shipping-page';
 
@@ -60,6 +74,21 @@ vi.mock('next/link', () => ({
   ),
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: apiMocks.routerPush }) }));
+
+// 주문 진행 중 화면을 벗어난 경우(stale 접수)는 UI로 만들기 어려워, 테스트에서만 현재 여부를 강제합니다.
+const checkoutTestOverrides = vi.hoisted(() => ({ forceStaleOrderRequest: false }));
+vi.mock('./checkout-context', async (importOriginal) => {
+  const actual = await importOriginal<typeof CheckoutContextModule>();
+  return {
+    ...actual,
+    useCheckout: () => {
+      const checkout = actual.useCheckout();
+      return checkoutTestOverrides.forceStaleOrderRequest
+        ? { ...checkout, isOrderRequestCurrent: () => false }
+        : checkout;
+    },
+  };
+});
 
 const product: Product = {
   id: 'payment-test-product',
@@ -210,6 +239,9 @@ function CheckoutTestHarness({ includeShippingPage = false }: { includeShippingP
       >
         테스트용 배송지 변경
       </button>
+      <button type="button" onClick={() => checkout.setShipping(shippingAddress, 'none')}>
+        테스트용 원래 배송지 복귀
+      </button>
     </>
   );
 }
@@ -292,6 +324,7 @@ beforeEach(() => {
   apiMocks.apiMode = 'mock';
   window.localStorage.clear();
   window.sessionStorage.clear();
+  resetOrderRetryMemoryForTests();
   apiMocks.getCurrentUser.mockResolvedValue(member);
   configureApi();
 });
@@ -330,8 +363,128 @@ describe('PaymentPageView', () => {
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
     await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
     await waitFor(() =>
-      expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ pointsToUse: 0 })),
+      expect(createOrder).toHaveBeenCalledWith(
+        expect.objectContaining({ pointsToUse: 0 }),
+        expect.anything(),
+      ),
     );
+  });
+
+  it('접수 확인 필요 기록이 있으면 결제 수단만 바꿔도 새 주문을 보내지 않는다', async () => {
+    const user = userEvent.setup();
+    const createOrder = vi
+      .fn<(input: CreateOrderInput) => Promise<OrderReceipt>>()
+      .mockRejectedValueOnce(new Error('Order creation failed'))
+      .mockResolvedValueOnce(receipt);
+    configureApi({
+      getOptions: async () => ({
+        ...checkoutOptions,
+        paymentMethods: [
+          { id: 'bankTransfer', label: '계좌 이체' },
+          { id: 'virtualAccount', label: '가상계좌' },
+        ],
+      }),
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await screen.findByRole('radio', { name: '계좌 이체' });
+    await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('radio', { name: '가상계좌' }));
+    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '접수 여부를 확인할 주문이 있습니다. 주문 내역에서 먼저 확인해 주세요',
+    );
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(apiMocks.routerPush).not.toHaveBeenCalled();
+  });
+
+  it('서버로 가는 배송지 값이 바뀌면 새 Idempotency-Key를 쓴다', async () => {
+    const user = userEvent.setup();
+    // 접수 여부가 불명확한 실패 뒤에는 배송지 변경이 차단되므로(N1), 요청을 보내기 전 클라이언트 검증으로 확정 거절된 실패로 시작합니다.
+    const createOrder = vi
+      .fn<(input: CreateOrderInput) => Promise<OrderReceipt>>()
+      .mockRejectedValueOnce(new ApiError('VALIDATION', '입력값을 확인해 주세요.'))
+      .mockResolvedValueOnce(receipt);
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await screen.findByRole('radio', { name: '계좌 이체' });
+    await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: '테스트용 배송지 변경' }));
+    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+
+    await waitFor(() => expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete'));
+    const firstKey = createOrder.mock.calls[0]?.[0].idempotencyKey;
+    const secondKey = createOrder.mock.calls[1]?.[0].idempotencyKey;
+    expect(firstKey).toEqual(expect.any(String));
+    expect(secondKey).toEqual(expect.any(String));
+    expect(secondKey).not.toBe(firstKey);
+  });
+
+  it('배송 요청은 옵션 id 대신 문구로 주문 입력에 담는다', async () => {
+    const user = userEvent.setup();
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    configureApi({
+      getOptions: async () => ({
+        ...checkoutOptions,
+        deliveryRequests: [{ id: 'door', label: '문 앞에 놓아 주세요' }],
+      }),
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await screen.findByRole('radio', { name: '계좌 이체' });
+    await user.click(screen.getByRole('button', { name: '테스트용 배송지 변경' }));
+    await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+
+    await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
+    expect(createOrder.mock.calls[0]?.[0]).toMatchObject({
+      deliveryRequest: '문 앞에 놓아 주세요',
+    });
+  });
+
+  it('Idempotency-Key 생성이 실패하면 주문 중 상태를 풀고 주문 실패를 보여 준다', async () => {
+    const user = userEvent.setup();
+    const randomUUIDSpy = vi.spyOn(globalThis.crypto, 'randomUUID').mockImplementationOnce(() => {
+      throw new Error('crypto unavailable');
+    });
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await screen.findByRole('radio', { name: '계좌 이체' });
+    await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '주문을 완료하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.',
+    );
+    expect(screen.getByTestId('order-pending')).toHaveTextContent('false');
+    expect(createOrder).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await waitFor(() => expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete'));
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(randomUUIDSpy).toHaveBeenCalled();
   });
 
   it('현금영수증 소득공제용에는 식별 번호 입력이 없고, 지출증빙용에서만 사업자등록번호를 받는다', async () => {
@@ -465,6 +618,7 @@ describe('PaymentPageView', () => {
           lines: [{ productId: product.id, quantity: 1, optionId: null }],
           paymentMethod: 'bankTransfer',
         }),
+        expect.anything(),
       );
       expect(screen.getByTestId('saved-payment-method')).toHaveTextContent('bankTransfer');
       expect(screen.getByTestId('completed-payment-method')).toHaveTextContent('bankTransfer');
@@ -576,6 +730,7 @@ describe('PaymentPageView', () => {
         expect.objectContaining({
           lines: [{ productId: productWithOption.id, quantity: 2, optionId: 'size:m' }],
         }),
+        expect.anything(),
       );
       expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete');
       expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([
@@ -603,7 +758,7 @@ describe('PaymentPageView', () => {
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
       createOrder: vi.fn(async () => {
-        throw new Error('Order creation failed');
+        throw new ApiError('HTTP', '입력값이 올바르지 않습니다.', { status: 400 });
       }),
     });
     saveDirectPaymentIntent();
@@ -614,7 +769,7 @@ describe('PaymentPageView', () => {
     await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      '주문을 완료하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.',
+      '접수 확인이 필요합니다. 주문 내역에서 확인해 주세요',
     );
     expect(
       parseCheckoutSelection(window.sessionStorage.getItem(CHECKOUT_SELECTION_STORAGE_KEY)),
@@ -719,14 +874,14 @@ describe('PaymentPageView', () => {
     const rejectPendingOrder = rejectOrder;
     if (!rejectPendingOrder) throw new Error('Expected the pending order request to be captured.');
     await act(async () => {
-      rejectPendingOrder(new Error('Order failed'));
+      rejectPendingOrder(new ApiError('HTTP', '입력값이 올바르지 않습니다.', { status: 400 }));
       await Promise.resolve();
       await Promise.resolve();
     });
 
     await waitFor(() => expect(screen.getByTestId('order-pending')).toHaveTextContent('false'));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      '주문을 완료하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.',
+      '접수 확인이 필요합니다. 주문 내역에서 확인해 주세요',
     );
     expect(screen.getByTestId('completed-payment-method')).toBeEmptyDOMElement();
     expect(apiMocks.routerPush).not.toHaveBeenCalled();
@@ -889,6 +1044,950 @@ describe('PaymentPageView', () => {
     expect(couponSelect).toBeEnabled();
     expect(deliveryRequestSelect).toBeEnabled();
     expect(recipientField).toBeEnabled();
+  });
+});
+
+describe('PaymentPageView 주문 접수 처리', () => {
+  afterEach(() => {
+    checkoutTestOverrides.forceStaleOrderRequest = false;
+  });
+
+  async function agreeAndPay(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByRole('radio', { name: '계좌 이체' });
+    await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+  }
+
+  function readStoredJson(storageKey: string): unknown {
+    const raw = window.localStorage.getItem(storageKey);
+    return raw === null ? null : JSON.parse(raw);
+  }
+
+  /** 회원별 저장 키의 기록을 읽습니다. 기록이 없으면 undefined입니다. */
+  function readMemberRecord(storageKey: string): Record<string, unknown> | undefined {
+    return (readStoredJson(storageKey) as Record<string, unknown> | null) ?? undefined;
+  }
+
+  /**
+   * 확인 필요 표식은 회원·상태·시각·진행 여부만 가지며 fingerprint 해시와 재시도 키를 담지 않습니다.
+   * 전송 뒤 접수 여부를 모르는 표식이므로 보낸 시각(sentAt)부터 2분 동안 진행 중 가드가 붙어 있습니다.
+   */
+  function expectUnknownRecordWithoutHash() {
+    const record = readMemberRecord(orderRetryStorageKey(member.id));
+    expect(record).toEqual({
+      memberId: member.id,
+      state: 'unknown',
+      attemptedAt: expect.any(String),
+      inFlight: true,
+      sentAt: record?.attemptedAt,
+    });
+  }
+
+  it('real 모드에서 결제 버튼은 비활성이고 연동 전 안내를 보여 준다', async () => {
+    apiMocks.apiMode = 'real';
+    savePaymentCart();
+    renderPaymentPage();
+
+    await screen.findByRole('radio', { name: '계좌 이체' });
+    expect(screen.getByRole('button', { name: '결제하기 (1)' })).toBeDisabled();
+    expect(
+      screen.getByText('실제 주문·결제는 결제 연동 전까지 사용할 수 없습니다.'),
+    ).toBeInTheDocument();
+  });
+
+  it('접수 응답을 읽지 못하면 주문 실패가 아니라 접수 확인 안내를 보여 주고 재시도 키를 남긴다', async () => {
+    const user = userEvent.setup();
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+      throw new ApiError('INVALID_RESPONSE', '주문 접수 응답을 확인할 수 없습니다.', {
+        serverCode: 'ORDER_ACCEPTED_UNVERIFIED',
+      });
+    });
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '접수 확인이 필요합니다. 주문 내역에서 확인해 주세요',
+    );
+    expect(screen.queryByText(/주문을 완료하지 못했습니다/)).not.toBeInTheDocument();
+    expect(apiMocks.routerPush).not.toHaveBeenCalled();
+    const storedRetry = readMemberRecord(orderRetryStorageKey(member.id));
+    expectUnknownRecordWithoutHash();
+    expect(storedRetry?.idempotency).toBeUndefined();
+    // 저장소에는 수령인·주소 원문이 남지 않아야 합니다.
+    expect(JSON.stringify(storedRetry)).not.toContain(shippingAddress.address1);
+    expect(JSON.stringify(storedRetry)).not.toContain(member.phone);
+  });
+
+  it('네트워크 실패 뒤 화면을 다시 열어도 접수 여부를 답하기 전까지 새 주문을 보내지 않는다', async () => {
+    const user = userEvent.setup();
+    const createOrder = vi
+      .fn<(input: CreateOrderInput) => Promise<OrderReceipt>>()
+      .mockRejectedValueOnce(new ApiError('NETWORK', '서버에 연결할 수 없습니다.'))
+      .mockResolvedValueOnce(receipt);
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    const firstView = renderPaymentPage();
+
+    await agreeAndPay(user);
+    // 네트워크 실패는 서버 접수 여부를 알 수 없으므로(N7) 실패 문구 대신 접수 확인 안내를 보여 줍니다.
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '접수 확인이 필요합니다. 주문 내역에서 확인해 주세요',
+    );
+    firstView.unmount();
+
+    renderPaymentPage();
+    await agreeAndPay(user);
+
+    // 같은 내용이라도 키를 재사용하지 않고, 주문 내역에서 답하기 전까지는 보내지 않습니다.
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '접수 여부를 확인할 주문이 있습니다. 주문 내역에서 먼저 확인해 주세요',
+    );
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(apiMocks.routerPush).not.toHaveBeenCalled();
+  });
+
+  // 서버 400·422는 처리 여부를 계약으로 확인하지 못했으므로 미확인으로 둡니다(보안 재검토 권장). 확정 거절이 아닙니다.
+  it.each([
+    ['400 응답', 400],
+    ['422 응답', 422],
+  ])(
+    '%s는 계약 확인 전까지 미확인으로 둔다. 접수 확인 안내와 2분 가드를 남기고, 재클릭해도 새 주문을 보내지 않는다',
+    async (_label, status) => {
+      const user = userEvent.setup();
+      const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+        throw new ApiError('HTTP', '입력값이 올바르지 않습니다.', { status });
+      });
+      configureApi({
+        productResponses: new Map([[productWithOption.id, productWithOption]]),
+        createOrder,
+      });
+      saveDirectPaymentIntent();
+      renderPaymentPage();
+
+      await agreeAndPay(user);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(acceptanceCheckMessage);
+      expectUnknownRecordWithoutHash();
+
+      await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+
+      expect(
+        await screen.findByText(
+          '접수 여부를 확인할 주문이 있습니다. 주문 내역에서 먼저 확인해 주세요',
+        ),
+      ).toBeInTheDocument();
+      expect(createOrder).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('클라이언트 사전 검증 실패(VALIDATION, 요청 전)는 확정 거절로 보고 재시도 키를 지운다', async () => {
+    const user = userEvent.setup();
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await screen.findByRole('radio', { name: '계좌 이체' });
+    vi.mocked(getShopApi).mockRejectedValueOnce(
+      new ApiError('VALIDATION', '입력값을 확인해 주세요.'),
+    );
+    await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(generalFailureMessage);
+    expect(createOrder).not.toHaveBeenCalled();
+    expect(readMemberRecord(orderRetryStorageKey(member.id))).toBeUndefined();
+  });
+
+  it('500 실패는 주문이 없다고 확정할 수 없어 확인 필요 기록을 남긴다', async () => {
+    const user = userEvent.setup();
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+      throw new ApiError('HTTP', '일시적 오류', { status: 500 });
+    });
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    await screen.findByRole('alert');
+    expectUnknownRecordWithoutHash();
+  });
+
+  it('201 뒤 완료 화면 이동이 실패해도 unhandled rejection 없이 접수 안내를 보여 주고 주문 내역 알림을 남긴다', async () => {
+    const user = userEvent.setup();
+    apiMocks.routerPush.mockImplementationOnce(() => {
+      throw new Error('navigation failed');
+    });
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '주문이 접수되었습니다. 주문 내역에서 확인해 주세요',
+    );
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(readMemberRecord(acceptedOrderNoticeStorageKey(member.id))).toMatchObject({
+      kind: 'accepted',
+      memberId: member.id,
+      orderNo: receipt.orderNumber,
+    });
+  });
+
+  it('접수됐지만 주문 중 세대가 바뀌면 완료 화면으로 가지 않고 주문 내역 알림만 남긴다', async () => {
+    const user = userEvent.setup();
+    checkoutTestOverrides.forceStaleOrderRequest = true;
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    await waitFor(() =>
+      expect(readMemberRecord(acceptedOrderNoticeStorageKey(member.id))).toMatchObject({
+        orderNo: receipt.orderNumber,
+      }),
+    );
+    expect(apiMocks.routerPush).not.toHaveBeenCalled();
+  });
+
+  it('localStorage 쓰기가 막혀도 주문 흐름은 완료 화면 이동까지 진행된다', async () => {
+    const user = userEvent.setup();
+    const originalSetItem = Storage.prototype.setItem;
+    const originalGetItem = Storage.prototype.getItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (
+        this === window.localStorage &&
+        (key.startsWith(ORDER_RECORD_STORAGE_PREFIX) ||
+          key.startsWith(ACCEPTED_ORDER_NOTICE_STORAGE_PREFIX))
+      ) {
+        throw new DOMException('storage denied', 'SecurityError');
+      }
+      originalSetItem.call(this, key, value);
+    });
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      if (this === window.localStorage && key.startsWith(ORDER_RECORD_STORAGE_PREFIX)) {
+        throw new DOMException('storage denied', 'SecurityError');
+      }
+      return originalGetItem.call(this, key);
+    });
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    await waitFor(() => expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete'));
+    expect(createOrder).toHaveBeenCalledTimes(1);
+  });
+
+  const acceptanceCheckMessage = '접수 확인이 필요합니다. 주문 내역에서 확인해 주세요';
+  const orderListCheckMessage =
+    '접수 여부를 확인할 주문이 있습니다. 주문 내역에서 먼저 확인해 주세요';
+  const generalFailureMessage =
+    '주문을 완료하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.';
+
+  it('접수 확인 필요 주문이 있으면 배송지를 바꿔도 새 주문을 보내지 않고 주문 내역 확인을 먼저 안내한다', async () => {
+    const user = userEvent.setup();
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+      throw new ApiError('HTTP', '일시적 오류', { status: 500 });
+    });
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: '테스트용 배송지 변경' }));
+    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(orderListCheckMessage);
+    expect(screen.getByRole('link', { name: '주문 내역 보기' })).toHaveAttribute(
+      'href',
+      '/mypage/orders',
+    );
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(apiMocks.routerPush).not.toHaveBeenCalled();
+  });
+
+  it('접수 확인 필요 주문과 같은 내용으로 다시 시도해도 새 주문을 보내지 않는다(키 재사용 없음)', async () => {
+    const user = userEvent.setup();
+    const createOrder = vi
+      .fn<(input: CreateOrderInput) => Promise<OrderReceipt>>()
+      .mockRejectedValueOnce(new ApiError('HTTP', '일시적 오류', { status: 500 }))
+      .mockResolvedValueOnce(receipt);
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: '테스트용 배송지 변경' }));
+    await user.click(screen.getByRole('button', { name: '테스트용 원래 배송지 복귀' }));
+    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '접수 여부를 확인할 주문이 있습니다. 주문 내역에서 먼저 확인해 주세요',
+    );
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(apiMocks.routerPush).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['네트워크 오류', new ApiError('NETWORK', '서버에 연결할 수 없습니다.')],
+    ['500 응답', new ApiError('HTTP', '일시적 오류', { status: 500 })],
+    ['409 응답', new ApiError('HTTP', '이미 처리 중입니다.', { status: 409 })],
+    ['응답 형식 오류', new ApiError('INVALID_RESPONSE', '응답 형식 오류')],
+  ])(
+    '%s 뒤에는 접수 확인 안내와 알림을 남기고 재시도 키 없이 확인 필요 표식만 남기며 주문 목록을 무효화한다',
+    async (_label, failure) => {
+      const user = userEvent.setup();
+      const invalidateSpy = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+      const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+        throw failure;
+      });
+      configureApi({
+        productResponses: new Map([[productWithOption.id, productWithOption]]),
+        createOrder,
+      });
+      saveDirectPaymentIntent();
+      renderPaymentPage();
+
+      await agreeAndPay(user);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(acceptanceCheckMessage);
+      expect(screen.queryByText(generalFailureMessage)).not.toBeInTheDocument();
+      expect(readMemberRecord(acceptedOrderNoticeStorageKey(member.id))).toMatchObject({
+        kind: 'unverified',
+        memberId: member.id,
+      });
+      expect(readMemberRecord(acceptedOrderNoticeStorageKey(member.id))).not.toHaveProperty(
+        'orderNo',
+      );
+      expectUnknownRecordWithoutHash();
+      expect(readMemberRecord(orderRetryStorageKey(member.id))?.idempotency).toBeUndefined();
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: queryKeys.orders.byMember(member.id),
+      });
+      expect(apiMocks.routerPush).not.toHaveBeenCalled();
+    },
+  );
+
+  // 401은 백엔드 계약 확인 전까지 미확인으로 둡니다(보안 재검토 권장). 되돌림 대신 2분 가드를 남깁니다.
+  it.each([['401 인증 실패', 401]])(
+    '%s는 백엔드 계약 확인 전까지 미확인으로 둔다. 접수 확인 안내를 보여 주고 2분 가드를 남기며, 가드 중에는 같은 내용도 새로 보내지 않는다',
+    async (_label, status) => {
+      const user = userEvent.setup();
+      const createOrder = vi
+        .fn<(input: CreateOrderInput) => Promise<OrderReceipt>>()
+        .mockRejectedValueOnce(new ApiError('HTTP', '요청에 실패했습니다.', { status }))
+        .mockResolvedValueOnce(receipt);
+      configureApi({
+        productResponses: new Map([[productWithOption.id, productWithOption]]),
+        createOrder,
+      });
+      saveDirectPaymentIntent();
+      renderPaymentPage();
+
+      await agreeAndPay(user);
+
+      // 401은 세션 만료로 보고 원인이 드러나는 안내를 씁니다.
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        '세션이 만료되어 확인이 필요합니다. 주문 내역에서 확인해 주세요',
+      );
+      expect(readMemberRecord(acceptedOrderNoticeStorageKey(member.id))).toMatchObject({
+        kind: 'unverified',
+        memberId: member.id,
+      });
+      expectUnknownRecordWithoutHash();
+
+      await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+
+      // 미확인 표식이 남아 있으면 같은 내용이라도 새 주문을 보내지 않고 목록 확인을 안내합니다.
+      expect(
+        await screen.findByText(
+          '접수 여부를 확인할 주문이 있습니다. 주문 내역에서 먼저 확인해 주세요',
+        ),
+      ).toBeInTheDocument();
+      expect(createOrder).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('403 권한 실패는 접수 여부를 알 수 없으므로 접수 확인 안내와 확인 필요 표식을 남긴다', async () => {
+    const user = userEvent.setup();
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+      throw new ApiError('HTTP', '요청에 실패했습니다.', { status: 403 });
+    });
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(acceptanceCheckMessage);
+    expect(readMemberRecord(acceptedOrderNoticeStorageKey(member.id))).toMatchObject({
+      kind: 'unverified',
+      memberId: member.id,
+    });
+    expectUnknownRecordWithoutHash();
+  });
+
+  it('429 요청 제한은 처리 여부를 보장할 수 없으므로 접수 확인 안내와 확인 필요 표식을 남기고 되돌리지 않는다', async () => {
+    const user = userEvent.setup();
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+      throw new ApiError('HTTP', '요청에 실패했습니다.', { status: 429 });
+    });
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(acceptanceCheckMessage);
+    expectUnknownRecordWithoutHash();
+  });
+
+  it('요청 전 INVALID_CREDENTIALS 실패는 처리 전 실패이므로 이 시도의 진행 중 표식을 되돌린다', async () => {
+    const user = userEvent.setup();
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await screen.findByRole('radio', { name: '계좌 이체' });
+    vi.mocked(getShopApi).mockRejectedValueOnce(
+      new ApiError('INVALID_CREDENTIALS', '인증 정보를 확인할 수 없습니다.', {}),
+    );
+    await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(generalFailureMessage);
+    expect(createOrder).not.toHaveBeenCalled();
+    expect(readMemberRecord(orderRetryStorageKey(member.id))).toBeUndefined();
+  });
+
+  it('주문 요청이 타임아웃 시간 안에 응답하지 않으면 요청을 끊고 미확인 표식을 진행 중 가드와 함께 남긴다', async () => {
+    // RTL의 waitFor는 setTimeout(0)으로 비우므로 시계가 실제 시간에 맞춰 흐르게 두고, 타임아웃만 직접 앞당깁니다.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const createOrder = vi.fn(
+        (_input: CreateOrderInput, options?: { signal?: AbortSignal }) =>
+          new Promise<OrderReceipt>((_resolve, reject) => {
+            options?.signal?.addEventListener('abort', () =>
+              reject(new DOMException('요청이 취소되었습니다.', 'AbortError')),
+            );
+          }),
+      );
+      configureApi({
+        productResponses: new Map([[productWithOption.id, productWithOption]]),
+        createOrder,
+      });
+      saveDirectPaymentIntent();
+      renderPaymentPage();
+
+      await agreeAndPay(user);
+      await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
+      const attemptedAt = readMemberRecord(orderRetryStorageKey(member.id))?.attemptedAt;
+      act(() => {
+        vi.advanceTimersByTime(ORDER_REQUEST_TIMEOUT_MS);
+      });
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(acceptanceCheckMessage);
+      expect(createOrder.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      // 보낸 시각(sentAt)과 시도 시각이 같으므로 답변 잠금은 보낸 뒤 2분까지입니다.
+      expect(readMemberRecord(orderRetryStorageKey(member.id))).toEqual({
+        memberId: member.id,
+        state: 'unknown',
+        attemptedAt,
+        inFlight: true,
+        sentAt: attemptedAt,
+      });
+      expect(readMemberRecord(acceptedOrderNoticeStorageKey(member.id))).toMatchObject({
+        kind: 'unverified',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('클라이언트 검증 거절이 확정된 뒤 잠금 호출이 실패하면 이전 시도 확인 안내를 보여 주고, 주문 중 상태를 풀며 차단 표식은 남긴다', async () => {
+    const user = userEvent.setup();
+    let isOrderSent = false;
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+      isOrderSent = true;
+      throw new ApiError('VALIDATION', '입력값을 확인해 주세요.');
+    });
+    // 주문 전송 뒤의 잠금 호출(거절 확정 뒤 표식 지우기)만 실패하게 합니다. 전송 전 잠금은 정상입니다.
+    const failingLocks = {
+      request: (_name: string, callback: () => unknown) =>
+        isOrderSent ? Promise.reject(new Error('lock unavailable')) : Promise.resolve(callback()),
+    };
+    Object.defineProperty(window.navigator, 'locks', { configurable: true, value: failingLocks });
+    try {
+      configureApi({
+        productResponses: new Map([[productWithOption.id, productWithOption]]),
+        createOrder,
+      });
+      saveDirectPaymentIntent();
+      renderPaymentPage();
+
+      await agreeAndPay(user);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        '이전 주문 시도의 확인이 필요합니다. 주문 내역에서 확인해 주세요',
+      );
+      expect(screen.getByRole('button', { name: '결제하기 (1)' })).toBeEnabled();
+      expect(readMemberRecord(orderRetryStorageKey(member.id))).toMatchObject({ inFlight: true });
+    } finally {
+      Reflect.deleteProperty(window.navigator, 'locks');
+    }
+  });
+
+  it.each([
+    ['네트워크 실패', () => new TypeError('Failed to fetch')],
+    ['502 게이트웨이 오류', () => new ApiError('HTTP', '요청에 실패했습니다.', { status: 502 })],
+    ['429 요청 제한', () => new ApiError('HTTP', '요청에 실패했습니다.', { status: 429 })],
+    ['401 인증 실패', () => new ApiError('HTTP', '요청에 실패했습니다.', { status: 401 })],
+    ['403 권한 실패', () => new ApiError('HTTP', '요청에 실패했습니다.', { status: 403 })],
+    ['500 서버 오류', () => new ApiError('HTTP', '요청에 실패했습니다.', { status: 500 })],
+    ['응답 형식 오류', () => new SyntaxError('응답을 읽지 못했습니다.')],
+  ])(
+    '%s 뒤에는 보낸 시각부터 2분 동안 답변을 막고, 2분이 지나면 답변할 수 있다',
+    async (_label, makeFailure) => {
+      const user = userEvent.setup();
+      const createOrder = vi.fn(async (_input: CreateOrderInput): Promise<OrderReceipt> => {
+        throw makeFailure();
+      });
+      configureApi({
+        productResponses: new Map([[productWithOption.id, productWithOption]]),
+        createOrder,
+      });
+      saveDirectPaymentIntent();
+      renderPaymentPage();
+
+      await agreeAndPay(user);
+
+      const failure = makeFailure();
+      const expectedNotice =
+        failure instanceof ApiError && failure.status === 401
+          ? '세션이 만료되어 확인이 필요합니다. 주문 내역에서 확인해 주세요'
+          : acceptanceCheckMessage;
+      expect(await screen.findByRole('alert')).toHaveTextContent(expectedNotice);
+      const record = readMemberRecord(orderRetryStorageKey(member.id));
+      const sentMs = Date.parse(String(record?.sentAt));
+      const twoMinutesMs = 2 * 60 * 1000;
+      expect(readUnconfirmedOrderState(member.id, sentMs + 60 * 1000)).toEqual({
+        kind: 'unverified',
+        attemptedAt: record?.attemptedAt,
+        answerLockedUntil: sentMs + twoMinutesMs,
+      });
+      expect(readUnconfirmedOrderState(member.id, sentMs + twoMinutesMs + 1000)).toEqual({
+        kind: 'unverified',
+        attemptedAt: record?.attemptedAt,
+        answerLockedUntil: null,
+      });
+    },
+  );
+
+  it('전송 뒤 미확인 상태에서 표식 기록 잠금이 실패하면 접수 확인 안내와 확인 필요 알림을 보여 준다', async () => {
+    const user = userEvent.setup();
+    let isOrderSent = false;
+    const createOrder = vi.fn(async (_input: CreateOrderInput): Promise<OrderReceipt> => {
+      isOrderSent = true;
+      throw new ApiError('HTTP', '요청에 실패했습니다.', { status: 502 });
+    });
+    // 전송 뒤의 잠금 호출(미확인 표식 기록)만 실패하게 합니다. 전송 전 잠금은 정상입니다.
+    const failingLocks = {
+      request: (_name: string, callback: () => unknown) =>
+        isOrderSent ? Promise.reject(new Error('lock unavailable')) : Promise.resolve(callback()),
+    };
+    Object.defineProperty(window.navigator, 'locks', { configurable: true, value: failingLocks });
+    try {
+      configureApi({
+        productResponses: new Map([[productWithOption.id, productWithOption]]),
+        createOrder,
+      });
+      saveDirectPaymentIntent();
+      renderPaymentPage();
+
+      await agreeAndPay(user);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(acceptanceCheckMessage);
+      expect(screen.queryByText(generalFailureMessage)).not.toBeInTheDocument();
+      expect(readMemberRecord(acceptedOrderNoticeStorageKey(member.id))).toMatchObject({
+        kind: 'unverified',
+        memberId: member.id,
+      });
+    } finally {
+      Reflect.deleteProperty(window.navigator, 'locks');
+    }
+  });
+
+  it('클라이언트를 늦게 얻어도 타임아웃은 시도 시각부터 90초에 걸리고, 가드는 시도 시각부터 2분까지 남는다', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const createOrder = vi.fn(
+        (_input: CreateOrderInput, options?: { signal?: AbortSignal }) =>
+          new Promise<OrderReceipt>((_resolve, reject) => {
+            options?.signal?.addEventListener('abort', () =>
+              reject(new DOMException('요청이 취소되었습니다.', 'AbortError')),
+            );
+          }),
+      );
+      configureApi({
+        productResponses: new Map([[productWithOption.id, productWithOption]]),
+        createOrder,
+      });
+      saveDirectPaymentIntent();
+      renderPaymentPage();
+      await screen.findByRole('radio', { name: '계좌 이체' });
+
+      // 주문 클라이언트 얻기를 테스트가 풀 때까지 막아, 시도 시각 뒤에 늦게 얻는 상황을 흉내 냅니다.
+      const resolveShopApi = vi.mocked(getShopApi).getMockImplementation();
+      if (!resolveShopApi) throw new Error('getShopApi 목이 설정되지 않았습니다.');
+      let releaseShopApi = () => {};
+      const shopApiGate = new Promise<void>((resolve) => {
+        releaseShopApi = resolve;
+      });
+      vi.mocked(getShopApi).mockImplementationOnce(async () => {
+        await shopApiGate;
+        return resolveShopApi();
+      });
+
+      await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+      await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+      const attemptedAt = await waitFor(() => {
+        const attemptedRecord = readMemberRecord(orderRetryStorageKey(member.id));
+        expect(attemptedRecord).toBeDefined();
+        return String(attemptedRecord?.attemptedAt);
+      });
+      const attemptedMs = Date.parse(attemptedAt);
+
+      // 클라이언트를 60초 뒤에 얻습니다. 타임아웃 시계는 시도 시각 기준이라 그대로 흐릅니다.
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      await act(async () => {
+        releaseShopApi();
+      });
+      await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
+      const signal = createOrder.mock.calls[0]?.[1]?.signal;
+
+      await act(async () => {
+        vi.advanceTimersByTime(25_000);
+      });
+      expect(signal?.aborted).toBe(false);
+      await act(async () => {
+        vi.advanceTimersByTime(5_000);
+      });
+      expect(signal?.aborted).toBe(true);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(acceptanceCheckMessage);
+      expect(readMemberRecord(orderRetryStorageKey(member.id))).toMatchObject({
+        attemptedAt,
+        sentAt: attemptedAt,
+        inFlight: true,
+      });
+      // 시도 시각 기준 90초 시점에도 답변 잠금이 30초 이상 남아 있어야 합니다.
+      expect(readUnconfirmedOrderState(member.id, attemptedMs + 90_000)).toEqual({
+        kind: 'unverified',
+        attemptedAt,
+        answerLockedUntil: attemptedMs + 120_000,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('접수가 확정되면 주문 목록 쿼리를 무효화한다', async () => {
+    const user = userEvent.setup();
+    const invalidateSpy = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder: vi.fn(async (_input: CreateOrderInput) => receipt),
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    await waitFor(() => expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete'));
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: queryKeys.orders.byMember(member.id),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: queryKeys.myPage.byMember(member.id),
+    });
+  });
+
+  it('장바구니 주문은 접수가 확정되면 주문한 줄을 정리하고, 거절이나 접수 확인 필요 상태에서는 줄을 남긴다', async () => {
+    const user = userEvent.setup();
+    configureApi({ createOrder: vi.fn(async (_input: CreateOrderInput) => receipt) });
+    savePaymentCart(1);
+    const acceptedView = renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    await waitFor(() => expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete'));
+    await waitFor(() =>
+      expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([]),
+    );
+    acceptedView.unmount();
+
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    apiMocks.routerPush.mockClear();
+    configureApi({
+      createOrder: vi.fn(async (_input: CreateOrderInput) => {
+        throw new ApiError('HTTP', '입력값이 올바르지 않습니다.', { status: 400 });
+      }),
+    });
+    savePaymentCart(1);
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(acceptanceCheckMessage);
+    expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toHaveLength(1);
+  });
+
+  it('장바구니 주문이 접수 확인 필요 상태가 되면 주문 줄을 지우지 않는다', async () => {
+    const user = userEvent.setup();
+    configureApi({
+      createOrder: vi.fn(async (_input: CreateOrderInput) => {
+        throw new ApiError('HTTP', '일시적 오류', { status: 500 });
+      }),
+    });
+    savePaymentCart(1);
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(acceptanceCheckMessage);
+    expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toHaveLength(1);
+    expect(apiMocks.routerPush).not.toHaveBeenCalled();
+  });
+
+  it('요청을 보내기 직전에 남긴 확인 필요 기록은 응답 전에 화면을 닫아도 같은 회원의 다른 주문을 막는다', async () => {
+    const user = userEvent.setup();
+    const createOrder = vi.fn((_input: CreateOrderInput) => new Promise<OrderReceipt>(() => {}));
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    const firstView = renderPaymentPage();
+
+    await agreeAndPay(user);
+    await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
+    expect(readMemberRecord(orderRetryStorageKey(member.id))).toMatchObject({
+      state: 'unknown',
+      inFlight: true,
+    });
+    firstView.unmount();
+
+    renderPaymentPage();
+    await screen.findByRole('radio', { name: '계좌 이체' });
+    await user.click(screen.getByRole('button', { name: '테스트용 배송지 변경' }));
+    await agreeAndPay(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(orderListCheckMessage);
+    expect(createOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('해시를 구하지 못한 환경에서는 접수 확인 필요 주문 뒤의 모든 새 주문을 막고 원문을 저장하지 않는다', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(globalThis.crypto, 'subtle', 'get').mockReturnValue(
+      undefined as unknown as SubtleCrypto,
+    );
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+      throw new ApiError('HTTP', '일시적 오류', { status: 500 });
+    });
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    const firstView = renderPaymentPage();
+
+    await agreeAndPay(user);
+    await screen.findByRole('alert');
+    const storedRetry = readMemberRecord(orderRetryStorageKey(member.id));
+    expect(storedRetry).toMatchObject({ state: 'unknown' });
+    expect(storedRetry).not.toHaveProperty('key');
+    expect(JSON.stringify(storedRetry)).not.toContain(shippingAddress.address1);
+    firstView.unmount();
+
+    renderPaymentPage();
+    await screen.findByRole('radio', { name: '계좌 이체' });
+    await user.click(screen.getByRole('button', { name: '테스트용 배송지 변경' }));
+    await agreeAndPay(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(orderListCheckMessage);
+    expect(createOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('주문 클라이언트를 얻지 못한 요청 전 실패는 주문을 보내지 않고 확인 필요 기록을 남기지 않는다', async () => {
+    const user = userEvent.setup();
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await screen.findByRole('radio', { name: '계좌 이체' });
+    vi.mocked(getShopApi).mockRejectedValueOnce(new Error('shop api unavailable'));
+    await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(generalFailureMessage);
+    expect(createOrder).not.toHaveBeenCalled();
+    // 진행 중 확인 표식은 되돌리고, 전송하지 않은 일반 키는 남겨도 재사용이 안전합니다.
+    expect(readMemberRecord(orderRetryStorageKey(member.id))).toBeUndefined();
+  });
+
+  /** 같은 회원의 다른 탭이 다른 시도의 확인 필요 표식을 남긴 상황을 흉내 냅니다. */
+  function writeOtherTabUnknownAttempt(attemptedAt: string) {
+    window.localStorage.setItem(
+      orderRetryStorageKey(member.id),
+      JSON.stringify({ memberId: member.id, state: 'unknown', attemptedAt }),
+    );
+  }
+
+  it('요청 직전 확인 필요 기록은 주문 클라이언트를 기다리기 전에 이미 남아 있다', async () => {
+    const user = userEvent.setup();
+    const unknownSeenAtClientRequest: unknown[] = [];
+    let unknownSeenAtOrderCreate: unknown = 'not-created';
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+      unknownSeenAtOrderCreate = unknownSeenAtClientRequest.at(-1);
+      return receipt;
+    });
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    const resolveShopApi = vi.mocked(getShopApi).getMockImplementation();
+    vi.mocked(getShopApi).mockImplementation(() => {
+      unknownSeenAtClientRequest.push(readMemberRecord(orderRetryStorageKey(member.id)));
+      return resolveShopApi?.() ?? Promise.reject(new Error('shop api is not configured'));
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    await waitFor(() => expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete'));
+    // 주문 생성 직전의 주문 클라이언트 요청 시점에 이미 이 시도의 확인 필요 표식이 있었습니다.
+    expect(unknownSeenAtOrderCreate).toEqual({
+      memberId: member.id,
+      state: 'unknown',
+      attemptedAt: expect.any(String),
+      inFlight: true,
+      sentAt: expect.any(String),
+    });
+  });
+
+  it('접수가 확정돼도 다른 탭이 남긴 다른 시도의 확인 필요 표식은 지우지 않는다', async () => {
+    const user = userEvent.setup();
+    const otherTabAttemptedAt = '2026-12-01T09:00:00.000Z';
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+      writeOtherTabUnknownAttempt(otherTabAttemptedAt);
+      return receipt;
+    });
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    await waitFor(() => expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete'));
+    expect(readMemberRecord(orderRetryStorageKey(member.id))).toEqual({
+      memberId: member.id,
+      state: 'unknown',
+      attemptedAt: otherTabAttemptedAt,
+    });
+  });
+
+  it('거절이 확정돼도 다른 탭이 남긴 다른 시도의 확인 필요 표식은 지우지 않는다', async () => {
+    const user = userEvent.setup();
+    const otherTabAttemptedAt = '2026-12-01T09:00:00.000Z';
+    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+      writeOtherTabUnknownAttempt(otherTabAttemptedAt);
+      throw new ApiError('HTTP', '입력값이 올바르지 않습니다.', { status: 400 });
+    });
+    configureApi({
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+      createOrder,
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+
+    await agreeAndPay(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(acceptanceCheckMessage);
+    expect(readMemberRecord(orderRetryStorageKey(member.id))).toEqual({
+      memberId: member.id,
+      state: 'unknown',
+      attemptedAt: otherTabAttemptedAt,
+    });
   });
 });
 

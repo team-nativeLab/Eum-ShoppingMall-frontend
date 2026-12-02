@@ -11,13 +11,27 @@ import type {
 import { Badge } from '@eum/ui/components/Badge';
 import { Button } from '@eum/ui/components/Button';
 import { EmptyState } from '@eum/ui/components/EmptyState';
+import { isValidOrderNo } from '@eum/api/order-no';
 import { Modal } from '@eum/ui/components/Modal';
 import { Pagination } from '@eum/ui/components/Pagination';
 import { cx } from '@eum/ui/lib/cx';
 import { ArrowRight, Check, ChevronRight, Package, ShoppingBag, UserRound, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useMemberSession } from '@/features/auth/member-session';
+import {
+  clearAcceptedOrderNoticeOf,
+  readOrderNotice,
+} from '@/features/checkout/accepted-order-notice';
+import { runWithOrderRecordLock } from '@/features/checkout/member-record-storage';
+import {
+  answerUnknownOrderAttempt,
+  hasUnconfirmedOrderAttempt,
+  readUnconfirmedOrderState,
+  type UnconfirmedOrderState,
+  type UnknownOrderAnswer,
+} from '@/features/checkout/order-idempotency-storage';
 import { getWebApiConfig } from '@/lib/api-config';
 import { getShopApi } from '@/lib/shop-api';
 import { MyPageActionLink } from './mypage-shell';
@@ -151,6 +165,7 @@ export function DashboardView({
   }));
   return (
     <div className="space-y-24 lg:space-y-32">
+      <OrderNoticeBanner />
       <section className="rounded-12 border border-line px-16 py-20 lg:px-32 lg:py-28">
         <h2 className="text-h3">주문 현황</h2>
         {isRealMode &&
@@ -534,6 +549,250 @@ const BUYER_ORDER_STATUS_LABEL: Record<BuyerOrderStatus, string> = {
   EXPIRED: '결제 기한 만료',
 };
 
+/**
+ * 결제 화면을 떠났거나 완료 화면으로 가지 못한 주문을 한 번 알립니다. 접수 확인 알림과 접수 여부 확인 알림을 구분해 보여 줍니다.
+ * 접수 여부 확인 알림은 배너에서 풀 수 없고, 주문 내역의 답변 패널에서만 풉니다.
+ */
+type OrderNoticeView = { kind: 'unverified' } | { kind: 'accepted' };
+
+/** 현재 회원의 알림 중 화면에 보일 것을 고릅니다. 확인 필요 항목이 접수 확인 알림보다 우선합니다. */
+function readOrderNoticeView(memberId: string): OrderNoticeView | null {
+  const notice = readOrderNotice(memberId);
+  if (hasUnconfirmedOrderAttempt(memberId) || notice?.kind === 'unverified') {
+    return { kind: 'unverified' };
+  }
+  if (notice?.kind === 'accepted') return { kind: 'accepted' };
+  return null;
+}
+
+/**
+ * 현재 로그인 회원의 접수 알림과 접수 여부 확인 필요 알림을 보여 줍니다.
+ * 확인 필요 항목은 링크로 주문 내역에 보내기만 합니다. 주문 내역 패널이 같은 항목을 보여 주므로 hideUnverified로 숨길 수 있습니다.
+ */
+function OrderNoticeBanner({
+  refreshKey = 0,
+  hideUnverified = false,
+}: {
+  refreshKey?: number;
+  hideUnverified?: boolean;
+}) {
+  const { member } = useMemberSession();
+  const memberId = member?.id ?? null;
+  const [view, setView] = useState<OrderNoticeView | null>(null);
+  useEffect(() => {
+    let isActive = true;
+    // 저장소는 브라우저에만 있으므로 서버 렌더 뒤 마운트 시점에 읽어 hydration 불일치를 피합니다(checkout-context와 같은 방식).
+    void Promise.resolve().then(() => {
+      if (isActive) setView(memberId ? readOrderNoticeView(memberId) : null);
+    });
+    return () => {
+      isActive = false;
+    };
+  }, [memberId, refreshKey]);
+  if (!view || (view.kind === 'unverified' && hideUnverified)) return null;
+  if (view.kind === 'unverified') {
+    return (
+      <div
+        role="status"
+        className="flex flex-wrap items-center justify-between gap-12 rounded-12 bg-warning-tint p-14 text-body-s text-warning"
+      >
+        <span>접수 여부를 확인해야 하는 주문이 있습니다. 주문 내역에서 확인해 주세요</span>
+        <Link href="/mypage/orders" className="rounded-4 text-label-s underline focus-ring">
+          주문 내역으로 이동
+        </Link>
+      </div>
+    );
+  }
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-12 rounded-12 bg-info-tint p-14 text-body-s text-info"
+    >
+      <span>최근 접수된 주문이 있습니다. 주문 내역에서 확인해 주세요</span>
+      <Button
+        variant="ghost"
+        size="s"
+        onClick={() => {
+          if (memberId) clearAcceptedOrderNoticeOf(memberId);
+          setView(null);
+        }}
+      >
+        확인
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * 접수 여부를 모르는 주문이 있으면 주문 내역 상단에 보여 주고, 사용자가 목록을 보고 직접 고르게 합니다.
+ * 목록을 자동으로 판정하지 않습니다. "접수됨"은 시도 시각 이후 주문 중 고른 주문번호를 접수 알림에 남기고 표식을 지웁니다.
+ * "접수 안 됨"은 확인 대화상자를 거친 뒤에만 표식을 지웁니다. 진행 중 요청에 응답을 기다리는 동안에는 답변을 잠급니다.
+ */
+function UnconfirmedOrderPanel({
+  memberId,
+  orders,
+  loadedCount,
+  totalCount,
+  onAnswered,
+}: {
+  memberId: string | null;
+  orders: readonly BuyerOrderSummary[];
+  /** 지금까지 읽은 주문 수입니다. totalCount보다 작으면 목록을 끝까지 읽지 못한 상태입니다. */
+  loadedCount: number;
+  totalCount: number;
+  onAnswered: () => void;
+}) {
+  const [state, setState] = useState<UnconfirmedOrderState>({ kind: 'none' });
+  const [selectedOrderNo, setSelectedOrderNo] = useState('');
+  const [isNotAcceptedConfirmOpen, setIsNotAcceptedConfirmOpen] = useState(false);
+  const refreshState = useCallback(() => {
+    setState(memberId ? readUnconfirmedOrderState(memberId) : { kind: 'none' });
+  }, [memberId]);
+  useEffect(() => {
+    let isActive = true;
+    // 저장소는 브라우저에만 있으므로 마운트 뒤에 읽어 hydration 불일치를 피합니다.
+    void Promise.resolve().then(() => {
+      if (isActive) refreshState();
+    });
+    return () => {
+      isActive = false;
+    };
+  }, [refreshState]);
+  // 진행 중 잠금이 풀리는 시각에 다시 읽어 답변 버튼을 엽니다.
+  const answerLockedUntil = state.kind === 'unverified' ? state.answerLockedUntil : null;
+  useEffect(() => {
+    if (answerLockedUntil === null) return;
+    const timer = window.setTimeout(refreshState, Math.max(0, answerLockedUntil - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [answerLockedUntil, refreshState]);
+  if (memberId === null || state.kind === 'none') return null;
+  if (state.kind === 'corrupt') {
+    return (
+      <section role="alert" className="rounded-12 border border-danger p-16 lg:p-24">
+        <p className="text-body-s text-danger">
+          저장된 주문 기록을 읽을 수 없습니다. 브라우저 저장 데이터를 확인해 주세요
+        </p>
+      </section>
+    );
+  }
+  const isAnswerLocked = state.answerLockedUntil !== null;
+  // 목록을 끝까지 읽지 못했으면 같은 주문이 뒤 페이지에 있을 수 있으므로 "접수 안 됨"을 열지 않습니다.
+  const isListComplete = loadedCount >= totalCount;
+  const candidateOrders = findCandidateOrders(orders, state.attemptedAt);
+  const isAcceptSelectable =
+    !isAnswerLocked && candidateOrders.some((order) => order.orderNo === selectedOrderNo);
+  const answerUnconfirmed = async (answer: UnknownOrderAnswer) => {
+    const isAnswered = await runWithOrderRecordLock(() =>
+      answerUnknownOrderAttempt(memberId, answer, new Date().toISOString()),
+    );
+    setIsNotAcceptedConfirmOpen(false);
+    setSelectedOrderNo('');
+    if (isAnswered) onAnswered();
+    refreshState();
+  };
+  return (
+    <section
+      aria-labelledby="unconfirmed-order-heading"
+      className="rounded-12 border border-warning bg-warning-tint p-16 lg:p-24"
+    >
+      <h2 id="unconfirmed-order-heading" className="text-label-m text-warning">
+        이 주문을 시도한 뒤 주문 목록에 같은 주문이 있나요?
+      </h2>
+      <p className="mt-4 text-body-s text-text-2">
+        시도 시각 {formatMyPageDate(state.attemptedAt, { hour: '2-digit', minute: '2-digit' })}.
+        목록에서 같은 주문을 고르거나, 없으면 &quot;접수 안 됨&quot;을 선택해 주세요.
+      </p>
+      {isAnswerLocked ? (
+        <p role="status" className="mt-12 text-body-s text-text-2">
+          응답을 기다리는 중입니다. 잠시 뒤에 다시 답할 수 있습니다.
+        </p>
+      ) : null}
+      {candidateOrders.length > 0 ? (
+        <fieldset className="mt-12 space-y-8">
+          <legend className="text-label-s text-text-2">시도 시각 이후의 주문</legend>
+          {candidateOrders.map((order) => (
+            <label
+              key={order.orderNo}
+              className="flex min-h-44 cursor-pointer items-center gap-12 rounded-8 border border-line bg-surface px-12 focus-within:ring-2 focus-within:ring-text-1"
+            >
+              <input
+                type="radio"
+                name="unconfirmed-order"
+                value={order.orderNo}
+                checked={selectedOrderNo === order.orderNo}
+                disabled={isAnswerLocked}
+                onChange={() => setSelectedOrderNo(order.orderNo)}
+                className="size-16 accent-text-1"
+              />
+              <span className="text-body-s">
+                {order.orderName} · {order.orderNo} ·{' '}
+                {formatMyPageDate(order.createdAt, { hour: '2-digit', minute: '2-digit' })}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      ) : (
+        <p className="mt-12 text-body-s text-text-2">
+          시도 시각 이후 주문을 찾지 못했습니다. 주문 내역 전체를 확인하세요.
+        </p>
+      )}
+      {!isListComplete ? (
+        <p role="status" className="mt-12 text-body-s text-text-2">
+          주문 내역 전체를 확인한 뒤 다시 와 주세요
+        </p>
+      ) : null}
+      <div className="mt-12 flex flex-wrap gap-8">
+        <Button
+          variant="primary"
+          size="s"
+          disabled={!isAcceptSelectable}
+          onClick={() => void answerUnconfirmed({ kind: 'accepted', orderNo: selectedOrderNo })}
+        >
+          접수됨
+        </Button>
+        <Button
+          variant="secondary"
+          size="s"
+          disabled={isAnswerLocked || !isListComplete}
+          onClick={() => setIsNotAcceptedConfirmOpen(true)}
+        >
+          접수 안 됨
+        </Button>
+      </div>
+      <Modal
+        isOpen={isNotAcceptedConfirmOpen}
+        onClose={() => setIsNotAcceptedConfirmOpen(false)}
+        title="같은 주문이 목록에 없는지 확인했나요?"
+        description={`시도 시각 ${formatMyPageDate(state.attemptedAt, { hour: '2-digit', minute: '2-digit' })} 이후 주문을 확인했습니다(읽은 주문 ${loadedCount}건 / 전체 ${totalCount}건). 같은 주문이 없을 때만 확인해 주세요. 확인하면 이 회원의 새 주문 차단이 풀립니다.`}
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setIsNotAcceptedConfirmOpen(false)}>
+              취소
+            </Button>
+            <Button onClick={() => void answerUnconfirmed({ kind: 'notAccepted' })}>확인</Button>
+          </>
+        }
+      />
+    </section>
+  );
+}
+
+/** 후보 창의 시작을 시도 시각보다 이만큼 앞당깁니다. 응답 전에 서버가 만든 주문의 시각 오차를 흡수하려는 여유입니다. */
+const CANDIDATE_LOOKBACK_MS = 5 * 60 * 1000;
+
+/** 시도 시각 5분 전 이후에 만들어졌고 주문번호 형식이 맞는 주문만 "접수됨" 후보로 보여 줍니다. */
+function findCandidateOrders(
+  orders: readonly BuyerOrderSummary[],
+  attemptedAt: string,
+): readonly BuyerOrderSummary[] {
+  const attemptedMs = Date.parse(attemptedAt);
+  if (Number.isNaN(attemptedMs)) return [];
+  const windowStartMs = attemptedMs - CANDIDATE_LOOKBACK_MS;
+  return orders.filter(
+    (order) => isValidOrderNo(order.orderNo) && Date.parse(order.createdAt) >= windowStartMs,
+  );
+}
+
 export function BuyerOrdersView({
   orderPage: initialPage,
 }: {
@@ -545,6 +804,10 @@ export function BuyerOrdersView({
   const [pendingOrderNo, setPendingOrderNo] = useState<string | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<BuyerOrderSummary | null>(null);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const { member } = useMemberSession();
+  const memberId = member?.id ?? null;
+  const [noticeRevision, setNoticeRevision] = useState(0);
+  const handleUnconfirmedAnswered = () => setNoticeRevision((revision) => revision + 1);
   const cancelOrder = async (orderNo: string) => {
     setPendingOrderNo(orderNo);
     setError('');
@@ -585,9 +848,30 @@ export function BuyerOrdersView({
       setIsLoadingMore(false);
     }
   };
-  if (!orders.length) return <EmptyState icon={ShoppingBag} title="주문 내역이 없습니다." />;
+  if (!orders.length)
+    return (
+      <div className="space-y-16">
+        <OrderNoticeBanner refreshKey={noticeRevision} hideUnverified />
+        <UnconfirmedOrderPanel
+          memberId={memberId}
+          orders={orders}
+          loadedCount={orders.length}
+          totalCount={orderPage.totalCount}
+          onAnswered={handleUnconfirmedAnswered}
+        />
+        <EmptyState icon={ShoppingBag} title="주문 내역이 없습니다." />
+      </div>
+    );
   return (
     <div className="space-y-16">
+      <OrderNoticeBanner refreshKey={noticeRevision} hideUnverified />
+      <UnconfirmedOrderPanel
+        memberId={memberId}
+        orders={orders}
+        loadedCount={orders.length}
+        totalCount={orderPage.totalCount}
+        onAnswered={handleUnconfirmedAnswered}
+      />
       <p className="text-body-s text-text-2">
         주문 {orders.length}건 표시 / 전체 {orderPage.totalCount}건
       </p>

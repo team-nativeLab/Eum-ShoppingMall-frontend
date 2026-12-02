@@ -594,7 +594,13 @@ export interface AdminShopSettings {
 export interface CreateOrderInput {
   /** Same key and payload reuse the prior mock receipt without applying inventory or benefits twice. */
   idempotencyKey?: string;
-  lines: { productId: string; quantity: number; optionId: string | null }[];
+  lines: {
+    productId: string;
+    quantity: number;
+    optionId: string | null;
+    /** 옵션(SKU) ID. 장바구니 줄에는 아직 없습니다. real 어댑터는 값이 없거나 안전한 양의 정수가 아니면 주문 전에 실패합니다. mock은 무시합니다. */
+    skuId?: string | null;
+  }[];
   shippingAddress: Address;
   deliveryRequest: string;
   paymentMethod: PaymentMethod;
@@ -602,14 +608,19 @@ export interface CreateOrderInput {
   pointsToUse: number;
 }
 
-/** 목 주문 응답은 배송/결제 상세나 결제 자격 정보를 저장하지 않습니다. */
+/**
+ * 주문 생성 응답. 목 응답은 모든 금액 내역을 채웁니다.
+ * real API는 201 응답 뒤 상세 조회가 실패하거나 금액이 맞지 않으면 금액 내역 필드를 비우고 paymentTotal만 채웁니다.
+ */
 export interface OrderReceipt {
   orderNumber: string;
-  productTotal: number;
-  discountTotal: number;
-  shippingFee: number;
+  productTotal?: number;
+  discountTotal?: number;
+  shippingFee?: number;
   pointsUsed: number;
   paymentTotal: number;
+  /** 이 시각까지 결제하지 않으면 주문이 만료됩니다(ISO 8601). real API에서만 옵니다. */
+  expiresAt?: string;
 }
 
 /** 주문 상태 */
