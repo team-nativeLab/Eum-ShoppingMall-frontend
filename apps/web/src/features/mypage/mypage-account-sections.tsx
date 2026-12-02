@@ -19,6 +19,7 @@ import { DividerTitle, NoticeResult, type LocalNotice } from './mypage-ui';
 import { PasswordChangeDemoModal } from './password-change-demo-modal';
 import { ADDRESS_LAYOUT_SAMPLE_KEYS, ADDRESS_LAYOUT_SAMPLE } from './mypage-presentation-fixtures';
 import { getMemberAuth } from '@/lib/member-auth';
+import { SocialAccountsSection } from './social-accounts-section';
 
 export function ProfileView({
   member,
@@ -39,50 +40,53 @@ export function ProfileView({
   const [notice, setNotice] = useState<LocalNotice>(null);
   if (!editable)
     return (
-      <div className="mx-auto max-w-480 rounded-12 border border-line p-20 lg:p-40">
-        <div className="mx-auto flex size-48 items-center justify-center rounded-capsule bg-surface">
-          <LockKeyhole size={24} aria-hidden="true" />
-        </div>
-        <h2 className="mt-12 text-center text-h3">비밀번호를 다시 입력해 주세요</h2>
-        <p className="mt-8 text-center text-body-s text-text-2">
-          데모 화면 확인 단계입니다. 실제 본인 확인은 진행되지 않습니다.
-        </p>
-        <form
-          className="mt-24 space-y-16"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!password.trim()) {
-              setReauthError('비밀번호를 입력해 주세요.');
-              return;
-            }
-            setPassword('');
-            setReauthError('');
-            profileEditGrant.current = true;
-            router.push('/mypage/profile/edit');
-          }}
-        >
-          <TextField label="이메일" type="email" value={member.email} disabled />
-          <TextField
-            label="비밀번호"
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            autoComplete="current-password"
-          />
-          <Button type="submit" isFullWidth>
-            확인
-          </Button>
-          {reauthError ? (
-            <p role="status" className="text-body-s text-text-2">
-              {reauthError}
+      <div className="space-y-24">
+        <div className="mx-auto max-w-480 rounded-12 border border-line p-20 lg:p-40">
+          <div className="mx-auto flex size-48 items-center justify-center rounded-capsule bg-surface">
+            <LockKeyhole size={24} aria-hidden="true" />
+          </div>
+          <h2 className="mt-12 text-center text-h3">비밀번호를 다시 입력해 주세요</h2>
+          <p className="mt-8 text-center text-body-s text-text-2">
+            데모 화면 확인 단계입니다. 실제 본인 확인은 진행되지 않습니다.
+          </p>
+          <form
+            className="mt-24 space-y-16"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!password.trim()) {
+                setReauthError('비밀번호를 입력해 주세요.');
+                return;
+              }
+              setPassword('');
+              setReauthError('');
+              profileEditGrant.current = true;
+              router.push('/mypage/profile/edit');
+            }}
+          >
+            <TextField label="이메일" type="email" value={member.email} disabled />
+            <TextField
+              label="비밀번호"
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete="current-password"
+            />
+            <Button type="submit" isFullWidth>
+              확인
+            </Button>
+            {reauthError ? (
+              <p role="status" className="text-body-s text-text-2">
+                {reauthError}
+              </p>
+            ) : null}
+          </form>
+          {!reauthError ? (
+            <p className="mt-16 text-center text-caption text-text-3">
+              이 화면에서는 실제 계정 인증을 하지 않습니다.
             </p>
           ) : null}
-        </form>
-        {!reauthError ? (
-          <p className="mt-16 text-center text-caption text-text-3">
-            이 화면에서는 실제 계정 인증을 하지 않습니다.
-          </p>
-        ) : null}
+        </div>
+        <SocialAccountsSection key={member.id} memberId={member.id} />
       </div>
     );
   return (
