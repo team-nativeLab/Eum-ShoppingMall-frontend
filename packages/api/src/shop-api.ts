@@ -164,6 +164,52 @@ export type AdminProductInput = Omit<
 > & {
   id?: string;
 };
+
+export type AdminProductCertification = 'KCS' | 'SELF_CONFIRMATION' | 'TYPE_APPROVAL';
+export type AdminProductDescriptionFormat = 'PLAIN' | 'RICH_V1';
+
+/** Swagger ProductCreateRequest의 상세 이미지 항목입니다. URL은 이미지 업로드 API 응답이어야 합니다. */
+export interface AdminProductImageInput {
+  url: string;
+  alt?: string;
+}
+
+/** Swagger ProductCreateRequest의 사양 항목입니다. */
+export interface AdminProductSpecificationInput {
+  label: string;
+  value: string;
+}
+
+/** Swagger POST /api/v1/admin/products 요청 DTO. */
+export interface AdminProductCreateInput {
+  name: string;
+  basePrice: number;
+  categoryId?: number;
+  description?: string;
+  imageUrl?: string;
+  listPrice?: number;
+  priceVisible?: boolean;
+  brand?: string;
+  certifications?: AdminProductCertification[];
+  recommendScore?: number;
+  status?: AdminProductStatus;
+  skus?: AdminProductSkuCreateInput[];
+  productCode?: string;
+  modelName?: string;
+  summary?: string;
+  countryOfOrigin?: string;
+  shippingEstimate?: string;
+  descriptionFormat?: AdminProductDescriptionFormat;
+  images?: AdminProductImageInput[];
+  specifications?: AdminProductSpecificationInput[];
+  featured?: boolean;
+  todayDeal?: boolean;
+  supplierId?: number;
+}
+
+/** Swagger PATCH /api/v1/admin/products/{productId} 요청 DTO. SKU는 별도 endpoint에서 관리합니다. */
+export type AdminProductUpdateInput = Partial<Omit<AdminProductCreateInput, 'skus'>>;
+
 export type AdminSupplierInput = Omit<AdminSupplier, 'id'> & { id?: string };
 /** 발주 전송 처리 입력(목 전용). lineKeys 중 supplierId 소속이 아니거나 이미 전송된 라인은 건너뜁니다. */
 export interface PurchaseMarkSentInput {
@@ -272,6 +318,15 @@ export interface ShopApi {
       options?: RequestOptions,
     ): Promise<PagedResult<AdminProductSummaryResponse>>;
     getAdminById(productId: string, options?: RequestOptions): Promise<AdminProductDetailResponse>;
+    createAdmin(
+      input: AdminProductCreateInput,
+      options?: RequestOptions,
+    ): Promise<AdminProductDetailResponse>;
+    updateAdmin(
+      productId: string,
+      input: AdminProductUpdateInput,
+      options?: RequestOptions,
+    ): Promise<AdminProductDetailResponse>;
     createAdminSku(
       productId: string,
       input: AdminProductSkuCreateInput,

@@ -28,6 +28,8 @@ import type {
   AdminSupplier,
 } from '@eum/api/types';
 import type { AdminProductInput } from '@eum/api/shop-api';
+import type { AdminProductCreateInput, AdminProductUpdateInput } from '@eum/api/shop-api';
+import { ApiError } from '@eum/api/errors';
 import { formatKrw, getPriceDisplay } from '@eum/api/price';
 
 interface ProductEditorData {
@@ -1176,6 +1178,270 @@ function MockAdminProductFormPage() {
   );
 }
 
+function RealAdminProductWriteForm({
+  product,
+  productId,
+}: {
+  product?: AdminProductDetailResponse;
+  productId?: string;
+}) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [busy, setBusy] = useState(false);
+  const isNew = !productId;
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const name = String(data.get('name') ?? '').trim();
+    const basePrice = Number(data.get('basePrice'));
+    const status = String(data.get('status')) as AdminProductCreateInput['status'];
+    const input = {
+      name,
+      basePrice,
+      status,
+      categoryId: String(data.get('categoryId') ?? '') ? Number(data.get('categoryId')) : undefined,
+      description: String(data.get('description') ?? '') || (isNew ? undefined : ''),
+      imageUrl: String(data.get('imageUrl') ?? '') || (isNew ? undefined : ''),
+      brand: String(data.get('brand') ?? '') || (isNew ? undefined : ''),
+      modelName: String(data.get('modelName') ?? '') || (isNew ? undefined : ''),
+      summary: String(data.get('summary') ?? '') || (isNew ? undefined : ''),
+      countryOfOrigin: String(data.get('countryOfOrigin') ?? '') || (isNew ? undefined : ''),
+      shippingEstimate: String(data.get('shippingEstimate') ?? '') || (isNew ? undefined : ''),
+      listPrice: String(data.get('listPrice') ?? '')
+        ? Number(data.get('listPrice'))
+        : isNew
+          ? undefined
+          : 0,
+      priceVisible: data.get('priceVisible') === 'on',
+      ...(isNew
+        ? {
+            skus: [
+              {
+                optionName: String(data.get('optionName') ?? '').trim(),
+                price: Number(data.get('skuPrice')),
+                stock: Number(data.get('stock')),
+              },
+            ],
+          }
+        : {}),
+    };
+    setBusy(true);
+    setError('');
+    setSuccess('');
+    try {
+      const api = await getShopApi();
+      const saved = isNew
+        ? await api.products.createAdmin(input as AdminProductCreateInput)
+        : await api.products.updateAdmin(productId!, input as AdminProductUpdateInput);
+      queryClient.setQueryData(['admin', 'product-detail', saved.id], saved);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin', 'products'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin', 'product-detail'] }),
+        queryClient.invalidateQueries({ queryKey: ['products'] }),
+        queryClient.invalidateQueries({ queryKey: ['home', 'content'] }),
+      ]);
+      setSuccess(isNew ? '상품을 등록했습니다.' : '상품 정보를 수정했습니다.');
+      if (isNew) navigate(`/products/${saved.id}`);
+    } catch (cause) {
+      const serverCode = cause instanceof ApiError ? cause.serverCode : undefined;
+      const fieldErrors = cause instanceof ApiError ? cause.fieldErrors : undefined;
+      const knownMessages: Record<string, string> = {
+        PRODUCT_CODE_DUPLICATED: '이미 사용 중인 상품 코드입니다.',
+        PRODUCT_NOT_FOUND: '상품을 찾을 수 없습니다. 목록을 새로고침해 주세요.',
+        UNAUTHORIZED: '관리자 인증 정보가 없어 저장할 수 없습니다.',
+        TOKEN_EXPIRED: '관리자 인증이 만료되었습니다.',
+        FORBIDDEN: '상품을 저장할 권한이 없습니다.',
+        INVALID_INPUT: '입력한 상품 정보를 확인해 주세요.',
+      };
+      setError(
+        fieldErrors?.length
+          ? fieldErrors.map(({ field, reason }) => `${field}: ${reason}`).join(' · ')
+          : (serverCode && knownMessages[serverCode]) ||
+              (cause instanceof Error
+                ? cause.message
+                : '저장하지 못했습니다. 입력 내용을 유지했습니다.'),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      onSubmit={(event) => void submit(event)}
+      className="mt-16 grid gap-12 rounded-12 border border-line bg-bg p-16"
+    >
+      <h2 className="text-heading-s">{isNew ? '상품 등록' : '상품 정보 수정'}</h2>
+      <AdminNotice tone="warning">
+        Swagger DTO에 배송비·배송정책과 파일 업로드가 없습니다. 이미지에는 업로드 API가 반환한 URL만
+        입력할 수 있습니다.
+      </AdminNotice>
+      <label className="grid gap-4 text-caption">
+        상품명
+        <input
+          name="name"
+          required
+          maxLength={200}
+          defaultValue={product?.name ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        기본 가격
+        <input
+          name="basePrice"
+          type="number"
+          min="0"
+          required
+          defaultValue={product?.basePrice ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        상태
+        <select
+          name="status"
+          defaultValue={product?.status ?? 'HIDDEN'}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        >
+          <option value="ON_SALE">판매중</option>
+          <option value="SOLD_OUT">품절</option>
+          <option value="HIDDEN">비공개</option>
+        </select>
+      </label>
+      <label className="grid gap-4 text-caption">
+        카테고리 ID
+        <input
+          name="categoryId"
+          defaultValue={product?.categoryId ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        브랜드
+        <input
+          name="brand"
+          defaultValue={product?.brand ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        이미지 URL
+        <input
+          name="imageUrl"
+          type="text"
+          defaultValue={product?.imageUrl ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        설명
+        <textarea
+          name="description"
+          defaultValue={product?.description ?? ''}
+          className="rounded-8 border border-line-control p-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        모델명
+        <input
+          name="modelName"
+          defaultValue={product?.modelName ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        요약
+        <input
+          name="summary"
+          defaultValue={product?.summary ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        원산지
+        <input
+          name="countryOfOrigin"
+          defaultValue={product?.countryOfOrigin ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        배송 예상
+        <input
+          name="shippingEstimate"
+          defaultValue={product?.shippingEstimate ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        정가
+        <input
+          name="listPrice"
+          type="number"
+          min="0"
+          defaultValue={product?.listPrice ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="flex items-center gap-8">
+        <input name="priceVisible" type="checkbox" defaultChecked={product?.priceVisible ?? true} />
+        금액 표시
+      </label>
+      {isNew ? (
+        <fieldset className="grid gap-8 rounded-8 border border-line p-12">
+          <legend>초기 SKU (Swagger 필수 필드)</legend>
+          <label>
+            옵션명
+            <input
+              name="optionName"
+              required
+              defaultValue="기본"
+              className="ml-8 h-36 rounded-8 border border-line-control px-8"
+            />
+          </label>
+          <label>
+            최종 가격
+            <input
+              name="skuPrice"
+              type="number"
+              min="0"
+              required
+              defaultValue="0"
+              className="ml-8 h-36 rounded-8 border border-line-control px-8"
+            />
+          </label>
+          <label>
+            초기 재고
+            <input
+              name="stock"
+              type="number"
+              min="0"
+              required
+              defaultValue="0"
+              className="ml-8 h-36 rounded-8 border border-line-control px-8"
+            />
+          </label>
+        </fieldset>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-body-s text-danger">
+          {error}
+        </p>
+      ) : null}
+      {success ? (
+        <p role="status" className="text-body-s text-success">
+          {success}
+        </p>
+      ) : null}
+      <Button type="submit" disabled={busy}>
+        {busy ? '저장 중' : isNew ? '상품 등록' : '상품 정보 저장'}
+      </Button>
+    </form>
+  );
+}
+
 function RealAdminProductSkuPage({ productId }: { productId: string | undefined }) {
   const isNew = !productId || productId === 'new';
   const queryClient = useQueryClient();
@@ -1341,10 +1607,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
     return (
       <section>
         <AdminPageHeader title="상품 등록" />
-        <AdminNotice tone="warning" className="mt-16">
-          상품 등록 계약에 기존 화면의 배송·정책 정보가 포함되지 않아 실제 API 등록은 보류 중입니다.
-          새 상품 및 초기 SKU를 등록할 수 없습니다.
-        </AdminNotice>
+        <RealAdminProductWriteForm />
         <Link to="/products" className={buttonClassName({ variant: 'secondary' })}>
           상품 목록으로
         </Link>
@@ -1370,10 +1633,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
           </Link>
         }
       />
-      <AdminNotice tone="warning" className="mt-12">
-        상품 기본 정보 수정과 상품 상태 변경은 계약이 확정되지 않아 저장할 수 없습니다. 이
-        화면에서는 SKU 추가·수정·판매 중지와 재고 조정만 지원합니다.
-      </AdminNotice>
+      <RealAdminProductWriteForm product={detail} productId={detail.id} />
       {error ? (
         <p role="alert" className="bg-danger-subtle mt-12 rounded-8 p-12 text-body-s text-danger">
           {error}

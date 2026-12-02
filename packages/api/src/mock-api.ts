@@ -44,6 +44,8 @@ import type {
   AdminProductReviewListParams,
   AdminProductReviewUpdate,
   AdminProductQuestionUpdate,
+  AdminProductCreateInput,
+  AdminProductUpdateInput,
   AdminNoticeInput,
   AdminPopupInput,
   AdminProductInput,
@@ -56,6 +58,8 @@ import type {
 } from './shop-api';
 import type {
   AdminProduct,
+  AdminProductDetailResponse,
+  AdminProductStatus,
   AdminSupplier,
   AdminCoupon,
   AdminPoint,
@@ -492,6 +496,44 @@ function wait(delayMs: number, signal: AbortSignal | undefined): Promise<void> {
     }, delayMs);
     signal?.addEventListener('abort', handleAbort, { once: true });
   });
+}
+
+function toAdminProductDetailResponse(product: AdminProduct): AdminProductDetailResponse {
+  const status: AdminProductStatus =
+    product.isVisible === false ||
+    product.salesStatus === 'paused' ||
+    product.salesStatus === 'ended'
+      ? 'HIDDEN'
+      : product.stockStatus === 'soldOut'
+        ? 'SOLD_OUT'
+        : 'ON_SALE';
+  return {
+    id: product.id,
+    categoryId: product.categoryId || null,
+    name: product.name,
+    brand: product.brand || null,
+    imageUrl: product.thumbnailUrl,
+    basePrice: product.price,
+    listPrice: product.listPrice,
+    priceVisible: product.priceVisible,
+    status,
+    createdAt: product.createdAt,
+    productCode: product.productCode ?? null,
+    supplierId: product.supplierId ?? null,
+    description: product.detailDescription ?? '',
+    skus: (product.skus ?? []).map((sku) => ({
+      id: sku.id,
+      optionName: sku.optionLabels.join(' / '),
+      price: Math.max(0, product.price + sku.priceDelta),
+      stock: sku.stockCount,
+      active: sku.salesStatus === 'active',
+    })),
+    updatedAt: product.createdAt,
+    modelName: product.modelName ?? null,
+    summary: product.summary || null,
+    countryOfOrigin: product.shipping.countryOfOrigin || null,
+    shippingEstimate: product.shipping.estimate || null,
+  };
 }
 
 /**
@@ -1309,6 +1351,151 @@ export function createMockApi(
       },
       async getAdminById() {
         throw new ApiError('NOT_IMPLEMENTED', 'Swagger 관리자 상품 상세는 실제 API 전용입니다.');
+      },
+      async createAdmin(input: AdminProductCreateInput, options) {
+        await prepareMutation(options, '상품');
+        const status = input.status ?? 'ON_SALE';
+        if (status === 'DELETED') {
+          throw new ApiError('VALIDATION', '삭제된 상태는 상품 등록·수정에서 지정할 수 없습니다.');
+        }
+        if (status !== 'HIDDEN' && !input.skus?.length) {
+          throw new ApiError(
+            'VALIDATION',
+            '고객에게 노출하는 상품은 SKU를 하나 이상 등록해 주세요.',
+          );
+        }
+        const productId = `prd-admin-${String(productSequence++).padStart(4, '0')}`;
+        const createdAt = new Date().toISOString();
+        const createdProduct: AdminProduct = {
+          id: productId,
+          name: input.name,
+          brand: input.brand ?? '',
+          categoryId:
+            input.categoryId === undefined ? (categories[0]?.id ?? '') : String(input.categoryId),
+          price: input.basePrice,
+          listPrice: input.listPrice ?? null,
+          priceVisible: input.priceVisible ?? true,
+          stockStatus: status === 'SOLD_OUT' ? 'soldOut' : 'inStock',
+          thumbnailUrl: input.imageUrl ?? input.images?.[0]?.url ?? null,
+          summary: input.summary ?? '',
+          detailDescription: input.description ?? '',
+          detailDescriptionFormat: input.descriptionFormat === 'RICH_V1' ? 'rich-v1' : 'plain',
+          modelName: input.modelName ?? null,
+          images: (input.images ?? []).map((image, index) => ({
+            id: `${productId}-image-${index + 1}`,
+            url: image.url,
+            alt: image.alt ?? '',
+          })),
+          options: [],
+          specifications: structuredClone(input.specifications ?? []),
+          certifications: [...(input.certifications ?? [])],
+          shipping: {
+            method: '',
+            estimate: input.shippingEstimate ?? '',
+            fee: 0,
+            countryOfOrigin: input.countryOfOrigin ?? '',
+            policy: '',
+          },
+          purchaseNotices: [],
+          rating: null,
+          reviewCount: 0,
+          createdAt,
+          isFeatured: input.featured ?? false,
+          supplierId: input.supplierId === undefined ? undefined : String(input.supplierId),
+          productCode: input.productCode,
+          stockCount: (input.skus ?? []).reduce((total, sku) => total + sku.stock, 0),
+          autoSoldOut: true,
+          salesStatus: status === 'HIDDEN' ? 'paused' : 'active',
+          isVisible: status !== 'HIDDEN',
+          skus: (input.skus ?? []).map((sku, index) => ({
+            id: `${productId}-sku-${index + 1}`,
+            optionLabels: [sku.optionName],
+            productCode: input.productCode ?? '',
+            priceDelta: sku.price - input.basePrice,
+            stockCount: sku.stock,
+            salesStatus: 'active',
+            imageId: null,
+          })),
+        };
+        products.unshift(createdProduct);
+        if (createdProduct.isFeatured) {
+          homeContent.featuredProductIds = [...homeContent.featuredProductIds, productId];
+        }
+        return structuredClone(toAdminProductDetailResponse(createdProduct));
+      },
+      async updateAdmin(productId, input: AdminProductUpdateInput, options) {
+        await prepareMutation(options, '상품');
+        if (input.status === 'DELETED') {
+          throw new ApiError('VALIDATION', '삭제된 상태는 상품 등록·수정에서 지정할 수 없습니다.');
+        }
+        const productIndex = products.findIndex((product) => product.id === productId);
+        const existingProduct = products[productIndex];
+        if (!existingProduct) throw new ApiError('NOT_FOUND', '상품을 찾을 수 없습니다.');
+        const status = input.status;
+        const nextProduct: AdminProduct = {
+          ...existingProduct,
+          ...(input.name === undefined ? {} : { name: input.name }),
+          ...(input.categoryId === undefined ? {} : { categoryId: String(input.categoryId) }),
+          ...(input.brand === undefined ? {} : { brand: input.brand }),
+          ...(input.basePrice === undefined ? {} : { price: input.basePrice }),
+          ...(input.listPrice === undefined
+            ? {}
+            : { listPrice: input.listPrice === 0 ? null : input.listPrice }),
+          ...(input.priceVisible === undefined ? {} : { priceVisible: input.priceVisible }),
+          ...(input.description === undefined ? {} : { detailDescription: input.description }),
+          ...(input.descriptionFormat === undefined
+            ? {}
+            : {
+                detailDescriptionFormat:
+                  input.descriptionFormat === 'RICH_V1' ? 'rich-v1' : 'plain',
+              }),
+          ...(input.imageUrl === undefined
+            ? {}
+            : { thumbnailUrl: input.imageUrl === '' ? null : input.imageUrl }),
+          ...(input.images === undefined
+            ? {}
+            : {
+                images: input.images.map((image, index) => ({
+                  id: `${productId}-image-${index + 1}`,
+                  url: image.url,
+                  alt: image.alt ?? '',
+                })),
+                thumbnailUrl: input.images[0]?.url ?? null,
+              }),
+          ...(input.summary === undefined ? {} : { summary: input.summary }),
+          ...(input.modelName === undefined ? {} : { modelName: input.modelName || null }),
+          shipping: {
+            ...existingProduct.shipping,
+            ...(input.countryOfOrigin === undefined
+              ? {}
+              : { countryOfOrigin: input.countryOfOrigin }),
+            ...(input.shippingEstimate === undefined ? {} : { estimate: input.shippingEstimate }),
+          },
+          ...(input.specifications === undefined
+            ? {}
+            : { specifications: structuredClone(input.specifications) }),
+          ...(input.certifications === undefined
+            ? {}
+            : { certifications: [...input.certifications] }),
+          ...(input.productCode === undefined
+            ? {}
+            : { productCode: input.productCode || undefined }),
+          ...(input.supplierId === undefined ? {} : { supplierId: String(input.supplierId) }),
+          ...(input.featured === undefined ? {} : { isFeatured: input.featured }),
+          ...(status === undefined
+            ? {}
+            : {
+                isVisible: status !== 'HIDDEN',
+                salesStatus: status === 'HIDDEN' ? 'paused' : 'active',
+                stockStatus: status === 'SOLD_OUT' ? 'soldOut' : 'inStock',
+              }),
+        };
+        products[productIndex] = nextProduct;
+        const featuredProductIds = new Set(homeContent.featuredProductIds);
+        if (nextProduct.isFeatured) featuredProductIds.add(productId);
+        else featuredProductIds.delete(productId);
+        homeContent.featuredProductIds = [...featuredProductIds];
+        return structuredClone(toAdminProductDetailResponse(nextProduct));
       },
       async createAdminSku() {
         throw new ApiError('NOT_IMPLEMENTED', 'Swagger SKU API는 실제 API 전용입니다.');
