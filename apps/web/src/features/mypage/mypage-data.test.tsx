@@ -209,9 +209,12 @@ describe('useMyPageData', () => {
     } satisfies ApiProductDetail);
 
     const { Wrapper } = createWrapper();
-    const { result } = renderHook(() => useMyPageData(['product-no-skus'], 'wishlist', 'member-a'), {
-      wrapper: Wrapper,
-    });
+    const { result } = renderHook(
+      () => useMyPageData(['product-no-skus'], 'wishlist', 'member-a'),
+      {
+        wrapper: Wrapper,
+      },
+    );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(result.current.data?.products).toEqual([]);
