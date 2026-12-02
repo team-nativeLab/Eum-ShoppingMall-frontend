@@ -191,6 +191,22 @@ export type AdminNoticeInput = Omit<AdminNotice, 'id'> & { id?: string };
 export type AdminPopupInput = Omit<AdminPopup, 'id'> & { id?: string };
 export type AdminFaqInput = Omit<AdminFaq, 'id'> & { id?: string };
 export type AdminInquiryUpdate = Partial<Pick<AdminInquiry, 'status' | 'answer' | 'adminMemo'>>;
+
+/**
+ * 1:1 문의 접수 입력. memberId가 있으면 회원 토큰으로 보내고, 없으면 비회원 접수입니다.
+ * 비회원 접수는 contactEmail과 privacyAgreed(true)가 필수입니다(real 모드 검증).
+ */
+export interface InquirySubmitInput {
+  memberId?: string;
+  title: string;
+  body: string;
+  inquiryType?: string;
+  contactEmail?: string;
+  privacyAgreed?: boolean;
+}
+
+/** 접수 결과. 비회원 접수는 memberId를 돌려받지 않습니다. */
+export type InquirySubmitResult = Omit<Inquiry, 'memberId'> & { memberId?: string };
 export type AdminProductReviewUpdate = Partial<
   Pick<AdminProductReview, 'isVisible' | 'adminReply' | 'adminMemo'>
 >;
@@ -468,10 +484,11 @@ export interface ShopApi {
     deleteAdmin(faqId: string, options?: RequestOptions): Promise<void>;
   };
   inquiries: {
-    submit(
-      input: Pick<Inquiry, 'memberId' | 'title' | 'body'>,
-      options?: RequestOptions,
-    ): Promise<Inquiry>;
+    /**
+     * 접수 후 응답 매핑에 실패하면 real 구현은 InquirySubmitUnconfirmedError를 던집니다.
+     * 서버에는 이미 접수됐을 수 있으므로 호출 측은 재제출을 막아야 합니다.
+     */
+    submit(input: InquirySubmitInput, options?: RequestOptions): Promise<InquirySubmitResult>;
     listByMember(memberId: string, options?: RequestOptions): Promise<Inquiry[]>;
     listBuyerPage?(memberId: string, options?: RequestOptions): Promise<PagedResult<Inquiry>>;
     getBuyerById?(inquiryId: string, memberId: string, options?: RequestOptions): Promise<Inquiry>;

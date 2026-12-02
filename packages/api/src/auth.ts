@@ -9,7 +9,7 @@
 import type { ApiConfig } from './config';
 import { ApiError } from './errors';
 import { createApiClient } from './http-client';
-import type { AdminUser, BuyerSessionMember, Member } from './types';
+import type { AdminUser, BuyerSessionMember } from './types';
 
 export const HOME_SERVICE_BENEFITS_STORAGE_KEY = 'eum.mock.home.service-benefits.v1';
 
@@ -72,16 +72,62 @@ export interface MemberAuthRequestOptions {
   signal?: AbortSignal;
 }
 
-/** 회원가입 입력은 호출 중에만 전달하며 목 인증도 비밀번호를 보관하지 않습니다. */
+/**
+ * 회원가입 입력은 호출 중에만 전달하며 목 인증도 비밀번호를 보관하지 않습니다.
+ * 약관·인증 토큰 필드는 실연결 가입에서 필수입니다. 목 호출부와 타입을 맞추려고 optional로 두고,
+ * 실연결 구현은 값이 없거나 동의가 true가 아니면 서버에 보내기 전에 거절합니다.
+ */
 export interface MemberSignupInput extends MemberLoginInput {
   name: string;
   accountType: 'personal';
+  /** 실연결 가입은 true만 받습니다. */
+  termsAgreed?: boolean;
+  privacyAgreed?: boolean;
+  marketingAgreed?: boolean;
+  /** 이메일 인증 확인이 준 1회용 토큰입니다. 저장하거나 기록하지 않습니다. */
+  emailVerificationToken?: string;
 }
 
-/** 목 가입 결과에만 회원 유형을 되돌려 보여 주는 좁은 결과 타입입니다. 휴대폰은 가입 결과에 포함하지 않습니다. */
-export type MemberSignupResult = Omit<Member, 'phone'> & {
-  accountType: MemberSignupInput['accountType'];
+/**
+ * 가입 결과는 로그인한 회원 정보(BuyerSessionMember)입니다. 목 가입만 회원 유형(accountType)을 함께 돌려주며,
+ * 실연결은 서버 값이 없으므로 가입일·포인트 등을 합성하지 않습니다.
+ */
+export type MemberSignupResult = BuyerSessionMember & {
+  accountType?: MemberSignupInput['accountType'];
 };
+
+/** 인증번호 발송 결과. expiresAt은 이 시각까지 인증번호를 입력할 수 있다는 뜻입니다. */
+export interface MemberEmailCodeSendResult {
+  expiresAt: string;
+}
+
+/** 인증번호 확인 결과. verificationToken은 가입 요청에 한 번만 넣을 수 있습니다. */
+export interface MemberEmailVerificationResult {
+  verificationToken: string;
+  expiresAt: string;
+}
+
+/**
+ * 가입 요청은 서버에서 성공했지만 뒤따른 자동 로그인이 실패한 경우의 오류입니다.
+ * 계정은 이미 만들어졌으므로 호출부는 가입을 다시 보내지 말고 로그인으로 안내해야 합니다.
+ */
+export class SignupAutoLoginError extends ApiError {
+  constructor() {
+    super('HTTP', '가입은 완료되었습니다. 로그인해 주세요.');
+    this.name = 'SignupAutoLoginError';
+  }
+}
+
+/**
+ * 가입 요청이 2xx로 끝났지만 201 Created가 아니고 본문도 JSON이 아니어서 가입 여부를 알 수 없는 경우입니다.
+ * 자동 로그인을 시도하지 않고, 화면은 가입 여부를 확인하도록 안내합니다.
+ */
+export class SignupOutcomeUnknownError extends ApiError {
+  constructor() {
+    super('HTTP', '가입 여부를 확인해 주세요. 가입이 끝났다면 로그인해 주세요.');
+    this.name = 'SignupOutcomeUnknownError';
+  }
+}
 
 /** 관리자 로그인 입력 */
 export interface AdminLoginInput {
@@ -110,7 +156,14 @@ export type AdminAuthClient = AuthClient<AdminUser, AdminLoginInput>;
 /** 이메일 중복 확인과 회원가입을 포함한 일반 회원 인증 클라이언트. */
 export interface MemberAuthClientWithSignup extends MemberAuthClient {
   isEmailAvailable(email: string): Promise<boolean>;
+  /** 실연결은 가입 뒤 같은 계정으로 자동 로그인하고 /me 결과를 돌려줍니다. 목은 목 회원을 돌려줍니다. */
   signup(input: MemberSignupInput): Promise<MemberSignupResult>;
+  /** 실연결 전용입니다. 목 클라이언트는 구현하지 않으므로 호출부는 존재를 먼저 확인합니다. */
+  sendSignupEmailCode?(input: { email: string }): Promise<MemberEmailCodeSendResult>;
+  confirmSignupEmailCode?(input: {
+    email: string;
+    code: string;
+  }): Promise<MemberEmailVerificationResult>;
   socialLogin?: (
     input: MemberSocialLoginInput,
     options?: MemberLoginOptions,
@@ -175,6 +228,17 @@ function isUnauthorized(error: unknown): boolean {
     (error.status === 401 ||
       error.serverCode === 'TOKEN_EXPIRED' ||
       error.serverCode === 'UNAUTHORIZED')
+  );
+}
+
+// 2xx인데 본문을 JSON으로 읽지 못한 경우를 가려냅니다(http-client가 status를 붙여 INVALID_RESPONSE로 던집니다).
+function isSuccessWithUnreadableBody(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.code === 'INVALID_RESPONSE' &&
+    error.status !== undefined &&
+    error.status >= 200 &&
+    error.status < 300
   );
 }
 
@@ -249,6 +313,29 @@ function readMemberResponse(response: unknown): BuyerSessionMember {
     joinedAt: response.joinedAt,
     marketingAgreed: response.marketingAgreed,
   };
+}
+
+function isDateTimeString(value: unknown): value is string {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value));
+}
+
+function readEmailCodeSendResult(response: unknown): MemberEmailCodeSendResult {
+  if (!isRecord(response) || !isDateTimeString(response.expiresAt)) {
+    throw new ApiError('INVALID_RESPONSE', '인증번호 발송 응답 형식이 올바르지 않습니다.');
+  }
+  return { expiresAt: response.expiresAt };
+}
+
+function readEmailVerificationResult(response: unknown): MemberEmailVerificationResult {
+  if (
+    !isRecord(response) ||
+    typeof response.verificationToken !== 'string' ||
+    response.verificationToken.trim() === '' ||
+    !isDateTimeString(response.expiresAt)
+  ) {
+    throw new ApiError('INVALID_RESPONSE', '인증번호 확인 응답 형식이 올바르지 않습니다.');
+  }
+  return { verificationToken: response.verificationToken, expiresAt: response.expiresAt };
 }
 
 function waitForPromiseOrAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -528,7 +615,8 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
     }
   };
 
-  return {
+  // 가입 뒤 자동 로그인에서 같은 클라이언트의 login을 다시 쓰도록 객체를 이름 붙여 둡니다.
+  const realMemberAuth: MemberAuthClientWithSignup = {
     login(input, options = {}) {
       sessionRevision += 1;
       const loginRevision = sessionRevision;
@@ -682,16 +770,31 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
     logout() {
       return (async () => {
         sessionRevision += 1;
+        // 서버는 Authorization으로 받은 Access 토큰도 바로 폐기하므로, 비우기 전에 값을 캡처합니다.
+        const logoutAuthorization = accessToken === null ? undefined : `Bearer ${accessToken}`;
         accessToken = null;
         refreshPreference = 'none';
         clearRefreshPreference();
+        // 빈 JSON 객체({})를 application/json으로 보냅니다. JSON Content-Type은 보조 방어입니다. 교차 출처 fetch에 CORS 사전 요청을 강제합니다. 주된 방어는 서버의 SameSite 쿠키 설정과 CORS 허용 목록이며, 이는 서버에서 확인해야 합니다.
+        const sendLogout = (authorization: string | undefined) =>
+          client.request('/api/v1/auth/logout', {
+            method: 'POST',
+            json: {},
+            headers: authorization === undefined ? undefined : { Authorization: authorization },
+            credentials: 'include',
+          });
         try {
-          await serializeCookieMutation(() =>
-            client.request('/api/v1/auth/logout', {
-              method: 'POST',
-              credentials: 'include',
-            }),
-          );
+          await serializeCookieMutation(async () => {
+            try {
+              await sendLogout(logoutAuthorization);
+            } catch (logoutFailure: unknown) {
+              // 만료된 Access 토큰은 로그아웃에서 401로 거절될 수 있습니다. 그때는 토큰 없이 한 번 더 보내 Refresh 쿠키 폐기를 시도합니다.
+              if (logoutAuthorization === undefined || !isUnauthorized(logoutFailure)) {
+                throw logoutFailure;
+              }
+              await sendLogout(undefined);
+            }
+          });
         } finally {
           accessToken = null;
           refreshPreference = 'none';
@@ -703,7 +806,77 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
     getAuthorizationHeader,
     withAuthorization,
     isEmailAvailable: notImplemented('member.isEmailAvailable'),
-    signup: notImplemented('member.signup'),
+    // 가입 요청은 쿠키를 보내지 않습니다(로그인 전 호출). 성공하면 같은 계정으로 login을 재사용해 /me 결과를 돌려줍니다.
+    signup: async (input) => {
+      if (
+        input.accountType !== 'personal' ||
+        input.email.trim() === '' ||
+        input.password === '' ||
+        input.name.trim() === ''
+      ) {
+        throw new ApiError('VALIDATION', '회원가입 정보를 확인해 주세요.');
+      }
+      // 서버로 보내기 전에 약관 동의와 인증 토큰을 확인합니다(실패를 가입 요청 뒤에 드러내지 않습니다).
+      if (input.termsAgreed !== true || input.privacyAgreed !== true) {
+        throw new ApiError('VALIDATION', '필수 약관에 동의해 주세요.');
+      }
+      const emailVerificationToken = input.emailVerificationToken;
+      if (emailVerificationToken === undefined || emailVerificationToken.trim() === '') {
+        throw new ApiError('VALIDATION', '이메일 인증을 먼저 해 주세요.');
+      }
+      const email = input.email.trim();
+      try {
+        await client.request('/api/v1/auth/signup', {
+          method: 'POST',
+          json: {
+            email,
+            password: input.password,
+            name: input.name.trim(),
+            termsAgreed: true,
+            privacyAgreed: true,
+            marketingAgreed: input.marketingAgreed === true,
+            emailVerificationToken,
+          },
+          credentials: 'omit',
+        });
+      } catch (signupFailure: unknown) {
+        if (!isSuccessWithUnreadableBody(signupFailure)) throw signupFailure;
+        // 201 Created(Swagger SignupRequest 응답 코드)만 가입 완료로 봅니다. 201이 아닌 2xx 본문 오류는 가입 여부를 알 수 없으므로 자동 로그인하지 않습니다.
+        if (!(signupFailure instanceof ApiError) || signupFailure.status !== 201) {
+          throw new SignupOutcomeUnknownError();
+        }
+      }
+      // 가입 응답 본문은 쓰지 않습니다. 회원 정보는 아래 자동 로그인 뒤 /me에서 가져옵니다.
+      try {
+        return await realMemberAuth.login({ email, password: input.password });
+      } catch {
+        throw new SignupAutoLoginError();
+      }
+    },
+    sendSignupEmailCode: async ({ email }) => {
+      const requestedEmail = email.trim();
+      if (requestedEmail === '') throw new ApiError('VALIDATION', '이메일을 입력해 주세요.');
+      const response = await client.request('/api/v1/auth/email-verifications', {
+        method: 'POST',
+        json: { email: requestedEmail },
+        credentials: 'omit',
+        requireEnvelope: true,
+      });
+      return readEmailCodeSendResult(response);
+    },
+    confirmSignupEmailCode: async ({ email, code }) => {
+      const requestedEmail = email.trim();
+      if (requestedEmail === '' || !/^[A-Za-z0-9]{6}$/.test(code)) {
+        throw new ApiError('VALIDATION', '인증번호 6자리를 확인해 주세요.');
+      }
+      const response = await client.request('/api/v1/auth/email-verifications/confirm', {
+        method: 'POST',
+        json: { email: requestedEmail, code },
+        credentials: 'omit',
+        requireEnvelope: true,
+      });
+      return readEmailVerificationResult(response);
+    },
     updateMarketingConsent: async (agreed) => {
       if (typeof agreed !== 'boolean')
         throw new ApiError('VALIDATION', '동의 상태를 확인해 주세요.');
@@ -727,13 +900,28 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
       return { agreed: response.agreed, changedAt: response.changedAt };
     },
   };
+  return realMemberAuth;
 }
 
-/** real 모드 관리자 인증 스텁 */
-export function createRealAdminAuth(_config: ApiConfig): AdminAuthClient {
+/** real 모드 관리자 인증. 로그아웃만 연결하고 로그인·현재 사용자 조회는 아직 스텁입니다. */
+export function createRealAdminAuth(config: ApiConfig): AdminAuthClient {
+  const client = createApiClient(config.baseUrl);
   return {
     login: notImplemented('admin.login'),
-    logout: notImplemented('admin.logout'),
+    // 관리자 Access 토큰은 메모리에 없으므로 Authorization 없이 Refresh 쿠키만 보냅니다.
+    logout: async () => {
+      // 빈 JSON 객체({})를 application/json으로 보냅니다. JSON Content-Type은 보조 방어입니다. 교차 출처 fetch에 CORS 사전 요청을 강제합니다. 주된 방어는 서버의 SameSite 쿠키 설정과 CORS 허용 목록이며, 이는 서버에서 확인해야 합니다. Authorization은 붙이지 않습니다.
+      const response = await client.request('/api/v1/admin/auth/logout', {
+        method: 'POST',
+        json: {},
+        credentials: 'include',
+        allowVoidEnvelope: true,
+      });
+      // 빈 본문(204 등), data 없는 성공 envelope, data가 null인 성공 envelope을 성공으로 봅니다. 그 밖의 본문은 형식이 다르므로 거절합니다.
+      if (response !== undefined && response !== null) {
+        throw new ApiError('INVALID_RESPONSE', '관리자 로그아웃 응답 형식이 올바르지 않습니다.');
+      }
+    },
     getCurrentUser: notImplemented('admin.getCurrentUser'),
   };
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, InquirySubmitUnconfirmedError } from './errors';
 import { createRealApi } from './real-api';
-import { ApiError } from './errors';
 import { buildMockConfig } from './test-fixtures';
 import type { AdminBrandInput, AdminSupplierInput } from './shop-api';
 import type { Address, CreateOrderInput } from './types';
@@ -14,6 +14,43 @@ function stubApiResponse(data: unknown) {
   );
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
+}
+
+function brandDetailResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 12,
+    name: '이음 안전',
+    englishName: null,
+    logoUrl: null,
+    logoSettings: { fit: 'contain', width: 240, height: 96 },
+    accentColor: '#1D4ED8',
+    tagline: '현장 안전',
+    productCount: 3,
+    coverImageUrl: 'https://images.example.test/cover.jpg',
+    coverSettings: { fit: 'cover', width: 1200, height: 704 },
+    mainField: '안전모',
+    originCountry: '대한민국',
+    certification: 'KC 인증',
+    story: { title: '브랜드 스토리', body: '본문' },
+    ...overrides,
+  };
+}
+
+function inquiryResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 77,
+    inquiryType: '배송',
+    title: '배송 문의',
+    content: '언제 출고되나요?',
+    answer: null,
+    status: 'RECEIVED',
+    createdAt: '2026-12-01T09:00:00+09:00',
+    ...overrides,
+  };
+}
+
+function rawJsonResponse(body: unknown, status: number) {
+  return new Response(JSON.stringify(body), { status });
 }
 
 function productDetailResponse(overrides: Record<string, unknown> = {}) {
@@ -1740,11 +1777,497 @@ describe('real ShopApi stubs', () => {
     expect(suppliers[0]?.autoOrderEnabled).toBeUndefined();
   });
 
-  it('keeps inquiry submission as a real API stub', async () => {
-    const api = createRealApi(buildMockConfig());
+  it('loads a buyer brand detail anonymously and maps the optional detail fields', async () => {
+    const fetchMock = stubApiResponse(brandDetailResponse());
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer member-access' },
+    );
+
+    await expect(api.brands.getById('12')).resolves.toMatchObject({
+      id: '12',
+      name: '이음 안전',
+      coverImageUrl: 'https://images.example.test/cover.jpg',
+      coverSettings: { fit: 'cover', width: 1200, height: 704 },
+      mainField: '안전모',
+      originCountry: '대한민국',
+      certification: 'KC 인증',
+      story: { title: '브랜드 스토리', body: '본문' },
+    });
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(new URL(String(url)).pathname).toBe('/api/v1/brands/12');
+    expect(new Headers(init?.headers).has('Authorization')).toBe(false);
+  });
+
+  it('keeps the brand story only when both title and body are present', async () => {
+    const storyCases: unknown[] = [
+      null,
+      undefined,
+      'not-an-object',
+      { title: '제목만' },
+      { body: '본문만' },
+      { title: '', body: '본문' },
+      { title: '제목', body: '   ' },
+    ];
+    for (const story of storyCases) {
+      const response: Record<string, unknown> = brandDetailResponse();
+      if (story === undefined) {
+        delete response.story;
+      } else {
+        response.story = story;
+      }
+      stubApiResponse(response);
+      // 클라이언트는 생성 시점의 fetch를 잡으므로 스텁 이후에 API 객체를 만듭니다.
+      const api = createRealApi(
+        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      );
+      await expect(api.brands.getById('12')).resolves.toMatchObject({ story: null });
+    }
+  });
+
+  it('treats a missing brand and an unsafe brand id as NOT_FOUND', async () => {
+    const notFoundFetch = vi.fn<typeof fetch>(async () =>
+      rawJsonResponse({ success: false, code: 'BRAND_NOT_FOUND', message: '없음' }, 404),
+    );
+    vi.stubGlobal('fetch', notFoundFetch);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.brands.getById('999')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      status: 404,
+      serverCode: 'BRAND_NOT_FOUND',
+    });
+
+    const unsafeFetch = stubApiResponse(brandDetailResponse());
+    for (const brandId of ['', 'abc', '1.5', '-1', '01', '9007199254740993']) {
+      await expect(api.brands.getById(brandId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    }
+    expect(unsafeFetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects a brand detail response without the API envelope as INVALID_RESPONSE', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => rawJsonResponse(brandDetailResponse(), 200)),
+    );
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.brands.getById('12')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('keeps member submit failures from withAuthorization and never sends them anonymously', async () => {
+    const tokenlessFetch = vi.fn<typeof fetch>(async () => rawJsonResponse(inquiryResponse(), 201));
+    vi.stubGlobal('fetch', tokenlessFetch);
+    const tokenlessApi = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      {
+        withAuthorization: async () => {
+          throw new ApiError('INVALID_CREDENTIALS', '로그인이 필요합니다.');
+        },
+      },
+    );
     await expect(
-      api.inquiries.submit({ memberId: 'mem-001', title: '문의', body: '문의 내용' }),
-    ).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
+      tokenlessApi.inquiries.submit({
+        memberId: 'mem-001',
+        title: '문의',
+        body: '내용',
+        inquiryType: '기타',
+        privacyAgreed: true,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
+    expect(tokenlessFetch).not.toHaveBeenCalled();
+
+    const expiredFetch = vi.fn<typeof fetch>(async () =>
+      rawJsonResponse({ success: false, code: 'UNAUTHORIZED', message: '만료' }, 401),
+    );
+    vi.stubGlobal('fetch', expiredFetch);
+    const expiredApi = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { withAuthorization: (request) => request('Bearer expired-member') },
+    );
+    await expect(
+      expiredApi.inquiries.submit({
+        memberId: 'mem-001',
+        title: '문의',
+        body: '내용',
+        inquiryType: '기타',
+        privacyAgreed: true,
+      }),
+    ).rejects.toMatchObject({
+      code: 'INVALID_CREDENTIALS',
+      message: '로그인 상태를 확인한 뒤 다시 시도해 주세요.',
+    });
+    expect(expiredFetch).toHaveBeenCalledTimes(1);
+    for (const [, init] of expiredFetch.mock.calls) {
+      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer expired-member');
+    }
+  });
+
+  it('maps brand detail 5xx, 401, and network failures without attaching a token', async () => {
+    const config = buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' });
+    const serverErrorFetch = vi.fn<typeof fetch>(async () =>
+      rawJsonResponse({ success: false, code: 'INTERNAL', message: '서버 오류' }, 500),
+    );
+    vi.stubGlobal('fetch', serverErrorFetch);
+    await expect(createRealApi(config).brands.getById('12')).rejects.toMatchObject({
+      code: 'HTTP',
+      status: 500,
+    });
+
+    const unauthorizedFetch = vi.fn<typeof fetch>(async () =>
+      rawJsonResponse({ success: false, code: 'UNAUTHORIZED', message: '만료' }, 401),
+    );
+    vi.stubGlobal('fetch', unauthorizedFetch);
+    await expect(
+      createRealApi(config, {
+        getAuthorizationHeader: async () => 'Bearer member-access',
+      }).brands.getById('12'),
+    ).rejects.toMatchObject({ code: 'HTTP', status: 401 });
+    expect(new Headers(unauthorizedFetch.mock.calls[0]?.[1]?.headers).has('Authorization')).toBe(
+      false,
+    );
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => {
+        throw new TypeError('network down');
+      }),
+    );
+    await expect(createRealApi(config).brands.getById('12')).rejects.toMatchObject({
+      code: 'NETWORK',
+    });
+  });
+
+  it('rejects brand cover settings with an unknown fit as INVALID_RESPONSE', async () => {
+    stubApiResponse(
+      brandDetailResponse({ coverSettings: { fit: 'stretch', width: 1200, height: 704 } }),
+    );
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.brands.getById('12')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('blocks real guest inquiries before any request until the consent text is confirmed', async () => {
+    const fetchMock = stubApiResponse(inquiryResponse());
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer must-not-be-used' },
+    );
+
+    await expect(
+      api.inquiries.submit({
+        title: '배송 문의',
+        body: '내용',
+        inquiryType: '배송',
+        contactEmail: 'guest@example.test',
+        privacyAgreed: true,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('attaches the member token and never sends memberId, contactEmail, or privacyAgreed for member inquiries', async () => {
+    const fetchMock = stubApiResponse(
+      inquiryResponse({ status: 'ANSWERED', answer: '출고 안내드립니다.' }),
+    );
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer member-access' },
+    );
+
+    const result = await api.inquiries.submit({
+      memberId: 'mem-001',
+      title: '문의',
+      body: '내용',
+      inquiryType: '상품',
+      contactEmail: 'ignored@example.test',
+      privacyAgreed: true,
+    });
+
+    expect(result).toMatchObject({ id: '77', status: 'answered', answer: '출고 안내드립니다.' });
+    expect('memberId' in result).toBe(false);
+    const [, init] = fetchMock.mock.calls[0] ?? [];
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer member-access');
+    const sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    expect(sent).toEqual({ inquiryType: '상품', title: '문의', content: '내용' });
+    expect(sent).not.toHaveProperty('privacyAgreed');
+    expect(sent).not.toHaveProperty('contactEmail');
+    expect(sent).not.toHaveProperty('memberId');
+  });
+
+  it('fails member inquiries without a token instead of sending them anonymously', async () => {
+    const fetchMock = stubApiResponse(inquiryResponse());
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => null },
+    );
+
+    await expect(
+      api.inquiries.submit({
+        memberId: 'mem-001',
+        title: '문의',
+        body: '내용',
+        inquiryType: '기타',
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('maps server 400, 401, and 429 to fixed copy without echoing server text', async () => {
+    const consoleSpies = [
+      vi.spyOn(console, 'log'),
+      vi.spyOn(console, 'warn'),
+      vi.spyOn(console, 'error'),
+    ];
+    const memberInput = {
+      memberId: 'mem-001',
+      title: '배송 문의',
+      body: '내용',
+      inquiryType: '배송',
+    };
+    const buildApi = () =>
+      createRealApi(buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }), {
+        getAuthorizationHeader: async () => 'Bearer member-access',
+      });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () =>
+        rawJsonResponse(
+          {
+            success: false,
+            code: 'INVALID_INPUT',
+            message: '서버 원문 메시지',
+            errors: [{ field: 'title', reason: '서버 원문 사유' }],
+          },
+          400,
+        ),
+      ),
+    );
+    const badRequest = await buildApi()
+      .inquiries.submit(memberInput)
+      .catch((error: unknown) => error);
+    expect(badRequest).toMatchObject({
+      code: 'VALIDATION',
+      message: '입력 내용을 확인해 주세요.',
+      serverCode: 'INVALID_INPUT',
+      fieldErrors: [{ field: 'title', reason: '' }],
+    });
+    expect((badRequest as Error).message).not.toContain('서버 원문');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () =>
+        rawJsonResponse({ success: false, code: 'UNAUTHORIZED', message: '만료 원문' }, 401),
+      ),
+    );
+    await expect(buildApi().inquiries.submit(memberInput)).rejects.toMatchObject({
+      code: 'INVALID_CREDENTIALS',
+      message: '로그인 상태를 확인한 뒤 다시 시도해 주세요.',
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () =>
+        rawJsonResponse({ success: false, code: 'TOO_MANY_REQUESTS', message: '많음 원문' }, 429),
+      ),
+    );
+    await expect(buildApi().inquiries.submit(memberInput)).rejects.toMatchObject({
+      code: 'HTTP',
+      message: '요청이 많습니다. 잠시 후 다시 시도해 주세요.',
+    });
+
+    for (const spy of consoleSpies) {
+      expect(spy).not.toHaveBeenCalled();
+      spy.mockRestore();
+    }
+  });
+
+  it('maps 4xx responses with non-JSON bodies by status and does not lock them', async () => {
+    const cases: [number, string, string][] = [
+      [400, 'VALIDATION', '입력 내용을 확인해 주세요.'],
+      [401, 'INVALID_CREDENTIALS', '로그인 상태를 확인한 뒤 다시 시도해 주세요.'],
+      [429, 'HTTP', '요청이 많습니다. 잠시 후 다시 시도해 주세요.'],
+    ];
+    for (const [status, code, message] of cases) {
+      const fetchMock = vi.fn<typeof fetch>(
+        async () => new Response('<html>blocked</html>', { status }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createRealApi(
+        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+        { getAuthorizationHeader: async () => 'Bearer member-access' },
+      );
+
+      const error = await api.inquiries
+        .submit({ memberId: 'mem-001', title: '문의', body: '내용', inquiryType: '배송' })
+        .catch((reason: unknown) => reason);
+      expect(error, String(status)).toMatchObject({ code, message, status });
+      expect(error, String(status)).not.toBeInstanceOf(InquirySubmitUnconfirmedError);
+      expect(fetchMock, String(status)).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('checks inquiry input before any request and rejects oversized or blank values', async () => {
+    const fetchMock = stubApiResponse(inquiryResponse());
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const validMember = { memberId: 'mem-001', title: '문의', body: '내용', inquiryType: '배송' };
+    const invalidInputs = [
+      { ...validMember, inquiryType: '' },
+      { ...validMember, title: '   ' },
+      { ...validMember, title: 'a'.repeat(201) },
+      { ...validMember, body: ' ' },
+      { ...validMember, body: 'x'.repeat(5001) },
+    ];
+    for (const input of invalidInputs) {
+      await expect(api.inquiries.submit(input)).rejects.toMatchObject({ code: 'VALIDATION' });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('accepts title and body exactly at their length limits', async () => {
+    const fetchMock = stubApiResponse(inquiryResponse());
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer member-access' },
+    );
+
+    await api.inquiries.submit({
+      memberId: 'mem-001',
+      title: 'a'.repeat(200),
+      body: 'x'.repeat(5000),
+      inquiryType: '배송',
+    });
+
+    const sent = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, string>;
+    expect(sent.title).toHaveLength(200);
+    expect(sent.content).toHaveLength(5000);
+  });
+
+  it('reports a received inquiry whose response cannot be mapped as unconfirmed', async () => {
+    const fetchMock = stubApiResponse({ ...inquiryResponse(), id: 'not-a-number' });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer member-access' },
+    );
+
+    await expect(
+      api.inquiries.submit({
+        memberId: 'mem-001',
+        title: '문의',
+        body: '내용',
+        inquiryType: '배송',
+      }),
+    ).rejects.toBeInstanceOf(InquirySubmitUnconfirmedError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('locks the submission when the request may have reached the server', async () => {
+    const memberInput = {
+      memberId: 'mem-001',
+      title: '문의',
+      body: '내용',
+      inquiryType: '배송',
+    };
+    const unreadableBody = () =>
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new TypeError('connection reset'));
+        },
+      });
+    const cases: [string, () => Response][] = [
+      ['201 with a non-JSON body', () => new Response('<html>ok</html>', { status: 201 })],
+      ['201 without the API envelope', () => rawJsonResponse(inquiryResponse(), 201)],
+      [
+        '201 with an envelope success false',
+        () => rawJsonResponse({ success: false, code: 'DENIED', message: '거절' }, 201),
+      ],
+      [
+        '5xx server error',
+        () => rawJsonResponse({ success: false, code: 'INTERNAL', message: '서버 오류' }, 503),
+      ],
+      [
+        'network failure after the headers were received',
+        () => new Response(unreadableBody(), { status: 201 }),
+      ],
+      [
+        'network failure before the response headers',
+        () => {
+          throw new TypeError('connection reset');
+        },
+      ],
+      [
+        'request aborted after fetch started',
+        () => {
+          throw new DOMException('aborted', 'AbortError');
+        },
+      ],
+    ];
+    for (const [label, makeResponse] of cases) {
+      const fetchMock = vi.fn<typeof fetch>(async () => makeResponse());
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createRealApi(
+        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+        { getAuthorizationHeader: async () => 'Bearer member-access' },
+      );
+
+      await expect(api.inquiries.submit(memberInput), label).rejects.toBeInstanceOf(
+        InquirySubmitUnconfirmedError,
+      );
+      expect(fetchMock, label).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('keeps pre-send failures and definitive server rejections retryable', async () => {
+    const memberInput = {
+      memberId: 'mem-001',
+      title: '문의',
+      body: '내용',
+      inquiryType: '배송',
+      privacyAgreed: true,
+    };
+    const config = buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' });
+
+    // 요청 전 검증 실패와 인증 없음: fetch 없이 재시도 허용
+    const untouchedFetch = vi.fn<typeof fetch>(async () => rawJsonResponse({}, 200));
+    vi.stubGlobal('fetch', untouchedFetch);
+    const validationError = await createRealApi(config)
+      .inquiries.submit({ ...memberInput, title: '   ' })
+      .catch((error: unknown) => error);
+    expect(validationError).toMatchObject({ code: 'VALIDATION' });
+    expect(validationError).not.toBeInstanceOf(InquirySubmitUnconfirmedError);
+    const tokenlessError = await createRealApi(config, {
+      getAuthorizationHeader: async () => null,
+    })
+      .inquiries.submit(memberInput)
+      .catch((error: unknown) => error);
+    expect(tokenlessError).toMatchObject({ code: 'INVALID_CREDENTIALS' });
+    expect(tokenlessError).not.toBeInstanceOf(InquirySubmitUnconfirmedError);
+    expect(untouchedFetch).not.toHaveBeenCalled();
+
+    // 서버의 명시적 4xx 거절: 접수되지 않은 것으로 보고 재시도 허용
+    for (const status of [400, 429]) {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof fetch>(async () =>
+          rawJsonResponse({ success: false, code: 'REJECTED', message: '거절' }, status),
+        ),
+      );
+      const rejected = await createRealApi(config, {
+        getAuthorizationHeader: async () => 'Bearer member-access',
+      })
+        .inquiries.submit(memberInput)
+        .catch((error: unknown) => error);
+      expect(rejected, String(status)).not.toBeInstanceOf(InquirySubmitUnconfirmedError);
+    }
   });
 
   it('maps admin categories using signed int32 sort order and sends create and patch contracts', async () => {

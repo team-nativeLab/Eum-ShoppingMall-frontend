@@ -540,7 +540,7 @@ export function createMockApi(
     members.push(transientMember);
     return transientMember;
   };
-  const assertCurrentMember = async (memberId: string): Promise<MockMember> => {
+  const assertCurrentMember = async (memberId: string | undefined): Promise<MockMember> => {
     const currentMember = await getCurrentMember();
     if (currentMember.id !== memberId)
       throw new ApiError('NOT_FOUND', '요청한 정보를 찾을 수 없습니다.');
