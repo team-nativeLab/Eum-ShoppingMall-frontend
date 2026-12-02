@@ -472,6 +472,47 @@ describe('목 API 시나리오', () => {
     );
   });
 
+  it('Swagger 상품 쓰기 목 API는 등록·수정·삭제를 buyer 공개 상태와 함께 반영합니다', async () => {
+    const api = createMockApi(testConfig);
+    const createdProduct = await api.products.createAdmin({
+      name: 'Swagger 신규 상품',
+      basePrice: 12000,
+      status: 'ON_SALE',
+      skus: [{ optionName: '기본', price: 12000, stock: 3 }],
+    });
+    expect(createdProduct).toMatchObject({
+      name: 'Swagger 신규 상품',
+      basePrice: 12000,
+      status: 'ON_SALE',
+      skus: [{ optionName: '기본', price: 12000, stock: 3 }],
+    });
+    await expect(api.products.getById(createdProduct.id)).resolves.toMatchObject({
+      name: 'Swagger 신규 상품',
+    });
+
+    const updatedProduct = await api.products.updateAdmin(createdProduct.id, {
+      name: 'Swagger 수정 상품',
+      status: 'HIDDEN',
+    });
+    expect(updatedProduct).toMatchObject({ name: 'Swagger 수정 상품', status: 'HIDDEN' });
+    await expect(api.products.getById(createdProduct.id)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+
+    await api.products.deleteAdmin(createdProduct.id);
+    expect((await api.products.adminList()).some(({ id }) => id === createdProduct.id)).toBe(false);
+  });
+
+  it('상품 등록·수정에서 DELETED 상태를 거부합니다', async () => {
+    const api = createMockApi(testConfig);
+    await expect(api.products.createAdmin({
+      name: '삭제 상태 상품', basePrice: 100, status: 'DELETED',
+    })).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(api.products.updateAdmin('prd-1001', { status: 'DELETED' })).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+  });
+
   it('재고 자동 품절 설정을 관리자 목 API에 저장하고 buyer 전체 품절 상태에 반영합니다', async () => {
     const api = createMockApi(testConfig);
     const product = (await api.products.adminList()).find((item) => item.id === 'prd-1001');

@@ -71,7 +71,7 @@ function renderRoute(path: string) {
 }
 
 describe('Admin products real mode', () => {
-  it('uses Swagger filters and server pagination without stock quantity or product write actions', async () => {
+  it('uses Swagger filters and server pagination and exposes real product write entry points', async () => {
     const adminPage = vi.fn().mockResolvedValue({
       items: [summary],
       page: 1,
@@ -101,8 +101,66 @@ describe('Admin products real mode', () => {
       ),
     );
     expect(screen.queryByText(/재고\s*4/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '상품 삭제' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '상품 삭제' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '상품 등록' })).toHaveAttribute('href', '/products/new');
     expect(screen.getByText('총 31개')).toBeInTheDocument();
+  });
+
+  it('creates a real product with Swagger fields and the initial SKU DTO', async () => {
+    const createAdmin = vi.fn().mockResolvedValue(detail);
+    mocks.getShopApi.mockResolvedValue({ products: { createAdmin } });
+    const user = userEvent.setup();
+    renderRoute('/products/new');
+    await screen.findByRole('heading', { level: 1, name: '상품 등록' });
+    await user.type(screen.getByLabelText('상품명'), '안전모');
+    await user.clear(screen.getByLabelText('기본 가격'));
+    await user.type(screen.getByLabelText('기본 가격'), '12000');
+    await user.type(screen.getByLabelText('카테고리 ID'), '3');
+    await user.type(screen.getByLabelText('이미지 URL'), '/uploads/helmet.png');
+    await user.type(screen.getByLabelText('최종 가격'), '12000');
+    await user.click(screen.getByRole('button', { name: '상품 등록' }));
+    await waitFor(() => expect(createAdmin).toHaveBeenCalledWith(expect.objectContaining({
+      name: '안전모', basePrice: 12000, status: 'HIDDEN', categoryId: 3, imageUrl: '/uploads/helmet.png',
+      skus: [{ optionName: '기본', price: 12000, stock: 0 }],
+    })));
+  });
+
+  it('updates the product loaded from getAdminById through the Swagger PATCH method', async () => {
+    const updateAdmin = vi.fn().mockResolvedValue({ ...detail, name: '수정된 안전모' });
+    const getAdminById = vi.fn().mockResolvedValue(detail);
+    mocks.getShopApi.mockResolvedValue({ products: { getAdminById, updateAdmin } });
+    const user = userEvent.setup();
+    renderRoute('/products/12');
+    const nameInput = await screen.findByLabelText('상품명');
+    await user.clear(nameInput);
+    await user.type(nameInput, '수정된 안전모');
+    await user.clear(screen.getByLabelText('설명'));
+    await user.click(screen.getByRole('button', { name: '상품 정보 저장' }));
+    await waitFor(() => expect(updateAdmin).toHaveBeenCalledWith('12', expect.objectContaining({
+      name: '수정된 안전모', basePrice: 12000, status: 'ON_SALE',
+      description: '', imageUrl: '', brand: '', modelName: '', summary: '',
+      countryOfOrigin: '', shippingEstimate: '', listPrice: 0,
+    })));
+    expect(getAdminById).toHaveBeenCalledWith('12', expect.anything());
+  });
+
+  it('requires confirmation before real product deletion and calls deleteAdmin only after confirm', async () => {
+    const deleteAdmin = vi.fn().mockResolvedValue(undefined);
+    const adminPage = vi.fn().mockResolvedValue({ items: [summary], page: 1, pageSize: 20, totalCount: 1 });
+    mocks.getShopApi.mockResolvedValue({
+      products: { adminPage, deleteAdmin },
+      categories: { adminList: vi.fn().mockResolvedValue(categories) },
+    });
+    const user = userEvent.setup();
+    renderRoute('/products');
+    await screen.findByText('안전모');
+    await user.click(screen.getByRole('button', { name: '상품 삭제' }));
+    expect(deleteAdmin).not.toHaveBeenCalled();
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '취소' }));
+    expect(deleteAdmin).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '상품 삭제' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }));
+    await waitFor(() => expect(deleteAdmin).toHaveBeenCalledWith('12'));
   });
 
   it('queries deleted products only when the DELETED status filter is explicitly selected', async () => {
@@ -338,13 +396,11 @@ describe('Admin products real mode', () => {
     expect(adjustAdminSkuStock).not.toHaveBeenCalled();
   });
 
-  it('keeps real-mode product registration blocked', async () => {
+  it('renders the real-mode Swagger registration form without calling the legacy save method', async () => {
     const products = { saveAdmin: vi.fn() };
     mocks.getShopApi.mockResolvedValue({ products });
     renderRoute('/products/new');
-    expect(
-      await screen.findByText(/상품 등록 계약에 기존 화면의 배송·정책 정보가 포함되지 않아/),
-    ).toBeInTheDocument();
+    expect(await screen.findByLabelText('상품명')).toBeInTheDocument();
     expect(products.saveAdmin).not.toHaveBeenCalled();
   });
 });

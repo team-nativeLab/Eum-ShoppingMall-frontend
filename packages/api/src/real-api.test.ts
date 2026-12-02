@@ -2762,7 +2762,7 @@ describe('real ShopApi stubs', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('maps paged admin products and uses dedicated SKU endpoints without product writes', async () => {
+  it('maps admin product CRUD and keeps SKU operations on their dedicated endpoints', async () => {
     const summary = {
       id: 12,
       categoryId: 3,
@@ -2804,6 +2804,7 @@ describe('real ShopApi stubs', () => {
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer test-admin-token' },
     );
 
     const page = await api.products.adminPage({
@@ -2833,6 +2834,41 @@ describe('real ShopApi stubs', () => {
       stock: 4,
       active: true,
     });
+
+    const createInput = {
+      name: '신규 안전모',
+      basePrice: 12000,
+      imageUrl: '/uploads/safety-helmet.png',
+      status: 'ON_SALE' as const,
+      skus: [{ optionName: '기본', price: 12000, stock: 4 }],
+    };
+    await api.products.createAdmin(createInput);
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('POST');
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toBe(
+      'https://api.example.test/api/v1/admin/products',
+    );
+    expect(new Headers(fetchMock.mock.calls.at(-1)?.[1]?.headers).get('authorization')).toBe(
+      'Bearer test-admin-token',
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual(createInput);
+
+    const updateInput = { name: '수정된 안전모', status: 'HIDDEN' as const };
+    await api.products.updateAdmin('12', updateInput);
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('PATCH');
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toBe(
+      'https://api.example.test/api/v1/admin/products/12',
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual(updateInput);
+
+    const callsBeforeInvalidStatus = fetchMock.mock.calls.length;
+    await expect(api.products.createAdmin({
+      name: '삭제 상태 상품', basePrice: 100, status: 'DELETED',
+    })).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(api.products.updateAdmin('12', { status: 'DELETED' })).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(callsBeforeInvalidStatus);
+
     await api.products.createAdminSku('12', { optionName: '대형', price: 18000, stock: 6 });
     expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('POST');
     expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
@@ -2852,10 +2888,18 @@ describe('real ShopApi stubs', () => {
       reason: '실사 차이',
     });
 
+    await api.products.deleteAdmin('12');
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('DELETE');
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toBe(
+      'https://api.example.test/api/v1/admin/products/12',
+    );
+    expect(new Headers(fetchMock.mock.calls.at(-1)?.[1]?.headers).get('authorization')).toBe(
+      'Bearer test-admin-token',
+    );
+
     await expect(api.products.saveAdmin({} as never)).rejects.toMatchObject({
       code: 'NOT_IMPLEMENTED',
     });
-    await expect(api.products.deleteAdmin('12')).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
   });
 
   it('rejects an admin product detail whose ID differs from the requested product', async () => {
