@@ -1,19 +1,21 @@
 'use client';
 
 import { calculateCartTotals, resolveCartOption } from '@eum/api/cart';
+import { ApiError } from '@eum/api/errors';
 import { formatKrw } from '@eum/api/price';
-import type { CartItem, PaymentMethod } from '@eum/api/types';
+import type { Address, CartItem, OrderReceipt, PaymentMethod } from '@eum/api/types';
 import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { Checkbox } from '@eum/ui/components/Checkbox';
 import { Modal } from '@eum/ui/components/Modal';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { Radio } from '@eum/ui/components/Radio';
 import { TextField } from '@eum/ui/components/TextField';
+import { cx } from '@eum/ui/lib/cx';
 import { ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCart } from '@/features/cart/cart-context';
 import { useMemberSession } from '@/features/auth/member-session';
 import { getShopApi } from '@/lib/shop-api';
@@ -35,6 +37,17 @@ import {
 import { buildCheckoutOrderLines } from './direct-checkout-items';
 import { useCheckoutOptionsQuery, useCouponsQuery } from './use-checkout-queries';
 import { useDirectCheckoutItems } from './use-direct-checkout-items';
+import { writeOrderNotice } from './accepted-order-notice';
+import { runWithOrderRecordLock } from './member-record-storage';
+import {
+  clearOwnOrderAttempt,
+  hashOrderFingerprint,
+  recordOrderAttemptUnverified,
+  revertOrderAttemptInFlight,
+  startOrderAttempt,
+  type StartedOrderAttempt,
+  ORDER_REQUEST_TIMEOUT_MS,
+} from './order-idempotency-storage';
 
 const REQUIRED_TERMS = ['order', 'privacy', 'payment'] as const;
 type RequiredTerm = (typeof REQUIRED_TERMS)[number];
@@ -44,9 +57,18 @@ interface OrderError {
   message: string;
 }
 
+const ACCEPTANCE_UNKNOWN_MESSAGE = '접수 확인이 필요합니다. 주문 내역에서 확인해 주세요';
+// 401(세션 만료)에서만 쓰는 미확인 안내입니다. 원인을 드러내 사용자가 다음 행동을 알 수 있게 합니다.
+const SESSION_EXPIRED_UNVERIFIED_MESSAGE =
+  '세션이 만료되어 확인이 필요합니다. 주문 내역에서 확인해 주세요';
+const PREVIOUS_ATTEMPT_CHECK_MESSAGE =
+  '이전 주문 시도의 확인이 필요합니다. 주문 내역에서 확인해 주세요';
+const ACCEPTED_MESSAGE = '주문이 접수되었습니다. 주문 내역에서 확인해 주세요';
+const ORDER_LIST_CHECK_MESSAGE =
+  '접수 여부를 확인할 주문이 있습니다. 주문 내역에서 먼저 확인해 주세요';
+
 /** W-07 결제: 쿠폰·적립금·목 결제수단·약관 동의 후 mock receipt만 생성합니다. */
 export function PaymentPageView() {
-  const orderIdempotencyRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const router = useRouter();
   const queryClient = useQueryClient();
   const isRealMode = getWebApiConfig().mode === 'real';
@@ -97,6 +119,8 @@ export function PaymentPageView() {
     payment: false,
   });
   const [orderError, setOrderError] = useState<OrderError | null>(null);
+  // 접수 안내는 완료 처리로 세대가 바뀌어도 남아야 하므로 세대 없이 다음 주문 시도 전까지 유지합니다.
+  const [orderNotice, setOrderNotice] = useState<string | null>(null);
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
   const isOrdering = checkout.isOrderPending || isCartOperationPending;
   const error = orderError?.generation === checkout.checkoutGeneration ? orderError.message : '';
@@ -141,6 +165,7 @@ export function PaymentPageView() {
     const requestId = checkout.beginOrderRequest(checkout.checkoutGeneration);
     if (requestId === null) return;
     setOrderError(null);
+    setOrderNotice(null);
     const couponDiscount = selectedCoupon ? getCouponDiscount(selectedCoupon, productTotal) : 0;
     const safePoints = Math.min(pointsToUse, Math.max(0, productTotal - couponDiscount));
     const expectedGeneration = checkout.setPayment(
@@ -149,33 +174,182 @@ export function PaymentPageView() {
       safePoints,
       requestId,
     );
-    const orderInput = {
-      lines: buildCheckoutOrderLines(selectedItems),
-      shippingAddress: checkout.shippingAddress,
-      deliveryRequest: checkout.deliveryRequest,
-      paymentMethod: selectedPaymentMethod,
-      couponId,
-      pointsToUse: safePoints,
-    };
-    const fingerprint = JSON.stringify(orderInput);
-    const idempotencyKey =
-      orderIdempotencyRef.current?.fingerprint === fingerprint
-        ? orderIdempotencyRef.current.key
-        : globalThis.crypto.randomUUID();
-    orderIdempotencyRef.current = { fingerprint, key: idempotencyKey };
+    // 키 생성(randomUUID)과 해시도 실패할 수 있으므로 요청 상태를 풀 수 있도록 이 try 안에서 만듭니다.
+    let attempt: StartedOrderAttempt | null = null;
+    let isOrderRequestSent = false;
+    // 타임아웃은 이 컨트롤러로 요청을 끊습니다. 끊긴 요청은 접수 여부를 모르므로 전송 후 미확인으로 남깁니다.
+    const orderRequestController = new AbortController();
+    let orderTimeoutId: ReturnType<typeof setTimeout> | undefined;
+    let createdReceipt: OrderReceipt;
+    let acceptedAttempt: StartedOrderAttempt;
     try {
-      const receipt = await (await getShopApi()).orders.create({ ...orderInput, idempotencyKey });
+      const orderInput = {
+        lines: buildCheckoutOrderLines(selectedItems),
+        shippingAddress: checkout.shippingAddress,
+        deliveryRequest: resolveDeliveryRequestLabel(
+          options.deliveryRequests,
+          checkout.deliveryRequest,
+        ),
+        paymentMethod: selectedPaymentMethod,
+        couponId,
+        pointsToUse: safePoints,
+      };
+      // 서버로 가는 값이 같으면 결제 수단만 바꾼 재시도도 같은 키를 씁니다.
+      const fingerprint = buildOrderRequestFingerprint(orderInput);
+      const fingerprintHash = await hashOrderFingerprint(fingerprint);
+      // 판정과 진행 중 표식 기록은 같은 잠금 안에서 동기적으로 합니다. 두 번째 제출이 판정과 기록 사이에 끼어들 수 없습니다.
+      const startedAttempt = await runWithOrderRecordLock(() => {
+        // 타임아웃 시계는 표식의 시도 시각(attemptedAt)과 같은 시점(잠금 안)에 시작합니다. 가드는 attemptedAt+2분까지입니다.
+        const attemptedAt = new Date().toISOString();
+        const started = startOrderAttempt({
+          memberId: member.id,
+          fingerprintHash,
+          attemptedAt,
+          now: Date.now(),
+          createKey: () => globalThis.crypto.randomUUID(),
+        });
+        if (started !== null) {
+          orderTimeoutId = setTimeout(() => {
+            orderRequestController.abort();
+          }, ORDER_REQUEST_TIMEOUT_MS);
+        }
+        return started;
+      });
+      // 접수 여부를 모르는 주문이 있거나 저장 값이 손상됐으면 같은 내용이라도 보내지 않습니다.
+      if (startedAttempt === null) {
+        setOrderNotice(ORDER_LIST_CHECK_MESSAGE);
+        checkout.finishOrderRequest(requestId);
+        return;
+      }
+      attempt = startedAttempt;
+      // 주문 클라이언트를 얻지 못하면 요청 전 실패입니다. 바깥 catch가 이 시도의 진행 중 표식을 되돌립니다.
+      const api = await getShopApi();
+      // 클라이언트를 얻는 동안 시간 초과로 끊겼다면 요청을 보내지 않습니다. 전송 전 실패로 되돌립니다.
+      if (orderRequestController.signal.aborted) {
+        throw new DOMException('주문 요청 시간이 초과되었습니다.', 'AbortError');
+      }
+      isOrderRequestSent = true;
+      acceptedAttempt = startedAttempt;
+      createdReceipt = await api.orders.create(
+        {
+          ...orderInput,
+          idempotencyKey: startedAttempt.key,
+        },
+        { signal: orderRequestController.signal },
+      );
+      clearTimeout(orderTimeoutId);
+    } catch (orderFailure: unknown) {
+      clearTimeout(orderTimeoutId);
+      const failedAttempt = attempt;
+      const outcome = classifyOrderFailure(orderFailure, isOrderRequestSent);
+      // 401은 세션 만료로 보고 원인이 드러나는 안내를 씁니다. 그 밖의 미확인은 기존 접수 확인 안내를 씁니다.
+      const unverifiedNotice =
+        orderFailure instanceof ApiError && orderFailure.status === 401
+          ? SESSION_EXPIRED_UNVERIFIED_MESSAGE
+          : ACCEPTANCE_UNKNOWN_MESSAGE;
+      try {
+        if (failedAttempt && outcome === 'unverified') {
+          // 서버가 이미 접수했을 수 있으므로 미확인 표식을 이 시도 기준으로 남깁니다. 실패로 표시하지 않습니다.
+          // 전송 뒤 접수 여부를 모르는 모든 경우(타임아웃·네트워크·5xx·403·429 등)는 진행 중 가드를 보낸 시각부터 2분까지 유지합니다.
+          await runWithOrderRecordLock(() => {
+            recordOrderAttemptUnverified(failedAttempt.memberId, {
+              attemptedAt: failedAttempt.attemptedAt,
+              key: failedAttempt.key,
+            });
+            writeOrderNotice({
+              kind: 'unverified',
+              memberId: failedAttempt.memberId,
+              createdAt: new Date().toISOString(),
+            });
+          });
+          void invalidateOrderListQueries(queryClient, member.id);
+          setOrderNotice(unverifiedNotice);
+        } else {
+          if (failedAttempt && outcome === 'rejected') {
+            // 서버가 주문을 만들지 않았다고 확정된 경우에만 이 시도의 기록을 지웁니다.
+            await runWithOrderRecordLock(() =>
+              clearOwnOrderAttempt(failedAttempt.memberId, {
+                key: failedAttempt.key,
+                attemptedAt: failedAttempt.attemptedAt,
+              }),
+            );
+          }
+          if (failedAttempt && outcome === 'notProcessed') {
+            // 처리 전 거절이거나 요청 전 실패이므로 이 시도의 진행 중 표식만 되돌립니다.
+            await runWithOrderRecordLock(() =>
+              revertOrderAttemptInFlight(failedAttempt.memberId, failedAttempt.attemptedAt),
+            );
+          }
+          if (checkout.isOrderRequestCurrent(requestId, expectedGeneration)) {
+            setOrderError({
+              generation: expectedGeneration,
+              message: '주문을 완료하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.',
+            });
+          }
+        }
+      } catch {
+        // 표식 기록(잠금 포함)이 실패했습니다. 처리되지 않은 rejection은 남기지 않습니다.
+        if (outcome === 'unverified') {
+          // 전송 뒤 미확인이면 접수 확인 안내와 확인 필요 알림을 남깁니다. 진행 중 표식은 시작 단계에서 이미 남아 있어 2분 가드가 유지됩니다.
+          writeOrderNotice({
+            kind: 'unverified',
+            memberId: member.id,
+            createdAt: new Date().toISOString(),
+          });
+          void invalidateOrderListQueries(queryClient, member.id);
+          setOrderNotice(unverifiedNotice);
+        } else if (checkout.isOrderRequestCurrent(requestId, expectedGeneration)) {
+          // rejected·notProcessed의 잠금 실패는 이전 시도의 표식이 남은 상태입니다. 차단과 알림은 그대로 두고 확인 안내만 씁니다.
+          setOrderNotice(PREVIOUS_ATTEMPT_CHECK_MESSAGE);
+        }
+      } finally {
+        // 잠금 호출이 실패해도 주문 중 상태가 남지 않도록 항상 풉니다. finishOrderRequest는 이 요청일 때만 상태를 바꿉니다.
+        checkout.finishOrderRequest(requestId);
+      }
+      return;
+    }
+
+    // 여기부터는 주문이 접수된 뒤입니다(201). 이후 처리가 실패해도 주문 실패로 표시하지 않습니다.
+    let isCartLinesConsumed = false;
+    const consumeOrderedCartLinesOnce = () => {
+      if (isCartLinesConsumed || orderedCartLines.length === 0) return;
+      isCartLinesConsumed = true;
+      consumeOrderedCartItems(orderedCartLines);
+    };
+    const reportAcceptedOrder = () => {
+      consumeOrderedCartLinesOnce();
+      const orderedAttempt = acceptedAttempt;
+      void runWithOrderRecordLock(() => {
+        clearOwnOrderAttempt(member.id, {
+          key: orderedAttempt.key,
+          attemptedAt: orderedAttempt.attemptedAt,
+        });
+        writeOrderNotice({
+          kind: 'accepted',
+          memberId: member.id,
+          orderNo: createdReceipt.orderNumber,
+          createdAt: new Date().toISOString(),
+        });
+      });
+      void invalidateOrderListQueries(queryClient, member.id);
+      setOrderNotice(ACCEPTED_MESSAGE);
+    };
+    try {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.products.all }),
         queryClient.invalidateQueries({ queryKey: queryKeys.coupons.all }),
+        invalidateOrderListQueries(queryClient, member.id),
       ]);
       const paymentLabel =
         options.paymentMethods.find((method) => method.id === selectedPaymentMethod)?.label ??
         '선택한 결제 수단';
-      if (!checkout.isOrderRequestCurrent(requestId, expectedGeneration)) return;
+      if (!checkout.isOrderRequestCurrent(requestId, expectedGeneration)) {
+        reportAcceptedOrder();
+        return;
+      }
       const didCompleteCheckout = checkout.completeCheckout(
         {
-          ...receipt,
+          ...createdReceipt,
           paymentMethod: selectedPaymentMethod,
           paymentMethodLabel: paymentLabel,
           shippingAddress: checkout.shippingAddress,
@@ -183,25 +357,22 @@ export function PaymentPageView() {
         expectedGeneration,
         requestId,
       );
-      if (!didCompleteCheckout) return;
-      orderIdempotencyRef.current = null;
-      if (orderedCartLines.length > 0) consumeOrderedCartItems(orderedCartLines);
-      router.push('/checkout/complete');
-    } catch (orderFailure: unknown) {
-      if (!checkout.isOrderRequestCurrent(requestId, expectedGeneration)) {
+      if (!didCompleteCheckout) {
+        reportAcceptedOrder();
         return;
       }
-      const isNotImplemented =
-        typeof orderFailure === 'object' &&
-        orderFailure !== null &&
-        'code' in orderFailure &&
-        orderFailure.code === 'NOT_IMPLEMENTED';
-      setOrderError({
-        generation: expectedGeneration,
-        message: isNotImplemented
-          ? '실제 주문 API는 아직 연결되지 않았습니다. 데모 화면에서는 주문·결제가 처리되지 않습니다.'
-          : '주문을 완료하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.',
-      });
+      consumeOrderedCartLinesOnce();
+      router.push('/checkout/complete');
+      // 완료 화면으로 넘긴 뒤에만 이 시도의 재시도 기록을 지웁니다. 다른 시도의 표식은 건드리지 않습니다.
+      const completedAttempt = acceptedAttempt;
+      void runWithOrderRecordLock(() =>
+        clearOwnOrderAttempt(member.id, {
+          key: completedAttempt.key,
+          attemptedAt: completedAttempt.attemptedAt,
+        }),
+      );
+    } catch {
+      reportAcceptedOrder();
     } finally {
       checkout.finishOrderRequest(requestId);
     }
@@ -382,6 +553,7 @@ export function PaymentPageView() {
       <CheckoutPageShell>
         <h1 className="text-h1">주문/결제</h1>
         <p className="mt-16 text-body-m text-text-2">배송지나 주문할 상품이 없습니다.</p>
+        {orderNotice ? <OrderNoticeLine message={orderNotice} className="mt-16" /> : null}
         {isOrdering ? (
           <span aria-disabled="true" className="mt-24 text-body-s text-text-3">
             주문 처리 중입니다.
@@ -703,6 +875,7 @@ export function PaymentPageView() {
               {error}
             </p>
           ) : null}
+          {orderNotice ? <OrderNoticeLine message={orderNotice} /> : null}
         </div>
         <CheckoutOrderSummary
           cartItems={checkoutItems}
@@ -734,4 +907,82 @@ export function PaymentPageView() {
 function getOptionDelta(item: CartItem): number {
   const resolvedOption = resolveCartOption(item.product, item.optionId);
   return resolvedOption.isAvailable ? resolvedOption.priceDelta : 0;
+}
+
+/** 배송 요청 옵션 id는 서버로 보내지 않고 문구로 바꿉니다. 목록에 없으면 직접 입력한 글을 그대로 씁니다. */
+function resolveDeliveryRequestLabel(
+  deliveryRequestOptions: readonly { id: string; label: string }[],
+  deliveryRequest: string,
+): string {
+  return (
+    deliveryRequestOptions.find((option) => option.id === deliveryRequest)?.label ?? deliveryRequest
+  );
+}
+
+/**
+ * 서버로 실제 전송되는 값만 모아 재시도 키를 같이 쓸지 정합니다.
+ * 결제 수단·쿠폰·적립금은 주문 생성 계약에 없으므로 여기서 뺍니다.
+ */
+function buildOrderRequestFingerprint(orderInput: {
+  lines: { productId: string; optionId: string | null; quantity: number; skuId?: string | null }[];
+  shippingAddress: Address;
+  deliveryRequest: string;
+}): string {
+  const { recipientName, phone, postalCode, address1, address2 } = orderInput.shippingAddress;
+  return JSON.stringify({
+    lines: orderInput.lines.map(({ productId, optionId, quantity, skuId }) => ({
+      productId,
+      optionId,
+      quantity,
+      skuId: skuId ?? null,
+    })),
+    shippingAddress: { recipientName, phone, postalCode, address1, address2 },
+    deliveryRequest: orderInput.deliveryRequest,
+  });
+}
+
+type OrderFailureOutcome = 'rejected' | 'notProcessed' | 'unverified';
+
+/**
+ * 주문 요청 실패를 세 가지로 나눕니다. 표식을 지울지, 되돌릴지, 미확인으로 남길지는 이 결과만 보고 정합니다.
+ * - rejected: 요청을 보내기 전 클라이언트 사전 검증 실패(VALIDATION, status 없음)만 해당합니다. 이 시도의 기록을 지웁니다.
+ * - notProcessed: 요청 전 실패 전부와 INVALID_CREDENTIALS입니다. 이 시도의 진행 중 표식만 되돌립니다.
+ * - unverified: 접수 여부를 알 수 없습니다(서버 400·422와 401은 백엔드 계약 확인 전까지 미확인으로 둠(보안 재검토 권장), 429, 403, 그 밖의 4xx, 네트워크·타임아웃·5xx·409·응답 형식 오류).
+ *   미확인 표식을 남깁니다. 429는 처리 여부가 보장되지 않으므로 되돌리지 않습니다.
+ */
+function classifyOrderFailure(error: unknown, isRequestSent: boolean): OrderFailureOutcome {
+  // 요청 전 실패는 오류 코드·상태와 무관하게 처리 전 실패입니다. 코드 판정보다 먼저 봅니다.
+  if (!isRequestSent) return 'notProcessed';
+  if (error instanceof ApiError) {
+    // 클라이언트 사전 검증 실패(요청 전이라 status가 없음)만 확정 거절입니다. 서버가 보낸 VALIDATION은 미확인으로 둡니다.
+    if (error.code === 'VALIDATION' && error.status === undefined) return 'rejected';
+    if (error.code === 'INVALID_CREDENTIALS') return 'notProcessed';
+    // 서버 400·422는 계약 확인 전까지 미확인으로 둠(보안 재검토 권장).
+    // 401도 주문 생성 여부를 계약으로 확인하지 못했으므로 미확인으로 둡니다. 백엔드 계약 확인 전까지 미확인으로 둠(보안 재검토 권장). 2분 가드가 유지됩니다.
+  }
+  return 'unverified';
+}
+
+/** 접수됐거나 접수 여부를 모르는 주문이 생기면 해당 회원의 주문 목록 캐시를 다시 불러오게 합니다. */
+function invalidateOrderListQueries(queryClient: QueryClient, memberId: string): Promise<void> {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.orders.byMember(memberId) }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.myPage.byMember(memberId) }),
+  ]).then(() => undefined);
+}
+
+/** 주문 안내 문구와 주문 내역 링크를 함께 보여 줍니다. 문구는 role=alert로 알립니다. */
+function OrderNoticeLine({ message, className }: { message: string; className?: string }) {
+  return (
+    <NoticeInline
+      tone="info"
+      role="alert"
+      className={cx('flex-wrap items-center justify-between', className)}
+    >
+      <span>{message}</span>
+      <Link href="/mypage/orders" className="rounded-4 text-label-s underline focus-ring">
+        주문 내역 보기
+      </Link>
+    </NoticeInline>
+  );
 }

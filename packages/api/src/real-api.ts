@@ -51,6 +51,8 @@ import type {
   BuyerOrderDetail,
   BuyerOrderSummary,
   CheckoutOptions,
+  CreateOrderInput,
+  OrderReceipt,
   ShippingPolicy,
   LegalDocumentId,
   Category,
@@ -72,6 +74,7 @@ import type {
   ProductQuestionStatus,
   ShopPopup,
 } from './types';
+import { isValidOrderNo } from './order-no';
 import { sanitizeRedirectPath } from './redirect';
 
 type JsonRecord = Record<string, unknown>;
@@ -560,6 +563,156 @@ function asBoolean(input: unknown, field: string): boolean {
     throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
   }
   return input;
+}
+
+/** 서버 OrderCreateRequest 제약과 맞춘 주문 생성 한도 */
+const ORDER_CREATE_MAX_ITEMS = 50;
+const ORDER_CREATE_MAX_QUANTITY = 1_000_000_000;
+const ORDER_CREATE_RECIPIENT_MAX_LENGTH = 50;
+const ORDER_CREATE_TEXT_MAX_LENGTH = 200;
+const ORDER_CREATE_PHONE_PATTERN = /^\d{2,3}-?\d{3,4}-?\d{4}$/;
+const ORDER_CREATE_ZIP_CODE_PATTERN = /^\d{5}$/;
+
+/** 서버로 보내는 주문 생성 본문. 쿠폰·적립금·결제 수단·주소록 식별자는 서버 계약에 없어 넣지 않습니다. */
+interface OrderCreateRequestBody {
+  items: { skuId: number; quantity: number }[];
+  delivery: {
+    recipient: string;
+    recipientPhone: string;
+    zipCode: string;
+    address: string;
+    addressDetail?: string;
+    deliveryRequest?: string;
+  };
+}
+
+interface OrderCreateResult {
+  orderNo: string;
+  amount: number;
+  expiresAt: string;
+}
+
+/** 서버 호출 전 검증 실패. 메시지와 필드 사유에는 주소·연락처·서버 응답 본문을 넣지 않습니다. */
+function orderValidationError(field: string, message: string): ApiError {
+  return new ApiError('VALIDATION', message, { fieldErrors: [{ field, reason: message }] });
+}
+
+/**
+ * 구매자 주문 상세·취소 경로를 만듭니다. 주문번호 형식이 어긋나면(예: "." 또는 "..") fetch 전에 막아
+ * 다른 API 경로로 정규화되지 않게 합니다.
+ */
+function buildBuyerOrderPath(orderNo: string, suffix = ''): string {
+  if (!isValidOrderNo(orderNo))
+    throw orderValidationError('orderNo', '주문번호 형식을 확인해 주세요.');
+  return `/api/v1/orders/${encodeURIComponent(orderNo)}${suffix}`;
+}
+
+/** 양의 정수 문자열만 SKU ID 숫자로 바꿉니다. 장바구니 optionId를 SKU로 바꾸는 일은 하지 않습니다. */
+function parseOrderSkuId(value: string | null | undefined): number | null {
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) return null;
+  const skuId = Number(value);
+  return Number.isSafeInteger(skuId) ? skuId : null;
+}
+
+/**
+ * 주문 생성 입력을 서버 계약 본문으로 바꿉니다. 실패는 모두 fetch 전에 던집니다.
+ * 쿠폰·적립금은 서버 계약이 없으므로 값이 있으면 실패시킵니다(fail-closed).
+ */
+function buildOrderCreateRequestBody(input: CreateOrderInput): OrderCreateRequestBody {
+  if (input.couponId !== null)
+    throw orderValidationError('couponId', '쿠폰 주문은 아직 지원되지 않습니다.');
+  if (input.pointsToUse !== 0)
+    throw orderValidationError('pointsToUse', '적립금 주문은 아직 지원되지 않습니다.');
+  if (input.lines.length === 0 || input.lines.length > ORDER_CREATE_MAX_ITEMS)
+    throw orderValidationError(
+      'items',
+      `주문 상품은 1개 이상 ${ORDER_CREATE_MAX_ITEMS}개 이하여야 합니다.`,
+    );
+
+  const seenSkuIds = new Set<number>();
+  const items = input.lines.map((line, index) => {
+    const skuField = `items[${index}].skuId`;
+    const skuId = parseOrderSkuId(line.skuId);
+    if (skuId === null)
+      throw orderValidationError(skuField, '주문 옵션 정보가 없어 주문할 수 없습니다.');
+    if (seenSkuIds.has(skuId))
+      throw orderValidationError(skuField, '같은 옵션은 한 줄로 합쳐서 주문해 주세요.');
+    seenSkuIds.add(skuId);
+    if (
+      !Number.isInteger(line.quantity) ||
+      line.quantity < 1 ||
+      line.quantity > ORDER_CREATE_MAX_QUANTITY
+    )
+      throw orderValidationError(
+        `items[${index}].quantity`,
+        `수량은 1 이상 ${ORDER_CREATE_MAX_QUANTITY.toLocaleString('en-US')} 이하여야 합니다.`,
+      );
+    return { skuId, quantity: line.quantity };
+  });
+
+  const address = input.shippingAddress;
+  const recipient = address.recipientName.trim();
+  if (recipient === '' || recipient.length > ORDER_CREATE_RECIPIENT_MAX_LENGTH)
+    throw orderValidationError(
+      'delivery.recipient',
+      `받는 분 이름을 1자 이상 ${ORDER_CREATE_RECIPIENT_MAX_LENGTH}자 이하로 입력해 주세요.`,
+    );
+  const recipientPhone = address.phone.trim();
+  if (!ORDER_CREATE_PHONE_PATTERN.test(recipientPhone))
+    throw orderValidationError('delivery.recipientPhone', '연락처 형식을 확인해 주세요.');
+  const zipCode = address.postalCode.trim();
+  if (!ORDER_CREATE_ZIP_CODE_PATTERN.test(zipCode))
+    throw orderValidationError('delivery.zipCode', '우편번호 5자리를 확인해 주세요.');
+  const street = address.address1.trim();
+  if (street === '' || street.length > ORDER_CREATE_TEXT_MAX_LENGTH)
+    throw orderValidationError(
+      'delivery.address',
+      `주소를 1자 이상 ${ORDER_CREATE_TEXT_MAX_LENGTH}자 이하로 입력해 주세요.`,
+    );
+  const addressDetail = address.address2.trim();
+  if (addressDetail.length > ORDER_CREATE_TEXT_MAX_LENGTH)
+    throw orderValidationError(
+      'delivery.addressDetail',
+      `상세 주소는 ${ORDER_CREATE_TEXT_MAX_LENGTH}자 이하로 입력해 주세요.`,
+    );
+  const deliveryRequest = input.deliveryRequest.trim();
+  if (deliveryRequest.length > ORDER_CREATE_TEXT_MAX_LENGTH)
+    throw orderValidationError(
+      'delivery.deliveryRequest',
+      `배송 요청은 ${ORDER_CREATE_TEXT_MAX_LENGTH}자 이하로 입력해 주세요.`,
+    );
+
+  return {
+    items,
+    delivery: {
+      recipient,
+      recipientPhone,
+      zipCode,
+      address: street,
+      ...(addressDetail ? { addressDetail } : {}),
+      ...(deliveryRequest ? { deliveryRequest } : {}),
+    },
+  };
+}
+
+/**
+ * 주문 POST 뒤 응답을 읽지 못했을 때 붙이는 표식입니다. 서버는 이미 접수했을 수 있으므로
+ * 화면은 주문 실패가 아니라 "주문 내역에서 확인" 안내를 보여 줘야 합니다.
+ */
+const ORDER_ACCEPTED_UNVERIFIED_CODE = 'ORDER_ACCEPTED_UNVERIFIED';
+
+/** 201 응답 data를 unknown에서 좁힙니다. 형식이 어긋나면 INVALID_RESPONSE입니다. */
+function mapOrderCreateResponse(input: unknown): OrderCreateResult {
+  const created = asRecord(input, '주문 생성');
+  const orderNo = asString(created.orderNo, '주문번호');
+  if (!isValidOrderNo(orderNo))
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(주문번호) 형식이 올바르지 않습니다.');
+  asString(created.orderName, '주문명');
+  const amount = asNonNegativeSafeInteger(created.amount, '결제 금액');
+  const expiresAt = asString(created.expiresAt, '결제 기한');
+  if (Number.isNaN(Date.parse(expiresAt)))
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(결제 기한) 형식이 올바르지 않습니다.');
+  return { orderNo, amount, expiresAt };
 }
 
 const ADMIN_ORDER_STATUSES = [
@@ -2666,7 +2819,62 @@ export function createRealApi(
       updateAdmin: notImplemented('orders.updateAdmin'),
       listByMember: notImplemented('orders.listByMember'),
       getById: notImplemented('orders.getById'),
-      create: notImplemented('orders.create'),
+      create: async (input: CreateOrderInput, options): Promise<OrderReceipt> => {
+        // 키·items·배송지 검증은 모두 fetch 전에 끝냅니다. 실패하면 서버 호출 0회입니다.
+        const idempotencyKey = input.idempotencyKey;
+        if (typeof idempotencyKey !== 'string' || idempotencyKey.trim() === '')
+          throw orderValidationError('idempotencyKey', '주문 재시도 키가 없어 주문할 수 없습니다.');
+        const body = buildOrderCreateRequestBody(input);
+        // requestAuthenticated는 헤더를 버리므로 쓰지 않고, 인증 헤더와 Idempotency-Key를 직접 보냅니다.
+        // 401 재시도 시 같은 클로저가 다시 실행되므로 같은 키가 전송됩니다. 자동 재시도는 하지 않습니다.
+        const created = await requestWithAuthorization(async (authorization) => {
+          const response = await client.request('/api/v1/orders', {
+            method: 'POST',
+            json: body,
+            headers: { Authorization: authorization, 'Idempotency-Key': idempotencyKey },
+            credentials: 'omit',
+            requireEnvelope: true,
+            signal: options?.signal,
+          });
+          try {
+            return mapOrderCreateResponse(response);
+          } catch {
+            // 201 뒤 응답 형식이 어긋난 경우입니다. 접수 여부를 확인할 수 없음을 표식으로 남깁니다.
+            throw new ApiError('INVALID_RESPONSE', '주문 접수 응답을 확인할 수 없습니다.', {
+              serverCode: ORDER_ACCEPTED_UNVERIFIED_CODE,
+            });
+          }
+        }, options?.signal);
+
+        // 201 응답이 주문 성공의 기준입니다. 상세 조회는 금액 내역 표시용이므로 실패해도 주문을 실패로 바꾸지 않습니다.
+        let amountBreakdown: {
+          productTotal: number;
+          discountTotal: number;
+          shippingFee: number;
+        } | null = null;
+        try {
+          const detail = mapBuyerOrderDetail(
+            await getAuthenticated(buildBuyerOrderPath(created.orderNo), options?.signal, true),
+          );
+          if (detail.orderNo === created.orderNo && detail.totalAmount === created.amount) {
+            amountBreakdown = {
+              productTotal: detail.itemAmount,
+              discountTotal: detail.discountAmount,
+              shippingFee: detail.shippingFee,
+            };
+          }
+        } catch {
+          // 상세 조회 실패는 금액 내역만 비웁니다. 응답 본문과 오류 내용은 기록하지 않습니다.
+        }
+
+        return {
+          orderNumber: created.orderNo,
+          paymentTotal: created.amount,
+          expiresAt: created.expiresAt,
+          pointsUsed: 0,
+          ...(amountBreakdown ?? {}),
+        };
+      },
       listBuyerSummaries: async (page = 0, options) => {
         const requestedPage = Number.isSafeInteger(page) ? Math.max(0, page) : 0;
         const result = mapBuyerPage(
@@ -2687,15 +2895,11 @@ export function createRealApi(
       },
       getBuyerDetail: async (orderNo, options) =>
         mapBuyerOrderDetail(
-          await getAuthenticated(
-            `/api/v1/orders/${encodeURIComponent(orderNo)}`,
-            options?.signal,
-            true,
-          ),
+          await getAuthenticated(buildBuyerOrderPath(orderNo), options?.signal, true),
         ),
       cancelBuyerOrder: async (orderNo, options) =>
         mapBuyerOrderDetail(
-          await requestAuthenticated(`/api/v1/orders/${encodeURIComponent(orderNo)}/cancel`, {
+          await requestAuthenticated(buildBuyerOrderPath(orderNo, '/cancel'), {
             method: 'POST',
             signal: options?.signal,
             requireEnvelope: true,

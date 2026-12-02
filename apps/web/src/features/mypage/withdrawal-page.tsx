@@ -40,6 +40,8 @@ export function WithdrawalPage() {
     setIsConfirmOpen(false);
     setReason('');
     setDetail('');
+    // 데모에서는 주문 기록을 지우지 않습니다. 접수 여부 확인 표식(미확인 주문)과 주문 알림은 실제 계정 삭제가 확정된 뒤에만
+    // purgeOrderRecordsForMember로 지웁니다. 데모 로그아웃은 로그인 세션만 끊으므로 표식이 그대로 남습니다.
     try {
       await clearMember();
     } catch {

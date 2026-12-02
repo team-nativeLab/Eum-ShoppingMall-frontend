@@ -13,6 +13,8 @@ import {
   type ReactNode,
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { clearAcceptedOrderNoticeOf } from '@/features/checkout/accepted-order-notice';
+import { dropOrderIdempotencyForAllMembers } from '@/features/checkout/order-idempotency-storage';
 import { getMemberAuth } from '@/lib/member-auth';
 
 type MemberSessionStatus = 'loading' | 'ready' | 'error';
@@ -64,11 +66,29 @@ export function MemberSessionProvider({ children }: { children: ReactNode }) {
   const [member, setMember] = useState<BuyerSessionMember | null>(null);
   const [status, setStatus] = useState<MemberSessionStatus>('loading');
   const sessionRevisionRef = useRef(0);
-  const setSessionMember = useCallback((nextMember: BuyerSessionMember | null) => {
-    sessionRevisionRef.current += 1;
+  // 회원 전환과 세션 만료 때 이전 회원을 알아야 하므로 현재 회원 ID를 동기적으로 함께 둡니다.
+  const memberIdRef = useRef<string | null>(null);
+  // 로그인 중인 회원이 다른 회원으로 바뀌거나 세션이 끊기면 일반 재시도 키와 이전 회원의 접수 알림을 지웁니다.
+  // 확인 필요 표식은 회원 ID에 묶여 있으므로 남깁니다. 처음 복원(이전 회원 없음)은 기록을 건드리지 않습니다.
+  const applyMember = useCallback((nextMember: BuyerSessionMember | null) => {
+    const previousMemberId = memberIdRef.current;
+    const nextMemberId = nextMember?.id ?? null;
+    memberIdRef.current = nextMemberId;
+    if (previousMemberId !== null && previousMemberId !== nextMemberId) {
+      dropOrderIdempotencyForAllMembers();
+      clearAcceptedOrderNoticeOf(previousMemberId);
+    }
     setMember(nextMember);
-    setStatus('ready');
   }, []);
+
+  const setSessionMember = useCallback(
+    (nextMember: BuyerSessionMember | null) => {
+      sessionRevisionRef.current += 1;
+      applyMember(nextMember);
+      setStatus('ready');
+    },
+    [applyMember],
+  );
 
   const refreshMember = useCallback(async () => {
     const requestRevision = ++sessionRevisionRef.current;
@@ -76,29 +96,33 @@ export function MemberSessionProvider({ children }: { children: ReactNode }) {
     try {
       const currentMember = await (await getMemberAuth()).getCurrentUser();
       if (requestRevision !== sessionRevisionRef.current) return null;
-      setMember(currentMember);
+      applyMember(currentMember);
       setStatus('ready');
       return currentMember;
     } catch {
       if (requestRevision !== sessionRevisionRef.current) return null;
-      setMember(null);
+      applyMember(null);
       setStatus('error');
       return null;
     }
-  }, []);
+  }, [applyMember]);
 
   const clearMember = useCallback(async () => {
     const requestRevision = ++sessionRevisionRef.current;
+    const previousMemberId = memberIdRef.current;
     try {
       await (await getMemberAuth()).logout();
     } finally {
       await clearMemberScopedQueries(queryClient);
+      // 로그아웃 때 일반 재시도 키와 이전 회원의 접수 알림을 지웁니다. 확인 필요 표식은 같은 회원이 다시 들어올 때까지 남깁니다.
+      dropOrderIdempotencyForAllMembers();
+      if (previousMemberId) clearAcceptedOrderNoticeOf(previousMemberId);
       if (requestRevision === sessionRevisionRef.current) {
-        setMember(null);
+        applyMember(null);
         setStatus('ready');
       }
     }
-  }, [queryClient]);
+  }, [applyMember, queryClient]);
 
   useEffect(() => {
     const previousMemberId = member?.id;
@@ -114,19 +138,19 @@ export function MemberSessionProvider({ children }: { children: ReactNode }) {
       .then((memberAuth) => memberAuth.getCurrentUser())
       .then((currentMember) => {
         if (!isMounted || requestRevision !== sessionRevisionRef.current) return;
-        setMember(currentMember);
+        applyMember(currentMember);
         setStatus('ready');
       })
       .catch(() => {
         if (!isMounted || requestRevision !== sessionRevisionRef.current) return;
-        setMember(null);
+        applyMember(null);
         setStatus('error');
       });
 
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [applyMember]);
 
   const value = useMemo(
     () => ({ member, status, refreshMember, setMember: setSessionMember, clearMember }),
