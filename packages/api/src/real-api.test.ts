@@ -2861,9 +2861,13 @@ describe('real ShopApi stubs', () => {
     expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual(updateInput);
 
     const callsBeforeInvalidStatus = fetchMock.mock.calls.length;
-    await expect(api.products.createAdmin({
-      name: '삭제 상태 상품', basePrice: 100, status: 'DELETED',
-    })).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.products.createAdmin({
+        name: '삭제 상태 상품',
+        basePrice: 100,
+        status: 'DELETED',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
     await expect(api.products.updateAdmin('12', { status: 'DELETED' })).rejects.toMatchObject({
       code: 'VALIDATION',
     });

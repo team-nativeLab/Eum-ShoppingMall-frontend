@@ -1637,18 +1637,32 @@ function validateAdminProductWriteInput(
     if (input.name.length > 200)
       throw productValidationError('name', '상품명은 200자 이하여야 합니다.');
   }
-  if (input.basePrice !== undefined &&
-    (!Number.isSafeInteger(input.basePrice) || input.basePrice < 0 || input.basePrice > 1_000_000_000_000)) {
+  if (
+    input.basePrice !== undefined &&
+    (!Number.isSafeInteger(input.basePrice) ||
+      input.basePrice < 0 ||
+      input.basePrice > 1_000_000_000_000)
+  ) {
     throw productValidationError('basePrice', '대표 판매가는 0~1조 원 사이의 정수여야 합니다.');
   }
-  if (input.listPrice !== undefined &&
-    (!Number.isSafeInteger(input.listPrice) || input.listPrice < 0 || input.listPrice > 1_000_000_000_000)) {
+  if (
+    input.listPrice !== undefined &&
+    (!Number.isSafeInteger(input.listPrice) ||
+      input.listPrice < 0 ||
+      input.listPrice > 1_000_000_000_000)
+  ) {
     throw productValidationError('listPrice', '정가는 0~1조 원 사이의 정수여야 합니다.');
   }
-  if (input.categoryId !== undefined && (!Number.isSafeInteger(input.categoryId) || input.categoryId < 0)) {
+  if (
+    input.categoryId !== undefined &&
+    (!Number.isSafeInteger(input.categoryId) || input.categoryId < 0)
+  ) {
     throw productValidationError('categoryId', '카테고리 ID는 0 이상의 안전한 정수여야 합니다.');
   }
-  if (input.supplierId !== undefined && (!Number.isSafeInteger(input.supplierId) || input.supplierId < 0)) {
+  if (
+    input.supplierId !== undefined &&
+    (!Number.isSafeInteger(input.supplierId) || input.supplierId < 0)
+  ) {
     throw productValidationError('supplierId', '발주처 ID는 0 이상의 안전한 정수여야 합니다.');
   }
   if (input.description !== undefined && input.description.length > 20_000)
@@ -1663,39 +1677,81 @@ function validateAdminProductWriteInput(
     throw productValidationError('countryOfOrigin', '원산지는 50자 이하여야 합니다.');
   if (input.shippingEstimate !== undefined && input.shippingEstimate.length > 100)
     throw productValidationError('shippingEstimate', '배송 예정 안내는 100자 이하여야 합니다.');
-  if (input.productCode !== undefined && input.productCode !== '' && !ADMIN_PRODUCT_CODE_PATTERN.test(input.productCode))
-    throw productValidationError('productCode', '상품 코드는 영문·숫자로 시작하고 50자 이내여야 합니다.');
-  if (input.imageUrl !== undefined && input.imageUrl !== '' && !ADMIN_PRODUCT_IMAGE_URL_PATTERN.test(input.imageUrl))
+  if (
+    input.productCode !== undefined &&
+    input.productCode !== '' &&
+    !ADMIN_PRODUCT_CODE_PATTERN.test(input.productCode)
+  )
+    throw productValidationError(
+      'productCode',
+      '상품 코드는 영문·숫자로 시작하고 50자 이내여야 합니다.',
+    );
+  if (
+    input.imageUrl !== undefined &&
+    input.imageUrl !== '' &&
+    !ADMIN_PRODUCT_IMAGE_URL_PATTERN.test(input.imageUrl)
+  )
     throw productValidationError('imageUrl', '이미지는 업로드 API가 반환한 URL이어야 합니다.');
-  if (input.descriptionFormat !== undefined &&
-    !(ADMIN_PRODUCT_DESCRIPTION_FORMATS as readonly string[]).includes(input.descriptionFormat)) {
+  if (
+    input.descriptionFormat !== undefined &&
+    !(ADMIN_PRODUCT_DESCRIPTION_FORMATS as readonly string[]).includes(input.descriptionFormat)
+  ) {
     throw productValidationError('descriptionFormat', '상품 설명 서식이 올바르지 않습니다.');
   }
-  if (input.certifications !== undefined &&
-    (input.certifications.length > 10 || input.certifications.some((certification) =>
-      !(ADMIN_PRODUCT_CERTIFICATIONS as readonly string[]).includes(certification)))) {
-    throw productValidationError('certifications', '인증은 Swagger에 정의된 항목을 최대 10개까지 선택해 주세요.');
+  if (
+    input.certifications !== undefined &&
+    (input.certifications.length > 10 ||
+      input.certifications.some(
+        (certification) =>
+          !(ADMIN_PRODUCT_CERTIFICATIONS as readonly string[]).includes(certification),
+      ))
+  ) {
+    throw productValidationError(
+      'certifications',
+      '인증은 Swagger에 정의된 항목을 최대 10개까지 선택해 주세요.',
+    );
   }
-  if (input.recommendScore !== undefined &&
-    (!Number.isInteger(input.recommendScore) || input.recommendScore < 0 || input.recommendScore > 1_000_000)) {
-    throw productValidationError('recommendScore', '추천 점수는 0~1,000,000 사이의 정수여야 합니다.');
+  if (
+    input.recommendScore !== undefined &&
+    (!Number.isInteger(input.recommendScore) ||
+      input.recommendScore < 0 ||
+      input.recommendScore > 1_000_000)
+  ) {
+    throw productValidationError(
+      'recommendScore',
+      '추천 점수는 0~1,000,000 사이의 정수여야 합니다.',
+    );
   }
-  if (input.status !== undefined &&
-    !(ADMIN_PRODUCT_STATUSES as readonly string[]).includes(input.status)) {
+  if (
+    input.status !== undefined &&
+    !(ADMIN_PRODUCT_STATUSES as readonly string[]).includes(input.status)
+  ) {
     throw productValidationError('status', '상품 상태가 올바르지 않습니다.');
   }
   if (input.status === 'DELETED') {
     throw productValidationError('status', '삭제된 상태는 상품 등록·수정에서 지정할 수 없습니다.');
   }
-  if (input.images !== undefined &&
-    (input.images.length > 10 || input.images.some((image) =>
-      !ADMIN_PRODUCT_IMAGE_URL_PATTERN.test(image.url) || (image.alt?.length ?? 0) > 500))) {
+  if (
+    input.images !== undefined &&
+    (input.images.length > 10 ||
+      input.images.some(
+        (image) =>
+          !ADMIN_PRODUCT_IMAGE_URL_PATTERN.test(image.url) || (image.alt?.length ?? 0) > 500,
+      ))
+  ) {
     throw productValidationError('images', '이미지 URL과 대체 문구를 확인해 주세요.');
   }
-  if (input.specifications !== undefined &&
-    (input.specifications.length > 20 || input.specifications.some((specification) =>
-      specification.label.length > 50 || specification.value.length > 200))) {
-    throw productValidationError('specifications', '사양은 20줄, 항목명 50자, 값 200자 이내여야 합니다.');
+  if (
+    input.specifications !== undefined &&
+    (input.specifications.length > 20 ||
+      input.specifications.some(
+        (specification) => specification.label.length > 50 || specification.value.length > 200,
+      ))
+  ) {
+    throw productValidationError(
+      'specifications',
+      '사양은 20줄, 항목명 50자, 값 200자 이내여야 합니다.',
+    );
   }
   if (isCreate && 'skus' in input && input.skus !== undefined) {
     if (input.skus.length > 100)
@@ -2572,7 +2628,10 @@ export function createRealApi(
           await get(`/api/v1/admin/products/${encodeProductId(productId)}`, options?.signal, true),
           productId,
         ),
-      createAdmin: async (input: AdminProductCreateInput, options): Promise<AdminProductDetailResponse> => {
+      createAdmin: async (
+        input: AdminProductCreateInput,
+        options,
+      ): Promise<AdminProductDetailResponse> => {
         validateAdminProductWriteInput(input, true);
         const response = await requestAuthenticated('/api/v1/admin/products', {
           method: 'POST',

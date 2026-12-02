@@ -505,12 +505,18 @@ describe('목 API 시나리오', () => {
 
   it('상품 등록·수정에서 DELETED 상태를 거부합니다', async () => {
     const api = createMockApi(testConfig);
-    await expect(api.products.createAdmin({
-      name: '삭제 상태 상품', basePrice: 100, status: 'DELETED',
-    })).rejects.toMatchObject({ code: 'VALIDATION' });
-    await expect(api.products.updateAdmin('prd-1001', { status: 'DELETED' })).rejects.toMatchObject({
-      code: 'VALIDATION',
-    });
+    await expect(
+      api.products.createAdmin({
+        name: '삭제 상태 상품',
+        basePrice: 100,
+        status: 'DELETED',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(api.products.updateAdmin('prd-1001', { status: 'DELETED' })).rejects.toMatchObject(
+      {
+        code: 'VALIDATION',
+      },
+    );
   });
 
   it('재고 자동 품절 설정을 관리자 목 API에 저장하고 buyer 전체 품절 상태에 반영합니다', async () => {

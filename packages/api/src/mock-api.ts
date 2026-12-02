@@ -500,7 +500,9 @@ function wait(delayMs: number, signal: AbortSignal | undefined): Promise<void> {
 
 function toAdminProductDetailResponse(product: AdminProduct): AdminProductDetailResponse {
   const status: AdminProductStatus =
-    product.isVisible === false || product.salesStatus === 'paused' || product.salesStatus === 'ended'
+    product.isVisible === false ||
+    product.salesStatus === 'paused' ||
+    product.salesStatus === 'ended'
       ? 'HIDDEN'
       : product.stockStatus === 'soldOut'
         ? 'SOLD_OUT'
@@ -1357,7 +1359,10 @@ export function createMockApi(
           throw new ApiError('VALIDATION', '삭제된 상태는 상품 등록·수정에서 지정할 수 없습니다.');
         }
         if (status !== 'HIDDEN' && !input.skus?.length) {
-          throw new ApiError('VALIDATION', '고객에게 노출하는 상품은 SKU를 하나 이상 등록해 주세요.');
+          throw new ApiError(
+            'VALIDATION',
+            '고객에게 노출하는 상품은 SKU를 하나 이상 등록해 주세요.',
+          );
         }
         const productId = `prd-admin-${String(productSequence++).padStart(4, '0')}`;
         const createdAt = new Date().toISOString();
@@ -1365,7 +1370,8 @@ export function createMockApi(
           id: productId,
           name: input.name,
           brand: input.brand ?? '',
-          categoryId: input.categoryId === undefined ? categories[0]?.id ?? '' : String(input.categoryId),
+          categoryId:
+            input.categoryId === undefined ? (categories[0]?.id ?? '') : String(input.categoryId),
           price: input.basePrice,
           listPrice: input.listPrice ?? null,
           priceVisible: input.priceVisible ?? true,
@@ -1439,7 +1445,10 @@ export function createMockApi(
           ...(input.description === undefined ? {} : { detailDescription: input.description }),
           ...(input.descriptionFormat === undefined
             ? {}
-            : { detailDescriptionFormat: input.descriptionFormat === 'RICH_V1' ? 'rich-v1' : 'plain' }),
+            : {
+                detailDescriptionFormat:
+                  input.descriptionFormat === 'RICH_V1' ? 'rich-v1' : 'plain',
+              }),
           ...(input.imageUrl === undefined
             ? {}
             : { thumbnailUrl: input.imageUrl === '' ? null : input.imageUrl }),
@@ -1465,8 +1474,12 @@ export function createMockApi(
           ...(input.specifications === undefined
             ? {}
             : { specifications: structuredClone(input.specifications) }),
-          ...(input.certifications === undefined ? {} : { certifications: [...input.certifications] }),
-          ...(input.productCode === undefined ? {} : { productCode: input.productCode || undefined }),
+          ...(input.certifications === undefined
+            ? {}
+            : { certifications: [...input.certifications] }),
+          ...(input.productCode === undefined
+            ? {}
+            : { productCode: input.productCode || undefined }),
           ...(input.supplierId === undefined ? {} : { supplierId: String(input.supplierId) }),
           ...(input.featured === undefined ? {} : { isFeatured: input.featured }),
           ...(status === undefined

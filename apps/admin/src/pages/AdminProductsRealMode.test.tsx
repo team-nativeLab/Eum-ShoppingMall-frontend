@@ -102,7 +102,10 @@ describe('Admin products real mode', () => {
     );
     expect(screen.queryByText(/재고\s*4/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '상품 삭제' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '상품 등록' })).toHaveAttribute('href', '/products/new');
+    expect(screen.getByRole('link', { name: '상품 등록' })).toHaveAttribute(
+      'href',
+      '/products/new',
+    );
     expect(screen.getByText('총 31개')).toBeInTheDocument();
   });
 
@@ -119,10 +122,18 @@ describe('Admin products real mode', () => {
     await user.type(screen.getByLabelText('이미지 URL'), '/uploads/helmet.png');
     await user.type(screen.getByLabelText('최종 가격'), '12000');
     await user.click(screen.getByRole('button', { name: '상품 등록' }));
-    await waitFor(() => expect(createAdmin).toHaveBeenCalledWith(expect.objectContaining({
-      name: '안전모', basePrice: 12000, status: 'HIDDEN', categoryId: 3, imageUrl: '/uploads/helmet.png',
-      skus: [{ optionName: '기본', price: 12000, stock: 0 }],
-    })));
+    await waitFor(() =>
+      expect(createAdmin).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: '안전모',
+          basePrice: 12000,
+          status: 'HIDDEN',
+          categoryId: 3,
+          imageUrl: '/uploads/helmet.png',
+          skus: [{ optionName: '기본', price: 12000, stock: 0 }],
+        }),
+      ),
+    );
   });
 
   it('updates the product loaded from getAdminById through the Swagger PATCH method', async () => {
@@ -136,17 +147,32 @@ describe('Admin products real mode', () => {
     await user.type(nameInput, '수정된 안전모');
     await user.clear(screen.getByLabelText('설명'));
     await user.click(screen.getByRole('button', { name: '상품 정보 저장' }));
-    await waitFor(() => expect(updateAdmin).toHaveBeenCalledWith('12', expect.objectContaining({
-      name: '수정된 안전모', basePrice: 12000, status: 'ON_SALE',
-      description: '', imageUrl: '', brand: '', modelName: '', summary: '',
-      countryOfOrigin: '', shippingEstimate: '', listPrice: 0,
-    })));
+    await waitFor(() =>
+      expect(updateAdmin).toHaveBeenCalledWith(
+        '12',
+        expect.objectContaining({
+          name: '수정된 안전모',
+          basePrice: 12000,
+          status: 'ON_SALE',
+          description: '',
+          imageUrl: '',
+          brand: '',
+          modelName: '',
+          summary: '',
+          countryOfOrigin: '',
+          shippingEstimate: '',
+          listPrice: 0,
+        }),
+      ),
+    );
     expect(getAdminById).toHaveBeenCalledWith('12', expect.anything());
   });
 
   it('requires confirmation before real product deletion and calls deleteAdmin only after confirm', async () => {
     const deleteAdmin = vi.fn().mockResolvedValue(undefined);
-    const adminPage = vi.fn().mockResolvedValue({ items: [summary], page: 1, pageSize: 20, totalCount: 1 });
+    const adminPage = vi
+      .fn()
+      .mockResolvedValue({ items: [summary], page: 1, pageSize: 20, totalCount: 1 });
     mocks.getShopApi.mockResolvedValue({
       products: { adminPage, deleteAdmin },
       categories: { adminList: vi.fn().mockResolvedValue(categories) },

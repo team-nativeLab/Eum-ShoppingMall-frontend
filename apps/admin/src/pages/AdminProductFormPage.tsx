@@ -1209,15 +1209,21 @@ function RealAdminProductWriteForm({
       summary: String(data.get('summary') ?? '') || (isNew ? undefined : ''),
       countryOfOrigin: String(data.get('countryOfOrigin') ?? '') || (isNew ? undefined : ''),
       shippingEstimate: String(data.get('shippingEstimate') ?? '') || (isNew ? undefined : ''),
-      listPrice: String(data.get('listPrice') ?? '') ? Number(data.get('listPrice')) : (isNew ? undefined : 0),
+      listPrice: String(data.get('listPrice') ?? '')
+        ? Number(data.get('listPrice'))
+        : isNew
+          ? undefined
+          : 0,
       priceVisible: data.get('priceVisible') === 'on',
       ...(isNew
         ? {
-            skus: [{
-              optionName: String(data.get('optionName') ?? '').trim(),
-              price: Number(data.get('skuPrice')),
-              stock: Number(data.get('stock')),
-            }],
+            skus: [
+              {
+                optionName: String(data.get('optionName') ?? '').trim(),
+                price: Number(data.get('skuPrice')),
+                stock: Number(data.get('stock')),
+              },
+            ],
           }
         : {}),
     };
@@ -1249,34 +1255,189 @@ function RealAdminProductWriteForm({
         FORBIDDEN: '상품을 저장할 권한이 없습니다.',
         INVALID_INPUT: '입력한 상품 정보를 확인해 주세요.',
       };
-      setError(fieldErrors?.length
-        ? fieldErrors.map(({ field, reason }) => `${field}: ${reason}`).join(' · ')
-        : (serverCode && knownMessages[serverCode]) || (cause instanceof Error ? cause.message : '저장하지 못했습니다. 입력 내용을 유지했습니다.'));
+      setError(
+        fieldErrors?.length
+          ? fieldErrors.map(({ field, reason }) => `${field}: ${reason}`).join(' · ')
+          : (serverCode && knownMessages[serverCode]) ||
+              (cause instanceof Error
+                ? cause.message
+                : '저장하지 못했습니다. 입력 내용을 유지했습니다.'),
+      );
     } finally {
       setBusy(false);
     }
   };
   return (
-    <form onSubmit={(event) => void submit(event)} className="mt-16 grid gap-12 rounded-12 border border-line bg-bg p-16">
+    <form
+      onSubmit={(event) => void submit(event)}
+      className="mt-16 grid gap-12 rounded-12 border border-line bg-bg p-16"
+    >
       <h2 className="text-heading-s">{isNew ? '상품 등록' : '상품 정보 수정'}</h2>
-      <AdminNotice tone="warning">Swagger DTO에 배송비·배송정책과 파일 업로드가 없습니다. 이미지에는 업로드 API가 반환한 URL만 입력할 수 있습니다.</AdminNotice>
-      <label className="grid gap-4 text-caption">상품명<input name="name" required maxLength={200} defaultValue={product?.name ?? ''} className="h-40 rounded-8 border border-line-control px-8 text-body-s" /></label>
-      <label className="grid gap-4 text-caption">기본 가격<input name="basePrice" type="number" min="0" required defaultValue={product?.basePrice ?? ''} className="h-40 rounded-8 border border-line-control px-8 text-body-s" /></label>
-      <label className="grid gap-4 text-caption">상태<select name="status" defaultValue={product?.status ?? 'HIDDEN'} className="h-40 rounded-8 border border-line-control px-8 text-body-s"><option value="ON_SALE">판매중</option><option value="SOLD_OUT">품절</option><option value="HIDDEN">비공개</option></select></label>
-      <label className="grid gap-4 text-caption">카테고리 ID<input name="categoryId" defaultValue={product?.categoryId ?? ''} className="h-40 rounded-8 border border-line-control px-8 text-body-s" /></label>
-      <label className="grid gap-4 text-caption">브랜드<input name="brand" defaultValue={product?.brand ?? ''} className="h-40 rounded-8 border border-line-control px-8 text-body-s" /></label>
-      <label className="grid gap-4 text-caption">이미지 URL<input name="imageUrl" type="text" defaultValue={product?.imageUrl ?? ''} className="h-40 rounded-8 border border-line-control px-8 text-body-s" /></label>
-      <label className="grid gap-4 text-caption">설명<textarea name="description" defaultValue={product?.description ?? ''} className="rounded-8 border border-line-control p-8 text-body-s" /></label>
-      <label className="grid gap-4 text-caption">모델명<input name="modelName" defaultValue={product?.modelName ?? ''} className="h-40 rounded-8 border border-line-control px-8 text-body-s" /></label>
-      <label className="grid gap-4 text-caption">요약<input name="summary" defaultValue={product?.summary ?? ''} className="h-40 rounded-8 border border-line-control px-8 text-body-s" /></label>
-      <label className="grid gap-4 text-caption">원산지<input name="countryOfOrigin" defaultValue={product?.countryOfOrigin ?? ''} className="h-40 rounded-8 border border-line-control px-8 text-body-s" /></label>
-      <label className="grid gap-4 text-caption">배송 예상<input name="shippingEstimate" defaultValue={product?.shippingEstimate ?? ''} className="h-40 rounded-8 border border-line-control px-8 text-body-s" /></label>
-      <label className="grid gap-4 text-caption">정가<input name="listPrice" type="number" min="0" defaultValue={product?.listPrice ?? ''} className="h-40 rounded-8 border border-line-control px-8 text-body-s" /></label>
-      <label className="flex items-center gap-8"><input name="priceVisible" type="checkbox" defaultChecked={product?.priceVisible ?? true} />금액 표시</label>
-      {isNew ? <fieldset className="grid gap-8 rounded-8 border border-line p-12"><legend>초기 SKU (Swagger 필수 필드)</legend><label>옵션명<input name="optionName" required defaultValue="기본" className="ml-8 h-36 rounded-8 border border-line-control px-8" /></label><label>최종 가격<input name="skuPrice" type="number" min="0" required defaultValue="0" className="ml-8 h-36 rounded-8 border border-line-control px-8" /></label><label>초기 재고<input name="stock" type="number" min="0" required defaultValue="0" className="ml-8 h-36 rounded-8 border border-line-control px-8" /></label></fieldset> : null}
-      {error ? <p role="alert" className="text-body-s text-danger">{error}</p> : null}
-      {success ? <p role="status" className="text-body-s text-success">{success}</p> : null}
-      <Button type="submit" disabled={busy}>{busy ? '저장 중' : isNew ? '상품 등록' : '상품 정보 저장'}</Button>
+      <AdminNotice tone="warning">
+        Swagger DTO에 배송비·배송정책과 파일 업로드가 없습니다. 이미지에는 업로드 API가 반환한 URL만
+        입력할 수 있습니다.
+      </AdminNotice>
+      <label className="grid gap-4 text-caption">
+        상품명
+        <input
+          name="name"
+          required
+          maxLength={200}
+          defaultValue={product?.name ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        기본 가격
+        <input
+          name="basePrice"
+          type="number"
+          min="0"
+          required
+          defaultValue={product?.basePrice ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        상태
+        <select
+          name="status"
+          defaultValue={product?.status ?? 'HIDDEN'}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        >
+          <option value="ON_SALE">판매중</option>
+          <option value="SOLD_OUT">품절</option>
+          <option value="HIDDEN">비공개</option>
+        </select>
+      </label>
+      <label className="grid gap-4 text-caption">
+        카테고리 ID
+        <input
+          name="categoryId"
+          defaultValue={product?.categoryId ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        브랜드
+        <input
+          name="brand"
+          defaultValue={product?.brand ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        이미지 URL
+        <input
+          name="imageUrl"
+          type="text"
+          defaultValue={product?.imageUrl ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        설명
+        <textarea
+          name="description"
+          defaultValue={product?.description ?? ''}
+          className="rounded-8 border border-line-control p-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        모델명
+        <input
+          name="modelName"
+          defaultValue={product?.modelName ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        요약
+        <input
+          name="summary"
+          defaultValue={product?.summary ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        원산지
+        <input
+          name="countryOfOrigin"
+          defaultValue={product?.countryOfOrigin ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        배송 예상
+        <input
+          name="shippingEstimate"
+          defaultValue={product?.shippingEstimate ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="grid gap-4 text-caption">
+        정가
+        <input
+          name="listPrice"
+          type="number"
+          min="0"
+          defaultValue={product?.listPrice ?? ''}
+          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+        />
+      </label>
+      <label className="flex items-center gap-8">
+        <input name="priceVisible" type="checkbox" defaultChecked={product?.priceVisible ?? true} />
+        금액 표시
+      </label>
+      {isNew ? (
+        <fieldset className="grid gap-8 rounded-8 border border-line p-12">
+          <legend>초기 SKU (Swagger 필수 필드)</legend>
+          <label>
+            옵션명
+            <input
+              name="optionName"
+              required
+              defaultValue="기본"
+              className="ml-8 h-36 rounded-8 border border-line-control px-8"
+            />
+          </label>
+          <label>
+            최종 가격
+            <input
+              name="skuPrice"
+              type="number"
+              min="0"
+              required
+              defaultValue="0"
+              className="ml-8 h-36 rounded-8 border border-line-control px-8"
+            />
+          </label>
+          <label>
+            초기 재고
+            <input
+              name="stock"
+              type="number"
+              min="0"
+              required
+              defaultValue="0"
+              className="ml-8 h-36 rounded-8 border border-line-control px-8"
+            />
+          </label>
+        </fieldset>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-body-s text-danger">
+          {error}
+        </p>
+      ) : null}
+      {success ? (
+        <p role="status" className="text-body-s text-success">
+          {success}
+        </p>
+      ) : null}
+      <Button type="submit" disabled={busy}>
+        {busy ? '저장 중' : isNew ? '상품 등록' : '상품 정보 저장'}
+      </Button>
     </form>
   );
 }
@@ -1442,7 +1603,16 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
     }
   };
 
-  if (isNew) return <section><AdminPageHeader title="상품 등록" /><RealAdminProductWriteForm /><Link to="/products" className={buttonClassName({ variant: 'secondary' })}>상품 목록으로</Link></section>;
+  if (isNew)
+    return (
+      <section>
+        <AdminPageHeader title="상품 등록" />
+        <RealAdminProductWriteForm />
+        <Link to="/products" className={buttonClassName({ variant: 'secondary' })}>
+          상품 목록으로
+        </Link>
+      </section>
+    );
   if (detailQuery.isPending) return <AdminLoading label="상품 상세를 불러오고 있습니다." />;
   if (detailQuery.isError || !detailQuery.data)
     return (

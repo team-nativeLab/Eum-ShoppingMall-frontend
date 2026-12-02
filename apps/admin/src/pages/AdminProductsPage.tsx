@@ -1020,7 +1020,11 @@ function RealAdminProductsPage() {
           </span>
         }
         description="서버 상품명·카테고리·상태 필터를 사용합니다. 재고 수량은 상품 상세에서 SKU별로 확인할 수 있습니다."
-        action={<Link to="/products/new" className={buttonClassName()}>상품 등록</Link>}
+        action={
+          <Link to="/products/new" className={buttonClassName()}>
+            상품 등록
+          </Link>
+        }
       />
       <form
         onSubmit={applySearch}
@@ -1178,7 +1182,19 @@ function RealAdminProductsPage() {
                     <td className="px-16 py-12">{product.priceVisible ? '표시' : '미표시'}</td>
                     <td className="px-16 py-12">{realStatusLabel(product.status)}</td>
                     <td className="px-16 py-12">{formatAdminDate(product.createdAt)}</td>
-                    <td className="px-16 py-12"><Button type="button" variant="secondary" size="s" onClick={() => { setDeleteTarget(product); setDeleteError(''); }}>상품 삭제</Button></td>
+                    <td className="px-16 py-12">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="s"
+                        onClick={() => {
+                          setDeleteTarget(product);
+                          setDeleteError('');
+                        }}
+                      >
+                        상품 삭제
+                      </Button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1191,36 +1207,70 @@ function RealAdminProductsPage() {
           onPageChange={setPage}
           className="flex justify-center border-t border-line p-12"
         />
-      <Modal
-        isOpen={deleteTarget !== null}
-        onClose={() => { if (!deleteBusy) setDeleteTarget(null); }}
-        title="상품 삭제 확인"
-        description={deleteTarget ? `${deleteTarget.name} 상품을 삭제할까요?` : undefined}
-        actions={<><Button type="button" variant="secondary" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>취소</Button><Button type="button" variant="danger" disabled={deleteBusy} onClick={async () => {
-          if (!deleteTarget) return;
-          setDeleteBusy(true); setDeleteError('');
-          try {
-            await (await getShopApi()).products.deleteAdmin(deleteTarget.id);
-            await Promise.all([
-              queryClient.invalidateQueries({ queryKey: ['admin', 'products'] }),
-              queryClient.invalidateQueries({ queryKey: ['admin', 'product-detail'] }),
-              queryClient.invalidateQueries({ queryKey: ['products'] }),
-              queryClient.invalidateQueries({ queryKey: ['home', 'content'] }),
-            ]);
-            setDeleteTarget(null);
-          } catch (cause) {
-            const serverCode = cause instanceof ApiError ? cause.serverCode : undefined;
-            const knownMessages: Record<string, string> = {
-              PRODUCT_NOT_FOUND: '상품이 이미 삭제되었거나 존재하지 않습니다. 목록을 새로고침해 주세요.',
-              UNAUTHORIZED: '관리자 인증 정보가 없어 삭제할 수 없습니다.',
-              TOKEN_EXPIRED: '관리자 인증이 만료되었습니다.',
-              FORBIDDEN: '상품을 삭제할 권한이 없습니다.',
-              INVALID_INPUT: '상품 식별 정보를 확인해 주세요.',
-            };
-            setDeleteError((serverCode && knownMessages[serverCode]) || (cause instanceof Error ? cause.message : '상품을 삭제하지 못했습니다.'));
-          } finally { setDeleteBusy(false); }
-        }}>{deleteBusy ? '삭제 중' : '삭제'}</Button></>}
-      >{deleteError ? <p role="alert" className="mt-12 text-body-s text-danger">{deleteError}</p> : null}</Modal>
+        <Modal
+          isOpen={deleteTarget !== null}
+          onClose={() => {
+            if (!deleteBusy) setDeleteTarget(null);
+          }}
+          title="상품 삭제 확인"
+          description={deleteTarget ? `${deleteTarget.name} 상품을 삭제할까요?` : undefined}
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={deleteBusy}
+                onClick={() => setDeleteTarget(null)}
+              >
+                취소
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={deleteBusy}
+                onClick={async () => {
+                  if (!deleteTarget) return;
+                  setDeleteBusy(true);
+                  setDeleteError('');
+                  try {
+                    await (await getShopApi()).products.deleteAdmin(deleteTarget.id);
+                    await Promise.all([
+                      queryClient.invalidateQueries({ queryKey: ['admin', 'products'] }),
+                      queryClient.invalidateQueries({ queryKey: ['admin', 'product-detail'] }),
+                      queryClient.invalidateQueries({ queryKey: ['products'] }),
+                      queryClient.invalidateQueries({ queryKey: ['home', 'content'] }),
+                    ]);
+                    setDeleteTarget(null);
+                  } catch (cause) {
+                    const serverCode = cause instanceof ApiError ? cause.serverCode : undefined;
+                    const knownMessages: Record<string, string> = {
+                      PRODUCT_NOT_FOUND:
+                        '상품이 이미 삭제되었거나 존재하지 않습니다. 목록을 새로고침해 주세요.',
+                      UNAUTHORIZED: '관리자 인증 정보가 없어 삭제할 수 없습니다.',
+                      TOKEN_EXPIRED: '관리자 인증이 만료되었습니다.',
+                      FORBIDDEN: '상품을 삭제할 권한이 없습니다.',
+                      INVALID_INPUT: '상품 식별 정보를 확인해 주세요.',
+                    };
+                    setDeleteError(
+                      (serverCode && knownMessages[serverCode]) ||
+                        (cause instanceof Error ? cause.message : '상품을 삭제하지 못했습니다.'),
+                    );
+                  } finally {
+                    setDeleteBusy(false);
+                  }
+                }}
+              >
+                {deleteBusy ? '삭제 중' : '삭제'}
+              </Button>
+            </>
+          }
+        >
+          {deleteError ? (
+            <p role="alert" className="mt-12 text-body-s text-danger">
+              {deleteError}
+            </p>
+          ) : null}
+        </Modal>
       </section>
     </section>
   );
