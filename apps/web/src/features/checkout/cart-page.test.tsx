@@ -1,4 +1,4 @@
-import type { CheckoutOptions, Product } from '@eum/api/types';
+import type { CheckoutOptions, Product, ProductDetailItem } from '@eum/api/types';
 import type { ShopApi } from '@eum/api/shop-api';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -102,7 +102,9 @@ function configureApi(
   const getOptions = typeof options === 'function' ? options : async () => options;
   const shopApi = {
     checkout: { getOptions },
-    products: { getById: (productId: string) => getProduct(productId) },
+    products: {
+      getDetailById: (productId: string): Promise<ProductDetailItem> => getProduct(productId),
+    },
   } as unknown as ShopApi;
   vi.mocked(getShopApi).mockResolvedValue(shopApi);
 }

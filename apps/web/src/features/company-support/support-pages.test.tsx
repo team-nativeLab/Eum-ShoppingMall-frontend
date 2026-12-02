@@ -2,7 +2,7 @@ import type { ShopApi } from '@eum/api/shop-api';
 import { queryKeys } from '@eum/api/query-keys';
 import { ApiError, InquirySubmitUnconfirmedError } from '@eum/api/errors';
 import type { InquirySubmitInput, InquirySubmitResult } from '@eum/api/shop-api';
-import type { CompanyInfo, Faq, Inquiry, Member, Notice } from '@eum/api/types';
+import type { ApiProductDetail, CompanyInfo, Faq, Inquiry, Member, Notice } from '@eum/api/types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -350,7 +350,7 @@ describe('company support routes', () => {
     }));
     vi.mocked(getShopApi).mockResolvedValue({
       ...createApi([]),
-      products: { getById: vi.fn(async () => product) },
+      products: { getDetailById: vi.fn(async () => product) },
       inquiries: { listByMember: vi.fn(async () => []), submit },
     } as unknown as ShopApi);
     renderWithQuery(<InquiryPage />);
@@ -384,20 +384,101 @@ describe('company support routes', () => {
       options: [],
       skus: [],
     };
-    const getById = vi
+    const getDetailById = vi
       .fn()
       .mockRejectedValueOnce(new Error('temporary failure'))
       .mockResolvedValueOnce(product);
     vi.mocked(getShopApi).mockResolvedValue({
       ...createApi([]),
-      products: { getById },
+      products: { getDetailById },
     } as unknown as ShopApi);
     renderWithQuery(<InquiryPage />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('상품 정보를 불러오지 못했습니다.');
     fireEvent.click(screen.getByRole('button', { name: '상품 정보 다시 시도' }));
     expect(await screen.findByText('안전모 · 수량 1')).toBeInTheDocument();
-    expect(getById).toHaveBeenCalledTimes(2);
+    expect(getDetailById).toHaveBeenCalledTimes(2);
+    routerMock.search = '';
+  });
+
+  it('실제 상품 상세는 응답 SKU 이름으로 문의 문맥을 표시합니다', async () => {
+    mockMemberSession(createMember('mem-001'));
+    routerMock.search = '?productId=product-real&optionId=sku-white&quantity=2';
+    const product: ApiProductDetail = {
+      kind: 'api-detail',
+      id: 'product-real',
+      name: '안전모',
+      brand: null,
+      categoryId: null,
+      price: 10000,
+      listPrice: null,
+      priceVisible: true,
+      stockStatus: 'inStock',
+      thumbnailUrl: null,
+      summary: null,
+      detailDescription: '',
+      detailDescriptionFormat: 'plain',
+      modelName: null,
+      images: [],
+      skus: [{ id: 'sku-white', optionName: '백색', price: 10000, soldOut: false }],
+      specifications: [],
+      certifications: [],
+      countryOfOrigin: null,
+      shippingEstimate: null,
+      rating: null,
+      reviewCount: 0,
+      isFeatured: false,
+      todayDeal: false,
+    };
+    vi.mocked(getShopApi).mockResolvedValue({
+      ...createApi([]),
+      products: { getDetailById: vi.fn(async () => product) },
+    } as unknown as ShopApi);
+
+    renderWithQuery(<InquiryPage />);
+
+    expect(await screen.findByText('안전모 · 백색 · 수량 2')).toBeInTheDocument();
+  });
+
+  it('가격 미표시 단일 SKU도 상품 문의 문맥으로 표시합니다', async () => {
+    mockMemberSession(createMember('mem-001'));
+    routerMock.search = '?productId=product-hidden-price&quantity=1';
+    const product: ApiProductDetail = {
+      kind: 'api-detail',
+      id: 'product-hidden-price',
+      name: '가격 비공개 안전모',
+      brand: null,
+      categoryId: null,
+      price: null,
+      listPrice: null,
+      priceVisible: false,
+      stockStatus: 'inStock',
+      thumbnailUrl: null,
+      summary: null,
+      detailDescription: '',
+      detailDescriptionFormat: 'plain',
+      modelName: null,
+      images: [],
+      skus: [{ id: 'sku-hidden-price', optionName: '백색', price: null, soldOut: false }],
+      specifications: [],
+      certifications: [],
+      countryOfOrigin: null,
+      shippingEstimate: null,
+      rating: null,
+      reviewCount: 0,
+      isFeatured: false,
+      todayDeal: false,
+    };
+    const getDetailById = vi.fn(async () => product);
+    vi.mocked(getShopApi).mockResolvedValue({
+      ...createApi([]),
+      products: { getDetailById },
+    } as unknown as ShopApi);
+
+    renderWithQuery(<InquiryPage />);
+
+    expect(await screen.findByText('가격 비공개 안전모 · 백색 · 수량 1')).toBeInTheDocument();
+    expect(getDetailById).toHaveBeenCalledWith('product-hidden-price', expect.anything());
     routerMock.search = '';
   });
 

@@ -4,7 +4,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Product } from '@eum/api/types';
+import type { ApiProductDetail, Product } from '@eum/api/types';
 import { CartLink } from '@/components/cart-link';
 import { CheckoutProvider, useCheckout } from '@/features/checkout/checkout-context';
 import { CartProvider, useCart, useCartActions, useCartStatus } from './cart-context';
@@ -16,10 +16,10 @@ import {
   writePendingOrderedCartCleanup,
 } from './cart-storage';
 
-const { getProductById } = vi.hoisted(() => ({ getProductById: vi.fn() }));
+const { getProductDetailById } = vi.hoisted(() => ({ getProductDetailById: vi.fn() }));
 
 vi.mock('@/lib/shop-api', () => ({
-  getShopApi: async () => ({ products: { getById: getProductById } }),
+  getShopApi: async () => ({ products: { getDetailById: getProductDetailById } }),
 }));
 
 vi.mock('next/link', () => ({
@@ -90,6 +90,35 @@ const hiddenProduct: Product = {
   name: '미표시 상품',
   price: null,
   priceVisible: false,
+};
+const apiProductDetail: ApiProductDetail = {
+  kind: 'api-detail',
+  id: 'p-real',
+  name: '실제 상품',
+  brand: null,
+  categoryId: null,
+  price: 18000,
+  listPrice: null,
+  priceVisible: true,
+  stockStatus: 'inStock',
+  thumbnailUrl: null,
+  summary: null,
+  detailDescription: '',
+  detailDescriptionFormat: 'plain',
+  modelName: null,
+  images: [],
+  skus: [
+    { id: 'sku-1', optionName: '기본형', price: 18000, soldOut: false },
+    { id: 'sku-2', optionName: '확장형', price: 21000, soldOut: false },
+  ],
+  specifications: [],
+  certifications: [],
+  countryOfOrigin: null,
+  shippingEstimate: null,
+  rating: null,
+  reviewCount: 0,
+  isFeatured: false,
+  todayDeal: false,
 };
 
 function CartProbe() {
@@ -321,7 +350,7 @@ async function waitForRestore() {
 beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
-  getProductById.mockImplementation(async (productId: string) => {
+  getProductDetailById.mockImplementation(async (productId: string) => {
     if (productId === visibleProduct.id) return visibleProduct;
     if (productId === hiddenProduct.id) return hiddenProduct;
     if (productId === optionProduct.id) return optionProduct;
@@ -350,7 +379,7 @@ describe('CartProvider', () => {
     await user.click(screen.getByRole('button', { name: 'false' }));
     await waitFor(() => expect(onRender).toHaveBeenCalledTimes(renderCountBeforeCartUpdate));
 
-    expect(getProductById).toHaveBeenCalledTimes(1);
+    expect(getProductDetailById).toHaveBeenCalledTimes(1);
   });
 
   it('retries the recorded order cleanup until localStorage accepts it', async () => {
@@ -563,14 +592,14 @@ describe('CartProvider', () => {
     ]);
     window.localStorage.setItem(CART_STORAGE_KEY, originalCart);
     let resolveProduct: (product: Product) => void = () => undefined;
-    getProductById.mockImplementationOnce(
+    getProductDetailById.mockImplementationOnce(
       () =>
         new Promise<Product>((resolve) => {
           resolveProduct = resolve;
         }),
     );
     renderCart();
-    await waitFor(() => expect(getProductById).toHaveBeenCalled());
+    await waitFor(() => expect(getProductDetailById).toHaveBeenCalled());
 
     const originalGetItem = Storage.prototype.getItem;
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (
@@ -813,7 +842,7 @@ describe('CartProvider', () => {
       ]),
     );
     let resolveTabBRestore: ((product: Product) => void) | undefined;
-    getProductById
+    getProductDetailById
       .mockImplementationOnce(async () => visibleProduct)
       .mockImplementationOnce(
         () =>
@@ -879,7 +908,7 @@ describe('CartProvider', () => {
       serializeCart([{ productId: 'p-visible', quantity: 1, optionId: null, optionLabel: null }]),
     );
     let resolveProduct: (product: Product) => void = () => undefined;
-    getProductById.mockImplementationOnce(
+    getProductDetailById.mockImplementationOnce(
       () =>
         new Promise<Product>((resolve) => {
           resolveProduct = resolve;
@@ -951,7 +980,7 @@ describe('CartProvider', () => {
     );
     renderCart();
     await waitFor(() => expect(screen.getByText('수량 1')).toBeInTheDocument());
-    expect(getProductById).toHaveBeenCalledWith('p-visible', expect.anything());
+    expect(getProductDetailById).toHaveBeenCalledWith('p-visible', expect.anything());
     await userEvent.click(screen.getByRole('button', { name: '표시 상품 담기' }));
     const storedCart = JSON.parse(window.localStorage.getItem(CART_STORAGE_KEY) ?? '{}');
     expect(storedCart.cartItems[0].quantity).toBe(3);
@@ -981,11 +1010,54 @@ describe('CartProvider', () => {
       { productId: 'p-fails', quantity: 2, optionId: null, optionLabel: null },
     ]);
     window.localStorage.setItem(CART_STORAGE_KEY, rawStoredCart);
-    getProductById.mockRejectedValueOnce(new ApiError('NETWORK', '잠시 후 다시 시도해 주세요.'));
+    getProductDetailById.mockRejectedValueOnce(
+      new ApiError('NETWORK', '잠시 후 다시 시도해 주세요.'),
+    );
     renderCart();
     expect(await screen.findByText('복원 실패')).toBeInTheDocument();
     expect(screen.getByText('복원 중')).toBeInTheDocument();
     expect(window.localStorage.getItem(CART_STORAGE_KEY)).toBe(rawStoredCart);
+  });
+
+  it('실제 상세의 flat SKU를 단일 옵션으로 변환해 저장 장바구니를 복원합니다', async () => {
+    const rawStoredCart = serializeCart([
+      {
+        productId: apiProductDetail.id,
+        quantity: 2,
+        optionId: 'server-sku:sku-1',
+        optionLabel: null,
+      },
+    ]);
+    window.localStorage.setItem(CART_STORAGE_KEY, rawStoredCart);
+    getProductDetailById.mockResolvedValueOnce(apiProductDetail);
+
+    renderCart();
+
+    await waitFor(() => expect(screen.getByText('수량 2')).toBeInTheDocument());
+    expect(screen.getByText('합계 36000')).toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem(CART_STORAGE_KEY) ?? '{}').cartItems).toEqual([
+      {
+        productId: apiProductDetail.id,
+        quantity: 2,
+        optionId: 'server-sku:sku-1',
+        optionLabel: '옵션: 기본형',
+      },
+    ]);
+  });
+
+  it('실제 상세에 SKU가 없으면 저장 줄을 복원 실패로 보존합니다', async () => {
+    const rawStoredCart = serializeCart([
+      { productId: apiProductDetail.id, quantity: 2, optionId: null, optionLabel: null },
+    ]);
+    window.localStorage.setItem(CART_STORAGE_KEY, rawStoredCart);
+    getProductDetailById.mockResolvedValueOnce({ ...apiProductDetail, skus: [] });
+
+    renderCart();
+
+    expect(await screen.findByText('복원 실패')).toBeInTheDocument();
+    expect(screen.getByText('복원 중')).toBeInTheDocument();
+    expect(window.localStorage.getItem(CART_STORAGE_KEY)).toBe(rawStoredCart);
+    expect(screen.queryByText('수량 2')).not.toBeInTheDocument();
   });
 
   it('복원 오류 후 재시도하면 보존한 저장 항목을 최신 상품으로 복원합니다', async () => {
@@ -993,7 +1065,9 @@ describe('CartProvider', () => {
       { productId: 'p-visible', quantity: 2, optionId: null, optionLabel: null },
     ]);
     window.localStorage.setItem(CART_STORAGE_KEY, rawStoredCart);
-    getProductById.mockRejectedValueOnce(new ApiError('NETWORK', '잠시 후 다시 시도해 주세요.'));
+    getProductDetailById.mockRejectedValueOnce(
+      new ApiError('NETWORK', '잠시 후 다시 시도해 주세요.'),
+    );
     renderCart();
 
     expect(await screen.findByText('복원 실패')).toBeInTheDocument();
@@ -1003,7 +1077,7 @@ describe('CartProvider', () => {
     await waitFor(() => expect(screen.getByText('복원 완료')).toBeInTheDocument());
     expect(screen.getByText('수량 2')).toBeInTheDocument();
     expect(screen.getByText('복원 정상')).toBeInTheDocument();
-    expect(getProductById).toHaveBeenCalledTimes(2);
+    expect(getProductDetailById).toHaveBeenCalledTimes(2);
   });
 
   it('다른 탭의 storage 이벤트로 장바구니를 다시 조회해 맞춥니다', async () => {
@@ -1031,7 +1105,7 @@ describe('CartProvider', () => {
     ];
     window.localStorage.setItem(CART_STORAGE_KEY, serializeCart(currentLines));
     let resolveExternalProduct: ((product: Product) => void) | undefined;
-    getProductById
+    getProductDetailById
       .mockImplementationOnce(async () => visibleProduct)
       .mockImplementationOnce(
         () =>
@@ -1092,7 +1166,7 @@ describe('CartProvider', () => {
       serializeCart([{ productId: 'p-visible', quantity: 1, optionId: null, optionLabel: null }]),
     );
     let resolveProduct: (product: Product) => void = () => undefined;
-    getProductById.mockImplementationOnce(
+    getProductDetailById.mockImplementationOnce(
       () =>
         new Promise<Product>((resolve) => {
           resolveProduct = resolve;
@@ -1118,7 +1192,9 @@ describe('CartProvider', () => {
       CART_STORAGE_KEY,
       serializeCart([{ productId: 'p-visible', quantity: 2, optionId: null, optionLabel: null }]),
     );
-    getProductById.mockRejectedValueOnce(new ApiError('NETWORK', '잠시 후 다시 시도해 주세요.'));
+    getProductDetailById.mockRejectedValueOnce(
+      new ApiError('NETWORK', '잠시 후 다시 시도해 주세요.'),
+    );
     renderCart();
     expect(await screen.findByText('복원 실패')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: '미표시 상품 담기' }));
