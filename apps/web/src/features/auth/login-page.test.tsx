@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ApiError } from '@eum/api/errors';
 import type { Member } from '@eum/api/types';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getMemberAuth, getUnifiedAuth } from '@/lib/member-auth';
 import { LoginPageView } from './login-page';
 import { MemberSessionProvider, useMemberSession } from './member-session';
@@ -19,8 +20,13 @@ const authMock = vi.hoisted(() => ({
 
 const routerMock = vi.hoisted(() => ({ replace: vi.fn() }));
 const apiModeMock = vi.hoisted(() => ({ mode: 'mock' as 'mock' | 'real' }));
+const oauthMock = vi.hoisted(() => ({ start: vi.fn(), consume: vi.fn() }));
 
 vi.mock('@/lib/member-auth', () => ({ getMemberAuth: vi.fn(), getUnifiedAuth: vi.fn() }));
+vi.mock('./kakao-oauth', () => ({
+  startSocialOAuth: oauthMock.start,
+  consumeKakaoOAuthTransaction: oauthMock.consume,
+}));
 vi.mock('@/lib/api-config', () => ({
   getWebApiConfig: () => ({
     mode: apiModeMock.mode,
@@ -66,9 +72,69 @@ beforeEach(() => {
   authMock.getCurrentUser.mockResolvedValue(null);
   authMock.login.mockResolvedValue({ role: 'member', user: member });
   authMock.logout.mockResolvedValue(undefined);
+  oauthMock.start.mockResolvedValue(
+    'https://accounts.example.test/authorize?state=valid-social-state-token',
+  );
+  oauthMock.consume.mockImplementation((provider: 'google' | 'kakao', state: string) => ({
+    provider,
+    state,
+    codeVerifier: 'saved-pkce-verifier',
+    redirectUri: `http://localhost:3000/auth/callback/${provider}`,
+    returnPath: '/mypage',
+    createdAt: Date.now(),
+  }));
   vi.mocked(getUnifiedAuth).mockResolvedValue(authMock as never);
   vi.mocked(getMemberAuth).mockResolvedValue(authMock as never);
 });
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+});
+
+function enableKakaoOAuth() {
+  apiModeMock.mode = 'real';
+  vi.stubEnv('NEXT_PUBLIC_KAKAO_OAUTH_ENABLED', 'true');
+  vi.stubEnv('NEXT_PUBLIC_KAKAO_REST_API_KEY', 'public-kakao-key');
+  vi.stubEnv('NEXT_PUBLIC_OAUTH_CALLBACK_SECURITY_READY', 'true');
+}
+
+function enableGoogleOAuth() {
+  apiModeMock.mode = 'real';
+  vi.stubEnv('NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED', 'true');
+  vi.stubEnv('NEXT_PUBLIC_GOOGLE_CLIENT_ID', 'public-google-client-id');
+  vi.stubEnv('NEXT_PUBLIC_OAUTH_CALLBACK_SECURITY_READY', 'true');
+}
+
+function createOAuthPopup() {
+  const popupWindow = {
+    closed: false,
+    close: vi.fn(),
+    location: { replace: vi.fn() },
+  };
+  vi.spyOn(window, 'open').mockReturnValue(popupWindow as unknown as WindowProxy);
+  return popupWindow;
+}
+
+function sendOAuthCallback(
+  popupWindow: object,
+  message: { provider?: string; state?: string; code?: string; error?: string },
+  origin = window.location.origin,
+) {
+  window.dispatchEvent(
+    new MessageEvent('message', {
+      data: {
+        type: 'eum-social-oauth-callback',
+        provider: 'kakao',
+        state: 'valid-social-state-token',
+        ...message,
+      },
+      origin,
+      source: popupWindow as WindowProxy,
+    }),
+  );
+}
 
 describe('W-09 login form validation', () => {
   it('requires email, associates its error, and focuses the first invalid field', async () => {
@@ -234,6 +300,229 @@ describe('W-09 login form validation', () => {
     expect(screen.getByRole('button', { name: 'Google로 로그인' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '카카오로 로그인' })).toBeDisabled();
     expect(authMock.socialLogin).not.toHaveBeenCalled();
+  });
+
+  it('rejects a blocked social login popup before starting OAuth', async () => {
+    enableKakaoOAuth();
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    const user = userEvent.setup();
+    renderLoginPage();
+
+    await user.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('로그인 팝업이 차단되었습니다.');
+    expect(oauthMock.start).not.toHaveBeenCalled();
+    expect(authMock.socialLogin).not.toHaveBeenCalled();
+  });
+
+  it('checks popup origin and source before exchanging the code', async () => {
+    enableKakaoOAuth();
+    authMock.socialLogin.mockResolvedValue({ signupRequired: false, member });
+    const user = userEvent.setup();
+    const popupWindow = createOAuthPopup();
+    renderLoginPage();
+
+    await user.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+    await waitFor(() => expect(popupWindow.location.replace).toHaveBeenCalledOnce());
+    sendOAuthCallback(popupWindow, { code: 'forged-code' }, 'https://attacker.example');
+    expect(authMock.socialLogin).not.toHaveBeenCalled();
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: {
+          type: 'eum-social-oauth-callback',
+          provider: 'kakao',
+          state: 'valid-social-state-token',
+          code: 'forged-source-code',
+        },
+        origin: window.location.origin,
+        source: window as unknown as WindowProxy,
+      }),
+    );
+    expect(authMock.socialLogin).not.toHaveBeenCalled();
+
+    sendOAuthCallback(popupWindow, { code: 'authorization-code' });
+    await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/mypage'));
+    expect(authMock.socialLogin).toHaveBeenCalledWith(
+      {
+        provider: 'kakao',
+        code: 'authorization-code',
+        redirectUri: 'http://localhost:3000/auth/callback/kakao',
+        codeVerifier: 'saved-pkce-verifier',
+      },
+      { remember: false },
+    );
+  });
+
+  it.each(['/admin/overview', '/%61dmin/overview'])(
+    'sends a social member away from an admin redirect to the storefront home: %s',
+    async (returnPath) => {
+      enableKakaoOAuth();
+      authMock.socialLogin.mockResolvedValue({ signupRequired: false, member });
+      oauthMock.consume.mockImplementation((provider: 'google' | 'kakao', state: string) => ({
+        provider,
+        state,
+        codeVerifier: 'saved-pkce-verifier',
+        redirectUri: `http://localhost:3000/auth/callback/${provider}`,
+        returnPath,
+        createdAt: Date.now(),
+      }));
+      const user = userEvent.setup();
+      const popupWindow = createOAuthPopup();
+      renderLoginPage(returnPath);
+
+      await user.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+      await waitFor(() => expect(popupWindow.location.replace).toHaveBeenCalledOnce());
+      sendOAuthCallback(popupWindow, { code: 'authorization-code' });
+
+      await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/'));
+    },
+  );
+
+  it('rejects callback state mismatches without calling the server', async () => {
+    enableKakaoOAuth();
+    const user = userEvent.setup();
+    const popupWindow = createOAuthPopup();
+    renderLoginPage();
+
+    await user.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+    await waitFor(() => expect(popupWindow.location.replace).toHaveBeenCalledOnce());
+    sendOAuthCallback(popupWindow, {
+      state: 'another-valid-looking-state-token',
+      code: 'authorization-code',
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('로그인 요청이 일치하지 않습니다.');
+    expect(authMock.socialLogin).not.toHaveBeenCalled();
+    expect(popupWindow.close).toHaveBeenCalledOnce();
+  });
+
+  it('does not exchange an authorization code when the provider returns a cancel error', async () => {
+    enableKakaoOAuth();
+    const user = userEvent.setup();
+    const popupWindow = createOAuthPopup();
+    renderLoginPage();
+
+    await user.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+    await waitFor(() => expect(popupWindow.location.replace).toHaveBeenCalledOnce());
+    sendOAuthCallback(popupWindow, { error: 'access_denied' });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '카카오 로그인이 취소되었거나 완료되지 않았습니다.',
+    );
+    expect(authMock.socialLogin).not.toHaveBeenCalled();
+  });
+
+  it('returns to the login screen when the user closes the popup', async () => {
+    vi.useFakeTimers();
+    enableKakaoOAuth();
+    const popupWindow = createOAuthPopup();
+    renderLoginPage();
+
+    fireEvent.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    popupWindow.closed = true;
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('카카오 로그인이 취소되었습니다.');
+    expect(authMock.socialLogin).not.toHaveBeenCalled();
+  });
+
+  it('shows the Google cancellation message when its popup is closed', async () => {
+    vi.useFakeTimers();
+    enableGoogleOAuth();
+    const popupWindow = createOAuthPopup();
+    renderLoginPage();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    popupWindow.closed = true;
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Google 로그인이 취소되었습니다. 다시 시도해 주세요.',
+    );
+    expect(authMock.socialLogin).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['SOCIAL_LOGIN_NOT_CONFIGURED', '소셜 로그인이 아직 설정되지 않았습니다.'],
+    ['SOCIAL_REDIRECT_URIS', '로그인 주소 설정을 확인할 수 없습니다.'],
+    ['SOCIAL_REDIRECT_URI_NOT_ALLOWED', '로그인 주소 설정을 확인할 수 없습니다.'],
+    ['SOCIAL_EMAIL_REQUIRED', '제공자 계정에서 이메일을 허용한 뒤'],
+    ['SOCIAL_EMAIL_NOT_VERIFIED', '제공자 계정의 이메일 인증을 완료한 뒤'],
+    ['SOCIAL_ACCOUNT_CONFLICT', '같은 이메일의 기존 계정으로 로그인하거나'],
+    ['SOCIAL_PROVIDER_UNAVAILABLE', '제공자 로그인 서비스가 잠시 사용할 수 없습니다.'],
+    ['SOCIAL_SIGNUP_TOKEN_INVALID', '가입 요청이 만료되었습니다.'],
+    ['SOCIAL_LOGIN_FAILED', '제공자 인증을 완료하지 못했습니다.'],
+    ['SOCIAL_PROVIDER_NOT_SUPPORTED', '현재 지원하지 않는 소셜 로그인입니다.'],
+    ['SOCIAL_ACCOUNT_NOT_LINKED', '해당 소셜 계정은 현재 회원에게 연결되어 있지 않습니다.'],
+    ['SOCIAL_UNLINK_NOT_ALLOWED', '로그인할 방법이 하나 이상 남아 있어야'],
+    ['INVALID_INPUT', '로그인 정보를 확인하고 다시 시도해 주세요.'],
+    ['TOO_MANY_REQUESTS', '요청이 많습니다. 잠시 후 다시 시도해 주세요.'],
+    ['NOT_FOUND', '소셜 로그인 제공자 설정을 확인해 주세요.'],
+  ])('shows a safe message for server social error %s', async (serverCode, message) => {
+    enableKakaoOAuth();
+    authMock.socialLogin.mockRejectedValue(
+      new ApiError('HTTP', 'server message', { status: 400, serverCode }),
+    );
+    const user = userEvent.setup();
+    const popupWindow = createOAuthPopup();
+    renderLoginPage();
+
+    await user.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+    await waitFor(() => expect(popupWindow.location.replace).toHaveBeenCalledOnce());
+    sendOAuthCallback(popupWindow, { code: 'authorization-code' });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+  });
+
+  it('clears the signup token when its server-reported lifetime expires', async () => {
+    vi.useFakeTimers();
+    enableKakaoOAuth();
+    authMock.socialLogin.mockResolvedValue({
+      signupRequired: true,
+      signupToken: 'temporary-signup-token',
+      signupTokenExpiresIn: 1,
+      provider: 'kakao',
+      email: 'new@example.test',
+      name: '서버 기본 이름',
+    });
+    const popupWindow = createOAuthPopup();
+    renderLoginPage();
+
+    fireEvent.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    sendOAuthCallback(popupWindow, { code: 'authorization-code' });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole('textbox', { name: '이름' })).toHaveValue('서버 기본 이름');
+    expect(authMock.socialSignup).not.toHaveBeenCalled();
+
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(screen.queryByRole('textbox', { name: '이름' })).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      '가입 요청이 만료되었습니다. 소셜 로그인을 다시 시작해 주세요.',
+    );
+    expect(screen.getByRole('button', { name: '카카오로 로그인' })).toBeEnabled();
   });
 
   it('preserves an admin mock session when remember login is unchecked', async () => {

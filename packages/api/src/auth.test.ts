@@ -88,6 +88,46 @@ function requireOptional<T>(method: T | undefined, methodName: string): T {
 }
 
 describe('createRealMemberAuth 회원가입과 이메일 인증', () => {
+  it('social account API normalizes providers, validates fields, and uses authorization', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/auth/login'))
+        return envelope({ accessToken: 'memory-token', expiresIn: 900 });
+      if (url.endsWith('/api/v1/me')) return envelope(member('social-account-member'));
+      if (url.endsWith('/api/v1/auth/refresh'))
+        return envelope({ accessToken: 'memory-token', expiresIn: 900 });
+      if (url.endsWith('/api/v1/me/social-accounts'))
+        return envelope([
+          { provider: 'GOOGLE', email: 'a@example.test', linkedAt: '2026-11-01T00:00:00Z' },
+        ]);
+      if (url.endsWith('/api/v1/me/social-accounts/kakao') && init?.method === 'DELETE')
+        return envelope(null);
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+    await auth.login({ email: 'member@example.test', password: 'secret' });
+    const getAccounts = requireOptional(auth.getSocialAccounts, 'getSocialAccounts');
+    const unlink = requireOptional(auth.unlinkSocialAccount, 'unlinkSocialAccount');
+    await expect(getAccounts()).resolves.toEqual([
+      { provider: 'google', email: 'a@example.test', linkedAt: '2026-11-01T00:00:00Z' },
+    ]);
+    const getRequest = fetcher.mock.calls.find(([input]) =>
+      String(input).endsWith('/api/v1/me/social-accounts'),
+    );
+    expect(new Headers(getRequest?.[1]?.headers).get('authorization')).toBe('Bearer memory-token');
+    await expect(unlink('kakao')).resolves.toBeUndefined();
+    fetcher.mockImplementationOnce(async () =>
+      envelope([{ provider: 'OTHER', email: 'a@example.test', linkedAt: '2026-11-01' }]),
+    );
+    await expect(getAccounts()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    fetcher.mockImplementationOnce(async () =>
+      envelope([{ provider: 'KAKAO', email: 'a@example.test', linkedAt: 'bad', extra: true }]),
+    );
+    await expect(getAccounts()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
   it('signup은 동의·인증 토큰만 보내고 쿠키 없이 가입한 뒤 같은 계정으로 자동 로그인해 /me를 돌려줍니다', async () => {
     setBrowserStorage();
     const requests: { url: string; init?: RequestInit }[] = [];
@@ -499,9 +539,10 @@ describe('createRealMemberAuth 세션 경합', () => {
       envelope({
         signupRequired: true,
         signupToken: 'temporary-signup-token',
-        provider: 'kakao',
+        provider: 'KAKAO',
         email: 'new@example.test',
-        name: 'ignored provider name',
+        signupTokenExpiresIn: 600,
+        name: '서버 기본 이름',
       }),
     );
     vi.stubGlobal('fetch', fetcher);
@@ -519,6 +560,8 @@ describe('createRealMemberAuth 세션 경합', () => {
       signupToken: 'temporary-signup-token',
       provider: 'kakao',
       email: 'new@example.test',
+      signupTokenExpiresIn: 600,
+      name: '서버 기본 이름',
     });
     expect(sessionStorage.length).toBe(0);
     const [url, init] = fetcher.mock.calls[0]!;
@@ -528,6 +571,38 @@ describe('createRealMemberAuth 세션 경합', () => {
       code: 'authorization-code',
       redirectUri: 'https://shop.example.test/',
       codeVerifier: 'pkce-verifier',
+    });
+  });
+
+  it('normalizes the Google provider enum and keeps a nullable profile name', async () => {
+    setBrowserStorage();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () =>
+        envelope({
+          signupRequired: true,
+          signupToken: 'google-signup-token',
+          signupTokenExpiresIn: 600,
+          provider: 'GOOGLE',
+          email: 'google-new@example.test',
+          name: null,
+        }),
+      ),
+    );
+    const auth = createRealMemberAuth(config);
+
+    await expect(
+      auth.socialLogin?.({
+        provider: 'google',
+        code: 'authorization-code',
+        redirectUri: 'https://shop.example.test/auth/callback/google',
+      }),
+    ).resolves.toMatchObject({
+      signupRequired: true,
+      signupTokenExpiresIn: 600,
+      provider: 'google',
+      email: 'google-new@example.test',
+      name: null,
     });
   });
 
@@ -566,10 +641,50 @@ describe('createRealMemberAuth 세션 경합', () => {
   });
 
   it.each([
-    ['missing signup token', { signupRequired: true, provider: 'kakao', email: 'a@b.test' }],
+    ['missing signup token', { signupRequired: true, provider: 'KAKAO', email: 'a@b.test' }],
     [
       'provider mismatch',
-      { signupRequired: true, signupToken: 'token', provider: 'google', email: 'a@b.test' },
+      {
+        signupRequired: true,
+        signupToken: 'token',
+        signupTokenExpiresIn: 600,
+        provider: 'GOOGLE',
+        email: 'a@b.test',
+      },
+    ],
+    [
+      'missing signup expiry',
+      { signupRequired: true, signupToken: 'token', provider: 'KAKAO', email: 'a@b.test' },
+    ],
+    [
+      'invalid signup expiry',
+      {
+        signupRequired: true,
+        signupToken: 'token',
+        signupTokenExpiresIn: 0,
+        provider: 'KAKAO',
+        email: 'a@b.test',
+      },
+    ],
+    [
+      'negative signup expiry',
+      {
+        signupRequired: true,
+        signupToken: 'token',
+        signupTokenExpiresIn: -1,
+        provider: 'KAKAO',
+        email: 'a@b.test',
+      },
+    ],
+    [
+      'fractional signup expiry',
+      {
+        signupRequired: true,
+        signupToken: 'token',
+        signupTokenExpiresIn: 1.5,
+        provider: 'KAKAO',
+        email: 'a@b.test',
+      },
     ],
     ['invalid member response', { signupRequired: false, accessToken: '', expiresIn: 900 }],
   ])('rejects social login %s', async (_label, response) => {
@@ -628,7 +743,7 @@ describe('createRealMemberAuth 세션 경합', () => {
     expect(localStorage.getItem('eum.member-auth.refresh-preference.v1')).toBe('remember');
   });
 
-  it('socialSignup never sends a phone key even when one is passed past the input type', async () => {
+  it('socialSignup forwards the optional phone and identity verification ID', async () => {
     setBrowserStorage();
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
@@ -648,12 +763,15 @@ describe('createRealMemberAuth 세션 경합', () => {
       privacyAgreed: true as const,
       marketingAgreed: false,
       phone: '01012345678',
+      identityVerificationId: 'verification-123',
     };
     await auth.socialSignup?.(signupInputWithPhone, { remember: true });
 
     const [, init] = fetcher.mock.calls[0]!;
-    expect(String(init?.body)).not.toContain('phone');
-    expect(String(init?.body)).not.toContain('01012345678');
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      phone: '01012345678',
+      identityVerificationId: 'verification-123',
+    });
   });
 
   it('rejects /me when joinedAt or marketingAgreed is absent', async () => {

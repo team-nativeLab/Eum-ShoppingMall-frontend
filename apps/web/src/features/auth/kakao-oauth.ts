@@ -36,16 +36,27 @@ function validateRedirectUri(redirectUri: string, provider: 'google' | 'kakao'):
   try {
     parsedRedirectUri = new URL(redirectUri);
   } catch {
-    throw new Error('카카오 로그인 주소 설정을 확인해 주세요.');
+    throw new Error(
+      `${provider === 'google' ? 'Google' : '카카오'} 로그인 주소 설정을 확인해 주세요.`,
+    );
   }
+  const isLoopbackHost =
+    parsedRedirectUri.hostname === 'localhost' ||
+    parsedRedirectUri.hostname === '127.0.0.1' ||
+    parsedRedirectUri.hostname === '[::1]';
+  const isSecureOrigin =
+    parsedRedirectUri.protocol === 'https:' ||
+    (parsedRedirectUri.protocol === 'http:' && isLoopbackHost);
   if (
-    parsedRedirectUri.protocol !== 'https:' ||
+    !isSecureOrigin ||
     parsedRedirectUri.origin !== window.location.origin ||
     parsedRedirectUri.pathname !== `/auth/callback/${provider}` ||
     parsedRedirectUri.search !== '' ||
     parsedRedirectUri.hash !== ''
   ) {
-    throw new Error('카카오 callback 주소 설정을 확인해 주세요.');
+    throw new Error(
+      `${provider === 'google' ? 'Google' : '카카오'} callback 주소 설정을 확인해 주세요.`,
+    );
   }
   return parsedRedirectUri.href;
 }

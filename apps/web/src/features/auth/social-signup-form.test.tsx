@@ -79,4 +79,19 @@ describe('SocialSignupForm', () => {
     fireEvent.submit(view.container.querySelector('form')!);
     expect(onSubmit).toHaveBeenCalledWith('김테스트', false);
   });
+
+  it('uses the provider profile name as the editable initial value', () => {
+    const onSubmit = vi.fn();
+    render(
+      <SocialSignupForm
+        provider="google"
+        email="new@example.test"
+        initialName="Google 이름"
+        isSubmitting={false}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(screen.getByRole('textbox', { name: '이름' })).toHaveValue('Google 이름');
+  });
 });

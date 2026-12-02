@@ -33,6 +33,39 @@ describe('Kakao OAuth transaction', () => {
     );
   });
 
+  it('allows exact localhost HTTP callbacks and rejects non-loopback HTTP callbacks', async () => {
+    const storage = createSessionStorage();
+    vi.stubGlobal('window', {
+      location: { origin: 'http://localhost:3000' },
+      sessionStorage: storage,
+    });
+    vi.stubGlobal('crypto', {
+      getRandomValues: (bytes: Uint8Array) => bytes.fill(7),
+      subtle: { digest: async () => new ArrayBuffer(32) },
+    });
+
+    const authorizationUrl = new URL(
+      await startSocialOAuth({
+        mode: 'real',
+        provider: 'kakao',
+        clientId: 'public-client-id',
+        redirectUri: 'http://localhost:3000/auth/callback/kakao',
+      }),
+    );
+
+    expect(authorizationUrl.searchParams.get('redirect_uri')).toBe(
+      'http://localhost:3000/auth/callback/kakao',
+    );
+    await expect(
+      startSocialOAuth({
+        mode: 'real',
+        provider: 'kakao',
+        clientId: 'public-client-id',
+        redirectUri: 'http://shop.example.test/auth/callback/kakao',
+      }),
+    ).rejects.toThrow('callback 주소 설정');
+  });
+
   it('rejects a state mismatch and consumes a valid transaction once', () => {
     const storage = createSessionStorage();
     vi.stubGlobal('window', {

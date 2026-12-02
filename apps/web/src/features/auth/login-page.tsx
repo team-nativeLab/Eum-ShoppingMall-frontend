@@ -7,7 +7,7 @@ import { TextField } from '@eum/ui/components/TextField';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { ApiError } from '@eum/api/errors';
 import { SignupForm } from './signup-form';
@@ -71,8 +71,11 @@ function getLoginFailureMessage(loginFailure: unknown): string {
 
 function getSocialAuthFailureMessage(failure: ApiError): string {
   switch (failure.serverCode) {
+    case 'SOCIAL_LOGIN_FAILED':
+      return '제공자 인증을 완료하지 못했습니다. 다시 시도해 주세요.';
     case 'SOCIAL_LOGIN_NOT_CONFIGURED':
       return '소셜 로그인이 아직 설정되지 않았습니다. 잠시 후 다시 시도해 주세요.';
+    case 'SOCIAL_REDIRECT_URIS':
     case 'SOCIAL_REDIRECT_URI_NOT_ALLOWED':
       return '로그인 주소 설정을 확인할 수 없습니다. 관리자에게 문의해 주세요.';
     case 'SOCIAL_EMAIL_REQUIRED':
@@ -83,11 +86,45 @@ function getSocialAuthFailureMessage(failure: ApiError): string {
       return '같은 이메일의 기존 계정으로 로그인하거나 고객센터에 문의해 주세요.';
     case 'SOCIAL_PROVIDER_UNAVAILABLE':
       return '제공자 로그인 서비스가 잠시 사용할 수 없습니다. 다시 시도해 주세요.';
+    case 'SOCIAL_PROVIDER_NOT_SUPPORTED':
+      return '현재 지원하지 않는 소셜 로그인입니다.';
     case 'SOCIAL_SIGNUP_TOKEN_INVALID':
       return '가입 요청이 만료되었습니다. 소셜 로그인을 다시 시작해 주세요.';
+    case 'SOCIAL_ACCOUNT_NOT_LINKED':
+      return '해당 소셜 계정은 현재 회원에게 연결되어 있지 않습니다.';
+    case 'SOCIAL_UNLINK_NOT_ALLOWED':
+      return '로그인할 방법이 하나 이상 남아 있어야 연결을 해제할 수 있습니다.';
+    case 'INVALID_INPUT':
+      return '로그인 정보를 확인하고 다시 시도해 주세요.';
+    case 'NOT_FOUND':
+      return '소셜 로그인 제공자 설정을 확인해 주세요.';
+    case 'TOO_MANY_REQUESTS':
+      return '요청이 많습니다. 잠시 후 다시 시도해 주세요.';
     default:
       return '소셜 로그인에 실패했습니다. 다시 시도해 주세요.';
   }
+}
+
+function getSocialMemberReturnPath(returnPath: string): string {
+  let decodedPath = returnPath.split(/[?#]/, 1)[0] ?? '';
+  try {
+    for (let decodingPass = 0; decodingPass < 3; decodingPass += 1) {
+      if (
+        decodedPath.toLowerCase() === '/admin' ||
+        decodedPath.toLowerCase().startsWith('/admin/')
+      ) {
+        return '/';
+      }
+      const nextDecodedPath = decodeURIComponent(decodedPath);
+      if (nextDecodedPath === decodedPath) break;
+      decodedPath = nextDecodedPath;
+    }
+  } catch {
+    return '/';
+  }
+  return decodedPath.toLowerCase() === '/admin' || decodedPath.toLowerCase().startsWith('/admin/')
+    ? '/'
+    : returnPath;
 }
 
 /** W-09: 목 회원 로그인을 처리하고 안전한 내부 경로로 돌아갑니다. */
@@ -106,10 +143,26 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
   const [isSocialSubmitting, setIsSocialSubmitting] = useState(false);
   const [socialSignup, setSocialSignup] = useState<{
     signupToken: string;
+    signupTokenExpiresAt: number;
+    provider: 'google' | 'kakao';
     email: string;
+    name: string;
     returnPath: string;
     remember: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    if (!socialSignup) return;
+    const remainingLifetimeMs = socialSignup.signupTokenExpiresAt - Date.now();
+    const expiryTimeoutId = window.setTimeout(
+      () => {
+        setSocialSignup(null);
+        setSocialError('가입 요청이 만료되었습니다. 소셜 로그인을 다시 시작해 주세요.');
+      },
+      Math.max(0, remainingLifetimeMs),
+    );
+    return () => window.clearTimeout(expiryTimeoutId);
+  }, [socialSignup]);
   // 본문 링크로 전환하면 링크가 사라지므로, 전환 뒤 회원가입 탭으로 포커스를 옮기는 데 씁니다.
   const loginTabRef = useRef<HTMLButtonElement>(null);
   const signupTabRef = useRef<HTMLButtonElement>(null);
@@ -134,6 +187,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
   const recoveryRedirectQuery = `?redirect=${encodeURIComponent(redirectPath)}`;
 
   const handleSocialLogin = async (provider: 'google' | 'kakao') => {
+    const providerName = provider === 'google' ? 'Google' : '카카오';
     setSocialError('');
     if (isMockMode) {
       setSocialError('목 데모에서는 외부 로그인을 사용할 수 없습니다.');
@@ -216,7 +270,9 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
         );
         const closePollId = window.setInterval(() => {
           if (popupWindow.closed) {
-            rejectAttempt(new Error('카카오 로그인이 취소되었습니다. 다시 시도해 주세요.'));
+            rejectAttempt(
+              new Error(`${providerName} 로그인이 취소되었습니다. 다시 시도해 주세요.`),
+            );
           }
         }, 500);
         window.addEventListener('message', handleMessage);
@@ -242,7 +298,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
       const transaction = consumeKakaoOAuthTransaction(provider, callback.state);
       if (!transaction) throw new Error('로그인 요청을 확인할 수 없습니다. 다시 시도해 주세요.');
       if (callback.error || !callback.code) {
-        throw new Error('카카오 로그인이 취소되었거나 완료되지 않았습니다.');
+        throw new Error(`${providerName} 로그인이 취소되었거나 완료되지 않았습니다.`);
       }
       const auth = await getMemberAuth();
       if (!auth.socialLogin) throw new Error('소셜 로그인을 사용할 수 없습니다.');
@@ -255,16 +311,20 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
         },
         { remember: rememberLogin },
       );
+      const memberReturnPath = getSocialMemberReturnPath(transaction.returnPath);
       if (loginResult.signupRequired) {
         setSocialSignup({
           signupToken: loginResult.signupToken,
+          signupTokenExpiresAt: Date.now() + loginResult.signupTokenExpiresIn * 1000,
+          provider: loginResult.provider,
           email: loginResult.email,
-          returnPath: transaction.returnPath,
+          name: loginResult.name ?? '',
+          returnPath: memberReturnPath,
           remember: rememberLogin,
         });
       } else {
         setMember(loginResult.member);
-        router.replace(transaction.returnPath);
+        router.replace(memberReturnPath);
       }
     } catch (socialFailure: unknown) {
       setSocialError(
@@ -281,6 +341,11 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
 
   const handleSocialSignup = async (name: string, marketingAgreed: boolean) => {
     if (!socialSignup) return;
+    if (Date.now() >= socialSignup.signupTokenExpiresAt) {
+      setSocialSignup(null);
+      setSocialError('가입 요청이 만료되었습니다. 소셜 로그인을 다시 시작해 주세요.');
+      return;
+    }
     setIsSocialSubmitting(true);
     setSocialError('');
     try {
@@ -300,6 +365,12 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
       setMember(member);
       router.replace(socialSignup.returnPath);
     } catch (signupFailure: unknown) {
+      if (
+        signupFailure instanceof ApiError &&
+        signupFailure.serverCode === 'SOCIAL_SIGNUP_TOKEN_INVALID'
+      ) {
+        setSocialSignup(null);
+      }
       setSocialError(
         signupFailure instanceof ApiError
           ? getSocialAuthFailureMessage(signupFailure)
@@ -387,8 +458,10 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
     >
       {socialSignup ? (
         <SocialSignupForm
-          provider="kakao"
+          key={socialSignup.provider}
+          provider={socialSignup.provider}
           email={socialSignup.email}
+          initialName={socialSignup.name}
           isSubmitting={isSocialSubmitting}
           error={socialError || undefined}
           onSubmit={(name, marketingAgreed) => void handleSocialSignup(name, marketingAgreed)}

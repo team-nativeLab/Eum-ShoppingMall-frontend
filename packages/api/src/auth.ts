@@ -173,9 +173,17 @@ export interface MemberAuthClientWithSignup extends MemberAuthClient {
     options?: MemberLoginOptions,
   ) => Promise<BuyerSessionMember>;
   updateMarketingConsent?(agreed: boolean): Promise<{ agreed: boolean; changedAt: string }>;
+  getSocialAccounts?(options?: MemberAuthRequestOptions): Promise<MemberSocialAccount[]>;
+  unlinkSocialAccount?(provider: SocialAuthProvider): Promise<void>;
 }
 
 export type SocialAuthProvider = 'google' | 'kakao';
+
+export interface MemberSocialAccount {
+  provider: SocialAuthProvider;
+  email: string;
+  linkedAt: string;
+}
 
 export interface MemberSocialLoginInput {
   provider: SocialAuthProvider;
@@ -190,6 +198,8 @@ export interface MemberSocialSignupInput {
   termsAgreed: true;
   privacyAgreed: true;
   marketingAgreed: boolean;
+  phone?: string;
+  identityVerificationId?: string;
 }
 
 export type MemberSocialLoginResult =
@@ -197,8 +207,10 @@ export type MemberSocialLoginResult =
   | {
       signupRequired: true;
       signupToken: string;
+      signupTokenExpiresIn: number;
       provider: SocialAuthProvider;
       email: string;
+      name: string | null;
     };
 
 // 아직 연결되지 않은 인증 엔드포인트를 부르면 바로 실패시키는 함수
@@ -264,22 +276,32 @@ function readMemberAccessTokenResponse(response: unknown): MemberAccessTokenResp
 function readSocialSignupRequiredResponse(
   response: unknown,
 ): Extract<MemberSocialLoginResult, { signupRequired: true }> {
+  const provider =
+    isRecord(response) && typeof response.provider === 'string'
+      ? response.provider.toLowerCase()
+      : null;
   if (
     !isRecord(response) ||
     response.signupRequired !== true ||
     typeof response.signupToken !== 'string' ||
     response.signupToken.trim() === '' ||
-    (response.provider !== 'google' && response.provider !== 'kakao') ||
+    (provider !== 'google' && provider !== 'kakao') ||
     typeof response.email !== 'string' ||
-    response.email.trim() === ''
+    response.email.trim() === '' ||
+    typeof response.signupTokenExpiresIn !== 'number' ||
+    !Number.isSafeInteger(response.signupTokenExpiresIn) ||
+    response.signupTokenExpiresIn <= 0 ||
+    (response.name !== undefined && response.name !== null && typeof response.name !== 'string')
   ) {
     throw new ApiError('INVALID_RESPONSE', '소셜 가입 응답 형식이 올바르지 않습니다.');
   }
   return {
     signupRequired: true,
     signupToken: response.signupToken,
-    provider: response.provider,
+    signupTokenExpiresIn: response.signupTokenExpiresIn,
+    provider,
     email: response.email,
+    name: typeof response.name === 'string' ? response.name : null,
   };
 }
 
@@ -313,6 +335,29 @@ function readMemberResponse(response: unknown): BuyerSessionMember {
     joinedAt: response.joinedAt,
     marketingAgreed: response.marketingAgreed,
   };
+}
+
+function readSocialAccounts(response: unknown): MemberSocialAccount[] {
+  if (!Array.isArray(response))
+    throw new ApiError('INVALID_RESPONSE', '연결된 소셜 계정 응답 형식이 올바르지 않습니다.');
+  return response.map((item) => {
+    if (
+      !isRecord(item) ||
+      Object.keys(item).some((key) => !['provider', 'email', 'linkedAt'].includes(key)) ||
+      (item.provider !== 'KAKAO' && item.provider !== 'GOOGLE') ||
+      typeof item.email !== 'string' ||
+      item.email.trim() === '' ||
+      typeof item.linkedAt !== 'string' ||
+      item.linkedAt.trim() === '' ||
+      Number.isNaN(Date.parse(item.linkedAt))
+    )
+      throw new ApiError('INVALID_RESPONSE', '연결된 소셜 계정 응답 형식이 올바르지 않습니다.');
+    return {
+      provider: item.provider.toLowerCase() as SocialAuthProvider,
+      email: item.email,
+      linkedAt: item.linkedAt,
+    };
+  });
 }
 
 function isDateTimeString(value: unknown): value is string {
@@ -741,6 +786,10 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
             termsAgreed: true,
             privacyAgreed: true,
             marketingAgreed: input.marketingAgreed,
+            ...(input.phone === undefined ? {} : { phone: input.phone }),
+            ...(input.identityVerificationId === undefined
+              ? {}
+              : { identityVerificationId: input.identityVerificationId }),
           },
           credentials: 'include',
           requireEnvelope: true,
@@ -898,6 +947,30 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
         throw new ApiError('INVALID_RESPONSE', '마케팅 동의 응답 형식이 올바르지 않습니다.');
       }
       return { agreed: response.agreed, changedAt: response.changedAt };
+    },
+    getSocialAccounts: async (options) => {
+      const response = await withAuthorization(
+        (authorization) =>
+          client.request('/api/v1/me/social-accounts', {
+            headers: { Authorization: authorization },
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        options,
+      );
+      return readSocialAccounts(response);
+    },
+    unlinkSocialAccount: async (provider) => {
+      if (provider !== 'kakao' && provider !== 'google')
+        throw new ApiError('VALIDATION', '소셜 계정을 확인해 주세요.');
+      await withAuthorization((authorization) =>
+        client.request(`/api/v1/me/social-accounts/${provider}`, {
+          method: 'DELETE',
+          headers: { Authorization: authorization },
+          credentials: 'omit',
+          allowVoidEnvelope: true,
+        }),
+      );
     },
   };
   return realMemberAuth;

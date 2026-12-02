@@ -9,6 +9,7 @@ import { useState, type FormEvent } from 'react';
 export interface SocialSignupFormProps {
   provider: 'google' | 'kakao';
   email: string;
+  initialName?: string;
   isSubmitting: boolean;
   error?: string;
   onSubmit: (name: string, marketingAgreed: boolean) => void;
@@ -17,11 +18,12 @@ export interface SocialSignupFormProps {
 export function SocialSignupForm({
   provider,
   email,
+  initialName = '',
   isSubmitting,
   error,
   onSubmit,
 }: SocialSignupFormProps) {
-  const [name, setName] = useState('');
+  const [name, setName] = useState(initialName);
   const [termsAgreed, setTermsAgreed] = useState(false);
   const [privacyAgreed, setPrivacyAgreed] = useState(false);
   const [marketingAgreed, setMarketingAgreed] = useState(false);
