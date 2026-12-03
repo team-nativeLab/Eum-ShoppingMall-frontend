@@ -6,7 +6,6 @@ import { queryKeys } from '@eum/api/query-keys';
 import type { AdminSupplierInput } from '@eum/api/shop-api';
 import type { AdminSupplier, SupplierOrderChannel } from '@eum/api/types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import {
   AdminEmpty,
@@ -15,6 +14,7 @@ import {
   AdminNotice,
   AdminPageHeader,
   AdminPanel,
+  AdminSelect,
 } from '@/components/AdminUI';
 import { getAdminApiConfig } from '@/lib/api-config';
 import { getShopApi } from '@/lib/shop-api';
@@ -271,27 +271,20 @@ export function AdminSuppliersPage() {
       {field(draft, handlers, '담당자 이메일', 'contactEmail', 'email', true, disabled)}
       <label className="grid gap-4 text-label-s">
         주문 정보 수신 방식
-        <div className="relative">
-          <select
-            data-custom-chevron="true"
-            disabled={disabled}
-            value={draft.orderChannel}
-            onChange={(event) => {
-              const orderChannel: SupplierOrderChannel =
-                event.target.value === 'fax' ? 'fax' : 'email';
-              handlers.updateOrderChannel(orderChannel);
-            }}
-            className="h-40 w-full appearance-none rounded-6 border border-line-control px-12 pr-40 focus-ring"
-          >
-            <option value="email">이메일</option>
-            <option value="fax">팩스</option>
-          </select>
-          <ChevronDown
-            size={16}
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 right-32 -translate-y-1/2 text-text-3"
-          />
-        </div>
+        <AdminSelect
+          wrapperClassName="w-full"
+          disabled={disabled}
+          value={draft.orderChannel}
+          onChange={(event) => {
+            const orderChannel: SupplierOrderChannel =
+              event.target.value === 'fax' ? 'fax' : 'email';
+            handlers.updateOrderChannel(orderChannel);
+          }}
+          className="h-40 rounded-6 border border-line-control bg-bg px-12 text-body-s"
+        >
+          <option value="email">이메일</option>
+          <option value="fax">팩스</option>
+        </AdminSelect>
       </label>
       {draft.orderChannel === 'email'
         ? field(draft, handlers, '주문 수신 이메일', 'orderEmail', 'email', true, disabled)

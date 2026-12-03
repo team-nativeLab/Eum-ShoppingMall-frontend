@@ -124,6 +124,7 @@ describe('AdminSelect', () => {
     const arrowIcon = sortSelect.parentElement?.querySelector('svg');
     expect(arrowIcon).toHaveAttribute('aria-hidden', 'true');
     expect(arrowIcon).toHaveClass('pointer-events-none', 'right-32', 'text-text-1');
+    expect(sortSelect).toHaveClass('appearance-none', 'pr-56', 'focus-ring');
     expect(arrowIcon).not.toHaveClass('text-text-disabled');
   });
 });

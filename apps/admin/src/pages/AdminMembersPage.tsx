@@ -467,7 +467,7 @@ function RealAdminMembersPage() {
         전체 명단을 의미하지 않습니다.
       </AdminNotice>
       <form
-        className="mb-16 flex gap-8"
+        className="mb-16 flex items-center gap-8"
         onSubmit={(e) => {
           e.preventDefault();
           setKeyword(input.trim());
@@ -482,12 +482,14 @@ function RealAdminMembersPage() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="이름 또는 이메일 검색"
-          className="rounded-8 border border-line-control px-12 py-8"
+          className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
         />
         <Button type="submit">검색</Button>
-        <label>
-          페이지 크기{' '}
-          <select
+        <label className="flex shrink-0 items-center gap-8 text-body-s text-text-2">
+          페이지 크기
+          <AdminSelect
+            wrapperClassName="w-96"
+            className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
             value={size}
             onChange={(e) => {
               setSize(Number(e.target.value));
@@ -497,7 +499,7 @@ function RealAdminMembersPage() {
             <option value={20}>20</option>
             <option value={50}>50</option>
             <option value={100}>100</option>
-          </select>
+          </AdminSelect>
         </label>
       </form>
       {result.content.length === 0 ? (

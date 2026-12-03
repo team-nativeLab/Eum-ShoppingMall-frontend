@@ -10,6 +10,7 @@ import {
   AdminNotice,
   AdminPageHeader,
   AdminPanel,
+  AdminSelect,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
 import { getAdminApiConfig } from '@/lib/api-config';
@@ -417,8 +418,9 @@ export function AdminBrandFormPage() {
                 <div className="grid grid-cols-3 gap-8">
                   <label className="grid gap-4 text-caption text-text-2">
                     맞춤 방식
-                    <select
+                    <AdminSelect
                       aria-label="로고 맞춤 방식"
+                      wrapperClassName="w-full"
                       value={logoSettings.fit}
                       onChange={(event) =>
                         setLogoSettings({
@@ -429,7 +431,7 @@ export function AdminBrandFormPage() {
                     >
                       <option value="contain">전체 표시</option>
                       <option value="cover">영역 채우기</option>
-                    </select>
+                    </AdminSelect>
                   </label>
                   <label className="grid gap-4 text-caption text-text-2">
                     너비(px)
@@ -514,8 +516,9 @@ export function AdminBrandFormPage() {
                 <div className="grid grid-cols-3 gap-8">
                   <label className="grid gap-4 text-caption text-text-2">
                     맞춤 방식
-                    <select
+                    <AdminSelect
                       aria-label="커버 맞춤 방식"
+                      wrapperClassName="w-full"
                       value={coverSettings.fit}
                       onChange={(event) =>
                         setCoverSettings({
@@ -526,7 +529,7 @@ export function AdminBrandFormPage() {
                     >
                       <option value="contain">전체 표시</option>
                       <option value="cover">영역 채우기</option>
-                    </select>
+                    </AdminSelect>
                   </label>
                   <label className="grid gap-4 text-caption text-text-2">
                     너비(px)

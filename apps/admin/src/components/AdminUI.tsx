@@ -275,7 +275,7 @@ export function AdminSelect({
         {...selectProps}
         data-custom-chevron="true"
         disabled={disabled}
-        className={cx('w-full appearance-none pr-56', className)}
+        className={cx('w-full appearance-none pr-56 focus-ring', className)}
       >
         {children}
       </select>

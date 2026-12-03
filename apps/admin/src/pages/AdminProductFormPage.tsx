@@ -14,6 +14,7 @@ import {
   AdminNotice,
   AdminPageHeader,
   AdminPanel,
+  AdminSelect,
 } from '@/components/AdminUI';
 import { useAdminPriceVisibilityPreview } from '@/lib/admin-price-visibility-preview';
 import { getShopApi } from '@/lib/shop-api';
@@ -1300,15 +1301,16 @@ function RealAdminProductWriteForm({
       </label>
       <label className="grid gap-4 text-caption">
         상태
-        <select
+        <AdminSelect
           name="status"
+          wrapperClassName="w-full"
           defaultValue={product?.status ?? 'HIDDEN'}
-          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+          className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
         >
           <option value="ON_SALE">판매중</option>
           <option value="SOLD_OUT">품절</option>
           <option value="HIDDEN">비공개</option>
-        </select>
+        </AdminSelect>
       </label>
       <label className="grid gap-4 text-caption">
         카테고리 ID

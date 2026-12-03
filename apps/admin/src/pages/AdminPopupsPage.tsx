@@ -5,7 +5,13 @@ import { Modal } from '@eum/ui/components/Modal';
 import { TextField } from '@eum/ui/components/TextField';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { AdminEmpty, AdminError, AdminLoading, AdminPageHeader } from '@/components/AdminUI';
+import {
+  AdminEmpty,
+  AdminError,
+  AdminLoading,
+  AdminPageHeader,
+  AdminSelect,
+} from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
 
 interface PopupDraft {
@@ -251,7 +257,8 @@ export function AdminPopupsPage() {
         </label>
         <label className="grid min-w-128 gap-4 text-caption text-text-2">
           노출 상태
-          <select
+          <AdminSelect
+            wrapperClassName="w-full"
             value={visibilityFilter}
             onChange={(changeEvent) =>
               setVisibilityFilter(changeEvent.target.value as typeof visibilityFilter)
@@ -261,7 +268,7 @@ export function AdminPopupsPage() {
             <option value="all">전체</option>
             <option value="visible">노출</option>
             <option value="hidden">숨김</option>
-          </select>
+          </AdminSelect>
         </label>
       </div>
       {message ? (

@@ -808,7 +808,7 @@ function RealAdminOrdersPage() {
         선택은 API가 지원하지 않습니다.
       </AdminNotice>
       <form
-        className="mb-16 flex gap-8"
+        className="mb-16 flex items-center gap-8"
         onSubmit={(e) => {
           e.preventDefault();
           setKeyword(searchInput.trim());
@@ -823,16 +823,18 @@ function RealAdminOrdersPage() {
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           placeholder="주문번호 검색"
-          className="rounded-8 border border-line-control px-12 py-8"
+          className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
         />
         <Button type="submit">검색</Button>
         <AdminSelect
           aria-label="주문 상태"
+          wrapperClassName="w-160"
           value={status}
           onChange={(e) => {
             setStatus(e.target.value as typeof status);
             setPage(1);
           }}
+          className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
         >
           <option value="">전체 상태</option>
           {ADMIN_API_ORDER_STATUSES.map((s) => (
@@ -841,9 +843,11 @@ function RealAdminOrdersPage() {
             </option>
           ))}
         </AdminSelect>
-        <label>
-          페이지 크기{' '}
-          <select
+        <label className="flex shrink-0 items-center gap-8 text-body-s text-text-2">
+          페이지 크기
+          <AdminSelect
+            wrapperClassName="w-96"
+            className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
             value={size}
             onChange={(e) => {
               setSize(Number(e.target.value));
@@ -853,7 +857,7 @@ function RealAdminOrdersPage() {
             <option value={20}>20</option>
             <option value={50}>50</option>
             <option value={100}>100</option>
-          </select>
+          </AdminSelect>
         </label>
       </form>
       <div className="mb-12 flex items-center gap-8">
