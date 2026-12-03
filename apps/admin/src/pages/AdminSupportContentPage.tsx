@@ -4,13 +4,14 @@ import { Button } from '@eum/ui/components/Button';
 import { Checkbox } from '@eum/ui/components/Checkbox';
 import { Modal } from '@eum/ui/components/Modal';
 import { Pagination } from '@eum/ui/components/Pagination';
-import { AdminTabs } from '@/components/AdminUI';
 import {
   AdminEmpty,
   AdminError,
   AdminLoading,
   AdminNotice as AdminNoticeBanner,
   AdminPageHeader,
+  AdminSelect,
+  AdminTabs,
   formatAdminDateTime,
 } from '@/components/AdminUI';
 import { getBrowserLocalDateKey } from '@/lib/admin-preview-validation';
@@ -739,20 +740,21 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
               않습니다.
             </AdminNoticeBanner>
           ) : null}
-          <div className="mb-16 flex items-center gap-12">
-            <label className="flex-1">
+          <div className="mb-16 flex flex-wrap items-end gap-12">
+            <label className="min-w-240 flex-1">
               <span className="sr-only">공지 검색</span>
               <input
                 type="search"
                 value={search}
                 onChange={(event) => updateNoticeFilter(() => setSearch(event.target.value))}
                 placeholder="공지 제목·내용 검색"
-                className="h-40 w-full rounded-8 border border-line-control bg-bg px-12"
+                className="h-40 w-full rounded-8 border border-line-control bg-bg px-12 text-body-s"
               />
             </label>
-            <label className="grid gap-4 text-caption text-text-2">
+            <label className="grid min-w-128 gap-4 text-caption text-text-2">
               고정 여부
-              <select
+              <AdminSelect
+                wrapperClassName="w-full"
                 value={pinnedFilter}
                 onChange={(event) =>
                   updateNoticeFilter(() =>
@@ -764,11 +766,12 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
                 <option value="all">전체</option>
                 <option value="pinned">상단 고정</option>
                 <option value="normal">일반</option>
-              </select>
+              </AdminSelect>
             </label>
-            <label className="grid gap-4 text-caption text-text-2">
+            <label className="grid min-w-128 gap-4 text-caption text-text-2">
               노출 상태
-              <select
+              <AdminSelect
+                wrapperClassName="w-full"
                 value={visibilityFilter}
                 onChange={(event) =>
                   updateNoticeFilter(() =>
@@ -780,9 +783,9 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
                 <option value="all">전체</option>
                 <option value="visible">노출</option>
                 <option value="hidden">숨김</option>
-              </select>
+              </AdminSelect>
             </label>
-            <span role="status" className="text-caption text-info">
+            <span role="status" className="shrink-0 text-caption text-info">
               {message}
             </span>
           </div>

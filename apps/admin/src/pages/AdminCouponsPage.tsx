@@ -217,7 +217,8 @@ export function AdminCouponsPage() {
         </label>
         <label className="grid gap-4 text-caption text-text-2">
           혜택 유형
-          <select
+          <AdminSelect
+            wrapperClassName="w-full"
             value={benefitFilter}
             onChange={(event) => {
               setBenefitFilter(event.target.value as typeof benefitFilter);
@@ -228,11 +229,12 @@ export function AdminCouponsPage() {
             <option value="all">전체</option>
             <option value="rate">정률 할인</option>
             <option value="amount">정액 할인</option>
-          </select>
+          </AdminSelect>
         </label>
         <label className="grid gap-4 text-caption text-text-2">
           발급 방식 필터
-          <select
+          <AdminSelect
+            wrapperClassName="w-full"
             value={issueFilter}
             onChange={(event) => {
               setIssueFilter(event.target.value as typeof issueFilter);
@@ -244,7 +246,7 @@ export function AdminCouponsPage() {
             <option value="automatic">자동</option>
             <option value="download">다운로드</option>
             <option value="code">코드</option>
-          </select>
+          </AdminSelect>
         </label>
         <label className="grid gap-4 text-caption text-text-2">
           사용 시작일 이후
@@ -272,18 +274,20 @@ export function AdminCouponsPage() {
         </label>
         <label className="grid gap-4 text-caption text-text-2">
           정렬
-          <select
+          <AdminSelect
+            wrapperClassName="w-full"
             value={sortOrder}
             onChange={(event) => setSortOrder(event.target.value as typeof sortOrder)}
             className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
           >
             <option value="recent">시작일순</option>
             <option value="name">이름순</option>
-          </select>
+          </AdminSelect>
         </label>
         <label className="grid gap-4 text-caption text-text-2">
           페이지당 표시
-          <select
+          <AdminSelect
+            wrapperClassName="w-full"
             value={pageSize}
             onChange={(event) => {
               setPageSize(Number(event.target.value));
@@ -294,7 +298,7 @@ export function AdminCouponsPage() {
             <option value={10}>10개</option>
             <option value={20}>20개</option>
             <option value={50}>50개</option>
-          </select>
+          </AdminSelect>
         </label>
       </div>
       {visible.length === 0 ? (

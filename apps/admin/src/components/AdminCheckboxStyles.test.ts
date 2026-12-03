@@ -27,8 +27,8 @@ describe('Admin checkbox styles', () => {
     expect(adminStyles).toMatch(/input\[type='checkbox'\]:checked::before\s*\{/);
   });
 
-  it('keeps arrow spacing scoped to selects, with checkbox focus and disabled states intact', () => {
-    expect(adminStyles).toMatch(/select:not\(\[data-custom-chevron\]\)/);
+  it('keeps dropdown chevrons in AdminSelect and checkbox focus and disabled states intact', () => {
+    expect(adminStyles).not.toMatch(/select(?:\s|\[)[^{]*\{/);
     expect(adminStyles).not.toMatch(
       /input\[type=['"](?:checkbox|radio|switch)['"]\][^{]*background-image/,
     );
