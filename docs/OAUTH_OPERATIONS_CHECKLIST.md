@@ -1,7 +1,7 @@
 # 카카오·Google 소셜 로그인 운영 체크리스트
 
-확인일: 2026-12-02
-상태: 준비 문서. 실제 allowlist, 콘솔 앱, client ID, 운영 승인자는 아직 확인되지 않았습니다.
+확인일: 2026-12-04
+상태: staging 준비 문서. 실제 allowlist, 콘솔 앱, client ID, staging origin, 운영 승인자는 아직 확인되지 않았습니다.
 
 ## 현재 기본값
 
@@ -12,6 +12,9 @@
 - Kakao REST API key와 Google Web client ID만 브라우저 공개 설정으로 사용합니다. Provider client secret은 서버 secret store에서만 관리합니다.
 - OAuth 신규 가입은 이용약관·개인정보 동의를 필수로 받고, 마케팅 동의는 선택이며 기본 미선택입니다.
 - `/terms`와 `/privacy`는 현재 샘플 문구입니다. 실제 문구로 교체하고 검토하기 전에는 운영 provider를 활성화하지 않습니다. 별도 가입 차단은 현재 제품 결정에 포함되어 있지 않습니다.
+- 사용자는 staging 우선 활성화를 선택했습니다. 승인된 약관·개인정보 문구를 받기 전까지 staging과 운영 모두 provider 비활성 상태를 유지합니다(사용자 확인, 2026-12-04).
+- 기존 회원의 소셜 계정 연결은 현재 로그인 세션으로 허용하며 별도 비밀번호·최근 로그인 재인증은 요구하지 않습니다(사용자 확인, 2026-12-04).
+- Backend PR #261은 병합되어 `POST /api/v1/me/social-accounts/{provider}`가 backend `develop` 및 live Swagger에 있습니다. Web은 기존 회원 Bearer access token과 `{ code, redirectUri, codeVerifier }`를 보냅니다. 서버 응답은 계정 목록이며, 구현은 403 관리자 거부와 409 `SOCIAL_ACCOUNT_IN_USE` / `SOCIAL_ALREADY_LINKED`도 정의합니다. live OpenAPI의 operation별 오류 응답 목록에는 403·409가 빠져 있으므로 실제 오류 처리는 서버 구현 계약을 따릅니다.
 
 ## 환경별 redirect 등록
 
@@ -50,6 +53,7 @@
 - 서버 `SOCIAL_REDIRECT_URIS`가 위 환경별 callback 주소와 정확히 일치하는지 서버 운영자가 확인
 - 서버의 OAuth provider 키·client secret은 서버 secret store에만 설정
 - 실제 실행 환경에서 `NEXT_PUBLIC_API_MODE=real` 및 해당 환경의 `NEXT_PUBLIC_API_BASE_URL` 설정
+- Web 전용 auth-only staging을 쓸 경우 `NEXT_PUBLIC_AUTH_MODE=real` 및 staging auth API origin을 설정하고, 모든 앱 API가 `NEXT_PUBLIC_API_MODE=real`임을 가정하지 않습니다. 2026-12-04 조회 당시 Vercel Production Web 설정은 API mode `mock`이었고, OAuth/auth API 변수는 없었습니다. staging 프로젝트·origin은 아직 확정되지 않았습니다.
 - 필요 환경에서 provider별 `NEXT_PUBLIC_*_OAUTH_ENABLED=true`를 설정하되 readiness gate가 열리기 전까지 기본 false 유지
 - CORS 허용 origin, credentials 허용 및 refresh cookie의 `HttpOnly`, `Secure`, `SameSite`, domain/path 속성을 staging에서 확인
 - 테스트 데이터와 실데이터가 환경별로 분리되어 있는지 운영자가 확인
@@ -61,6 +65,10 @@
 - [ ] Callback origin과 provider·server allowlist가 환경별로 정확히 일치
 - [ ] 서버가 code를 provider에 교환할 때 PKCE S256 `codeVerifier`를 검증
 - [ ] 브라우저 transaction이 state와 verifier를 요청별로 묶고, 한 번만 소비하며, 만료 시 폐기
+- [ ] 소셜 계정 연결을 시작한 회원 세션이 콜백 뒤에도 같은 회원인지 확인하고, 전환 시 연결 요청을 중단
+- [ ] 계정 연결은 로그인·로그아웃 API를 호출하지 않고 연결 전후 `/me`의 회원과 access/refresh 세션을 유지
+- [ ] 현재 로그인 세션만으로 연결하는 사용자 결정을 적용하고 별도 step-up을 가정하지 않음
+- [ ] 연결 성공·동일 계정 재연결·다른 회원 소유 409·같은 provider 충돌 409·관리자 403을 staging에서 확인
 - [ ] 팝업 응답에서 `event.origin`, `event.source`, provider, state를 검사
 - [ ] callback code와 state가 브라우저 주소에서 제거되며 access/log/analytics에서 code, state, verifier, signup token이 기록되지 않는지 운영 로그 설정 확인
 - [ ] refresh cookie의 HttpOnly·Secure·SameSite, CORS credentials와 origin allowlist를 staging에서 확인
@@ -84,5 +92,10 @@
 - 서버 및 provider 콘솔에 등록된 실제 redirect URI 목록과 환경별 origin
 - Kakao 앱 / Google Cloud 프로젝트의 소유자, client ID 설정 담당
 - 서버 `SIGNUP_IDENTITY_VERIFICATION_REQUIRED` 정책과 가입 시 본인인증 필요 여부
-- 마이페이지 소셜 계정 조회·연결 해제 UI 포함 (사용자 확인 완료, 2026-12-02)
-- 운영 활성화 시점과 승인자
+- staging origin 및 staging API origin
+- Kakao 앱 / Google Cloud 프로젝트 소유자, Web client ID·REST API key 설정 담당자
+- server secret store의 provider client secrets 및 redirect allowlist 확인 담당자
+- 마이페이지 소셜 계정 연결·조회·해제 UI 포함 (사용자 확인 완료, 2026-12-04)
+- 승인된 `/terms`·`/privacy` 문구: 사용자가 제공 예정 (2026-12-04)
+- CAPTCHA UI와 token 전달은 이번 범위에서 보류하고 `CAPTCHA_REQUIRED` 안내만 제공 (사용자 확인, 2026-12-04)
+- OAuth staging 활성화 시점과 승인자

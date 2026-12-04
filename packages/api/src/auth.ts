@@ -151,6 +151,9 @@ export interface MemberAuthClient extends AuthClient<BuyerSessionMember, MemberL
   login(input: MemberLoginInput, options?: MemberLoginOptions): Promise<BuyerSessionMember>;
   getCurrentUser(options?: MemberAuthRequestOptions): Promise<BuyerSessionMember | null>;
   getAuthorizationHeader?(options?: MemberAuthRequestOptions): Promise<string | null>;
+  /** 현재 메모리 Access token을 갱신 없이 읽습니다. OAuth 계정 연결에서만 스냅샷 용도로 씁니다. */
+  getAccessTokenSnapshot?(): string | null;
+  getMemberForAccessToken?(accessToken: string): Promise<BuyerSessionMember>;
   withAuthorization?<T>(
     request: (authorization: string) => Promise<T>,
     options?: MemberAuthRequestOptions,
@@ -179,6 +182,13 @@ export interface MemberAuthClientWithSignup extends MemberAuthClient {
   ) => Promise<BuyerSessionMember>;
   updateMarketingConsent?(agreed: boolean): Promise<{ agreed: boolean; changedAt: string }>;
   getSocialAccounts?(options?: MemberAuthRequestOptions): Promise<MemberSocialAccount[]>;
+  linkSocialAccount?(input: {
+    provider: SocialAuthProvider;
+    code: string;
+    redirectUri: string;
+    codeVerifier: string;
+    authorization: string;
+  }): Promise<MemberSocialAccount[]>;
   unlinkSocialAccount?(provider: SocialAuthProvider): Promise<void>;
 }
 
@@ -186,7 +196,7 @@ export type SocialAuthProvider = 'google' | 'kakao';
 
 export interface MemberSocialAccount {
   provider: SocialAuthProvider;
-  email: string;
+  email: string | null;
   linkedAt: string;
 }
 
@@ -350,8 +360,8 @@ function readSocialAccounts(response: unknown): MemberSocialAccount[] {
       !isRecord(item) ||
       Object.keys(item).some((key) => !['provider', 'email', 'linkedAt'].includes(key)) ||
       (item.provider !== 'KAKAO' && item.provider !== 'GOOGLE') ||
-      typeof item.email !== 'string' ||
-      item.email.trim() === '' ||
+      (item.email !== null && typeof item.email !== 'string') ||
+      (typeof item.email === 'string' && item.email.trim() === '') ||
       typeof item.linkedAt !== 'string' ||
       item.linkedAt.trim() === '' ||
       Number.isNaN(Date.parse(item.linkedAt))
@@ -863,6 +873,11 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
     },
     getCurrentUser,
     getAuthorizationHeader,
+    getAccessTokenSnapshot: () => accessToken,
+    getMemberForAccessToken: async (token) => {
+      if (token.trim() === '') throw new ApiError('INVALID_CREDENTIALS', '로그인이 필요합니다.');
+      return requestMember(token);
+    },
     withAuthorization,
     isEmailAvailable: notImplemented('member.isEmailAvailable'),
     // 가입 요청은 쿠키를 보내지 않습니다(로그인 전 호출). 성공하면 같은 계정으로 login을 재사용해 /me 결과를 돌려줍니다.
@@ -968,6 +983,44 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
           }),
         options,
       );
+      return readSocialAccounts(response);
+    },
+    linkSocialAccount: async ({ provider, code, redirectUri, codeVerifier, authorization }) => {
+      if (
+        (provider !== 'google' && provider !== 'kakao') ||
+        code.trim() === '' ||
+        codeVerifier.trim() === '' ||
+        authorization.trim() === '' ||
+        !/^Bearer\s+\S+$/.test(authorization) ||
+        accessToken === null ||
+        authorization !== `Bearer ${accessToken}`
+      ) {
+        throw new ApiError('VALIDATION', '소셜 계정 연결 정보를 확인해 주세요.');
+      }
+      let parsedRedirectUri: URL;
+      try {
+        parsedRedirectUri = new URL(redirectUri);
+      } catch {
+        throw new ApiError('VALIDATION', '소셜 계정 연결 주소를 확인해 주세요.');
+      }
+      const isSecureRedirect = parsedRedirectUri.protocol === 'https:';
+      const isLocalhostRedirect =
+        parsedRedirectUri.protocol === 'http:' && parsedRedirectUri.hostname === 'localhost';
+      if (
+        (!isSecureRedirect && !isLocalhostRedirect) ||
+        parsedRedirectUri.pathname !== `/auth/callback/${provider}` ||
+        parsedRedirectUri.search !== '' ||
+        parsedRedirectUri.hash !== ''
+      ) {
+        throw new ApiError('VALIDATION', '소셜 계정 연결 주소를 확인해 주세요.');
+      }
+      const response = await client.request(`/api/v1/me/social-accounts/${provider}`, {
+        method: 'POST',
+        json: { code, redirectUri, codeVerifier },
+        headers: { Authorization: authorization },
+        credentials: 'omit',
+        requireEnvelope: true,
+      });
       return readSocialAccounts(response);
     },
     unlinkSocialAccount: async (provider) => {
