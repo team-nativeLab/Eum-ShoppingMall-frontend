@@ -1,6 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { createMemoryStore, HOME_SERVICE_BENEFITS_STORAGE_KEY } from './auth';
 import type { BrandImageSettings } from './types';
+import type {
+  AdminClaimResponse,
+  AdminClaimResponseAttachment,
+  AdminClaimResponseReturnAddress,
+  AdminClaimResponseStatusHistory,
+  AdminClaimUpdateRequest,
+} from './types';
+import type { AdminClaimUpdate } from './shop-api';
 import { ApiConfigError } from './errors';
 import { createMockApi, isBuyerVisibleProduct } from './mock-api';
 import { createMemberMockAuth } from './mock-auth';
@@ -38,6 +46,29 @@ function countBuyerVisibleMockProducts(brandName?: string): number {
 }
 
 describe('목 API 시나리오', () => {
+  it('Admin claim wire DTO는 Swagger 필수·nullable·상태 계약을 보존합니다', () => {
+    expectTypeOf<AdminClaimResponse['returnAddress']>().toEqualTypeOf<
+      AdminClaimResponseReturnAddress | null | undefined
+    >();
+    expectTypeOf<AdminClaimResponseReturnAddress['recipient']>().toEqualTypeOf<
+      string | undefined
+    >();
+    expectTypeOf<AdminClaimResponseAttachment['sizeBytes']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<AdminClaimResponse['attachments']>().toEqualTypeOf<
+      AdminClaimResponseAttachment[] | undefined
+    >();
+    expectTypeOf<AdminClaimResponse['statusHistory']>().toEqualTypeOf<
+      AdminClaimResponseStatusHistory[] | null | undefined
+    >();
+    expectTypeOf<AdminClaimResponseStatusHistory['status']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<NonNullable<AdminClaimUpdate['status']>>().toEqualTypeOf<
+      'requested' | 'processing' | 'completed' | 'rejected'
+    >();
+    expectTypeOf<NonNullable<AdminClaimUpdateRequest['status']>>().toEqualTypeOf<
+      'PROCESSING' | 'REJECTED'
+    >();
+  });
+
   it('카탈로그 요약 어댑터는 기존 목 상품 전체 모델과 목록 동작을 유지합니다', async () => {
     const api = createMockApi(testConfig);
     const [catalogPage, productPage] = await Promise.all([
@@ -157,6 +188,23 @@ describe('목 API 시나리오', () => {
       type: 'cancel',
       description: '출고 전 주문 취소를 요청했습니다.',
     });
+  });
+
+  it('구매자 claim 목록은 WITHDRAWN 상태를 보존합니다', async () => {
+    const withdrawnClaim = {
+      ...mockClaims[0]!,
+      id: 'clm-withdrawn-fixture',
+      status: 'withdrawn' as const,
+    };
+    mockClaims.push(withdrawnClaim);
+    try {
+      const api = createMockApi(testConfig);
+      expect(await api.claims.listByMember('mem-001')).toContainEqual(
+        expect.objectContaining({ id: withdrawnClaim.id, status: 'withdrawn' }),
+      );
+    } finally {
+      mockClaims.pop();
+    }
   });
 
   it('buyer mock member lookup exposes only the fixed demo member fixture', async () => {

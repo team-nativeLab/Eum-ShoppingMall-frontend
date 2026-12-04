@@ -3,7 +3,7 @@ import type {
   Address,
   ClaimAttachmentMetadata,
   Claim,
-  ClaimStatus,
+  BuyerClaimStatus,
   ClaimType,
   Order,
   PagedResult,
@@ -39,7 +39,7 @@ import { CLAIM_LAYOUT_SAMPLE_DETAILS, CLAIM_LAYOUT_SAMPLES } from './mypage-pres
 type ClaimTab = ClaimType | 'all';
 
 const CLAIM_STATUS_META: Record<
-  ClaimStatus,
+  BuyerClaimStatus,
   { label: string; tone: 'dark' | 'warning' | 'outline' | 'success' | 'danger' }
 > = {
   requested: { label: '신청 접수', tone: 'warning' },

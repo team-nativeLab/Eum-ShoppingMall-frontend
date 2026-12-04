@@ -22,6 +22,7 @@ import type {
   BrandSummary,
   Category,
   Claim,
+  ClaimStatus,
   ClaimSubmitInput,
   CompanyInfo,
   Coupon,
@@ -229,7 +230,9 @@ export type AdminOrderUpdate = Partial<
 export interface AdminOrderMemoUpdate {
   adminMemo: string;
 }
-export type AdminClaimUpdate = Partial<Pick<AdminClaim, 'status' | 'adminMemo'>>;
+export type AdminClaimUpdate = Partial<Pick<AdminClaim, 'adminMemo'>> & {
+  status?: ClaimStatus;
+};
 export type AdminCouponInput = Omit<AdminCoupon, 'id' | 'issuedCount' | 'usedCount'> & {
   id?: string;
 };
