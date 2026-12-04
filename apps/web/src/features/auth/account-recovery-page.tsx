@@ -16,7 +16,10 @@ type RecoveryMode = 'email' | 'password';
 type RecoveryStage = 'form' | 'result' | 'reset' | 'complete';
 
 function recoveryErrorMessage(error: unknown): string {
-  if (error instanceof ApiError && error.serverCode === 'CAPTCHA_REQUIRED') {
+  if (
+    error instanceof ApiError &&
+    (error.serverCode === 'CAPTCHA_REQUIRED' || error.serverCode === 'CAPTCHA_INVALID')
+  ) {
     return '추가 자동화 방지 확인이 필요합니다. 현재 이 화면에서는 확인을 진행할 수 없어 요청을 완료하지 못했습니다.';
   }
   return '요청을 처리하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.';
@@ -31,11 +34,13 @@ export function AccountRecoveryPage({
 }) {
   const [stage, setStage] = useState<RecoveryStage>('form');
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [emailError, setEmailError] = useState('');
+  const [phoneError, setPhoneError] = useState('');
   const [codeError, setCodeError] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [confirmationError, setConfirmationError] = useState('');
@@ -57,12 +62,45 @@ export function AccountRecoveryPage({
     [],
   );
 
-  function handleEmailLookup(event: FormEvent<HTMLFormElement>) {
+  async function handleEmailLookup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitLock.current) return;
-    if (!name.trim()) {
-      setEmailError('이름을 입력해 주세요.');
-      window.requestAnimationFrame(() => document.getElementById('recovery-name')?.focus());
+    const nextNameError = name.trim() ? '' : '이름을 입력해 주세요.';
+    const phoneDigits = phone.replaceAll('-', '');
+    const isValidPhone =
+      /^01[016789]\d{7,8}$/.test(phoneDigits) &&
+      (/^01[016789]-\d{3,4}-\d{4}$/.test(phone) || /^01[016789]\d{7,8}$/.test(phone));
+    const nextPhoneError = isRealAuthMode && !isValidPhone ? '휴대폰 번호를 확인해 주세요.' : '';
+    setEmailError(nextNameError);
+    setPhoneError(nextPhoneError);
+    setRequestError('');
+    if (nextNameError || nextPhoneError) {
+      window.requestAnimationFrame(() =>
+        document.getElementById(nextNameError ? 'recovery-name' : 'recovery-phone')?.focus(),
+      );
+      return;
+    }
+    if (isRealAuthMode) {
+      submitLock.current = true;
+      setIsSubmitting(true);
+      const activeRequest = ++requestRevision.current;
+      try {
+        const auth = await getMemberAuth();
+        if (!auth.findEmail) throw new Error('이메일 찾기 API를 사용할 수 없습니다.');
+        await auth.findEmail({ name, phone });
+        if (activeRequest !== requestRevision.current) return;
+        setName('');
+        setPhone('');
+        setStage('result');
+      } catch (error: unknown) {
+        if (activeRequest !== requestRevision.current) return;
+        setRequestError(recoveryErrorMessage(error));
+      } finally {
+        if (activeRequest === requestRevision.current) {
+          submitLock.current = false;
+          setIsSubmitting(false);
+        }
+      }
       return;
     }
     submitLock.current = true;
@@ -193,7 +231,9 @@ export function AccountRecoveryPage({
         </header>
         <NoticeInline tone={isRealAuthMode ? 'info' : 'warning'} className="mb-20">
           {mode === 'email'
-            ? '이메일 찾기는 보안 확인 방식이 준비될 때까지 제공되지 않습니다.'
+            ? isRealAuthMode
+              ? '요청 결과와 관계없이 계정 존재 여부나 이메일 주소를 공개하지 않습니다.'
+              : '이메일 찾기는 보안 확인 방식이 준비될 때까지 제공되지 않습니다.'
             : isRealAuthMode
               ? '요청 결과와 관계없이 등록 여부를 공개하지 않습니다. 인증번호가 오지 않으면 이메일 주소와 스팸함을 확인해 주세요.'
               : '실제 회원 조회나 비밀번호 변경은 진행되지 않습니다. 입력한 정보는 화면 안에서만 사용합니다.'}
@@ -217,6 +257,27 @@ export function AccountRecoveryPage({
               errorMessage={emailError || undefined}
               required
             />
+            {isRealAuthMode ? (
+              <TextField
+                id="recovery-phone"
+                label="휴대폰 번호"
+                type="tel"
+                value={phone}
+                onChange={(event) => {
+                  setPhone(event.target.value);
+                  setPhoneError('');
+                  setRequestError('');
+                }}
+                autoComplete="tel"
+                errorMessage={phoneError || undefined}
+                required
+              />
+            ) : null}
+            {requestError ? (
+              <p role="alert" className="text-body-s text-danger">
+                {requestError}
+              </p>
+            ) : null}
             <Button type="submit" size="l" isFullWidth disabled={isSubmitting}>
               이메일 찾기
             </Button>
@@ -286,7 +347,7 @@ export function AccountRecoveryPage({
             </h2>
             <p className="mt-12 text-body-s text-text-2">
               {mode === 'email'
-                ? '개인정보 보호를 위해 계정 존재 여부나 이메일 주소를 안내하지 않습니다. 이메일 찾기는 보안 확인 방식이 준비될 때까지 데모로 제공됩니다.'
+                ? '개인정보 보호를 위해 계정 존재 여부나 이메일 주소를 안내하지 않습니다. 알림톡 발송 설정이 완료된 경우 등록된 휴대폰으로 안내됩니다.'
                 : '해당 이메일로 인증번호를 보냈다면 받은 편지함에서 확인해 주세요. 개인정보 보호를 위해 계정 존재 여부는 안내하지 않습니다.'}
             </p>
             {mode === 'password' ? (

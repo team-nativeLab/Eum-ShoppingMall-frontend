@@ -180,6 +180,7 @@ export interface MemberAuthClientWithSignup extends MemberAuthClient {
   updateMarketingConsent?(agreed: boolean): Promise<{ agreed: boolean; changedAt: string }>;
   getSocialAccounts?(options?: MemberAuthRequestOptions): Promise<MemberSocialAccount[]>;
   unlinkSocialAccount?(provider: SocialAuthProvider): Promise<void>;
+  findEmail?(input: { name: string; phone: string }): Promise<void>;
   requestPasswordReset?(input: { email: string }): Promise<void>;
   confirmPasswordReset?(input: { email: string; code: string; newPassword: string }): Promise<void>;
   changePassword?(input: { currentPassword: string; newPassword: string }): Promise<void>;
@@ -882,6 +883,24 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
     getAuthorizationHeader,
     withAuthorization,
     clearLocalSession,
+    findEmail: async ({ name, phone }) => {
+      const requestedName = name.trim();
+      const phoneDigits = phone.replaceAll('-', '');
+      const isValidPhone =
+        /^01[016789]\d{7,8}$/.test(phoneDigits) &&
+        (/^01[016789]-\d{3,4}-\d{4}$/.test(phone) || /^01[016789]\d{7,8}$/.test(phone));
+      if (requestedName === '' || !isValidPhone) {
+        throw new ApiError('VALIDATION', '이름과 휴대폰 번호를 확인해 주세요.');
+      }
+      const response = await client.request('/api/v1/auth/find-email', {
+        method: 'POST',
+        json: { name: requestedName, phone },
+        credentials: 'omit',
+        requireEnvelope: true,
+        allowVoidEnvelope: true,
+      });
+      assertVoidAuthResponse(response);
+    },
     requestPasswordReset: async ({ email }) => {
       const requestedEmail = email.trim();
       if (requestedEmail === '') throw new ApiError('VALIDATION', '이메일을 입력해 주세요.');
