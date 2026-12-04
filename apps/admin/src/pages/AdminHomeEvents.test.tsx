@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -64,6 +64,9 @@ describe('홈 편성 및 이벤트 운영', () => {
     events = [saved];
     return saved;
   });
+  const deleteEvent = vi.fn(async (eventId: string) => {
+    events = events.filter((item) => item.id !== eventId);
+  });
 
   beforeEach(() => {
     vi.unstubAllEnvs();
@@ -91,12 +94,13 @@ describe('홈 편성 및 이벤트 운영', () => {
       events: {
         adminList: vi.fn(async () => structuredClone(events)),
         saveAdmin: saveEvent,
-        deleteAdmin: vi.fn(),
+        deleteAdmin: deleteEvent,
       },
     });
     getAdminContent.mockClear();
     saveAdminContent.mockClear();
     saveEvent.mockClear();
+    deleteEvent.mockClear();
   });
 
   it('홈 배너와 추천 상품 편성을 저장한다', async () => {
@@ -296,6 +300,40 @@ describe('홈 편성 및 이벤트 운영', () => {
     );
   });
 
+  it('real mode에서 이벤트 상태를 서버 응답으로만 표시하고 신규 상태는 기간 기준 안내로 대체한다', async () => {
+    vi.stubEnv('VITE_API_MODE', 'real');
+    const newEventView = renderAdmin('/events/new');
+
+    await screen.findByRole('textbox', { name: /이벤트명/ });
+    expect(screen.queryByLabelText('진행 상태')).not.toBeInTheDocument();
+    expect(
+      screen.getByText('시작일·종료일을 기준으로 서버에서 자동 계산됩니다.'),
+    ).toBeInTheDocument();
+    newEventView.unmount();
+
+    events = [
+      {
+        id: 'event-a',
+        title: '서버 상태 이벤트',
+        subtitle: '',
+        status: 'ongoing',
+        startAt: '2026-11-01T00:00:00+09:00',
+        endAt: '2026-11-10T23:59:59+09:00',
+        eyebrow: '',
+        heroTitle: [],
+        heroDescription: '',
+        body: '',
+        sections: [],
+        searchKeyword: '',
+        isVisible: true,
+        sortOrder: 0,
+      },
+    ];
+    renderAdmin('/events/event-a');
+    expect(await screen.findByText('진행중')).toBeInTheDocument();
+    expect(screen.queryByLabelText('진행 상태')).not.toBeInTheDocument();
+  });
+
   it('이벤트 A 입력 후 이벤트 B로 직접 이동하면 B의 값만 저장한다', async () => {
     const user = userEvent.setup();
     events = [
@@ -351,5 +389,48 @@ describe('홈 편성 및 이벤트 운영', () => {
         }),
       ),
     );
+  });
+
+  it('이벤트 삭제 요청 중에는 재진입과 취소를 막고 한 번만 요청한다', async () => {
+    const user = userEvent.setup();
+    events = [
+      {
+        id: 'event-delete',
+        title: '삭제 대기 이벤트',
+        subtitle: '',
+        status: 'upcoming',
+        startAt: '2026-12-01T00:00:00+09:00',
+        endAt: '2026-12-10T23:59:59+09:00',
+        eyebrow: '',
+        heroTitle: [],
+        heroDescription: '',
+        body: '',
+        sections: [],
+        searchKeyword: '',
+        isVisible: true,
+        sortOrder: 0,
+      },
+    ];
+    let finishDelete!: () => void;
+    deleteEvent.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishDelete = resolve)),
+    );
+    renderAdmin('/events');
+
+    const eventRow = await screen.findByRole('row', { name: /삭제 대기 이벤트/ });
+    await user.click(within(eventRow).getByRole('button', { name: '삭제' }));
+    const deleteDialog = screen.getByRole('dialog', { name: '이벤트 삭제' });
+    const confirmButton = within(deleteDialog).getByRole('button', { name: '삭제' });
+    const cancelButton = within(deleteDialog).getByRole('button', { name: '취소' });
+
+    await user.click(confirmButton);
+    expect(confirmButton).toBeDisabled();
+    expect(cancelButton).toBeDisabled();
+    expect(deleteEvent).toHaveBeenCalledTimes(1);
+    fireEvent.click(confirmButton);
+    expect(deleteEvent).toHaveBeenCalledTimes(1);
+
+    await act(async () => finishDelete());
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 });

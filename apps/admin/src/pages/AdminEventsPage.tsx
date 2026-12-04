@@ -1,7 +1,7 @@
 import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { Modal } from '@eum/ui/components/Modal';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import {
   AdminEmpty,
@@ -12,6 +12,7 @@ import {
   AdminSelect,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
+import { getAdminMutationErrorMessage } from '@/lib/admin-api-message';
 import type { AdminShopEvent } from '@eum/api/types';
 import type { AdminShopEventInput } from '@eum/api/shop-api';
 
@@ -44,10 +45,15 @@ export function AdminEventsPage() {
   const isNew = location.pathname.endsWith('/new');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const isRealMode =
+    import.meta.env.VITE_API_MODE === 'real' ||
+    (import.meta.env.VITE_API_MODE !== 'mock' && import.meta.env.PROD);
   const editing = Boolean(eventId && !isNew);
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AdminShopEvent | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const isDeletingRef = useRef(false);
   const [statusFilter, setStatusFilter] = useState('all');
   const eventsQuery = useQuery({
     queryKey: eventQueryKey,
@@ -103,7 +109,9 @@ export function AdminEventsPage() {
           return { heading: heading.trim(), body: bodyParts.join('|').trim() };
         })
         .filter((section) => section.heading && section.body),
-      status: String(form.get('status') ?? draft.status) as AdminShopEventInput['status'],
+      status: isRealMode
+        ? (event?.status ?? draft.status)
+        : (String(form.get('status') ?? draft.status) as AdminShopEventInput['status']),
       sortOrder: Number(form.get('sortOrder') ?? draft.sortOrder) || 0,
       isVisible: form.get('isVisible') === 'on',
     };
@@ -116,12 +124,34 @@ export function AdminEventsPage() {
         queryClient.invalidateQueries({ queryKey: ['events'] }),
         queryClient.invalidateQueries({ queryKey: ['home', 'content'] }),
       ]);
-      setMessage('이벤트를 프론트엔드 목 API에 저장했습니다.');
+      setMessage(`이벤트를 ${isRealMode ? '서버 API' : '목 API'}에 저장했습니다.`);
       navigate('/events');
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '이벤트를 저장하지 못했습니다.');
+      setMessage(getAdminMutationErrorMessage(error, '이벤트', '저장'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const deleteEvent = async () => {
+    if (!deleteTarget || isDeletingRef.current) return;
+    isDeletingRef.current = true;
+    setIsDeleting(true);
+    try {
+      await (await getShopApi()).events.deleteAdmin(deleteTarget.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: eventQueryKey }),
+        queryClient.invalidateQueries({ queryKey: ['events'] }),
+      ]);
+      setMessage(
+        `${deleteTarget.title} 이벤트를 ${isRealMode ? '서버 API' : '목 API'}에서 삭제했습니다.`,
+      );
+    } catch (error) {
+      setMessage(getAdminMutationErrorMessage(error, '이벤트', '삭제'));
+    } finally {
+      isDeletingRef.current = false;
+      setIsDeleting(false);
+      setDeleteTarget(null);
     }
   };
 
@@ -260,18 +290,37 @@ export function AdminEventsPage() {
                       className="h-40 rounded-8 border border-line-control px-12"
                     />
                   </label>
-                  <label className="grid gap-4 text-label-s">
-                    진행 상태
-                    <AdminSelect
-                      name="status"
-                      defaultValue={draft.status}
-                      className="h-40 rounded-8 border border-line-control px-12"
-                    >
-                      <option value="upcoming">예정</option>
-                      <option value="ongoing">진행중</option>
-                      <option value="ended">종료</option>
-                    </AdminSelect>
-                  </label>
+                  {isRealMode ? (
+                    <div className="grid gap-4 text-label-s">
+                      진행 상태
+                      {event ? (
+                        <p className="h-40 rounded-8 border border-line bg-surface px-12 py-10 text-body-s">
+                          {event.status === 'ongoing'
+                            ? '진행중'
+                            : event.status === 'upcoming'
+                              ? '예정'
+                              : '종료'}
+                        </p>
+                      ) : (
+                        <p className="rounded-8 border border-line bg-surface px-12 py-10 text-body-s text-text-3">
+                          시작일·종료일을 기준으로 서버에서 자동 계산됩니다.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <label className="grid gap-4 text-label-s">
+                      진행 상태
+                      <AdminSelect
+                        name="status"
+                        defaultValue={draft.status}
+                        className="h-40 rounded-8 border border-line-control px-12"
+                      >
+                        <option value="upcoming">예정</option>
+                        <option value="ongoing">진행중</option>
+                        <option value="ended">종료</option>
+                      </AdminSelect>
+                    </label>
+                  )}
                   <label className="flex items-center gap-8 border-t border-line pt-12 text-label-s">
                     <input name="isVisible" type="checkbox" defaultChecked={draft.isVisible} />
                     웹에 노출
@@ -369,36 +418,27 @@ export function AdminEventsPage() {
         )}
         <Modal
           isOpen={Boolean(deleteTarget)}
-          onClose={() => setDeleteTarget(null)}
+          onClose={() => {
+            if (!isDeleting) setDeleteTarget(null);
+          }}
           title="이벤트 삭제"
           description={
-            deleteTarget ? `${deleteTarget.title} 이벤트를 목 API에서 삭제할까요?` : undefined
+            deleteTarget
+              ? `${deleteTarget.title} 이벤트를 ${isRealMode ? '서버 API' : '목 API'}에서 삭제할까요?`
+              : undefined
           }
           actions={
             <>
-              <Button type="button" variant="secondary" onClick={() => setDeleteTarget(null)}>
-                취소
-              </Button>
               <Button
                 type="button"
-                onClick={async () => {
-                  if (!deleteTarget) return;
-                  try {
-                    await (await getShopApi()).events.deleteAdmin(deleteTarget.id);
-                    await Promise.all([
-                      queryClient.invalidateQueries({ queryKey: eventQueryKey }),
-                      queryClient.invalidateQueries({ queryKey: ['events'] }),
-                    ]);
-                    setMessage(`${deleteTarget.title} 이벤트를 목 API에서 삭제했습니다.`);
-                  } catch (error) {
-                    setMessage(
-                      error instanceof Error ? error.message : '이벤트를 삭제하지 못했습니다.',
-                    );
-                  }
-                  setDeleteTarget(null);
-                }}
+                variant="secondary"
+                onClick={() => setDeleteTarget(null)}
+                disabled={isDeleting}
               >
-                삭제
+                취소
+              </Button>
+              <Button type="button" onClick={() => void deleteEvent()} disabled={isDeleting}>
+                {isDeleting ? '삭제 중…' : '삭제'}
               </Button>
             </>
           }
