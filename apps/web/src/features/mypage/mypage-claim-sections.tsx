@@ -3,11 +3,15 @@ import type {
   Address,
   ClaimAttachmentMetadata,
   Claim,
-  ClaimStatus,
+  BuyerClaimStatus,
   ClaimType,
   Order,
+  PagedResult,
 } from '@eum/api/types';
+import { ApiError } from '@eum/api/errors';
+import { queryKeys } from '@eum/api/query-keys';
 import { Button } from '@eum/ui/components/Button';
+import { useQueryClient } from '@tanstack/react-query';
 import { Checkbox } from '@eum/ui/components/Checkbox';
 import { EmptyState } from '@eum/ui/components/EmptyState';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
@@ -16,7 +20,7 @@ import { cx } from '@eum/ui/lib/cx';
 import { ArrowDownToLine, Check, ChevronDown, Info, Package } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { getWebApiConfig } from '@/lib/api-config';
 import { getShopApi } from '@/lib/shop-api';
 import { MyPageActionLink } from './mypage-shell';
@@ -35,13 +39,14 @@ import { CLAIM_LAYOUT_SAMPLE_DETAILS, CLAIM_LAYOUT_SAMPLES } from './mypage-pres
 type ClaimTab = ClaimType | 'all';
 
 const CLAIM_STATUS_META: Record<
-  ClaimStatus,
+  BuyerClaimStatus,
   { label: string; tone: 'dark' | 'warning' | 'outline' | 'success' | 'danger' }
 > = {
   requested: { label: '신청 접수', tone: 'warning' },
   processing: { label: '처리중', tone: 'dark' },
   completed: { label: '처리 완료', tone: 'success' },
   rejected: { label: '반려', tone: 'danger' },
+  withdrawn: { label: '철회', tone: 'outline' },
 };
 
 const CLAIM_TABS: { value: ClaimTab; label: string }[] = [
@@ -51,7 +56,51 @@ const CLAIM_TABS: { value: ClaimTab; label: string }[] = [
   { value: 'exchange', label: '교환' },
 ];
 
-export function ClaimsView({ claims, orders }: { claims: Claim[]; orders: Order[] }) {
+function claimSubmitMessage(error: unknown) {
+  if (
+    error instanceof ApiError &&
+    (error.serverCode === 'CLAIM_ACCEPTED_UNVERIFIED' ||
+      (error.status !== undefined &&
+        error.status >= 200 &&
+        error.status < 300 &&
+        error.code === 'INVALID_RESPONSE'))
+  )
+    return '접수 여부를 확인할 수 없습니다. 신청 내역을 새로고침해 주세요.';
+  if (!(error instanceof ApiError))
+    return '신청을 접수하지 못했습니다. 신청 내역에서 접수 여부를 확인해 주세요.';
+  if (error.serverCode === 'CLAIM_NOT_ALLOWED')
+    return '현재 주문 상태에서는 이 신청을 접수할 수 없습니다.';
+  if (error.serverCode === 'CLAIM_IN_PROGRESS') return '이 주문은 이미 처리 중인 신청이 있습니다.';
+  if (error.serverCode === 'CLAIM_RETURN_INFO_REQUIRED') return '회수 방법과 주소를 확인해 주세요.';
+  if (error.serverCode === 'CLAIM_ITEMS_REQUIRED' || error.serverCode === 'CLAIM_ITEM_INVALID')
+    return '신청할 상품을 다시 선택해 주세요.';
+  if (error.serverCode === 'CLAIM_QUANTITY_EXCEEDED')
+    return '신청 수량이 남은 상품 수량을 초과했습니다.';
+  if (error.serverCode === 'CLAIM_PARTIAL_CANCEL_NOT_SUPPORTED')
+    return '주문 전체 취소만 신청할 수 있습니다.';
+  if (
+    error.serverCode === 'REFUND_ACCOUNT_REQUIRED' ||
+    error.serverCode === 'REFUND_ACCOUNT_INVALID' ||
+    error.serverCode === 'REFUND_ACCOUNT_HOLDER_MISMATCH'
+  )
+    return '환불 계좌를 다시 확인해 주세요.';
+  if (error.fieldErrors?.length) return error.fieldErrors.map((field) => field.reason).join(' ');
+  return '신청을 접수하지 못했습니다. 신청 내역에서 접수 여부를 확인해 주세요.';
+}
+
+export function ClaimsView({
+  claims,
+  orders,
+  initialPage,
+}: {
+  claims: Claim[];
+  orders: Order[];
+  initialPage?: PagedResult<Claim>;
+}) {
+  const [loadedClaims, setLoadedClaims] = useState(claims);
+  const [claimPage, setClaimPage] = useState(initialPage);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState('');
   const today = new Date();
   const [startDate, setStartDate] = useState(() => dateInputValue(subtractMonthsClamped(today, 1)));
   const [endDate, setEndDate] = useState(() => dateInputValue(today));
@@ -64,7 +113,7 @@ export function ClaimsView({ claims, orders }: { claims: Claim[]; orders: Order[
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 8;
   const labels: Record<ClaimType, string> = { cancel: '취소', return: '반품', exchange: '교환' };
-  const dateFilteredClaims = claims.filter((claim) => {
+  const dateFilteredClaims = loadedClaims.filter((claim) => {
     const day = dateInputValue(new Date(claim.requestedAt));
     return day >= appliedRange.start && day <= appliedRange.end;
   });
@@ -82,6 +131,22 @@ export function ClaimsView({ claims, orders }: { claims: Claim[]; orders: Order[
         )
       : []),
   ];
+  const loadMoreClaims = async () => {
+    if (!claimPage || isLoadingMore || loadedClaims.length >= claimPage.totalCount) return;
+    setIsLoadingMore(true);
+    setLoadMoreError('');
+    try {
+      const api = await getShopApi();
+      if (!api.claims.listBuyerPage) throw new Error('신청 목록을 더 불러올 수 없습니다.');
+      const nextPage = await api.claims.listBuyerPage(claimPage.page + 1, claimPage.pageSize);
+      setLoadedClaims((current) => [...current, ...nextPage.items]);
+      setClaimPage(nextPage);
+    } catch {
+      setLoadMoreError('신청 내역을 불러오지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
   const counts = Object.fromEntries(
     CLAIM_TABS.map((item) => [
       item.value,
@@ -126,9 +191,9 @@ export function ClaimsView({ claims, orders }: { claims: Claim[]; orders: Order[
           setCurrentPage(1);
         }}
         label="신청 종류"
-        counts={counts}
+        counts={claimPage ? undefined : counts}
       />
-      {displayClaims.length === 0 ? (
+      {displayClaims.length === 0 && (!claimPage || loadedClaims.length >= claimPage.totalCount) ? (
         <EmptyState
           icon={Package}
           title="신청 내역이 없습니다."
@@ -252,34 +317,64 @@ export function ClaimsView({ claims, orders }: { claims: Claim[]; orders: Order[
           onPageChange={setCurrentPage}
         />
       ) : null}
+      {claimPage && loadedClaims.length < claimPage.totalCount ? (
+        <div className="flex flex-col items-center gap-8">
+          <p className="text-caption text-text-2">
+            {loadedClaims.length} / {claimPage.totalCount}건 조회
+          </p>
+          {loadMoreError ? (
+            <p role="alert" className="text-body-s text-danger">
+              {loadMoreError}
+            </p>
+          ) : null}
+          <Button variant="secondary" onClick={loadMoreClaims} disabled={isLoadingMore}>
+            {isLoadingMore ? '불러오는 중…' : '신청 내역 더 보기'}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
 
 export function ClaimFormView({
-  orders,
+  orders: initialOrders,
   addresses,
   preferredOrderId,
   preferredClaimType,
   memberId,
+  initialOrderPage,
 }: {
   orders: Order[];
   addresses: Address[];
   preferredOrderId?: string;
   preferredClaimType?: ClaimType;
   memberId: string;
+  initialOrderPage?: PagedResult<Order>;
 }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const [orders, setOrders] = useState(initialOrders);
+  const [orderPage, setOrderPage] = useState(initialOrderPage);
+  const [isLoadingMoreOrders, setIsLoadingMoreOrders] = useState(false);
+  const [loadOrdersError, setLoadOrdersError] = useState('');
   const [claimType, setClaimType] = useState<ClaimType>(preferredClaimType ?? 'return');
   const eligibleStatuses =
     claimType === 'cancel' ? ['paymentPending', 'paid', 'preparing'] : ['shipping', 'delivered'];
-  const eligible = orders.filter((order) => eligibleStatuses.includes(order.status));
+  const isRealMode = getWebApiConfig().mode === 'real';
+  const eligible = orders.filter((order) =>
+    isRealMode
+      ? claimType === 'cancel'
+        ? order.claimCancelEligible === true
+        : order.claimReturnEligible === true
+      : eligibleStatuses.includes(order.status),
+  );
   const [orderId, setOrderId] = useState(() =>
     getInitialClaimOrderId(
       eligible.map((order) => order.id),
       preferredOrderId,
     ),
   );
+  const selectedOrderIdRef = useRef<string | null>(orderId || null);
   const [isOrderSelectionInvalid, setIsOrderSelectionInvalid] = useState(false);
   const [selectedLines, setSelectedLines] = useState<string[]>([]);
   const [returnQuantities, setReturnQuantities] = useState<Record<string, number>>({});
@@ -293,27 +388,157 @@ export function ClaimFormView({
   const [submittedClaimId, setSubmittedClaimId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [submitUnconfirmed, setSubmitUnconfirmed] = useState(false);
+  const [refundBanks, setRefundBanks] = useState<{ code: string; name: string }[]>([]);
+  const [refundBankCode, setRefundBankCode] = useState('');
+  const [refundAccountNumber, setRefundAccountNumber] = useState('');
+  const [refundHolderName, setRefundHolderName] = useState('');
+  const refundAccountInputRef = useRef({ bankCode: '', accountNumber: '', holderName: '' });
+  const [verifiedRefundOrderId, setVerifiedRefundOrderId] = useState<string | null>(null);
+  const [isVerifyingRefundAccount, setIsVerifyingRefundAccount] = useState(false);
+  const [refundAccountError, setRefundAccountError] = useState('');
+  useEffect(
+    () => () => {
+      selectedOrderIdRef.current = null;
+      refundAccountInputRef.current = { bankCode: '', accountNumber: '', holderName: '' };
+      setRefundBankCode('');
+      setRefundAccountNumber('');
+      setRefundHolderName('');
+      setVerifiedRefundOrderId(null);
+    },
+    [],
+  );
   const order = eligible.find((candidate) => candidate.id === orderId);
+  const activeSelectedLines =
+    claimType === 'cancel' && order
+      ? order.lines.map((line, index) => `${line.productId}-${index}`)
+      : selectedLines;
   const reasonOptions =
     claimType === 'cancel'
       ? ['주문 변경', '주문 실수', '배송 지연', '기타']
       : ['단순 변심', '상품 불량·파손', '오배송', '배송 지연', '기타'];
   const selectedAmount = calculateSelectedOrderAmount(
     order?.lines ?? [],
-    selectedLines,
+    activeSelectedLines,
     claimType === 'return' ? returnQuantities : {},
   );
   const isReasonValid = reasonOptions.includes(reason);
   const needsReturnAddress = claimType !== 'cancel';
+  const needsRefundAccount = Boolean(order?.refundAccountRequired) && claimType !== 'exchange';
+  const refundAccountVerified = order?.id === verifiedRefundOrderId;
+  const clearRefundAccount = () => {
+    refundAccountInputRef.current = { bankCode: '', accountNumber: '', holderName: '' };
+    setRefundBankCode('');
+    setRefundAccountNumber('');
+    setRefundHolderName('');
+    setVerifiedRefundOrderId(null);
+    setRefundAccountError('');
+  };
+  const refreshClaimsBeforeNavigation = async () => {
+    await Promise.allSettled([
+      queryClient.invalidateQueries({
+        queryKey: [...queryKeys.myPage.byMember(memberId), 'claims'],
+        refetchType: 'all',
+      }),
+    ]);
+    router.push('/mypage/claims');
+  };
+  const loadMoreOrders = async () => {
+    if (!orderPage || isLoadingMoreOrders || orders.length >= orderPage.totalCount) return;
+    setIsLoadingMoreOrders(true);
+    setLoadOrdersError('');
+    try {
+      const api = await getShopApi();
+      if (!api.orders.listBuyerDetailsPage) throw new Error('주문 목록을 더 불러올 수 없습니다.');
+      const nextPage = await api.orders.listBuyerDetailsPage(
+        orderPage.page + 1,
+        orderPage.pageSize,
+      );
+      setOrders((current) => [...current, ...nextPage.items]);
+      setOrderPage(nextPage);
+    } catch {
+      setLoadOrdersError('주문 목록을 불러오지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      setIsLoadingMoreOrders(false);
+    }
+  };
+  useEffect(() => {
+    if (!needsRefundAccount) return;
+    let active = true;
+    void getShopApi()
+      .then((api) => api.orders.listRefundBanks?.())
+      .then((banks) => {
+        if (active && banks) {
+          setRefundBanks(banks);
+          setRefundBankCode((value) => {
+            const bankCode = value || banks[0]?.code || '';
+            refundAccountInputRef.current = { ...refundAccountInputRef.current, bankCode };
+            return bankCode;
+          });
+        }
+      })
+      .catch(() => {
+        if (active) setRefundAccountError('은행 목록을 불러오지 못했습니다. 다시 시도해 주세요.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [needsRefundAccount, order?.id]);
+  const verifyRefundAccount = async () => {
+    const requestOrderId = order?.id;
+    const requestAccount = {
+      bankCode: refundAccountInputRef.current.bankCode,
+      accountNumber: refundAccountInputRef.current.accountNumber,
+      holderName: refundAccountInputRef.current.holderName.trim(),
+    };
+    if (
+      !requestOrderId ||
+      !requestAccount.bankCode ||
+      !/^[0-9](?:-?[0-9]){5,19}$/.test(requestAccount.accountNumber) ||
+      !requestAccount.holderName
+    ) {
+      setRefundAccountError('은행, 계좌번호, 예금주를 확인해 주세요.');
+      return;
+    }
+    setIsVerifyingRefundAccount(true);
+    setRefundAccountError('');
+    try {
+      const api = await getShopApi();
+      if (!api.orders.verifyRefundAccount) throw new Error('계좌 확인 기능을 사용할 수 없습니다.');
+      const valid = await api.orders.verifyRefundAccount(requestOrderId, requestAccount);
+      const isCurrentInput =
+        selectedOrderIdRef.current === requestOrderId &&
+        refundAccountInputRef.current.bankCode === requestAccount.bankCode &&
+        refundAccountInputRef.current.accountNumber === requestAccount.accountNumber &&
+        refundAccountInputRef.current.holderName.trim() === requestAccount.holderName;
+      if (!isCurrentInput) {
+        setVerifiedRefundOrderId(null);
+        if (selectedOrderIdRef.current === requestOrderId)
+          setRefundAccountError('입력 정보가 바뀌었습니다. 현재 계좌 정보를 다시 확인해 주세요.');
+        return;
+      }
+      setVerifiedRefundOrderId(valid ? requestOrderId : null);
+      if (!valid)
+        setRefundAccountError('계좌번호와 예금주가 일치하지 않습니다. 다시 입력해 주세요.');
+    } catch {
+      setVerifiedRefundOrderId(null);
+      setRefundAccountError(
+        '계좌를 확인하지 못했습니다. 입력 내용을 확인한 뒤 다시 시도해 주세요.',
+      );
+    } finally {
+      setIsVerifyingRefundAccount(false);
+    }
+  };
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (
       isSubmitting ||
       !(
         order &&
-        selectedLines.length > 0 &&
+        activeSelectedLines.length > 0 &&
         isReasonValid &&
         details.trim() &&
+        (!needsRefundAccount || refundAccountVerified) &&
         (!needsReturnAddress ||
           (Boolean(returnMethod) && addresses.some((address) => address.id === addressId)))
       )
@@ -324,13 +549,15 @@ export function ClaimFormView({
     try {
       const items = order.lines.flatMap((line, index) => {
         const lineId = `${line.productId}-${index}`;
-        if (!selectedLines.includes(lineId)) return [];
+        if (!activeSelectedLines.includes(lineId)) return [];
+        const maxQuantity = line.remainingQuantity ?? line.quantity;
         return [
           {
             productId: line.productId,
+            ...(line.orderItemId ? { orderItemId: line.orderItemId } : {}),
             quantity:
               claimType === 'return'
-                ? clampReturnQuantity(returnQuantities[lineId] ?? line.quantity, line.quantity)
+                ? clampReturnQuantity(returnQuantities[lineId] ?? maxQuantity, maxQuantity)
                 : line.quantity,
             ...(line.skuId ? { skuId: line.skuId } : {}),
           },
@@ -340,7 +567,7 @@ export function ClaimFormView({
       const returnAddress = needsReturnAddress
         ? addresses.find((address) => address.id === addressId)
         : undefined;
-      const claim = await api.claims.submit({
+      const claimInput = {
         orderId: order.id,
         type: claimType,
         reason,
@@ -359,16 +586,53 @@ export function ClaimFormView({
             }
           : {}),
         ...(attachment ? { attachments: [attachment] } : {}),
-      });
-      const buyerClaims = await api.claims.listByMember(memberId);
-      if (!buyerClaims.some((buyerClaim) => buyerClaim.id === claim.id)) {
-        throw new Error(
-          '신청은 접수했지만 신청 내역을 다시 불러오지 못했습니다. 신청 내역에서 새로고침해 주세요.',
-        );
+      };
+      const claim =
+        getWebApiConfig().mode === 'real'
+          ? await api.claims.submitBuyer?.(
+              order.id,
+              claimInput,
+              needsRefundAccount
+                ? {
+                    bankCode: refundBankCode,
+                    accountNumber: refundAccountNumber,
+                    holderName: refundHolderName.trim(),
+                  }
+                : undefined,
+            )
+          : await api.claims.submit(claimInput);
+      if (!claim) throw new Error('신청 API를 사용할 수 없습니다.');
+      if (getWebApiConfig().mode !== 'real') {
+        const buyerClaims = await api.claims.listByMember(memberId);
+        if (!buyerClaims.some((buyerClaim) => buyerClaim.id === claim.id)) {
+          throw new Error('신청 접수 여부를 확인하지 못했습니다. 신청 내역을 새로고침해 주세요.');
+        }
       }
       setSubmittedClaimId(claim.id);
+      clearRefundAccount();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.myPage.byMember(memberId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.myPage.all }),
+      ]);
     } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : '신청을 접수하지 못했습니다.');
+      const submissionMayHaveSucceeded =
+        getWebApiConfig().mode === 'real' &&
+        (!(error instanceof ApiError) ||
+          error.status === undefined ||
+          error.status >= 500 ||
+          (error.status >= 200 && error.status < 300 && error.code === 'INVALID_RESPONSE') ||
+          error.serverCode === 'CLAIM_ACCEPTED_UNVERIFIED');
+      if (submissionMayHaveSucceeded) {
+        setSubmitUnconfirmed(true);
+        clearRefundAccount();
+        await Promise.allSettled([
+          queryClient.invalidateQueries({
+            queryKey: [...queryKeys.myPage.byMember(memberId), 'claims'],
+            refetchType: 'all',
+          }),
+        ]);
+      }
+      setSubmitError(claimSubmitMessage(error));
     } finally {
       setIsSubmitting(false);
     }
@@ -382,10 +646,16 @@ export function ClaimFormView({
         </div>
         <h2 className="mt-16 text-h3">신청이 접수되었습니다.</h2>
         <p className="mt-8 text-body-s text-text-2">
-          신청번호 {submittedClaimId} · 현재 mock API에 저장했습니다. 실제 회수·환불 처리는 실행되지
-          않습니다.
+          신청번호 {submittedClaimId} · 신청이 접수되었습니다. 회수·환불 완료 여부는 별도 처리
+          결과를 확인해 주세요.
         </p>
-        <Button className="mt-24" onClick={() => router.push('/mypage/claims')}>
+        <Button
+          className="mt-24"
+          onClick={() => {
+            clearRefundAccount();
+            void refreshClaimsBeforeNavigation();
+          }}
+        >
           신청 내역 보기
         </Button>
       </div>
@@ -400,6 +670,8 @@ export function ClaimFormView({
             aria-label="주문 선택"
             value={orderId}
             onChange={(event) => {
+              clearRefundAccount();
+              selectedOrderIdRef.current = event.target.value || null;
               setOrderId(event.target.value);
               setIsOrderSelectionInvalid(false);
               setSelectedLines([]);
@@ -421,6 +693,26 @@ export function ClaimFormView({
           />
         </div>
       </div>
+      {orderPage && orders.length < orderPage.totalCount ? (
+        <div className="flex flex-col items-start gap-8">
+          <p className="text-caption text-text-2">
+            {orders.length} / {orderPage.totalCount}건 조회
+          </p>
+          {loadOrdersError ? (
+            <p role="alert" className="text-body-s text-danger">
+              {loadOrdersError}
+            </p>
+          ) : null}
+          <Button
+            variant="secondary"
+            size="s"
+            onClick={loadMoreOrders}
+            disabled={isLoadingMoreOrders}
+          >
+            {isLoadingMoreOrders ? '불러오는 중…' : '신청 대상 주문 더 보기'}
+          </Button>
+        </div>
+      ) : null}
       {!order && (isOrderSelectionInvalid || !eligible.length) ? (
         <NoticeInline tone="warning" role="status">
           {claimType === 'cancel'
@@ -439,6 +731,7 @@ export function ClaimFormView({
         ]}
         value={claimType}
         onChange={(nextType) => {
+          clearRefundAccount();
           setClaimType(nextType);
           setReason('');
           const matchingOrder = orders.find((candidate) => candidate.id === orderId);
@@ -448,9 +741,11 @@ export function ClaimFormView({
               : ['shipping', 'delivered'].includes(matchingOrder.status)
             : false;
           if (!isMatchingOrderEligible) {
+            selectedOrderIdRef.current = null;
             setOrderId('');
             setIsOrderSelectionInvalid(Boolean(matchingOrder));
           } else {
+            selectedOrderIdRef.current = matchingOrder?.id ?? null;
             setIsOrderSelectionInvalid(false);
           }
           setSelectedLines([]);
@@ -464,16 +759,18 @@ export function ClaimFormView({
             <ul className="divide-y divide-line">
               {order.lines.map((line, index) => {
                 const lineId = `${line.productId}-${index}`;
-                const isSelected = selectedLines.includes(lineId);
+                const maxQuantity = line.remainingQuantity ?? line.quantity;
+                const isSelected = activeSelectedLines.includes(lineId);
                 const selectedQuantity = clampReturnQuantity(
-                  returnQuantities[lineId] ?? line.quantity,
-                  line.quantity,
+                  returnQuantities[lineId] ?? maxQuantity,
+                  maxQuantity,
                 );
                 return (
                   <li key={lineId} className="flex flex-wrap items-center gap-12 py-14">
                     <Checkbox
                       aria-label={`${line.productName} 선택`}
                       checked={isSelected}
+                      disabled={claimType === 'cancel' || maxQuantity === 0}
                       onChange={(event) => {
                         if (event.target.checked) {
                           setSelectedLines((previous) =>
@@ -481,7 +778,7 @@ export function ClaimFormView({
                           );
                           setReturnQuantities((previous) => ({
                             ...previous,
-                            [lineId]: previous[lineId] ?? line.quantity,
+                            [lineId]: previous[lineId] ?? maxQuantity,
                           }));
                           return;
                         }
@@ -505,7 +802,10 @@ export function ClaimFormView({
                         <p className="mt-4 text-caption text-text-2">옵션 {line.optionLabel}</p>
                       ) : null}
                       <p className="mt-4 text-caption text-text-2">
-                        주문 {line.quantity}개 · {formatMyPagePrice(line.unitPrice)}
+                        {claimType === 'cancel'
+                          ? `주문 ${line.quantity}개`
+                          : `신청 가능 ${maxQuantity}개`}{' '}
+                        · {formatMyPagePrice(line.unitPrice)}
                       </p>
                     </div>
                     {claimType === 'return' && isSelected ? (
@@ -519,7 +819,7 @@ export function ClaimFormView({
                           onClick={() =>
                             setReturnQuantities((previous) => ({
                               ...previous,
-                              [lineId]: clampReturnQuantity(selectedQuantity - 1, line.quantity),
+                              [lineId]: clampReturnQuantity(selectedQuantity - 1, maxQuantity),
                             }))
                           }
                         >
@@ -533,11 +833,11 @@ export function ClaimFormView({
                           size="s"
                           variant="secondary"
                           aria-label={`${line.productName} 수량 증가`}
-                          disabled={selectedQuantity >= line.quantity}
+                          disabled={selectedQuantity >= maxQuantity}
                           onClick={() =>
                             setReturnQuantities((previous) => ({
                               ...previous,
-                              [lineId]: clampReturnQuantity(selectedQuantity + 1, line.quantity),
+                              [lineId]: clampReturnQuantity(selectedQuantity + 1, maxQuantity),
                             }))
                           }
                         >
@@ -584,27 +884,118 @@ export function ClaimFormView({
               <span className="sr-only">상세 사유</span>
               <textarea
                 value={details}
-                maxLength={500}
+                maxLength={1000}
                 onChange={(event) => setDetails(event.target.value)}
                 placeholder="상세 사유를 입력해 주세요."
                 className="min-h-104 w-full resize-y rounded-8 border border-line-strong p-12 text-body-s outline-none placeholder:text-text-3 focus:border-text-1 focus:ring-1 focus:ring-text-1"
               />
               <span className="mt-4 block text-right text-caption text-text-3">
-                {details.length}/500
+                {details.length}/1000
               </span>
             </label>
           </ClaimFormSection>
+          {needsRefundAccount ? (
+            <ClaimFormSection title="환불 계좌 확인">
+              <div className="grid gap-10 sm:grid-cols-2">
+                <label className="grid gap-6 text-body-s">
+                  은행
+                  <select
+                    aria-label="환불 은행"
+                    value={refundBankCode}
+                    onChange={(event) => {
+                      refundAccountInputRef.current = {
+                        ...refundAccountInputRef.current,
+                        bankCode: event.target.value,
+                      };
+                      setRefundBankCode(event.target.value);
+                      setVerifiedRefundOrderId(null);
+                      setRefundAccountError('');
+                    }}
+                    className="h-44 rounded-8 border border-line-strong bg-bg px-12"
+                  >
+                    {refundBanks.map((bank) => (
+                      <option key={bank.code} value={bank.code}>
+                        {bank.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid gap-6 text-body-s">
+                  계좌번호
+                  <input
+                    aria-label="환불 계좌번호"
+                    autoComplete="off"
+                    inputMode="numeric"
+                    value={refundAccountNumber}
+                    onChange={(event) => {
+                      refundAccountInputRef.current = {
+                        ...refundAccountInputRef.current,
+                        accountNumber: event.target.value,
+                      };
+                      setRefundAccountNumber(event.target.value);
+                      setVerifiedRefundOrderId(null);
+                      setRefundAccountError('');
+                    }}
+                    className="h-44 rounded-8 border border-line-strong px-12"
+                  />
+                </label>
+                <label className="grid gap-6 text-body-s">
+                  예금주
+                  <input
+                    aria-label="예금주"
+                    autoComplete="off"
+                    value={refundHolderName}
+                    onChange={(event) => {
+                      refundAccountInputRef.current = {
+                        ...refundAccountInputRef.current,
+                        holderName: event.target.value,
+                      };
+                      setRefundHolderName(event.target.value);
+                      setVerifiedRefundOrderId(null);
+                      setRefundAccountError('');
+                    }}
+                    className="h-44 rounded-8 border border-line-strong px-12"
+                  />
+                </label>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={isVerifyingRefundAccount || refundBanks.length === 0}
+                  onClick={() => void verifyRefundAccount()}
+                >
+                  {isVerifyingRefundAccount
+                    ? '계좌 확인 중…'
+                    : refundAccountVerified
+                      ? '계좌 확인 완료'
+                      : '계좌 확인'}
+                </Button>
+              </div>
+              {refundAccountError ? (
+                <p role="alert" className="mt-8 text-body-s text-danger">
+                  {refundAccountError}
+                </p>
+              ) : null}
+              {refundAccountVerified ? (
+                <p role="status" className="mt-8 text-body-s text-success">
+                  환불 계좌를 확인했습니다.
+                </p>
+              ) : null}
+            </ClaimFormSection>
+          ) : null}
           <ClaimFormSection title="사진 첨부">
             <label className="mt-12 flex min-h-96 cursor-pointer flex-col items-center justify-center rounded-8 border border-dashed border-line-strong px-16 py-20 text-center focus-within:ring-2 focus-within:ring-text-1">
               <ArrowDownToLine size={20} aria-hidden="true" className="text-text-2" />
               <span className="mt-8 text-body-s">사진을 선택해 첨부할 수 있습니다.</span>
               <span className="mt-4 text-caption text-text-3">
-                파일 바이트는 전송하지 않고 파일 정보만 목 API에 전달합니다.
+                {getWebApiConfig().mode === 'real'
+                  ? '현재 서버는 실제 파일을 저장하지 않아 첨부 기능을 사용할 수 없습니다.'
+                  : '파일 바이트는 전송하지 않고 파일 정보만 mock API에 전달합니다.'}
               </span>
               <input
                 type="file"
                 accept="image/*"
                 className="sr-only"
+                disabled={getWebApiConfig().mode === 'real'}
                 onChange={(event) => {
                   const selectedFile = event.target.files?.[0];
                   setAttachment(
@@ -688,7 +1079,7 @@ export function ClaimFormView({
               <dl className="divide-y divide-line text-body-s">
                 <div className="flex items-center justify-between gap-12 py-10 first:pt-0">
                   <dt className="text-text-3">상품 금액</dt>
-                  <dd>{selectedLines.length ? formatMyPagePrice(selectedAmount) : '—'}</dd>
+                  <dd>{activeSelectedLines.length ? formatMyPagePrice(selectedAmount) : '—'}</dd>
                 </div>
                 <div className="flex items-center justify-between gap-12 py-10">
                   <dt className="text-text-3">배송비</dt>
@@ -697,7 +1088,7 @@ export function ClaimFormView({
                 <div className="flex items-center justify-between gap-12 py-10">
                   <dt className="font-medium">예정 환불액</dt>
                   <dd className="text-web-price-xl">
-                    {selectedLines.length ? formatMyPagePrice(selectedAmount) : '—'}
+                    {activeSelectedLines.length ? formatMyPagePrice(selectedAmount) : '—'}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-12 py-10 last:pb-0">
@@ -712,16 +1103,37 @@ export function ClaimFormView({
             </div>
           </ClaimFormSection>
           <NoticeInline tone="warning">
-            신청은 mock API에 접수됩니다. 첨부는 파일명·형식·크기만 전달하며 실제 파일
-            전송·회수·환불은 지원하지 않습니다.
+            {getWebApiConfig().mode === 'real'
+              ? '신청 접수 후 회수·환불은 별도 처리 결과를 확인해 주세요.'
+              : '신청은 mock API에 접수됩니다. 첨부는 파일명·형식·크기만 전달하며 실제 파일 전송·회수·환불은 지원하지 않습니다.'}
           </NoticeInline>
           {submitError ? (
             <p role="alert" className="text-body-s text-danger">
               {submitError}
             </p>
           ) : null}
+          {submitUnconfirmed ? (
+            <div className="flex justify-center">
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  clearRefundAccount();
+                  void refreshClaimsBeforeNavigation();
+                }}
+              >
+                신청 내역 확인
+              </Button>
+            </div>
+          ) : null}
           <div className="flex flex-wrap justify-center gap-8 pt-4">
-            <Button variant="secondary" size="l" onClick={() => router.push('/mypage/orders')}>
+            <Button
+              variant="secondary"
+              size="l"
+              onClick={() => {
+                clearRefundAccount();
+                router.push('/mypage/orders');
+              }}
+            >
               취소
             </Button>
             <Button
@@ -729,9 +1141,11 @@ export function ClaimFormView({
               size="l"
               disabled={
                 isSubmitting ||
-                selectedLines.length === 0 ||
+                submitUnconfirmed ||
+                activeSelectedLines.length === 0 ||
                 !isReasonValid ||
                 !details.trim() ||
+                (needsRefundAccount && !refundAccountVerified) ||
                 (needsReturnAddress && !addresses.some((address) => address.id === addressId))
               }
             >

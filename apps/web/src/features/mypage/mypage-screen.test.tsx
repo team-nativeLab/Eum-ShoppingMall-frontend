@@ -1,4 +1,5 @@
-import type { Address, Claim, Member, Order } from '@eum/api/types';
+import type { Address, Claim, Coupon, Member, Order } from '@eum/api/types';
+import { ApiError } from '@eum/api/errors';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useMemberSession } from '@/features/auth/member-session';
@@ -7,7 +8,19 @@ import { MyPageScreen } from './mypage-screen';
 import { useMyPageData, type MyPageData } from './mypage-data';
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
-const apiMocks = vi.hoisted(() => ({ submitClaim: vi.fn(), listClaims: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({
+  submitClaim: vi.fn(),
+  listClaims: vi.fn(),
+  listClaimPage: vi.fn(),
+  listPointPage: vi.fn(),
+  listOrderDetailsPage: vi.fn(),
+  listRefundBanks: vi.fn(),
+  verifyRefundAccount: vi.fn(),
+}));
+const apiConfigMock = vi.hoisted(() => ({ mode: 'mock' as 'mock' | 'real' }));
+const queryClientMock = vi.hoisted(() => ({
+  invalidateQueries: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: routerMock.push, replace: routerMock.replace }),
@@ -18,14 +31,30 @@ vi.mock('@/features/products/local-collections-context', () => ({
 }));
 vi.mock('@/lib/shop-api', () => ({
   getShopApi: async () => ({
-    claims: { submit: apiMocks.submitClaim, listByMember: apiMocks.listClaims },
+    claims: {
+      submit: apiMocks.submitClaim,
+      submitBuyer: apiMocks.submitClaim,
+      listByMember: apiMocks.listClaims,
+      listBuyerPage: apiMocks.listClaimPage,
+    },
+    points: { listBuyerPage: apiMocks.listPointPage },
+    orders: {
+      listBuyerDetailsPage: apiMocks.listOrderDetailsPage,
+      listRefundBanks: apiMocks.listRefundBanks,
+      verifyRefundAccount: apiMocks.verifyRefundAccount,
+    },
   }),
 }));
+vi.mock('@/lib/api-config', () => ({ getWebApiConfig: () => apiConfigMock }));
 vi.mock('./mypage-data', () => ({
   formatMyPageDate: (value: string) => value,
   formatMyPagePrice: (value: number) => `${value}원`,
   getCollectionProductIds: () => [],
   useMyPageData: vi.fn(),
+}));
+vi.mock('@tanstack/react-query', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useQueryClient: () => queryClientMock,
 }));
 
 const member: Member = {
@@ -110,10 +139,23 @@ function getReasonCard(reason: string) {
 }
 
 beforeEach(() => {
+  apiConfigMock.mode = 'mock';
+  queryClientMock.invalidateQueries.mockReset().mockResolvedValue(undefined);
   routerMock.push.mockReset();
   routerMock.replace.mockReset();
   apiMocks.submitClaim.mockReset().mockResolvedValue({ id: 'claim-web-001' });
   apiMocks.listClaims.mockReset().mockResolvedValue([{ ...claim, id: 'claim-web-001' }]);
+  apiMocks.listClaimPage
+    .mockReset()
+    .mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 21 });
+  apiMocks.listPointPage
+    .mockReset()
+    .mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 21 });
+  apiMocks.listOrderDetailsPage
+    .mockReset()
+    .mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 21 });
+  apiMocks.listRefundBanks.mockReset().mockResolvedValue([{ code: '88', name: '신한은행' }]);
+  apiMocks.verifyRefundAccount.mockReset().mockResolvedValue(true);
   vi.mocked(useMemberSession).mockReturnValue({
     member,
     status: 'ready',
@@ -312,6 +354,170 @@ describe('MyPageScreen claim application', () => {
     );
     expect(apiMocks.listClaims).toHaveBeenCalledWith(member.id);
     expect(await screen.findByText(/신청번호 claim-web-001/)).toBeInTheDocument();
+  });
+
+  it('locks claim resubmission when a successful server response cannot be verified', async () => {
+    apiConfigMock.mode = 'real';
+    const payableOrder = { ...order, status: 'paid' as const, claimCancelEligible: true };
+    vi.mocked(useMyPageData).mockReturnValue({
+      data: { ...myPageData, orders: [payableOrder] },
+      isPending: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as never);
+    apiMocks.submitClaim.mockRejectedValue(
+      new ApiError('INVALID_RESPONSE', '응답을 확인할 수 없습니다.', {
+        status: 201,
+        serverCode: 'CLAIM_ACCEPTED_UNVERIFIED',
+      }),
+    );
+    render(
+      <MyPageScreen section="claim-new" itemId={payableOrder.id} preferredClaimType="cancel" />,
+    );
+    fireEvent.click(getReasonCard('주문 변경').radio);
+    fireEvent.change(screen.getByPlaceholderText('상세 사유를 입력해 주세요.'), {
+      target: { value: '주문 취소 요청' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '신청하기' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('접수 여부를 확인할 수 없습니다');
+    expect(screen.getByRole('button', { name: '신청하기' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '신청 내역 확인' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '신청 내역 확인' }));
+    await waitFor(() => expect(routerMock.push).toHaveBeenCalledWith('/mypage/claims'));
+    expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: expect.arrayContaining(['claims']),
+      refetchType: 'all',
+    });
+    expect(queryClientMock.invalidateQueries.mock.invocationCallOrder[0] ?? Infinity).toBeLessThan(
+      routerMock.push.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it('loads later server pages for claims and points instead of treating the first page as complete', async () => {
+    const point = {
+      id: 'point-1',
+      description: '적립',
+      amount: 100,
+      occurredAt: new Date().toISOString(),
+      expiresAt: null,
+    };
+    vi.mocked(useMyPageData).mockReturnValue({
+      data: {
+        ...myPageData,
+        claimsPage: { items: [claim], page: 0, pageSize: 20, totalCount: 21 },
+        points: [point],
+        pointsPage: { items: [point], page: 0, pageSize: 20, totalCount: 21 },
+        pointsBalance: 100,
+      },
+      isPending: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as never);
+
+    const claimsView = render(<MyPageScreen section="claims" />);
+    expect(screen.getByText('1 / 21건 조회')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '신청 내역 더 보기' }));
+    await waitFor(() => expect(apiMocks.listClaimPage).toHaveBeenCalledWith(1, 20));
+    claimsView.unmount();
+
+    render(<MyPageScreen section="points" />);
+    expect(screen.getByText('1 / 21건 조회')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '적립금 내역 더 보기' }));
+    await waitFor(() => expect(apiMocks.listPointPage).toHaveBeenCalledWith(1, 20));
+  });
+
+  it('loads later order pages in the claim application order selector', async () => {
+    vi.mocked(useMyPageData).mockReturnValue({
+      data: {
+        ...myPageData,
+        buyerOrderPage: { items: [order], page: 0, pageSize: 20, totalCount: 21 },
+      },
+      isPending: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as never);
+    render(<MyPageScreen section="claim-new" />);
+
+    expect(screen.getByText('1 / 21건 조회')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '신청 대상 주문 더 보기' }));
+    await waitFor(() => expect(apiMocks.listOrderDetailsPage).toHaveBeenCalledWith(1, 20));
+  });
+
+  it('shows paused coupons in a separate state instead of counting them as used or expired', () => {
+    const pausedCoupon: Coupon = {
+      id: 'coupon-paused',
+      name: '중지된 쿠폰',
+      discountType: 'amount',
+      discountValue: 1000,
+      minOrderAmount: 0,
+      expiresAt: '2099-12-31T23:59:00+09:00',
+      isUsed: false,
+      status: 'paused',
+    };
+    vi.mocked(useMyPageData).mockReturnValue({
+      data: { ...myPageData, coupons: [pausedCoupon] },
+      isPending: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as never);
+    render(<MyPageScreen section="coupons" />);
+
+    const couponTabs = screen.getByRole('group', { name: '쿠폰 상태' });
+    expect(
+      within(couponTabs).getByRole('button', { name: /사용 완료 · 만료0/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(within(couponTabs).getByRole('button', { name: /사용 중지1/ }));
+    expect(screen.getByText('중지된 쿠폰')).toBeInTheDocument();
+    expect(screen.getAllByText('사용 중지')).toHaveLength(2);
+  });
+
+  it('discards a claim refund account verification response after account input changes', async () => {
+    apiConfigMock.mode = 'real';
+    let resolveVerification: ((valid: boolean) => void) | undefined;
+    apiMocks.verifyRefundAccount.mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        resolveVerification = resolve;
+      }),
+    );
+    const payableOrder = {
+      ...order,
+      status: 'paid' as const,
+      claimCancelEligible: true,
+      refundAccountRequired: true,
+    };
+    vi.mocked(useMyPageData).mockReturnValue({
+      data: { ...myPageData, orders: [payableOrder] },
+      isPending: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as never);
+    render(
+      <MyPageScreen section="claim-new" itemId={payableOrder.id} preferredClaimType="cancel" />,
+    );
+    await screen.findByRole('combobox', { name: '환불 은행' });
+    fireEvent.change(screen.getByRole('textbox', { name: '환불 계좌번호' }), {
+      target: { value: '12345678' },
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: '예금주' }), {
+      target: { value: '목 회원' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '계좌 확인' }));
+    await waitFor(() =>
+      expect(apiMocks.verifyRefundAccount).toHaveBeenCalledWith(payableOrder.id, {
+        bankCode: '88',
+        accountNumber: '12345678',
+        holderName: '목 회원',
+      }),
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: '환불 계좌번호' }), {
+      target: { value: '87654321' },
+    });
+    resolveVerification?.(true);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('입력 정보가 바뀌었습니다');
+    expect(screen.queryByText('환불 계좌를 확인했습니다.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '신청하기' })).toBeDisabled();
   });
 
   it('limits orders by claim type and clears an order that is no longer eligible', () => {

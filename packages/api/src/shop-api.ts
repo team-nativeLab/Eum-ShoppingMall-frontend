@@ -22,6 +22,7 @@ import type {
   BrandSummary,
   Category,
   Claim,
+  ClaimStatus,
   ClaimSubmitInput,
   CompanyInfo,
   Coupon,
@@ -229,7 +230,9 @@ export type AdminOrderUpdate = Partial<
 export interface AdminOrderMemoUpdate {
   adminMemo: string;
 }
-export type AdminClaimUpdate = Partial<Pick<AdminClaim, 'status' | 'adminMemo'>>;
+export type AdminClaimUpdate = Partial<Pick<AdminClaim, 'adminMemo'>> & {
+  status?: ClaimStatus;
+};
 export type AdminCouponInput = Omit<AdminCoupon, 'id' | 'issuedCount' | 'usedCount'> & {
   id?: string;
 };
@@ -249,6 +252,22 @@ export interface InquirySubmitInput {
   inquiryType?: string;
   contactEmail?: string;
   privacyAgreed?: boolean;
+}
+
+export interface RefundAccountInput {
+  bankCode: string;
+  accountNumber: string;
+  holderName: string;
+}
+
+export interface RefundBank {
+  code: string;
+  name: string;
+}
+
+export interface ClaimCreateItemInput {
+  orderItemId: string;
+  quantity: number;
 }
 
 /** 접수 결과. 비회원 접수는 memberId를 돌려받지 않습니다. */
@@ -446,8 +465,24 @@ export interface ShopApi {
       page?: number,
       options?: RequestOptions,
     ): Promise<PagedResult<BuyerOrderSummary>>;
+    listBuyerDetailsPage?(
+      page?: number,
+      size?: number,
+      options?: RequestOptions,
+    ): Promise<PagedResult<Order>>;
     getBuyerDetail?(orderNo: string, options?: RequestOptions): Promise<BuyerOrderDetail>;
     cancelBuyerOrder?(orderNo: string, options?: RequestOptions): Promise<BuyerOrderDetail>;
+    cancelBuyerOrderWithRefundAccount?(
+      orderNo: string,
+      account: RefundAccountInput,
+      options?: RequestOptions,
+    ): Promise<BuyerOrderDetail>;
+    listRefundBanks?(options?: RequestOptions): Promise<RefundBank[]>;
+    verifyRefundAccount?(
+      orderNo: string,
+      account: RefundAccountInput,
+      options?: RequestOptions,
+    ): Promise<boolean>;
     getById(orderId: string, options?: RequestOptions): Promise<Order>;
     create(input: CreateOrderInput, options?: RequestOptions): Promise<OrderReceipt>;
   };
@@ -480,6 +515,18 @@ export interface ShopApi {
       options?: RequestOptions,
     ): Promise<{ order: AdminOrder; claim: AdminClaim }>;
     listByMember(memberId: string, options?: RequestOptions): Promise<Claim[]>;
+    listBuyerPage?(
+      page?: number,
+      size?: number,
+      options?: RequestOptions,
+    ): Promise<PagedResult<Claim>>;
+    getBuyerById?(claimId: string, options?: RequestOptions): Promise<Claim | null>;
+    submitBuyer?(
+      orderNo: string,
+      input: ClaimSubmitInput,
+      refundAccount?: RefundAccountInput,
+      options?: RequestOptions,
+    ): Promise<Claim>;
   };
   coupons: {
     /** Coupons currently eligible for checkout. */
@@ -498,6 +545,12 @@ export interface ShopApi {
   };
   points: {
     list(options?: RequestOptions): Promise<Point[]>;
+    listBuyerPage?(
+      page?: number,
+      size?: number,
+      options?: RequestOptions,
+    ): Promise<PagedResult<Point>>;
+    getBuyerBalance?(options?: RequestOptions): Promise<number>;
     adminList(options?: RequestOptions): Promise<AdminPoint[]>;
     adjustAdmin(
       input: { memberId: string; amount: number; reason: string; expiresAt: string | null },
@@ -545,7 +598,7 @@ export interface ShopApi {
      */
     submit(input: InquirySubmitInput, options?: RequestOptions): Promise<InquirySubmitResult>;
     listByMember(memberId: string, options?: RequestOptions): Promise<Inquiry[]>;
-    listBuyerPage?(memberId: string, options?: RequestOptions): Promise<PagedResult<Inquiry>>;
+    listBuyerPage?(options?: RequestOptions): Promise<PagedResult<Inquiry>>;
     getBuyerById?(inquiryId: string, memberId: string, options?: RequestOptions): Promise<Inquiry>;
     adminList(options?: RequestOptions): Promise<AdminInquiry[]>;
     adminListPage(

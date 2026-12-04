@@ -236,6 +236,228 @@ function adminSupplierResponse(overrides: Record<string, unknown> = {}) {
 }
 
 describe('real ShopApi stubs', () => {
+  it('uses buyer refund, claim, coupon, point, and event endpoints with validated data', async () => {
+    const paths: string[] = [];
+    const coupon = {
+      id: 3,
+      couponId: 8,
+      name: '신규 쿠폰',
+      discountType: 'AMOUNT',
+      discountValue: 1000,
+      maxDiscountAmount: null,
+      minOrderAmount: 0,
+      expiresAt: '2026-12-31T23:59:00+09:00',
+      status: 'AVAILABLE',
+    };
+    const event = {
+      id: 4,
+      title: '이벤트',
+      subtitle: '',
+      status: 'ONGOING',
+      startAt: '2026-12-01T00:00:00+09:00',
+      endAt: '2026-12-31T23:59:00+09:00',
+      eyebrow: '',
+      heroTitle: ['이벤트'],
+      heroDescription: '',
+      body: '',
+      sections: [],
+      searchKeyword: '',
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = new URL(String(input));
+      paths.push(`${url.pathname}${url.search}`);
+      let data: unknown = [];
+      if (url.pathname === '/api/v1/refund-banks') data = [{ code: '88', name: '신한은행' }];
+      if (url.pathname.endsWith('/refund-account/verify')) data = { valid: false };
+      if (url.pathname === '/api/v1/me/claims')
+        data = { content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 };
+      if (url.pathname === '/api/v1/me/coupons') data = [coupon];
+      if (url.pathname === '/api/v1/me/coupons/offers')
+        data = [
+          {
+            id: 8,
+            name: '신규 쿠폰',
+            discountType: 'AMOUNT',
+            discountValue: 1000,
+            maxDiscountAmount: null,
+            minOrderAmount: 0,
+            expiresAt: '2026-12-31T23:59:00+09:00',
+            issueMethod: 'DOWNLOAD',
+            acquired: false,
+          },
+        ];
+      if (url.pathname === '/api/v1/me/points')
+        data = {
+          balance: 2500,
+          history: { content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 },
+        };
+      if (url.pathname === '/api/v1/events') data = [event];
+      return new Response(JSON.stringify({ success: true, code: 'SUCCESS', message: 'OK', data }), {
+        status: 200,
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer web-member' },
+    );
+    await expect(api.orders.listRefundBanks?.()).resolves.toEqual([
+      { code: '88', name: '신한은행' },
+    ]);
+    await expect(
+      api.orders.verifyRefundAccount?.('EUM-123', {
+        bankCode: '88',
+        accountNumber: '12345678',
+        holderName: '홍길동',
+      }),
+    ).resolves.toBe(false);
+    await expect(api.claims.listBuyerPage?.()).resolves.toMatchObject({ items: [], page: 0 });
+    await expect(api.coupons.historyList()).resolves.toMatchObject([
+      { id: '3', status: 'available' },
+    ]);
+    await expect(api.coupons.availableList()).resolves.toMatchObject([
+      { id: '8', issueMethod: 'download', isAcquired: false },
+    ]);
+    await expect(api.points.getBuyerBalance?.()).resolves.toBe(2500);
+    await expect(api.points.list()).resolves.toEqual([]);
+    await expect(api.events.list()).resolves.toMatchObject([{ id: '4', status: 'ongoing' }]);
+    expect(paths).toContain('/api/v1/me/claims?page=0&size=20&sort=requestedAt%2Cdesc');
+    expect(fetchMock.mock.calls.every(([, init]) => init?.credentials === 'omit')).toBe(true);
+  });
+
+  it('preserves buyer page metadata and sends requested zero-based page and size', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      const page = Number(url.searchParams.get('page'));
+      const size = Number(url.searchParams.get('size'));
+      const data = url.pathname.endsWith('/points')
+        ? {
+            balance: 500,
+            history: {
+              content: [],
+              page,
+              size,
+              totalElements: 27,
+              totalPages: Math.ceil(27 / size),
+            },
+          }
+        : { content: [], page, size, totalElements: 27, totalPages: Math.ceil(27 / size) };
+      return rawJsonResponse({ success: true, code: 'SUCCESS', message: 'OK', data }, 200);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer web-member' },
+    );
+
+    await expect(api.claims.listBuyerPage?.(1, 7)).resolves.toMatchObject({
+      page: 1,
+      pageSize: 7,
+      totalCount: 27,
+    });
+    await expect(api.points.listBuyerPage?.(2, 9)).resolves.toMatchObject({
+      page: 2,
+      pageSize: 9,
+      totalCount: 27,
+    });
+    expect(
+      fetchMock.mock.calls.map(([input]) => new URL(String(input)).searchParams.get('page')),
+    ).toEqual(['1', '2']);
+  });
+
+  it('finds buyer claim details across server-reported pages', async () => {
+    const responseClaim = (id: number) => ({
+      id,
+      orderNo: 'EUM-CLAIM-1',
+      type: 'RETURN',
+      status: 'PROCESSING',
+      reason: '상품 불량',
+      description: '상세 설명',
+      items: [
+        {
+          orderItemId: 10,
+          productId: 12,
+          skuId: 120,
+          productName: '안전화',
+          optionName: '270',
+          orderPrice: 25000,
+          quantity: 1,
+        },
+      ],
+      returnMethod: 'DIRECT',
+      returnAddress: null,
+      attachments: [],
+      requestedAt: '2026-12-01T09:00:00+09:00',
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      const page = Number(url.searchParams.get('page'));
+      const content = page === 0 ? [responseClaim(70)] : [responseClaim(81)];
+      return rawJsonResponse(
+        {
+          success: true,
+          code: 'SUCCESS',
+          message: 'OK',
+          data: { content, page, size: 20, totalElements: 21, totalPages: 2 },
+        },
+        200,
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer web-member' },
+    );
+
+    await expect(api.claims.getBuyerById?.('81')).resolves.toMatchObject({
+      id: '81',
+      items: [
+        {
+          productId: '12',
+          skuId: '120',
+          productName: '안전화',
+          optionName: '270',
+          unitPrice: 25000,
+        },
+      ],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(
+      fetchMock.mock.calls.map(([input]) => new URL(String(input)).searchParams.get('page')),
+    ).toEqual(['0', '1']);
+  });
+
+  it('marks a successful claim response with malformed data as unconfirmed', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        rawJsonResponse({ success: true, code: 'SUCCESS', message: 'OK' }, 201),
+      )
+      .mockResolvedValueOnce(
+        rawJsonResponse({ success: true, code: 'SUCCESS', message: 'OK', data: {} }, 201),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer web-member' },
+    );
+    const input = {
+      orderId: 'EUM-1',
+      type: 'cancel' as const,
+      reason: '주문 변경',
+      description: '주문 취소 요청',
+      items: [],
+    };
+    await expect(api.claims.submitBuyer?.('EUM-1', input)).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+      status: 201,
+    });
+    await expect(api.claims.submitBuyer?.('EUM-1', input)).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+      serverCode: 'CLAIM_ACCEPTED_UNVERIFIED',
+    });
+  });
+
   it('maps buyer orders and sends cancel only through the cancellable endpoint', async () => {
     const summary = {
       orderNo: 'EUM-123',
@@ -247,8 +469,10 @@ describe('real ShopApi stubs', () => {
     };
     const detail = {
       ...summary,
+      refundAccountRequired: false,
       itemAmount: 10000,
       discountAmount: 0,
+      pointsUsed: 0,
       shippingFee: 5000,
       shippingAddress: {
         recipient: '홍길동',
@@ -268,6 +492,7 @@ describe('real ShopApi stubs', () => {
           optionName: 'L',
           orderPrice: 10000,
           quantity: 1,
+          returnedQuantity: 0,
           status: 'ORDERED',
         },
       ],
@@ -319,6 +544,59 @@ describe('real ShopApi stubs', () => {
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer member-access');
       expect(init?.credentials).toBe('omit');
     }
+  });
+
+  it('wraps the refund account in the OrderCancelRequest body', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      rawJsonResponse(
+        {
+          success: true,
+          code: 'SUCCESS',
+          message: 'OK',
+          data: {
+            orderNo: 'EUM-CANCEL-1',
+            status: 'CANCEL_REQUESTED',
+            orderName: '안전모',
+            totalAmount: 12000,
+            createdAt: '2026-12-01T09:00:00+09:00',
+            cancellable: false,
+            refundAccountRequired: true,
+            itemAmount: 12000,
+            discountAmount: 0,
+            pointsUsed: 0,
+            shippingFee: 0,
+            shippingAddress: null,
+            courier: null,
+            trackingNumber: null,
+            items: [],
+          },
+        },
+        200,
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer web-member' },
+    );
+
+    await expect(
+      api.orders.cancelBuyerOrderWithRefundAccount?.('EUM-CANCEL-1', {
+        bankCode: '88',
+        accountNumber: '12345678',
+        holderName: '홍길동',
+      }),
+    ).resolves.toMatchObject({ status: 'CANCEL_REQUESTED' });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      refundAccount: {
+        bankCode: '88',
+        accountNumber: '12345678',
+        holderName: '홍길동',
+      },
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      'https://api.example.test/api/v1/orders/EUM-CANCEL-1/cancel',
+    );
   });
 
   it('maps public buyer reviews, summaries, and questions', async () => {
@@ -1746,6 +2024,37 @@ describe('real ShopApi stubs', () => {
       categories: [{ value: '2', label: '안전용품', count: 1 }],
     });
     await expect(api.search.recommendedKeywords()).resolves.toEqual(['안전모']);
+  });
+
+  it('maps buyer event list and detail from the public endpoints', async () => {
+    const event = {
+      id: 4,
+      title: '이벤트',
+      subtitle: '',
+      status: 'ONGOING',
+      startAt: '2026-12-01T00:00:00+09:00',
+      endAt: '2026-12-31T23:59:00+09:00',
+      eyebrow: '',
+      heroTitle: ['이벤트'],
+      heroDescription: '',
+      body: '',
+      sections: [],
+      searchKeyword: '',
+    };
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL) =>
+        new Response(
+          JSON.stringify({ success: true, data: String(input).endsWith('/4') ? event : [event] }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.events.list()).resolves.toMatchObject([{ id: '4', status: 'ongoing' }]);
+    await expect(api.events.getById('4')).resolves.toMatchObject({ id: '4', title: '이벤트' });
   });
 
   it('maps Admin events from server status and omits status from write payloads', async () => {
@@ -4357,8 +4666,10 @@ describe('real ShopApi orders.create', () => {
       totalAmount: 15000,
       createdAt: '2026-12-01T10:00:00+09:00',
       cancellable: false,
+      refundAccountRequired: false,
       itemAmount: 12000,
       discountAmount: 0,
+      pointsUsed: 0,
       shippingFee: 3000,
       shippingAddress: null,
       courier: null,

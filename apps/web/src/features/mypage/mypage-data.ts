@@ -32,11 +32,15 @@ export interface MyPageData {
   member: BuyerSessionMember | null;
   buyerOrders?: BuyerOrderSummary[] | PagedResult<BuyerOrderSummary>;
   buyerOrderDetail?: BuyerOrderDetail | null;
+  buyerOrderPage?: PagedResult<Order>;
+  claimsPage?: PagedResult<Claim>;
+  pointsPage?: PagedResult<Point>;
   orders: Order[];
   claims: Claim[];
   coupons: Coupon[];
   couponOffers: CouponOffer[];
   points: Point[];
+  pointsBalance?: number;
   addresses: Address[];
   products: Product[];
   unavailableProductIds: string[];

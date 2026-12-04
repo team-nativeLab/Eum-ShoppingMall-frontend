@@ -67,6 +67,8 @@ import type {
   AdminShopEvent,
   AdminOrder,
   AdminClaim,
+  ClaimStatus,
+  Claim,
   ClaimSubmitInput,
   AdminShopSettings,
   AdminFaq,
@@ -764,11 +766,16 @@ export function createMockApi(
       now: new Date(),
     });
   };
-  const claims: AdminClaim[] = structuredClone(mockClaims).map((claim) => ({
-    ...claim,
-    adminMemo: '',
-    statusHistory: [{ status: claim.status, occurredAt: claim.requestedAt, note: '요청 접수' }],
-  }));
+  const claims: AdminClaim[] = structuredClone(mockClaims)
+    .filter((claim): claim is Claim & { status: ClaimStatus } => claim.status !== 'withdrawn')
+    .map((claim) => ({
+      ...claim,
+      adminMemo: '',
+      statusHistory: [{ status: claim.status, occurredAt: claim.requestedAt, note: '요청 접수' }],
+    }));
+  const withdrawnBuyerClaims = structuredClone(
+    mockClaims.filter((claim) => claim.status === 'withdrawn'),
+  );
   const events: AdminShopEvent[] = structuredClone(mockEvents).map((event, index) => ({
     ...event,
     isVisible: true,
@@ -2517,12 +2524,13 @@ export function createMockApi(
         const memberOrderIds = new Set(
           orders.filter((order) => order.memberId === memberId).map((order) => order.id),
         );
-        return respondList(
-          claims
+        const buyerClaims = [
+          ...claims
             .filter((claim) => memberOrderIds.has(claim.orderId))
             .map(({ adminMemo: _adminMemo, statusHistory: _statusHistory, ...claim }) => claim),
-          options,
-        );
+          ...withdrawnBuyerClaims.filter((claim) => memberOrderIds.has(claim.orderId)),
+        ];
+        return respondList(buyerClaims, options);
       },
     },
     coupons: {

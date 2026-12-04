@@ -633,6 +633,8 @@ export type OrderStatus =
 
 /** 주문 상품 한 줄 */
 export interface OrderLine {
+  orderItemId?: string;
+  remainingQuantity?: number;
   productId: string;
   productName: string;
   unitPrice: number;
@@ -657,6 +659,9 @@ export interface Order {
   discountTotal: number;
   pointUsed: number;
   paymentTotal: number;
+  refundAccountRequired?: boolean;
+  claimCancelEligible?: boolean;
+  claimReturnEligible?: boolean;
   shippingAddress: Address;
   trackingCarrier?: string | null;
   trackingNumber?: string | null;
@@ -684,8 +689,10 @@ export interface BuyerOrderSummary {
 }
 
 export interface BuyerOrderDetail extends BuyerOrderSummary {
+  refundAccountRequired: boolean;
   itemAmount: number;
   discountAmount: number;
+  pointsUsed: number;
   shippingFee: number;
   shippingAddress: {
     recipient: string;
@@ -704,6 +711,7 @@ export interface BuyerOrderDetail extends BuyerOrderSummary {
     optionName: string;
     orderPrice: number;
     quantity: number;
+    returnedQuantity: number;
   }[];
 }
 
@@ -892,8 +900,11 @@ export interface AdminApiPage<T> {
 /** 취소·반품·교환 유형 */
 export type ClaimType = 'cancel' | 'return' | 'exchange';
 
-/** 취소·반품·교환 처리 상태 */
+/** 관리자 취소·반품·교환 처리 상태 */
 export type ClaimStatus = 'requested' | 'processing' | 'completed' | 'rejected';
+
+/** 구매자 신청 내역에 표시되는 상태 */
+export type BuyerClaimStatus = ClaimStatus | 'withdrawn';
 
 export type ClaimReturnMethod = 'pickup' | 'direct';
 
@@ -913,7 +924,7 @@ export interface Claim {
   id: string;
   orderId: string;
   type: ClaimType;
-  status: ClaimStatus;
+  status: BuyerClaimStatus;
   reason: string;
   description?: string;
   items?: {
@@ -921,6 +932,9 @@ export interface Claim {
     quantity: number;
     skuId?: string | null;
     optionLabel?: string | null;
+    productName?: string;
+    optionName?: string;
+    unitPrice?: number;
   }[];
   returnMethod?: ClaimReturnMethod;
   returnAddress?: ClaimReturnAddress;
@@ -934,15 +948,95 @@ export interface ClaimSubmitInput {
   type: ClaimType;
   reason: string;
   description: string;
-  items: { productId: string; quantity: number; skuId?: string | null }[];
+  items: { productId: string; quantity: number; skuId?: string | null; orderItemId?: string }[];
   returnMethod?: ClaimReturnMethod;
   returnAddress?: ClaimReturnAddress;
   attachments?: ClaimAttachmentMetadata[];
 }
 
-export interface AdminClaim extends Claim {
+export interface AdminClaim extends Omit<Claim, 'status'> {
+  status: ClaimStatus;
   adminMemo: string;
   statusHistory: { status: ClaimStatus; occurredAt: string; note: string }[];
+}
+
+/** Swagger AdminClaimResponse wire enum. */
+export type AdminClaimResponseStatus =
+  'REQUESTED' | 'PROCESSING' | 'COMPLETED' | 'REJECTED' | 'WITHDRAWN';
+export type AdminClaimResponseType = 'CANCEL' | 'RETURN' | 'EXCHANGE';
+export type AdminClaimResponseReturnMethod = 'PICKUP' | 'DIRECT';
+
+export interface AdminClaimResponseReturnAddress {
+  recipient?: string;
+  recipientPhone?: string;
+  zipCode?: string;
+  address?: string;
+  addressDetail?: string | null;
+}
+
+export interface AdminClaimResponseAttachment {
+  fileName?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+}
+
+export interface AdminClaimResponseStatusHistory {
+  status?: string;
+  occurredAt?: string;
+  note?: string;
+}
+
+/** Swagger AdminClaimResponse wire DTO. */
+export interface AdminClaimResponse {
+  id?: number;
+  orderId?: number;
+  orderNo?: string;
+  memberId?: number;
+  type?: AdminClaimResponseType;
+  status?: AdminClaimResponseStatus;
+  reason?: string;
+  description?: string;
+  items?: {
+    orderItemId?: number;
+    productId?: number;
+    skuId?: number;
+    productName?: string;
+    optionName?: string;
+    orderPrice?: number;
+    quantity?: number;
+    exchangeSkuId?: number | null;
+    exchangeOptionName?: string | null;
+  }[];
+  returnMethod?: AdminClaimResponseReturnMethod | null;
+  returnAddress?: AdminClaimResponseReturnAddress | null;
+  returnCourier?: string | null;
+  returnTrackingNumber?: string | null;
+  exchangeCourier?: string | null;
+  exchangeTrackingNumber?: string | null;
+  attachments?: AdminClaimResponseAttachment[];
+  adminMemo?: string;
+  shippingFee?: number;
+  refundAmount?: number;
+  refundPoints?: number;
+  couponDiscountShare?: number;
+  shippingFeeRefund?: number;
+  restock?: boolean | null;
+  refundStatus?: 'REQUESTED' | 'DONE' | null;
+  requestedAt?: string;
+  completedAt?: string | null;
+  statusHistory?: AdminClaimResponseStatusHistory[] | null;
+}
+
+/** Swagger AdminClaimUpdateRequest wire DTO; not the internal Admin UI mutation model. */
+export type AdminClaimUpdateRequestStatus = 'PROCESSING' | 'REJECTED';
+
+export interface AdminClaimUpdateRequest {
+  status?: AdminClaimUpdateRequestStatus;
+  adminMemo?: string;
+  returnCourier?: string;
+  returnTrackingNumber?: string;
+  exchangeCourier?: string;
+  exchangeTrackingNumber?: string;
 }
 
 /** 쿠폰 */
@@ -957,6 +1051,7 @@ export interface Coupon {
   minOrderAmount: number;
   expiresAt: string;
   isUsed: boolean;
+  status?: 'available' | 'paused' | 'used' | 'expired';
   /** 회원에게 이미 발급된 쿠폰의 운영 카탈로그 ID */
   adminCouponId?: string;
 }

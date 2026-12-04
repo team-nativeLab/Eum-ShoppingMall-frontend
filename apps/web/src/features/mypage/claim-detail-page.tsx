@@ -19,33 +19,34 @@ const CLAIM_STATUS = {
   processing: { label: '처리 중', tone: 'neutral' as const },
   completed: { label: '처리 완료', tone: 'success' as const },
   rejected: { label: '반려', tone: 'danger' as const },
+  withdrawn: { label: '철회', tone: 'outline' as const },
 };
 
 const CLAIM_STEPS = {
-  cancel: ['신청 접수', '취소 확인', '결제 취소', '환불 완료'],
-  return: ['신청 접수', '상품 회수', '상품 검수', '환불 완료'],
-  exchange: ['신청 접수', '상품 회수', '상품 검수', '교환 상품 발송'],
+  cancel: ['신청 접수', '진행 단계', '결과 확인'],
+  return: ['신청 접수', '진행 단계', '결과 확인'],
+  exchange: ['신청 접수', '진행 단계', '결과 확인'],
 } as const;
 
 const CLAIM_PROCESSING_STATE = {
   cancel: {
-    activeStep: 2,
-    description: '결제 취소를 진행하고 있습니다.',
+    activeStep: 1,
+    description: '신청 건을 처리하고 있습니다.',
   },
   return: {
     activeStep: 1,
-    description: '반품 상품 회수를 진행하고 있습니다.',
+    description: '신청 건을 처리하고 있습니다.',
   },
   exchange: {
-    activeStep: 2,
-    description: '회수된 상품을 검수하고 있습니다.',
+    activeStep: 1,
+    description: '신청 건을 처리하고 있습니다.',
   },
 } as const;
 
 function getClaimActiveStep(type: Claim['type'], status: Claim['status']) {
   if (status === 'requested') return 0;
   if (status === 'processing') return CLAIM_PROCESSING_STATE[type].activeStep;
-  if (status === 'completed') return 3;
+  if (status === 'completed') return 2;
   return -1;
 }
 
@@ -75,7 +76,10 @@ function ClaimDetailContent({
   const activeStep = getClaimActiveStep(claim.type, claim.status);
   const requestedAt = formatMyPageDate(claim.requestedAt);
   const shippingAddress = availableOrder?.shippingAddress;
-  const recoveryAddress = [shippingAddress?.address1, shippingAddress?.address2]
+  const recoveryAddress = [
+    claim.returnAddress?.address1 ?? shippingAddress?.address1,
+    claim.returnAddress?.address2 ?? shippingAddress?.address2,
+  ]
     .filter(Boolean)
     .join(' ');
   return (
@@ -141,19 +145,44 @@ function ClaimDetailContent({
                 </NoticeInline>
               ) : null}
               <ul className="mt-12 space-y-8">
-                {availableOrder?.lines.map((line) => (
-                  <li
-                    key={`${line.productId}-${line.productName}`}
-                    className="flex flex-wrap justify-between gap-8 text-body-s"
-                  >
-                    <span>{line.productName}</span>
-                    <span className="text-text-2">
-                      {line.quantity.toLocaleString('ko-KR')}개 ·{' '}
-                      {formatMyPagePrice(line.unitPrice)}
-                    </span>
-                  </li>
-                ))}
-                {!availableOrder ? (
+                {claim.items?.length
+                  ? claim.items.map((item) => {
+                      const orderLine = availableOrder?.lines.find(
+                        (line) => line.productId === item.productId,
+                      );
+                      return (
+                        <li
+                          key={`${claim.id}-${item.productId}-${item.skuId ?? ''}`}
+                          className="flex flex-wrap justify-between gap-8 text-body-s"
+                        >
+                          <span>
+                            {item.productName ?? orderLine?.productName ?? '상품 정보 미제공'}
+                            {item.optionName ? ` · ${item.optionName}` : ''}
+                          </span>
+                          <span className="text-text-2">
+                            {item.quantity.toLocaleString('ko-KR')}개
+                            {item.unitPrice !== undefined
+                              ? ` · ${formatMyPagePrice(item.unitPrice)}`
+                              : orderLine
+                                ? ` · ${formatMyPagePrice(orderLine.unitPrice)}`
+                                : ''}
+                          </span>
+                        </li>
+                      );
+                    })
+                  : availableOrder?.lines.map((line) => (
+                      <li
+                        key={`${line.productId}-${line.productName}`}
+                        className="flex flex-wrap justify-between gap-8 text-body-s"
+                      >
+                        <span>{line.productName}</span>
+                        <span className="text-text-2">
+                          {line.quantity.toLocaleString('ko-KR')}개 ·{' '}
+                          {formatMyPagePrice(line.unitPrice)}
+                        </span>
+                      </li>
+                    ))}
+                {!availableOrder && !claim.items?.length ? (
                   <li className="text-body-s text-text-3">
                     {orderLookupFailed
                       ? isOrderApiUnimplemented
@@ -187,9 +216,11 @@ function ClaimDetailContent({
           <h2 id="claim-progress-heading" className="text-label-l">
             처리 현황
           </h2>
-          {claim.status === 'rejected' ? (
+          {claim.status === 'rejected' || claim.status === 'withdrawn' ? (
             <div className="mt-20 rounded-8 bg-danger-tint p-16">
-              <p className="text-label-m text-danger">신청이 반려되었습니다.</p>
+              <p className="text-label-m text-danger">
+                {claim.status === 'rejected' ? '신청이 반려되었습니다.' : '신청이 철회되었습니다.'}
+              </p>
               <p className="mt-8 text-body-s text-text-2">
                 자세한 내용은 1:1 문의를 이용해 주세요.
               </p>
@@ -267,7 +298,13 @@ function ClaimDetailContent({
             </div>
             <div>
               <dt className="text-caption text-text-3">회수 방법</dt>
-              <dd className="mt-4 text-body-s">정보 미제공</dd>
+              <dd className="mt-4 text-body-s">
+                {claim.returnMethod === 'pickup'
+                  ? '방문 회수 요청'
+                  : claim.returnMethod === 'direct'
+                    ? '직접 발송'
+                    : '정보 미제공'}
+              </dd>
             </div>
           </dl>
           {claim.type === 'exchange' ? (
@@ -278,7 +315,7 @@ function ClaimDetailContent({
         </section>
       ) : null}
       <NoticeInline className="mt-20">
-        상태와 환불 정보는 목 데모 데이터입니다. 실제 회수·환불 처리는 진행되지 않습니다.
+        신청 상태는 서버 응답입니다. 회수와 환불 결과는 별도 처리 상태를 확인해 주세요.
       </NoticeInline>
       <div className="mt-24 flex flex-col items-start gap-12 sm:flex-row sm:items-center">
         <Link
@@ -320,8 +357,11 @@ export function ClaimDetailPage({ claimId }: { claimId: string }) {
     queryFn: async ({ signal }): Promise<ClaimDetailData | null> => {
       if (!member?.id) return null;
       const api = await getShopApi();
-      const claims = await api.claims.listByMember(member.id, { signal });
-      const claim = claims.find((candidate) => candidate.id === claimId);
+      const claim = api.claims.getBuyerById
+        ? await api.claims.getBuyerById(claimId, { signal })
+        : (await api.claims.listByMember(member.id, { signal })).find(
+            (candidate) => candidate.id === claimId,
+          );
       if (!claim) return null;
 
       let orderResult: ClaimOrderResult;
