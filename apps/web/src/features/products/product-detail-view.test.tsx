@@ -19,6 +19,7 @@ const detailMocks = vi.hoisted(() => ({
   recordRecent: vi.fn(),
   routerPush: vi.fn(),
   productReviewsSection: vi.fn(),
+  questionsQuery: vi.fn(),
   apiMode: 'mock',
   member: null as null | { id: string },
   memberStatus: 'ready',
@@ -74,8 +75,8 @@ vi.mock('./product-carousel', () => ({
   ),
 }));
 vi.mock('./product-reviews-section', () => ({
-  ProductReviewsSection: () => {
-    detailMocks.productReviewsSection();
+  ProductReviewsSection: (props: unknown) => {
+    detailMocks.productReviewsSection(props);
     return <section />;
   },
 }));
@@ -85,11 +86,7 @@ vi.mock('./use-related-products-query', () => ({
   useRelatedProductsQuery: detailMocks.relatedQuery,
 }));
 vi.mock('./use-product-questions-query', () => ({
-  useProductQuestionsQuery: () => ({
-    data: { items: [], page: 0, pageSize: 20, totalCount: 0 },
-    isPending: false,
-    isError: false,
-  }),
+  useProductQuestionsQuery: detailMocks.questionsQuery,
 }));
 
 const testProduct: Product = {
@@ -217,6 +214,14 @@ beforeEach(() => {
   detailMocks.recordRecent.mockReset();
   detailMocks.routerPush.mockReset();
   detailMocks.productReviewsSection.mockReset();
+  detailMocks.questionsQuery.mockReset();
+  detailMocks.questionsQuery.mockReturnValue({
+    data: { items: [], page: 0, pageSize: 20, totalCount: 0 },
+    isPending: false,
+    isError: false,
+    sessionStatus: 'ready',
+    refreshSession: vi.fn(),
+  });
   vi.stubGlobal('IntersectionObserver', TestIntersectionObserver);
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
     configurable: true,
@@ -559,6 +564,83 @@ describe('ProductDetailView category links', () => {
 });
 
 describe('ProductDetailView API detail', () => {
+  it('hides cached inquiry content while session restoration fails and offers recovery', async () => {
+    const refreshSession = vi.fn();
+    detailMocks.productQuery.mockReturnValue({
+      data: apiProductDetail,
+      isPending: false,
+      isError: false,
+    });
+    detailMocks.questionsQuery.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: 'private-question',
+            authorName: '회원',
+            title: '이전 비밀 문의',
+            body: '이전 회원 문의 본문',
+            answer: '이전 회원 답변',
+            isPrivate: true,
+            status: 'answered',
+          },
+        ],
+        page: 0,
+        pageSize: 1,
+        totalCount: 1,
+      },
+      isPending: false,
+      isError: false,
+      sessionStatus: 'error',
+      refreshSession,
+    });
+
+    render(<ProductDetailView productId="12" />);
+
+    expect(
+      screen.getByText('회원 상태를 확인하지 못해 상품 문의를 표시할 수 없습니다.'),
+    ).toHaveAttribute('role', 'alert');
+    expect(screen.queryByText('이전 회원 문의 본문')).not.toBeInTheDocument();
+    expect(screen.queryByText('이전 회원 답변')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '다시 확인' }));
+    expect(refreshSession).toHaveBeenCalledOnce();
+  });
+
+  it('hides the prior member inquiry while session refresh is loading', () => {
+    detailMocks.productQuery.mockReturnValue({
+      data: apiProductDetail,
+      isPending: false,
+      isError: false,
+    });
+    detailMocks.questionsQuery.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: 'private-question',
+            authorName: '회원 A',
+            title: '이전 비밀 문의',
+            body: '회원 A 문의 본문',
+            answer: '회원 A 답변',
+            isPrivate: true,
+            status: 'answered',
+          },
+        ],
+        page: 0,
+        pageSize: 1,
+        totalCount: 1,
+      },
+      isPending: false,
+      isError: false,
+      sessionStatus: 'loading',
+      refreshSession: vi.fn(),
+    });
+
+    render(<ProductDetailView productId="12" />);
+
+    expect(screen.getByText('회원 상태를 확인하고 있습니다.')).toHaveAttribute('role', 'status');
+    expect(screen.queryByText('회원 A 문의 본문')).not.toBeInTheDocument();
+    expect(screen.queryByText('회원 A 답변')).not.toBeInTheDocument();
+  });
+
   it('shows server detail values and guides clicks for unavailable API actions', async () => {
     const user = userEvent.setup();
     detailMocks.productQuery.mockReturnValue({
@@ -567,7 +649,12 @@ describe('ProductDetailView API detail', () => {
       isError: false,
     });
     render(<ProductDetailView productId="12" />);
-    expect(detailMocks.productReviewsSection).not.toHaveBeenCalled();
+    expect(detailMocks.productReviewsSection).toHaveBeenCalledWith({
+      productId: '12',
+      reviewCount: apiProductDetail.reviewCount,
+      sectionId: 'product-tab-reviews',
+      brand: apiProductDetail.brand,
+    });
 
     expect(screen.getByRole('heading', { name: 'API 안전모' })).toBeInTheDocument();
     expect(screen.getByText('서버 요약')).toBeInTheDocument();
@@ -583,11 +670,6 @@ describe('ProductDetailView API detail', () => {
     );
     await user.click(reviewsTab);
     expect(reviewsTab).toHaveAttribute('aria-current', 'location');
-    expect(
-      screen
-        .getAllByRole('status')
-        .filter((status) => status.textContent === '상품 리뷰 기능은 준비 중입니다.'),
-    ).toHaveLength(1);
 
     await user.click(screen.getByRole('button', { name: '옵션 선택' }));
     expect(

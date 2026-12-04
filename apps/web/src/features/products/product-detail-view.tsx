@@ -70,7 +70,6 @@ const API_CHECKOUT_NOTICE = '주문 기능은 준비 중입니다.';
 const API_PURCHASE_NOTICE = '상품별 구매 안내는 준비 중입니다.';
 const API_SHIPPING_NOTICE = '상품별 배송·교환·반품 안내는 준비 중입니다.';
 const API_QUESTIONS_NOTICE = '상품 문의 기능은 준비 중입니다.';
-const API_REVIEWS_NOTICE = '상품 리뷰 기능은 준비 중입니다.';
 /** 상세 탭 순서(스크롤 위치에 따라 현재 탭을 고를 때도 이 순서를 씁니다) */
 const DETAIL_TAB_IDS = ['description', 'shipping', 'reviews', 'questions'] as const;
 
@@ -173,6 +172,7 @@ function ApiProductDetailContent({
   const [actionNotice, setActionNotice] = useState('');
   const [shippingNotice, setShippingNotice] = useState('');
   const [questionsNotice, setQuestionsNotice] = useState('');
+  const questionsQuery = useProductQuestionsQuery(product.id);
   const [activeTab, setActiveTab] = useActiveDetailTab(
     useMediaQuery(DESKTOP_QUERY) ? DESKTOP_STICKY_OFFSET_PX : MOBILE_STICKY_OFFSET_PX,
   );
@@ -193,7 +193,6 @@ function ApiProductDetailContent({
   const showUnavailableAction = (message: string) => setActionNotice(message);
   const selectApiTab = (tabId: DetailTab) => {
     setActiveTab(tabId);
-    if (tabId === 'reviews') setActionNotice(API_REVIEWS_NOTICE);
     document
       .getElementById('product-tab-' + tabId)
       ?.scrollIntoView({ behavior: getScrollBehavior(prefersReducedMotion), block: 'start' });
@@ -449,25 +448,12 @@ function ApiProductDetailContent({
             </p>
           </section>
 
-          <section
-            id="product-tab-reviews"
-            aria-labelledby="api-reviews-heading"
-            className="flex scroll-mt-120 flex-col gap-16 lg:scroll-mt-136"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-8">
-              <h2 id="api-reviews-heading" className="text-h3">
-                리뷰 ({product.reviewCount.toLocaleString('ko-KR')})
-              </h2>
-              <Button
-                variant="secondary"
-                size="s"
-                onClick={() => setActionNotice(API_REVIEWS_NOTICE)}
-              >
-                리뷰 전체 보기
-              </Button>
-            </div>
-            <p className="text-body-s text-text-2">리뷰 목록 기능은 아직 연결되지 않았습니다.</p>
-          </section>
+          <ProductReviewsSection
+            productId={product.id}
+            reviewCount={product.reviewCount}
+            sectionId="product-tab-reviews"
+            brand={product.brand}
+          />
 
           <section
             id="product-tab-questions"
@@ -486,9 +472,74 @@ function ApiProductDetailContent({
                 문의 기능 확인
               </Button>
             </div>
-            <p className="mt-16 text-body-s text-text-2">
-              상품 문의 기능은 아직 연결되지 않았습니다.
-            </p>
+            {questionsQuery.sessionStatus === 'loading' ? (
+              <p role="status" className="mt-16 text-body-s text-text-3">
+                회원 상태를 확인하고 있습니다.
+              </p>
+            ) : questionsQuery.sessionStatus === 'error' ? (
+              <div className="mt-16 flex flex-col items-start gap-8">
+                <p role="alert" className="text-body-s text-text-3">
+                  회원 상태를 확인하지 못해 상품 문의를 표시할 수 없습니다.
+                </p>
+                <Button
+                  variant="secondary"
+                  size="s"
+                  onClick={() => void questionsQuery.refreshSession()}
+                >
+                  다시 확인
+                </Button>
+              </div>
+            ) : questionsQuery.isPending ? (
+              <p role="status" className="mt-16 text-body-s text-text-3">
+                상품 문의를 불러오고 있습니다.
+              </p>
+            ) : questionsQuery.isError ? (
+              <div className="mt-16 flex flex-col items-start gap-8">
+                <p role="alert" className="text-body-s text-text-3">
+                  {getApiFailureKind(questionsQuery.error) === 'notImplemented'
+                    ? '상품 문의 조회 기능을 준비하고 있습니다.'
+                    : getApiFailureKind(questionsQuery.error) === 'notFound'
+                      ? '상품 문의를 찾을 수 없습니다.'
+                      : '상품 문의를 불러오지 못했습니다.'}
+                </p>
+                {getApiFailureKind(questionsQuery.error) === 'temporary' ? (
+                  <Button
+                    variant="secondary"
+                    size="s"
+                    onClick={() => void questionsQuery.refetch()}
+                  >
+                    다시 시도
+                  </Button>
+                ) : null}
+              </div>
+            ) : !questionsQuery.data || questionsQuery.data.items.length === 0 ? (
+              <EmptyState
+                icon={PackageOpen}
+                title="등록된 상품 문의가 없습니다"
+                headingLevel="h3"
+                className="mt-16"
+              />
+            ) : (
+              <ul className="mt-16 divide-y divide-line rounded-8 border border-line">
+                {questionsQuery.data.items.map((question) => (
+                  <li key={question.id} className="p-16">
+                    <p className="text-caption text-text-3">
+                      {question.authorName} · {question.isPrivate ? '비밀 문의' : '공개 문의'} ·{' '}
+                      {question.status === 'answered' ? '답변 완료' : '답변 대기'}
+                    </p>
+                    <h3 className="mt-8 text-label-m">{question.title}</h3>
+                    <p className="mt-6 text-body-s whitespace-pre-wrap text-text-2">
+                      {question.body}
+                    </p>
+                    {question.answer ? (
+                      <p className="mt-12 border-l-2 border-line-strong pl-12 text-body-s whitespace-pre-wrap">
+                        {question.answer}
+                      </p>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
             <p
               role="status"
               aria-live="polite"
@@ -1278,7 +1329,24 @@ function ProductDetailContent({
                   문의하기
                 </Link>
               </div>
-              {questionsQuery.isPending ? (
+              {questionsQuery.sessionStatus === 'loading' ? (
+                <p role="status" className="pt-32 text-body-s text-text-3">
+                  회원 상태를 확인하고 있습니다.
+                </p>
+              ) : questionsQuery.sessionStatus === 'error' ? (
+                <div className="flex flex-col items-start gap-8 pt-32">
+                  <p role="alert" className="text-body-s text-text-3">
+                    회원 상태를 확인하지 못해 상품 문의를 표시할 수 없습니다.
+                  </p>
+                  <Button
+                    variant="secondary"
+                    size="s"
+                    onClick={() => void questionsQuery.refreshSession()}
+                  >
+                    다시 확인
+                  </Button>
+                </div>
+              ) : questionsQuery.isPending ? (
                 <p role="status" className="pt-32 text-body-s text-text-3">
                   상품 문의를 불러오고 있습니다.
                 </p>
@@ -1286,7 +1354,7 @@ function ProductDetailContent({
                 <p role="alert" className="pt-32 text-body-s text-text-3">
                   상품 문의를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.
                 </p>
-              ) : questionsQuery.data.items.length === 0 ? (
+              ) : !questionsQuery.data || questionsQuery.data.items.length === 0 ? (
                 <EmptyState
                   icon={PackageOpen}
                   title="등록된 상품 문의가 없습니다"

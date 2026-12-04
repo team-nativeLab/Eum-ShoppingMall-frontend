@@ -497,7 +497,9 @@ export interface CompanyInfo {
   /** 화면에 그대로 보여 주는 고객센터 번호(내선 안내 등 포함 가능) */
   customerCenterPhone: string;
   /** 전화 걸기(tel:) 링크용 번호. 숫자와 +만 씁니다. 없으면 표시 문자열에서 추출합니다. */
-  customerCenterTel: string | null;
+  customerCenterTel?: string | null;
+  /** 견적 문의 이메일. 서버 미설정이면 누락되거나 null일 수 있습니다. */
+  quoteEmail?: string | null;
   /** 고객센터 운영 시간 안내 문구 */
   customerCenterHours: string;
 }
@@ -512,6 +514,8 @@ export interface AdminLegalDocument {
   effectiveAt: string;
   body: string;
   isPublished: boolean;
+  /** 서버가 시행 중이거나 과거 공개 버전을 잠근 경우 true입니다. */
+  locked?: boolean;
 }
 
 /** 장바구니 항목 */

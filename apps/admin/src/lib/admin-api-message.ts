@@ -7,6 +7,9 @@ export function getAdminMutationErrorMessage(
   action: string,
 ): string {
   if (error instanceof ApiError) {
+    if (error.serverCode === 'LEGAL_DOCUMENT_LOCKED') {
+      return '시행 중이거나 공개된 정책 문서는 잠겨 있어 수정할 수 없습니다.';
+    }
     if (error.status === 409) {
       return `다른 요청에서 ${subject}이 변경되어 ${action}하지 못했습니다. 목록을 새로고침한 뒤 다시 시도해 주세요.`;
     }

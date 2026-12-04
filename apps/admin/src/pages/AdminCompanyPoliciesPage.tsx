@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Button } from '@eum/ui/components/Button';
 import { AdminError, AdminLoading, AdminNotice, AdminPageHeader } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
+import { getAdminMutationErrorMessage } from '@/lib/admin-api-message';
 import type { AdminLegalDocument, CompanyInfo, LegalDocumentId } from '@eum/api/types';
 
 const DOCUMENT_OPTIONS: { id: LegalDocumentId; title: string; route: string }[] = [
@@ -23,6 +24,9 @@ const EMPTY_LEGAL: AdminLegalDocument = {
 
 /** 회사 정보와 Web 공개 문서를 관리합니다. */
 export function AdminCompanyPoliciesPage() {
+  const isRealMode =
+    import.meta.env.VITE_API_MODE === 'real' ||
+    (import.meta.env.VITE_API_MODE !== 'mock' && import.meta.env.PROD);
   const queryClient = useQueryClient();
   const [company, setCompany] = useState<CompanyInfo | null>(null);
   const [legalDraft, setLegalDraft] = useState<{
@@ -31,6 +35,8 @@ export function AdminCompanyPoliciesPage() {
   } | null>(null);
   const [documentId, setDocumentId] = useState<LegalDocumentId>('terms');
   const [message, setMessage] = useState('');
+  const [isSavingCompany, setIsSavingCompany] = useState(false);
+  const isSavingCompanyRef = useRef(false);
   const companyQuery = useQuery({
     queryKey: ['admin', 'company-info'],
     queryFn: async ({ signal }) => (await getShopApi()).company.getAdminInfo({ signal }),
@@ -48,6 +54,7 @@ export function AdminCompanyPoliciesPage() {
       ? legalDraft.value
       : (savedLegal ?? { ...EMPTY_LEGAL, id: documentId, title: option?.title ?? '' });
   const updateLegal = (value: AdminLegalDocument) => setLegalDraft({ documentId, value });
+  const isLegalLocked = legal.locked === true;
 
   if (companyQuery.isPending || legalQuery.isPending || !companyValue)
     return <AdminLoading label="회사·정책 정보를 불러오고 있습니다." />;
@@ -64,22 +71,41 @@ export function AdminCompanyPoliciesPage() {
 
   const saveCompany = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSavingCompanyRef.current) return;
+    isSavingCompanyRef.current = true;
+    setIsSavingCompany(true);
     setMessage('');
     try {
-      await (await getShopApi()).company.saveAdminInfo(companyValue);
+      await (
+        await getShopApi()
+      ).company.saveAdminInfo({
+        ...companyValue,
+        ...(isRealMode
+          ? { customerCenterTel: companyValue.customerCenterTel?.trim() || null }
+          : {}),
+      });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin', 'company-info'] }),
         queryClient.invalidateQueries({ queryKey: ['company', 'info'] }),
       ]);
       setMessage(
-        '회사·고객센터 정보를 목 API에 저장했습니다. 같은 mock API 인스턴스를 사용하는 Web 푸터·문의 연락처에서 다시 조회됩니다.',
+        isRealMode
+          ? '회사·고객센터 정보를 서버 API에 저장했습니다.'
+          : '회사·고객센터 정보를 목 API에 저장했습니다. 같은 mock API 인스턴스를 사용하는 Web 푸터·문의 연락처에서 다시 조회됩니다.',
       );
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '회사 정보를 저장하지 못했습니다.');
+      setMessage(getAdminMutationErrorMessage(error, '회사 정보', '저장'));
+    } finally {
+      isSavingCompanyRef.current = false;
+      setIsSavingCompany(false);
     }
   };
   const saveLegal = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isLegalLocked) {
+      setMessage('시행 중이거나 공개된 정책 문서는 잠겨 있어 수정할 수 없습니다.');
+      return;
+    }
     setMessage('');
     try {
       await (await getShopApi()).legalDocuments.saveAdmin(legal);
@@ -88,10 +114,12 @@ export function AdminCompanyPoliciesPage() {
         queryClient.invalidateQueries({ queryKey: ['legal-document', documentId] }),
       ]);
       setMessage(
-        '정책 문서를 목 API에 저장했습니다. 공개 상태면 Web 문서 페이지가 같은 mock API 인스턴스에서 다시 조회합니다.',
+        isRealMode
+          ? '정책 문서를 서버 API에 저장했습니다.'
+          : '정책 문서를 목 API에 저장했습니다. 공개 상태면 Web 문서 페이지가 같은 mock API 인스턴스에서 다시 조회합니다.',
       );
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '정책 문서를 저장하지 못했습니다.');
+      setMessage(getAdminMutationErrorMessage(error, '정책 문서', '저장'));
     }
   };
 
@@ -126,6 +154,7 @@ export function AdminCompanyPoliciesPage() {
       <div className="grid items-start gap-16 xl:grid-cols-[240px_minmax(0,1fr)]">
         <form
           onSubmit={(event) => void saveCompany(event)}
+          aria-busy={isSavingCompany}
           className="rounded-12 border border-line bg-bg p-20 xl:col-span-2"
         >
           <h2 className="text-h3">회사·고객센터 정보</h2>
@@ -136,14 +165,15 @@ export function AdminCompanyPoliciesPage() {
                 <input
                   type={type ?? 'text'}
                   value={String(companyValue[key] ?? '')}
+                  disabled={isSavingCompany}
                   onChange={(event) => setCompany({ ...companyValue, [key]: event.target.value })}
                   className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
                 />
               </label>
             ))}
           </div>
-          <Button type="submit" className="mt-16">
-            회사 정보 저장
+          <Button type="submit" className="mt-16" disabled={isSavingCompany}>
+            {isSavingCompany ? '저장 중…' : '회사 정보 저장'}
           </Button>
         </form>
         <aside className="rounded-12 border border-line bg-bg p-16" aria-label="정책 문서 목록">
@@ -177,11 +207,18 @@ export function AdminCompanyPoliciesPage() {
               {legal.isPublished ? '공개 중' : '비공개'}
             </span>
           </div>
+          {isLegalLocked ? (
+            <AdminNotice tone="warning" className="mt-12">
+              이 문서는 시행 중이거나 공개된 버전이라 잠겨 있습니다. 버전 이력에서 새 버전을
+              등록하는 흐름은 아직 연결되지 않았습니다.
+            </AdminNotice>
+          ) : null}
           <div className="mt-16 grid gap-12 md:grid-cols-2">
             <label className="grid gap-6 text-label-s">
               문서 제목
               <input
                 value={legal.title}
+                disabled={isLegalLocked}
                 onChange={(event) => updateLegal({ ...legal, title: event.target.value })}
                 required
                 maxLength={120}
@@ -192,6 +229,7 @@ export function AdminCompanyPoliciesPage() {
               버전
               <input
                 value={legal.version}
+                disabled={isLegalLocked}
                 onChange={(event) => updateLegal({ ...legal, version: event.target.value })}
                 required
                 maxLength={40}
@@ -204,6 +242,7 @@ export function AdminCompanyPoliciesPage() {
               <input
                 type="date"
                 value={legal.effectiveAt.slice(0, 10)}
+                disabled={isLegalLocked}
                 onChange={(event) => updateLegal({ ...legal, effectiveAt: event.target.value })}
                 required
                 className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
@@ -214,6 +253,7 @@ export function AdminCompanyPoliciesPage() {
             문서 본문
             <textarea
               value={legal.body}
+              disabled={isLegalLocked}
               onChange={(event) => updateLegal({ ...legal, body: event.target.value })}
               required
               maxLength={50000}
@@ -224,11 +264,12 @@ export function AdminCompanyPoliciesPage() {
             <input
               type="checkbox"
               checked={legal.isPublished}
+              disabled={isLegalLocked}
               onChange={(event) => updateLegal({ ...legal, isPublished: event.target.checked })}
             />
             Web에 공개
           </label>
-          <Button type="submit" className="mt-16">
+          <Button type="submit" className="mt-16" disabled={isLegalLocked}>
             정책 문서 저장
           </Button>
         </form>

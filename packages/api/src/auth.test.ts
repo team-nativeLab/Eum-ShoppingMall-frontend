@@ -117,6 +117,12 @@ describe('createRealMemberAuth 회원가입과 이메일 인증', () => {
       String(input).endsWith('/api/v1/me/social-accounts'),
     );
     expect(new Headers(getRequest?.[1]?.headers).get('authorization')).toBe('Bearer memory-token');
+    fetcher.mockImplementationOnce(async () =>
+      envelope([{ provider: 'KAKAO', email: null, linkedAt: '2026-11-02T00:00:00Z' }]),
+    );
+    await expect(getAccounts()).resolves.toEqual([
+      { provider: 'kakao', email: null, linkedAt: '2026-11-02T00:00:00Z' },
+    ]);
     await expect(unlink('kakao')).resolves.toBeUndefined();
     fetcher.mockImplementationOnce(async () =>
       envelope([{ provider: 'OTHER', email: 'a@example.test', linkedAt: '2026-11-01' }]),
@@ -126,6 +132,96 @@ describe('createRealMemberAuth 회원가입과 이메일 인증', () => {
       envelope([{ provider: 'KAKAO', email: 'a@example.test', linkedAt: 'bad', extra: true }]),
     );
     await expect(getAccounts()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('links a social account with the captured Bearer token without refreshing it', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith('/api/v1/auth/login'))
+        return envelope({ accessToken: 'captured-token', expiresIn: 900 });
+      if (String(input).endsWith('/api/v1/me')) return envelope(member('link-member'));
+      return envelope([
+        { provider: 'GOOGLE', email: 'g@example.test', linkedAt: '2026-11-01T00:00:00Z' },
+      ]);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+    const link = requireOptional(auth.linkSocialAccount, 'linkSocialAccount');
+    await auth.login({ email: 'member@example.test', password: 'password' });
+    expect(auth.getAccessTokenSnapshot?.()).toBe('captured-token');
+    fetcher.mockClear();
+
+    await expect(
+      link({
+        provider: 'google',
+        code: 'provider-code',
+        redirectUri: 'https://shop.example.test/auth/callback/google',
+        codeVerifier: 'pkce-verifier',
+        authorization: 'Bearer captured-token',
+      }),
+    ).resolves.toEqual([
+      { provider: 'google', email: 'g@example.test', linkedAt: '2026-11-01T00:00:00Z' },
+    ]);
+    const [input, init] = fetcher.mock.calls[0] ?? [];
+    expect(new URL(String(input)).pathname).toBe('/api/v1/me/social-accounts/google');
+    expect(init?.method).toBe('POST');
+    expect(init?.credentials).toBe('omit');
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer captured-token');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      code: 'provider-code',
+      redirectUri: 'https://shop.example.test/auth/callback/google',
+      codeVerifier: 'pkce-verifier',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    fetcher.mockClear();
+    await link({
+      provider: 'kakao',
+      code: 'provider-code',
+      redirectUri: 'http://localhost:3000/auth/callback/kakao',
+      codeVerifier: 'pkce-verifier',
+      authorization: 'Bearer captured-token',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    fetcher.mockClear();
+    const invalidRedirectUris = [
+      'ftp://localhost/auth/callback/kakao',
+      'http://shop.example.test/auth/callback/kakao',
+      'https://shop.example.test/auth/callback/wrong',
+      'https://shop.example.test/auth/callback/kakao?next=/',
+      'https://shop.example.test/auth/callback/kakao#fragment',
+    ];
+    for (const redirectUri of invalidRedirectUris) {
+      await expect(
+        link({
+          provider: 'kakao',
+          code: 'provider-code',
+          redirectUri,
+          codeVerifier: 'pkce-verifier',
+          authorization: 'Bearer captured-token',
+        }),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+    }
+    await expect(
+      link({
+        provider: 'kakao',
+        code: 'provider-code',
+        redirectUri: 'https://shop.example.test/auth/callback/kakao',
+        codeVerifier: 'pkce-verifier',
+        authorization: '',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      link({
+        provider: 'kakao',
+        code: 'provider-code',
+        redirectUri: 'https://shop.example.test/auth/callback/kakao',
+        codeVerifier: 'pkce-verifier',
+        authorization: 'Bearer other-member-token',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('signup은 동의·인증 토큰만 보내고 쿠키 없이 가입한 뒤 같은 계정으로 자동 로그인해 /me를 돌려줍니다', async () => {
@@ -529,6 +625,158 @@ describe('createRealMemberAuth 회원가입과 이메일 인증', () => {
       status: 500,
       serverCode: 'INTERNAL_ERROR',
     });
+  });
+});
+
+describe('createRealMemberAuth 비밀번호 복구와 변경', () => {
+  it('이메일 찾기는 이름과 전화번호를 unauthenticated POST로 보내고 void 응답을 처리합니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async () => envelope(null));
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+
+    await expect(
+      auth.findEmail?.({ name: ' 홍길동 ', phone: '010-1234-5678' }),
+    ).resolves.toBeUndefined();
+    const [input, init] = fetcher.mock.calls[0] ?? [];
+    expect(new URL(String(input)).pathname).toBe('/api/v1/auth/find-email');
+    expect(init?.method).toBe('POST');
+    expect(init?.credentials).toBe('omit');
+    expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    expect(JSON.parse(String(init?.body))).toEqual({ name: '홍길동', phone: '010-1234-5678' });
+
+    fetcher.mockClear();
+    for (const invalidPhone of [
+      'abc',
+      '010--1234-5678',
+      '010-12-34-5678',
+      '-01012345678',
+      '01012345678-',
+    ]) {
+      await expect(auth.findEmail?.({ name: '홍길동', phone: invalidPhone })).rejects.toMatchObject(
+        { code: 'VALIDATION' },
+      );
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('reset 요청은 정규화된 이메일만 쿠키 없이 보내고 서버 오류를 전달합니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async () => envelope(null));
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+
+    await expect(
+      auth.requestPasswordReset?.({ email: ' person@example.test ' }),
+    ).resolves.toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [input, init] = fetcher.mock.calls[0] ?? [];
+    expect(new URL(String(input)).pathname).toBe('/api/v1/auth/password-reset');
+    expect(init?.method).toBe('POST');
+    expect(init?.credentials).toBe('omit');
+    expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    expect(JSON.parse(String(init?.body))).toEqual({ email: 'person@example.test' });
+
+    fetcher.mockResolvedValueOnce(serverError(400, 'CAPTCHA_REQUIRED'));
+    await expect(
+      auth.requestPasswordReset?.({ email: 'person@example.test' }),
+    ).rejects.toMatchObject({
+      serverCode: 'CAPTCHA_REQUIRED',
+    });
+  });
+
+  it('비밀번호 재설정은 6자리 영숫자 코드와 새 비밀번호를 보내고 성공 시 세션을 비웁니다', async () => {
+    const sessionStorage = setBrowserStorage();
+    sessionStorage.setItem('eum.member-auth.refresh-preference.v1', 'session');
+    const localStorage = (window as unknown as { localStorage: Storage }).localStorage;
+    localStorage.setItem('eum.member-auth.refresh-preference.v1', 'remember');
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith('/api/v1/auth/login'))
+        return envelope({ accessToken: 'reset-test-token', expiresIn: 900 });
+      if (String(input).endsWith('/api/v1/me')) return envelope(member('reset-session-member'));
+      return envelope(null);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+    await auth.login({ email: 'member@example.test', password: 'old-password' });
+    fetcher.mockClear();
+
+    await expect(
+      auth.confirmPasswordReset?.({
+        email: ' person@example.test ',
+        code: 'A1b2C3',
+        newPassword: 'new-pass-123',
+      }),
+    ).resolves.toBeUndefined();
+    const [input, init] = fetcher.mock.calls[0] ?? [];
+    expect(new URL(String(input)).pathname).toBe('/api/v1/auth/password-reset/confirm');
+    expect(init?.method).toBe('POST');
+    expect(init?.credentials).toBe('omit');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      email: 'person@example.test',
+      code: 'A1b2C3',
+      newPassword: 'new-pass-123',
+    });
+    expect(sessionStorage.getItem('eum.member-auth.refresh-preference.v1')).toBeNull();
+    expect(localStorage.getItem('eum.member-auth.refresh-preference.v1')).toBeNull();
+
+    fetcher.mockClear();
+    await expect(
+      auth.confirmPasswordReset?.({
+        email: 'person@example.test',
+        code: 'bad',
+        newPassword: 'new-pass-123',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      auth.confirmPasswordReset?.({
+        email: 'person@example.test',
+        code: 'ABC123',
+        newPassword: 'has space',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetcher).not.toHaveBeenCalled();
+
+    fetcher.mockImplementationOnce(async () => serverError(400, 'INVALID_OR_EXPIRED_CODE'));
+    await expect(
+      auth.confirmPasswordReset?.({
+        email: 'person@example.test',
+        code: 'ABC123',
+        newPassword: 'new-pass-123',
+      }),
+    ).rejects.toMatchObject({ serverCode: 'INVALID_OR_EXPIRED_CODE' });
+  });
+
+  it('비밀번호 변경은 현재 회원의 Bearer 인증으로 PATCH하고 실패를 전달합니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith('/api/v1/auth/login'))
+        return envelope({ accessToken: 'change-test-token', expiresIn: 900 });
+      if (String(input).endsWith('/api/v1/me')) return envelope(member('password-change-member'));
+      return envelope(null);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+    await auth.login({ email: 'member@example.test', password: 'old-password' });
+    fetcher.mockClear();
+
+    await expect(
+      auth.changePassword?.({ currentPassword: 'old-password', newPassword: 'new-pass-123' }),
+    ).resolves.toBeUndefined();
+    const [input, init] = fetcher.mock.calls[0] ?? [];
+    expect(new URL(String(input)).pathname).toBe('/api/v1/me/password');
+    expect(init?.method).toBe('PATCH');
+    expect(init?.credentials).toBe('omit');
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer change-test-token');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      currentPassword: 'old-password',
+      newPassword: 'new-pass-123',
+    });
+
+    fetcher.mockResolvedValueOnce(serverError(401, 'INVALID_CURRENT_PASSWORD'));
+    await expect(
+      auth.changePassword?.({ currentPassword: 'wrong-password', newPassword: 'new-pass-123' }),
+    ).rejects.toMatchObject({ serverCode: 'INVALID_CURRENT_PASSWORD' });
   });
 });
 

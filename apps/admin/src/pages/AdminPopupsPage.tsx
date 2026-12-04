@@ -13,6 +13,7 @@ import {
   AdminSelect,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
+import { getAdminMutationErrorMessage } from '@/lib/admin-api-message';
 
 interface PopupDraft {
   id?: string;
@@ -42,8 +43,19 @@ function readImageFile(file: File): Promise<string> {
   });
 }
 
-function isAllowedPopupImageSource(imageUrl: string): boolean {
-  return /^(https?:\/\/|\/(?!\/)|data:image\/(?:jpeg|png|webp);base64,)/i.test(imageUrl);
+function isAllowedPopupImageSource(
+  imageUrl: string,
+  isRealMode: boolean,
+  existingImageUrl?: string | null,
+): boolean {
+  if (!isRealMode) {
+    return /^(https?:\/\/|\/(?!\/)|data:image\/(?:jpeg|png|webp);base64,)/i.test(imageUrl);
+  }
+  return (
+    /^\/assets\/(?!\/)/i.test(imageUrl) ||
+    /^data:image\/(?:jpeg|png|webp);base64,/i.test(imageUrl) ||
+    Boolean(existingImageUrl && imageUrl === existingImageUrl)
+  );
 }
 
 function PopupPreview({ draft }: { draft: PopupDraft }) {
@@ -80,6 +92,9 @@ function PopupPreview({ draft }: { draft: PopupDraft }) {
 
 /** 팝업 목 데이터의 등록·수정과 웹 표시 미리보기를 제공합니다. */
 export function AdminPopupsPage() {
+  const isRealMode =
+    import.meta.env.VITE_API_MODE === 'real' ||
+    (import.meta.env.VITE_API_MODE !== 'mock' && import.meta.env.PROD);
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'visible' | 'hidden'>('all');
@@ -186,8 +201,16 @@ export function AdminPopupsPage() {
       setMessage('정렬 순서는 0 이상의 정수로 입력해 주세요.');
       return;
     }
-    if (draft.imageUrl && !isAllowedPopupImageSource(draft.imageUrl)) {
-      setMessage('이미지 URL은 http(s) 주소 또는 사이트 내 경로를 입력해 주세요.');
+    const existingPopup = draft.id ? popups.find((popup) => popup.id === draft.id) : undefined;
+    if (
+      draft.imageUrl &&
+      !isAllowedPopupImageSource(draft.imageUrl.trim(), isRealMode, existingPopup?.imageUrl)
+    ) {
+      setMessage(
+        isRealMode
+          ? '서버에 등록된 이미지, /assets/ 경로 또는 이미지 파일을 사용해 주세요.'
+          : '이미지 URL은 http(s) 주소 또는 사이트 내 경로를 입력해 주세요.',
+      );
       return;
     }
 
@@ -207,9 +230,9 @@ export function AdminPopupsPage() {
       await queryClient.invalidateQueries({ queryKey: queryKeys.popups.adminList });
       setIsEditorOpen(false);
       setDraft(createEmptyDraft());
-      setMessage('팝업을 저장했습니다.');
+      setMessage(`팝업을 ${isRealMode ? '서버 API' : '목 API'}에 저장했습니다.`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '팝업을 저장하지 못했습니다.');
+      setMessage(getAdminMutationErrorMessage(error, '팝업', '저장'));
     } finally {
       setIsSaving(false);
     }
@@ -221,10 +244,10 @@ export function AdminPopupsPage() {
     try {
       await (await getShopApi()).popups.deleteAdmin(deleteTarget.id);
       await queryClient.invalidateQueries({ queryKey: queryKeys.popups.adminList });
-      setMessage('팝업을 삭제했습니다.');
+      setMessage(`팝업을 ${isRealMode ? '서버 API' : '목 API'}에서 삭제했습니다.`);
       setDeleteTarget(null);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '팝업을 삭제하지 못했습니다.');
+      setMessage(getAdminMutationErrorMessage(error, '팝업', '삭제'));
     } finally {
       setIsDeleting(false);
     }
@@ -372,7 +395,7 @@ export function AdminPopupsPage() {
                   setDraft({ ...draft, imageUrl: changeEvent.target.value });
                   setSelectedImageFileName('');
                 }}
-                placeholder="https://…"
+                placeholder={isRealMode ? '/assets/… 또는 파일 선택' : 'https://…'}
                 className="h-40 w-full min-w-0 rounded-8 border border-line-control bg-bg px-12 text-body-s"
               />
             </label>
