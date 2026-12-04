@@ -27,8 +27,8 @@ vi.mock('./kakao-oauth', () => ({
   startSocialOAuth: oauthMock.start,
   consumeKakaoOAuthTransaction: oauthMock.consume,
 }));
-vi.mock('@/lib/api-config', () => ({
-  getWebApiConfig: () => ({
+vi.mock('@/lib/auth-api-config', () => ({
+  getWebAuthApiConfig: () => ({
     mode: apiModeMock.mode,
     baseUrl: apiModeMock.mode === 'real' ? 'https://api.example.test' : '',
     mockLatencyMs: 0,
@@ -349,7 +349,7 @@ describe('W-09 login form validation', () => {
         redirectUri: 'http://localhost:3000/auth/callback/kakao',
         codeVerifier: 'saved-pkce-verifier',
       },
-      { remember: false },
+      { remember: false, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -429,6 +429,141 @@ describe('W-09 login form validation', () => {
     });
 
     expect(screen.getByRole('alert')).toHaveTextContent('카카오 로그인이 취소되었습니다.');
+    expect(authMock.socialLogin).not.toHaveBeenCalled();
+  });
+
+  it('closes the popup and ignores a late callback after switching auth tabs', async () => {
+    enableKakaoOAuth();
+    const popupWindow = createOAuthPopup();
+    renderLoginPage(undefined, true);
+
+    fireEvent.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+    await waitFor(() => expect(popupWindow.location.replace).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole('tab', { name: '회원가입' }));
+
+    expect(popupWindow.close).toHaveBeenCalledOnce();
+    sendOAuthCallback(popupWindow, { code: 'late-authorization-code' });
+    await act(async () => Promise.resolve());
+
+    expect(authMock.socialLogin).not.toHaveBeenCalled();
+    expect(screen.getByTestId('member-session')).toHaveTextContent('로그아웃');
+    expect(routerMock.replace).not.toHaveBeenCalled();
+  });
+
+  it.each(['tab switch', 'unmount'] as const)(
+    'invalidates a pending social login after a %s',
+    async (cancelAction) => {
+      enableKakaoOAuth();
+      const popupWindow = createOAuthPopup();
+      let resolveSocialLogin!: (result: { signupRequired: false; member: Member }) => void;
+      authMock.socialLogin.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSocialLogin = resolve;
+          }),
+      );
+      const view = renderLoginPage(undefined, true);
+
+      fireEvent.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+      await waitFor(() => expect(popupWindow.location.replace).toHaveBeenCalledOnce());
+      sendOAuthCallback(popupWindow, { code: 'authorization-code' });
+      await waitFor(() => expect(authMock.socialLogin).toHaveBeenCalledOnce());
+      const [, loginOptions] = authMock.socialLogin.mock.calls[0]!;
+
+      if (cancelAction === 'tab switch') {
+        fireEvent.click(screen.getByRole('tab', { name: '회원가입' }));
+      } else {
+        view.unmount();
+      }
+
+      expect(loginOptions.signal).toBeInstanceOf(AbortSignal);
+      expect(loginOptions.signal?.aborted).toBe(true);
+      expect(authMock.logout).toHaveBeenCalledOnce();
+      resolveSocialLogin({ signupRequired: false, member });
+      await act(async () => Promise.resolve());
+
+      if (cancelAction === 'tab switch') {
+        expect(screen.getByTestId('member-session')).toHaveTextContent('로그아웃');
+      }
+      expect(routerMock.replace).not.toHaveBeenCalled();
+    },
+  );
+
+  it('shows login retry guidance when cleanup after cancellation fails', async () => {
+    enableKakaoOAuth();
+    authMock.logout.mockRejectedValueOnce(new Error('network error'));
+    const popupWindow = createOAuthPopup();
+    let resolveSocialLogin!: (result: { signupRequired: false; member: Member }) => void;
+    authMock.socialLogin.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSocialLogin = resolve;
+        }),
+    );
+    renderLoginPage(undefined, true);
+
+    fireEvent.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+    await waitFor(() => expect(popupWindow.location.replace).toHaveBeenCalledOnce());
+    sendOAuthCallback(popupWindow, { code: 'authorization-code' });
+    await waitFor(() => expect(authMock.socialLogin).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole('tab', { name: '회원가입' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '로그인 취소 후 세션 정리를 확인하지 못했습니다. 네트워크 연결을 확인한 뒤 로그인 탭에서 다시 로그인해 주세요.',
+    );
+    expect(screen.getByRole('tab', { name: '로그인' })).toBeInTheDocument();
+    expect(authMock.logout).toHaveBeenCalledOnce();
+
+    resolveSocialLogin({ signupRequired: false, member });
+    await act(async () => Promise.resolve());
+    expect(routerMock.replace).not.toHaveBeenCalled();
+  });
+
+  it('does not show cleanup failure after the login page unmounts', async () => {
+    enableKakaoOAuth();
+    let rejectLogout!: (error: Error) => void;
+    authMock.logout.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectLogout = reject;
+      }),
+    );
+    const popupWindow = createOAuthPopup();
+    let resolveSocialLogin!: (result: { signupRequired: false; member: Member }) => void;
+    authMock.socialLogin.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSocialLogin = resolve;
+        }),
+    );
+    const view = renderLoginPage();
+
+    fireEvent.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+    await waitFor(() => expect(popupWindow.location.replace).toHaveBeenCalledOnce());
+    sendOAuthCallback(popupWindow, { code: 'authorization-code' });
+    await waitFor(() => expect(authMock.socialLogin).toHaveBeenCalledOnce());
+    view.unmount();
+    rejectLogout(new Error('network error'));
+    resolveSocialLogin({ signupRequired: false, member });
+    await act(async () => Promise.resolve());
+
+    expect(authMock.logout).toHaveBeenCalledOnce();
+    expect(routerMock.replace).not.toHaveBeenCalled();
+  });
+
+  it('closes the popup and removes the message listener when the login view unmounts', async () => {
+    enableKakaoOAuth();
+    const popupWindow = createOAuthPopup();
+    const removeListener = vi.spyOn(window, 'removeEventListener');
+    const view = renderLoginPage();
+
+    fireEvent.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+    await waitFor(() => expect(popupWindow.location.replace).toHaveBeenCalledOnce());
+    view.unmount();
+
+    expect(popupWindow.close).toHaveBeenCalledOnce();
+    expect(removeListener).toHaveBeenCalledWith('message', expect.any(Function));
+    sendOAuthCallback(popupWindow, { code: 'late-authorization-code' });
+    await act(async () => Promise.resolve());
     expect(authMock.socialLogin).not.toHaveBeenCalled();
   });
 

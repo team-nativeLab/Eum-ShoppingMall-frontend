@@ -16,9 +16,9 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { getMemberAuth } from '@/lib/member-auth';
+import { getWebAuthApiConfig } from '@/lib/auth-api-config';
 import type { ConsentDocument, SignupDraft } from './signup-draft';
 import { useMemberSession } from './member-session';
-import { getWebApiConfig } from '@/lib/api-config';
 
 type SignupStep = 1 | 2 | 3;
 
@@ -255,7 +255,7 @@ export function SignupForm({
   }, []);
 
   const redirectPath = sanitizeRedirectPath(rawRedirect, '/');
-  const isRealMode = getWebApiConfig().mode === 'real';
+  const isRealMode = getWebAuthApiConfig().mode === 'real';
   const normalizedEmail = email.trim().toLowerCase();
   const isEmailCheckCurrent = checkedEmail === normalizedEmail;
   // 인증번호가 발급된 상태입니다. 실연결은 보낸 이메일이 지금 이메일과 같을 때만 참입니다.

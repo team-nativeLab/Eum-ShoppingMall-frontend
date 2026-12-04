@@ -640,6 +640,56 @@ describe('createRealMemberAuth 세션 경합', () => {
     expect(new Headers(meRequest?.headers).get('authorization')).toBe('Bearer social-access');
   });
 
+  it('does not persist a late social login response after cancellation and clears its refresh cookie', async () => {
+    setBrowserStorage();
+    const localStorage = (window as unknown as { localStorage: Storage }).localStorage;
+    const loginResponse = deferred<Response>();
+    const loginStarted = deferred<void>();
+    let logoutRequested = false;
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/auth/social/google/login')) {
+        loginStarted.resolve();
+        expect(init?.signal).toBeUndefined();
+        return loginResponse.promise;
+      }
+      if (url.endsWith('/auth/logout')) {
+        logoutRequested = true;
+        return envelope({});
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+    const abortController = new AbortController();
+    const pendingSocialLogin = auth.socialLogin?.(
+      {
+        provider: 'google',
+        code: 'authorization-code',
+        redirectUri: 'https://shop.example.test/auth/callback/google',
+      },
+      { remember: true, signal: abortController.signal },
+    );
+
+    await loginStarted.promise;
+    abortController.abort();
+    const pendingLogout = auth.logout();
+    await Promise.resolve();
+    expect(logoutRequested).toBe(false);
+    loginResponse.resolve(envelope({ signupRequired: false, accessToken: 'late-access-token' }));
+
+    await expect(pendingSocialLogin).rejects.toMatchObject({ name: 'AbortError' });
+    await pendingLogout;
+
+    expect(localStorage.getItem('eum.member-auth.refresh-preference.v1')).toBeNull();
+    await expect(auth.getCurrentUser()).resolves.toBeNull();
+    expect(logoutRequested).toBe(true);
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
+      expect.stringContaining('/auth/social/google/login'),
+      expect.stringContaining('/auth/logout'),
+    ]);
+  });
+
   it.each([
     ['missing signup token', { signupRequired: true, provider: 'KAKAO', email: 'a@b.test' }],
     [

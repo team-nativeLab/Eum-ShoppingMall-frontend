@@ -1,18 +1,26 @@
 import { ApiConfigError, assertBuildApiEnv } from '@eum/api/config';
 import type { NextConfig } from 'next';
 import { PHASE_PRODUCTION_BUILD } from 'next/constants';
+import { assertBuildWebAuthApiConfig } from './src/lib/auth-api-config';
 
 const isDevelopment = process.env.NODE_ENV === 'development';
 
-/** 설정된 API 주소에서 origin만 뽑습니다. 비었거나 URL이 아니면 null(검증은 assertBuildApiEnv·assertRealApiBaseUrl이 담당). */
-function getApiOrigin(): string | null {
-  const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
-  if (!apiBaseUrl) return null;
-  try {
-    return new URL(apiBaseUrl).origin;
-  } catch {
-    return null;
-  }
+/** Web 데이터 API와 인증 API의 origin을 모읍니다. URL 검증은 빌드 설정 검사에서 수행합니다. */
+function getApiOrigins(): string[] {
+  const apiBaseUrls = [
+    process.env.NEXT_PUBLIC_API_BASE_URL,
+    process.env.NEXT_PUBLIC_AUTH_API_BASE_URL,
+  ];
+  const apiOrigins = apiBaseUrls.flatMap((apiBaseUrl) => {
+    const normalizedApiBaseUrl = apiBaseUrl?.trim();
+    if (!normalizedApiBaseUrl) return [];
+    try {
+      return [new URL(normalizedApiBaseUrl).origin];
+    } catch {
+      return [];
+    }
+  });
+  return [...new Set(apiOrigins)];
 }
 
 /**
@@ -43,14 +51,10 @@ function getImageOrigin(): string | null {
  * 개발 모드는 React 디버깅용 eval과 HMR 웹소켓만 추가로 허용합니다.
  */
 function createContentSecurityPolicy(): string {
-  const apiOrigin = getApiOrigin();
+  const apiOrigins = getApiOrigins();
   const imageOrigin = getImageOrigin();
   const scriptSources = ["'self'", "'unsafe-inline'", ...(isDevelopment ? ["'unsafe-eval'"] : [])];
-  const connectSources = [
-    "'self'",
-    ...(apiOrigin ? [apiOrigin] : []),
-    ...(isDevelopment ? ['ws:', 'wss:'] : []),
-  ];
+  const connectSources = ["'self'", ...apiOrigins, ...(isDevelopment ? ['ws:', 'wss:'] : [])];
   return [
     "default-src 'self'",
     `script-src ${scriptSources.join(' ')}`,
@@ -120,6 +124,24 @@ function assertProductionApiConfig(): void {
   console.info(`[api-config] web 운영 빌드 API 모드: ${apiConfig.mode}`);
 }
 
+/** 인증만 별도 real로 연결할 때도 빌드 단계에서 주소와 운영 mock 가드를 검증합니다. */
+function assertProductionAuthApiConfig(): void {
+  const authConfig = assertBuildWebAuthApiConfig(
+    {
+      authMode: process.env.NEXT_PUBLIC_AUTH_MODE,
+      authBaseUrl: process.env.NEXT_PUBLIC_AUTH_API_BASE_URL,
+      authAllowMockInProduction: process.env.NEXT_PUBLIC_AUTH_ALLOW_MOCK_IN_PRODUCTION,
+      apiMode: process.env.NEXT_PUBLIC_API_MODE,
+      apiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL,
+      apiAllowMockInProduction: process.env.NEXT_PUBLIC_ALLOW_MOCK_IN_PRODUCTION,
+      mockScenario: process.env.NEXT_PUBLIC_MOCK_SCENARIO,
+      isProduction: true,
+    },
+    process.env.VERCEL_ENV === 'production',
+  );
+  console.info(`[api-config] web 운영 빌드 인증 API 모드: ${authConfig.mode}`);
+}
+
 /**
  * real 모드 운영 빌드의 API 주소를 검사하는 함수(보안 검토 L2).
  * URL로 읽을 수 있어야 하고 https여야 합니다. 평문 http 주소로 배포되는 것을 빌드 단계에서 막습니다.
@@ -142,6 +164,9 @@ function assertRealApiBaseUrl(apiBaseUrl: string): void {
 const isTypegenCommand = process.argv[2] === 'typegen';
 
 export default function createNextConfig(phase: string): NextConfig {
-  if (phase === PHASE_PRODUCTION_BUILD && !isTypegenCommand) assertProductionApiConfig();
+  if (phase === PHASE_PRODUCTION_BUILD && !isTypegenCommand) {
+    assertProductionApiConfig();
+    assertProductionAuthApiConfig();
+  }
   return nextConfig;
 }

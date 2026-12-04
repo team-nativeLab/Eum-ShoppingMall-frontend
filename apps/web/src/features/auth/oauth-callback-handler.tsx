@@ -38,5 +38,12 @@ export function OAuthCallbackHandler() {
     window.close();
   }, []);
 
-  return null;
+  return (
+    <main className="mx-auto flex min-h-screen max-w-480 items-center px-24">
+      <p role="status" className="text-body-m text-text-2">
+        로그인 응답을 확인하고 있습니다. 창이 닫히지 않았다면 연결되지 않은 것입니다. 원래 로그인
+        화면에서 다시 시도해 주세요.
+      </p>
+    </main>
+  );
 }

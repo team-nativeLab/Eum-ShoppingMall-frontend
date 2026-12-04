@@ -3,16 +3,32 @@ import {
   getBrowserStore,
   type MemberAuthClientWithSignup,
 } from '@eum/api/auth';
-import { getWebApiConfig } from './api-config';
+import { getWebAuthApiConfig } from './auth-api-config';
 import { createRealUnifiedAuth, type UnifiedAuthClient } from '@eum/api/unified-auth';
 
 let memberAuthPromise: Promise<MemberAuthClientWithSignup> | null = null;
 let unifiedAuthPromise: Promise<UnifiedAuthClient> | null = null;
 
+/** 인증 모드와 전역 모드의 build-time fallback을 같은 trim 규칙으로 판정합니다. */
+export function isRealAuthModeAtBuildTime(
+  authMode: string | undefined,
+  apiMode: string | undefined,
+): boolean {
+  const normalizedAuthMode = authMode?.trim();
+  const normalizedApiMode = apiMode?.trim();
+  return (normalizedAuthMode || normalizedApiMode) === 'real';
+}
+
 // 설정에 맞는 일반 회원 인증 구현을 만드는 함수. real 빌드에서는 목 인증 chunk가 빠집니다.
 async function loadMemberAuth(): Promise<MemberAuthClientWithSignup> {
-  const apiConfig = getWebApiConfig();
-  if (process.env.NEXT_PUBLIC_API_MODE !== 'real' && apiConfig.mode === 'mock') {
+  const apiConfig = getWebAuthApiConfig();
+  if (
+    !isRealAuthModeAtBuildTime(
+      process.env.NEXT_PUBLIC_AUTH_MODE,
+      process.env.NEXT_PUBLIC_API_MODE,
+    ) &&
+    apiConfig.mode === 'mock'
+  ) {
     const { createMemberMockAuth } = await import('@eum/api/mock-auth');
     return createMemberMockAuth(apiConfig, getBrowserStore());
   }
@@ -33,8 +49,14 @@ export function getMemberAuth(): Promise<MemberAuthClientWithSignup> {
 
 export function getUnifiedAuth(): Promise<UnifiedAuthClient> {
   unifiedAuthPromise ??= (async () => {
-    const apiConfig = getWebApiConfig();
-    if (process.env.NEXT_PUBLIC_API_MODE !== 'real' && apiConfig.mode === 'mock') {
+    const apiConfig = getWebAuthApiConfig();
+    if (
+      !isRealAuthModeAtBuildTime(
+        process.env.NEXT_PUBLIC_AUTH_MODE,
+        process.env.NEXT_PUBLIC_API_MODE,
+      ) &&
+      apiConfig.mode === 'mock'
+    ) {
       const { createMockUnifiedAuth } = await import('@eum/api/unified-auth');
       return createMockUnifiedAuth(apiConfig, getBrowserStore());
     }
