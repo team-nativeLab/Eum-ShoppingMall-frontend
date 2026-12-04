@@ -10,11 +10,16 @@ import { BuyerOrdersView } from './mypage-order-sections';
 
 const mocks = vi.hoisted(() => ({
   getShopApi: vi.fn(),
+  apiMode: 'mock' as 'mock' | 'real',
   member: { id: 'mem-001', name: '첫 회원' } as { id: string; name: string },
 }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: mocks.getShopApi }));
+vi.mock('@/lib/api-config', () => ({ getWebApiConfig: () => ({ mode: mocks.apiMode }) }));
 vi.mock('@/features/auth/member-session', () => ({
   useMemberSession: () => ({ member: mocks.member }),
+}));
+vi.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 
 const firstOrder: BuyerOrderSummary = {
@@ -90,6 +95,7 @@ function readNotice(memberId: string): Record<string, unknown> | undefined {
 beforeEach(() => {
   mocks.getShopApi.mockReset();
   mocks.member = { id: 'mem-001', name: '첫 회원' };
+  mocks.apiMode = 'mock';
   window.localStorage.clear();
   window.sessionStorage.clear();
   resetOrderRetryMemoryForTests();
@@ -272,6 +278,52 @@ describe('BuyerOrdersView 접수됨 후보 창과 목록 완료 조건', () => {
 });
 
 describe('BuyerOrdersView', () => {
+  it('discards a cancel refund account verification response after account input changes', async () => {
+    mocks.apiMode = 'real';
+    let resolveVerification: ((valid: boolean) => void) | undefined;
+    const verifyRefundAccount = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveVerification = resolve;
+        }),
+    );
+    mocks.getShopApi.mockResolvedValue({
+      orders: {
+        getBuyerDetail: vi.fn().mockResolvedValue({
+          orderNo: firstOrder.orderNo,
+          refundAccountRequired: true,
+        }),
+        listRefundBanks: vi.fn().mockResolvedValue([{ code: '88', name: '신한은행' }]),
+        verifyRefundAccount,
+      },
+    });
+    render(<BuyerOrdersView orderPage={firstPage} />);
+    fireEvent.click(screen.getByRole('button', { name: '주문 취소' }));
+    await screen.findByRole('combobox', { name: '환불 은행' });
+    fireEvent.change(screen.getByRole('textbox', { name: '환불 계좌번호' }), {
+      target: { value: '12345678' },
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: '예금주' }), {
+      target: { value: '목 회원' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '계좌 확인' }));
+    await waitFor(() =>
+      expect(verifyRefundAccount).toHaveBeenCalledWith(firstOrder.orderNo, {
+        bankCode: '88',
+        accountNumber: '12345678',
+        holderName: '목 회원',
+      }),
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: '환불 계좌번호' }), {
+      target: { value: '87654321' },
+    });
+    resolveVerification?.(true);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('입력 정보가 바뀌었습니다');
+    expect(screen.queryByText('환불 계좌를 확인했습니다.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '취소 요청' })).toBeDisabled();
+  });
+
   it('취소 확인에서 주문 번호를 보여 주고 확인할 때 취소 API를 한 번 호출합니다', async () => {
     const cancelBuyerOrder = vi.fn().mockResolvedValue({ status: 'CANCELED', cancellable: false });
     mocks.getShopApi.mockResolvedValue({ orders: { cancelBuyerOrder } });

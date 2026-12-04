@@ -8,6 +8,10 @@ import type {
   OrderStatus,
   PagedResult,
 } from '@eum/api/types';
+import { ApiError } from '@eum/api/errors';
+import { queryKeys } from '@eum/api/query-keys';
+import type { RefundAccountInput } from '@eum/api/shop-api';
+import { useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@eum/ui/components/Badge';
 import { Button } from '@eum/ui/components/Button';
 import { EmptyState } from '@eum/ui/components/EmptyState';
@@ -18,7 +22,7 @@ import { cx } from '@eum/ui/lib/cx';
 import { ArrowRight, Check, ChevronRight, Package, ShoppingBag, UserRound, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMemberSession } from '@/features/auth/member-session';
 import {
   clearAcceptedOrderNoticeOf,
@@ -802,19 +806,135 @@ export function BuyerOrdersView({
   const orders = orderPage.items;
   const [error, setError] = useState('');
   const [pendingOrderNo, setPendingOrderNo] = useState<string | null>(null);
+  const [unconfirmedCancelOrderNo, setUnconfirmedCancelOrderNo] = useState<string | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<BuyerOrderSummary | null>(null);
+  const [cancelDetail, setCancelDetail] = useState<BuyerOrderDetail | null>(null);
+  const [refundBanks, setRefundBanks] = useState<{ code: string; name: string }[]>([]);
+  const [refundBankCode, setRefundBankCode] = useState('');
+  const [refundAccountNumber, setRefundAccountNumber] = useState('');
+  const [refundHolderName, setRefundHolderName] = useState('');
+  const refundAccountInputRef = useRef({ bankCode: '', accountNumber: '', holderName: '' });
+  const selectedOrderNoRef = useRef<string | null>(null);
+  const [verifiedRefundOrderNo, setVerifiedRefundOrderNo] = useState<string | null>(null);
+  const refundAccountVerified = selectedOrder?.orderNo === verifiedRefundOrderNo;
+  const [isVerifyingRefundAccount, setIsVerifyingRefundAccount] = useState(false);
+  const [refundAccountError, setRefundAccountError] = useState('');
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const { member } = useMemberSession();
   const memberId = member?.id ?? null;
+  const queryClient = useQueryClient();
+  const clearCancelRefundAccount = () => {
+    refundAccountInputRef.current = { bankCode: '', accountNumber: '', holderName: '' };
+    setRefundBanks([]);
+    setRefundBankCode('');
+    setRefundAccountNumber('');
+    setRefundHolderName('');
+    setVerifiedRefundOrderNo(null);
+    setRefundAccountError('');
+  };
+  const closeCancelModal = (force = false) => {
+    if (pendingOrderNo !== null && !force) return;
+    selectedOrderNoRef.current = null;
+    setSelectedOrder(null);
+    setCancelDetail(null);
+    clearCancelRefundAccount();
+  };
+  useEffect(
+    () => () => {
+      selectedOrderNoRef.current = null;
+      setRefundBanks([]);
+      setRefundBankCode('');
+      setRefundAccountNumber('');
+      setRefundHolderName('');
+      setVerifiedRefundOrderNo(null);
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!selectedOrder || getWebApiConfig().mode !== 'real') return;
+    let active = true;
+    void getShopApi()
+      .then(async (api) => {
+        if (!api.orders.getBuyerDetail) throw new Error('주문 상세 API를 사용할 수 없습니다.');
+        const detail = await api.orders.getBuyerDetail(selectedOrder.orderNo);
+        const banks = detail.refundAccountRequired
+          ? ((await api.orders.listRefundBanks?.()) ?? [])
+          : [];
+        return { detail, banks };
+      })
+      .then(({ detail, banks }) => {
+        if (!active) return;
+        setCancelDetail(detail);
+        setRefundBanks(banks);
+        setRefundBankCode((current) => {
+          const bankCode = current || banks[0]?.code || '';
+          refundAccountInputRef.current = { ...refundAccountInputRef.current, bankCode };
+          return bankCode;
+        });
+      })
+      .catch(() => {
+        if (active) setRefundAccountError('취소 조건을 불러오지 못했습니다. 다시 시도해 주세요.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedOrder]);
   const [noticeRevision, setNoticeRevision] = useState(0);
   const handleUnconfirmedAnswered = () => setNoticeRevision((revision) => revision + 1);
-  const cancelOrder = async (orderNo: string) => {
+  const verifyCancelRefundAccount = async () => {
+    const requestOrderNo = selectedOrder?.orderNo;
+    const requestAccount = {
+      bankCode: refundAccountInputRef.current.bankCode,
+      accountNumber: refundAccountInputRef.current.accountNumber,
+      holderName: refundAccountInputRef.current.holderName.trim(),
+    };
+    if (
+      !requestOrderNo ||
+      !requestAccount.bankCode ||
+      !/^[0-9](?:-?[0-9]){5,19}$/.test(requestAccount.accountNumber) ||
+      !requestAccount.holderName
+    ) {
+      setRefundAccountError('은행, 계좌번호, 예금주를 확인해 주세요.');
+      return;
+    }
+    setIsVerifyingRefundAccount(true);
+    setRefundAccountError('');
+    try {
+      const api = await getShopApi();
+      if (!api.orders.verifyRefundAccount)
+        throw new Error('환불 계좌 확인 API를 사용할 수 없습니다.');
+      const valid = await api.orders.verifyRefundAccount(requestOrderNo, requestAccount);
+      const isCurrentInput =
+        selectedOrderNoRef.current === requestOrderNo &&
+        refundAccountInputRef.current.bankCode === requestAccount.bankCode &&
+        refundAccountInputRef.current.accountNumber === requestAccount.accountNumber &&
+        refundAccountInputRef.current.holderName.trim() === requestAccount.holderName;
+      if (!isCurrentInput) {
+        setVerifiedRefundOrderNo(null);
+        if (selectedOrderNoRef.current === requestOrderNo)
+          setRefundAccountError('입력 정보가 바뀌었습니다. 현재 계좌 정보를 다시 확인해 주세요.');
+        return;
+      }
+      setVerifiedRefundOrderNo(valid ? requestOrderNo : null);
+      if (!valid)
+        setRefundAccountError('계좌번호와 예금주가 일치하지 않습니다. 다시 입력해 주세요.');
+    } catch {
+      setVerifiedRefundOrderNo(null);
+      setRefundAccountError('환불 계좌를 확인하지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      setIsVerifyingRefundAccount(false);
+    }
+  };
+  const cancelOrder = async (orderNo: string, refundAccount?: RefundAccountInput) => {
     setPendingOrderNo(orderNo);
     setError('');
     try {
       const api = await getShopApi();
       if (!api.orders.cancelBuyerOrder) throw new Error('주문 취소 API를 사용할 수 없습니다.');
-      const updated = await api.orders.cancelBuyerOrder(orderNo);
+      const updated = refundAccount
+        ? await api.orders.cancelBuyerOrderWithRefundAccount?.(orderNo, refundAccount)
+        : await api.orders.cancelBuyerOrder(orderNo);
+      if (!updated) throw new Error('주문 취소 API를 사용할 수 없습니다.');
       setOrderPage((current) => ({
         ...current,
         items: current.items.map((order) =>
@@ -823,11 +943,57 @@ export function BuyerOrdersView({
             : order,
         ),
       }));
-      setSelectedOrder(null);
-    } catch {
-      setError('주문을 취소하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+      closeCancelModal(true);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.orders.allByMember }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.myPage.all }),
+      ]);
+    } catch (error) {
+      const code = error instanceof ApiError ? error.serverCode : undefined;
+      const isUnconfirmed =
+        !(error instanceof ApiError) ||
+        error.status === undefined ||
+        error.status >= 500 ||
+        error.code === 'INVALID_RESPONSE' ||
+        code === 'CANCEL_PENDING_CONFIRMATION' ||
+        code === 'CANCEL_FAILED';
+      if (isUnconfirmed) {
+        setUnconfirmedCancelOrderNo(orderNo);
+        clearCancelRefundAccount();
+      }
+      setError(
+        isUnconfirmed
+          ? '취소 접수 여부가 확인되지 않았습니다. 같은 요청을 다시 보내기 전에 주문 상태를 확인해 주세요.'
+          : code === 'REFUND_ACCOUNT_REQUIRED'
+            ? '환불 계좌를 확인해 주세요.'
+            : code === 'CANCEL_NOT_ALLOWED'
+              ? '현재 상태에서는 주문을 취소할 수 없습니다.'
+              : code === 'CANCEL_PENDING_CONFIRMATION'
+                ? '취소 처리 상태를 확인한 뒤 주문 내역을 새로고침해 주세요.'
+                : '주문을 취소하지 못했습니다. 주문 내역에서 처리 상태를 확인해 주세요.',
+      );
     } finally {
       setPendingOrderNo(null);
+    }
+  };
+  const confirmCancelStatus = async (orderNo: string) => {
+    setError('');
+    try {
+      const api = await getShopApi();
+      if (!api.orders.getBuyerDetail) throw new Error('주문 상세 API를 사용할 수 없습니다.');
+      const detail = await api.orders.getBuyerDetail(orderNo);
+      setOrderPage((current) => ({
+        ...current,
+        items: current.items.map((order) =>
+          order.orderNo === orderNo
+            ? { ...order, status: detail.status, cancellable: detail.cancellable }
+            : order,
+        ),
+      }));
+      setUnconfirmedCancelOrderNo(null);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.orders.allByMember });
+    } catch {
+      setError('주문 상태를 확인하지 못했습니다. 새로고침 후 다시 확인해 주세요.');
     }
   };
   const loadMore = async () => {
@@ -902,10 +1068,24 @@ export function BuyerOrdersView({
               <Button
                 size="s"
                 variant="secondary"
-                disabled={pendingOrderNo !== null}
-                onClick={() => setSelectedOrder(order)}
+                disabled={pendingOrderNo !== null || unconfirmedCancelOrderNo === order.orderNo}
+                onClick={() => {
+                  clearCancelRefundAccount();
+                  setCancelDetail(null);
+                selectedOrderNoRef.current = order.orderNo;
+                  setSelectedOrder(order);
+                }}
               >
                 주문 취소
+              </Button>
+            ) : null}
+            {unconfirmedCancelOrderNo === order.orderNo ? (
+              <Button
+                size="s"
+                variant="secondary"
+                onClick={() => void confirmCancelStatus(order.orderNo)}
+              >
+                취소 상태 확인
               </Button>
             ) : null}
           </div>
@@ -918,7 +1098,7 @@ export function BuyerOrdersView({
       ) : null}
       <Modal
         isOpen={selectedOrder !== null}
-        onClose={() => pendingOrderNo === null && setSelectedOrder(null)}
+        onClose={closeCancelModal}
         title="주문 취소 확인"
         className="relative max-w-560"
         actions={
@@ -926,13 +1106,33 @@ export function BuyerOrdersView({
             <Button
               variant="secondary"
               disabled={pendingOrderNo !== null}
-              onClick={() => setSelectedOrder(null)}
+              onClick={() => closeCancelModal()}
             >
               닫기
             </Button>
             <Button
-              disabled={pendingOrderNo !== null || selectedOrder === null}
-              onClick={() => selectedOrder && void cancelOrder(selectedOrder.orderNo)}
+              disabled={
+                pendingOrderNo !== null ||
+                selectedOrder === null ||
+                unconfirmedCancelOrderNo === selectedOrder.orderNo ||
+                (getWebApiConfig().mode === 'real' &&
+                  (cancelDetail?.orderNo !== selectedOrder.orderNo ||
+                    (cancelDetail.refundAccountRequired && !refundAccountVerified)))
+              }
+              onClick={() =>
+                selectedOrder &&
+                void cancelOrder(
+                  selectedOrder.orderNo,
+                  cancelDetail?.orderNo === selectedOrder.orderNo &&
+                    cancelDetail.refundAccountRequired
+                    ? {
+                        bankCode: refundBankCode,
+                        accountNumber: refundAccountNumber,
+                        holderName: refundHolderName.trim(),
+                      }
+                    : undefined,
+                )
+              }
             >
               {pendingOrderNo ? '취소 중…' : '취소 요청'}
             </Button>
@@ -946,6 +1146,113 @@ export function BuyerOrdersView({
             </p>
             <p>주문 상품: {selectedOrder.orderName}</p>
             <p>이 주문을 취소 요청하시겠습니까?</p>
+            {getWebApiConfig().mode === 'real' &&
+            cancelDetail?.orderNo !== selectedOrder.orderNo ? (
+              <p role="status">주문 취소 조건을 확인하고 있습니다.</p>
+            ) : null}
+            {getWebApiConfig().mode === 'real' &&
+            cancelDetail?.orderNo === selectedOrder.orderNo &&
+            cancelDetail.refundAccountRequired ? (
+              <section
+                className="space-y-8 rounded-8 border border-line p-12"
+                aria-label="환불 계좌 확인"
+              >
+                <label className="grid gap-4">
+                  은행
+                  <select
+                    aria-label="환불 은행"
+                    value={refundBankCode}
+                    onChange={(event) => {
+                      refundAccountInputRef.current = {
+                        ...refundAccountInputRef.current,
+                        bankCode: event.target.value,
+                      };
+                      setRefundBankCode(event.target.value);
+                      setVerifiedRefundOrderNo(null);
+                      setRefundAccountError('');
+                    }}
+                    className="h-40 rounded-8 border border-line-strong bg-bg px-10"
+                  >
+                    {refundBanks.map((bank) => (
+                      <option key={bank.code} value={bank.code}>
+                        {bank.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid gap-4">
+                  계좌번호
+                  <input
+                    aria-label="환불 계좌번호"
+                    autoComplete="off"
+                    inputMode="numeric"
+                    value={refundAccountNumber}
+                    onChange={(event) => {
+                      refundAccountInputRef.current = {
+                        ...refundAccountInputRef.current,
+                        accountNumber: event.target.value,
+                      };
+                      setRefundAccountNumber(event.target.value);
+                      setVerifiedRefundOrderNo(null);
+                      setRefundAccountError('');
+                    }}
+                    className="h-40 rounded-8 border border-line-strong px-10"
+                  />
+                </label>
+                <label className="grid gap-4">
+                  예금주
+                  <input
+                    aria-label="예금주"
+                    autoComplete="off"
+                    value={refundHolderName}
+                    onChange={(event) => {
+                      refundAccountInputRef.current = {
+                        ...refundAccountInputRef.current,
+                        holderName: event.target.value,
+                      };
+                      setRefundHolderName(event.target.value);
+                      setVerifiedRefundOrderNo(null);
+                      setRefundAccountError('');
+                    }}
+                    className="h-40 rounded-8 border border-line-strong px-10"
+                  />
+                </label>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="s"
+                  disabled={isVerifyingRefundAccount || !refundBanks.length}
+                  onClick={() => void verifyCancelRefundAccount()}
+                >
+                  {isVerifyingRefundAccount
+                    ? '계좌 확인 중…'
+                    : refundAccountVerified
+                      ? '계좌 확인 완료'
+                      : '계좌 확인'}
+                </Button>
+                {refundAccountError ? (
+                  <p role="alert" className="text-danger">
+                    {refundAccountError}
+                  </p>
+                ) : null}
+                {refundAccountVerified ? (
+                  <p role="status" className="text-success">
+                    환불 계좌를 확인했습니다.
+                  </p>
+                ) : null}
+                <p className="text-caption text-text-2">
+                  주문 취소 접수와 환불 처리는 별도로 진행됩니다.
+                </p>
+              </section>
+            ) : null}
+            {refundAccountError &&
+            !(
+              cancelDetail?.orderNo === selectedOrder.orderNo && cancelDetail.refundAccountRequired
+            ) ? (
+              <p role="alert" className="text-danger">
+                {refundAccountError}
+              </p>
+            ) : null}
           </div>
         ) : null}
       </Modal>

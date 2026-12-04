@@ -1,6 +1,7 @@
 'use client';
 import { queryKeys } from '@eum/api/query-keys';
-import type { Coupon, CouponOffer, Point } from '@eum/api/types';
+import { ApiError } from '@eum/api/errors';
+import type { Coupon, CouponOffer, PagedResult, Point } from '@eum/api/types';
 import { Button } from '@eum/ui/components/Button';
 import { EmptyState } from '@eum/ui/components/EmptyState';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
@@ -23,6 +24,16 @@ import { NoticeResult, TabBar, type LocalNotice } from './mypage-ui';
 import { COUPON_LAYOUT_SAMPLES, POINT_LAYOUT_SAMPLES } from './mypage-presentation-fixtures';
 
 type PointTab = 'all' | 'earned' | 'spent' | 'expired';
+type CouponTab = 'available' | 'used' | 'paused';
+
+function couponMutationErrorMessage(error: unknown, fallback: string) {
+  if (!(error instanceof ApiError)) return fallback;
+  if (error.serverCode === 'COUPON_CODE_NOT_FOUND') return '쿠폰 코드를 확인해 주세요.';
+  if (error.serverCode === 'COUPON_ALREADY_ISSUED') return '이미 등록한 쿠폰입니다.';
+  if (error.serverCode === 'COUPON_NOT_ISSUABLE') return '현재 받을 수 없는 쿠폰입니다.';
+  if (error.fieldErrors?.length) return error.fieldErrors.map((field) => field.reason).join(' ');
+  return fallback;
+}
 
 const POINT_TABS: { value: PointTab; label: string }[] = [
   { value: 'all', label: '전체' },
@@ -44,7 +55,7 @@ export function CouponsView({
   offers: CouponOffer[];
   memberId: string;
 }) {
-  const [tab, setTab] = useState<'available' | 'used'>('available');
+  const [tab, setTab] = useState<CouponTab>('available');
   const [couponCode, setCouponCode] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [notice, setNotice] = useState<LocalNotice>(null);
@@ -53,14 +64,20 @@ export function CouponsView({
   const today = dateInputValue(new Date());
   const isPresentationMode = shouldShowPresentationRows(getWebApiConfig().mode);
   const available = coupons.filter(
-    (coupon) => !coupon.isUsed && !isCouponExpired(coupon, today),
+    (coupon) =>
+      coupon.status !== 'paused' &&
+      coupon.status !== 'expired' &&
+      !coupon.isUsed &&
+      !isCouponExpired(coupon, today),
   ).length;
-  const used = coupons.length - available;
-  const visibleCoupons = coupons.filter((coupon) =>
-    tab === 'used'
-      ? coupon.isUsed || isCouponExpired(coupon, today)
-      : !coupon.isUsed && !isCouponExpired(coupon, today),
-  );
+  const paused = coupons.filter((coupon) => coupon.status === 'paused').length;
+  const used = coupons.length - available - paused;
+  const visibleCoupons = coupons.filter((coupon) => {
+    if (tab === 'paused') return coupon.status === 'paused';
+    if (tab === 'used')
+      return coupon.isUsed || coupon.status === 'used' || coupon.status === 'expired' || isCouponExpired(coupon, today);
+    return coupon.status !== 'paused' && coupon.status !== 'expired' && !coupon.isUsed && !isCouponExpired(coupon, today);
+  });
   const refreshCoupons = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: queryKeys.myPage.byMember(memberId) }),
@@ -80,7 +97,7 @@ export function CouponsView({
     } catch (error) {
       setCouponFeedback({
         tone: 'warning',
-        message: error instanceof Error ? error.message : '쿠폰 등록에 실패했습니다.',
+        message: couponMutationErrorMessage(error, '쿠폰 등록에 실패했습니다.'),
       });
     } finally {
       setIsSubmitting(false);
@@ -157,8 +174,7 @@ export function CouponsView({
                         } catch (error) {
                           setNotice({
                             tone: 'warning',
-                            message:
-                              error instanceof Error ? error.message : '쿠폰을 받지 못했습니다.',
+                            message: couponMutationErrorMessage(error, '쿠폰을 받지 못했습니다.'),
                           });
                         } finally {
                           setIsSubmitting(false);
@@ -183,17 +199,22 @@ export function CouponsView({
         options={[
           { value: 'available', label: '사용 가능' },
           { value: 'used', label: '사용 완료 · 만료' },
+          { value: 'paused', label: '사용 중지' },
         ]}
         value={tab}
         onChange={setTab}
         label="쿠폰 상태"
-        counts={{ available, used }}
+        counts={{ available, used, paused }}
       />
       {!visibleCoupons.length ? (
         <EmptyState
           icon={TicketPercent}
           title={
-            tab === 'available' ? '사용 가능한 쿠폰이 없습니다.' : '사용 완료한 쿠폰이 없습니다.'
+            tab === 'available'
+              ? '사용 가능한 쿠폰이 없습니다.'
+              : tab === 'paused'
+                ? '사용 중지된 쿠폰이 없습니다.'
+                : '사용 완료한 쿠폰이 없습니다.'
           }
           description="보유한 쿠폰이 이곳에 표시됩니다."
         />
@@ -222,10 +243,18 @@ export function CouponsView({
                 <TicketPercent size={20} aria-hidden="true" />
                 <span>적용 상품</span>
               </div>
-              {coupon.isUsed || isCouponExpired(coupon, today) ? (
+              {coupon.isUsed ||
+              coupon.status === 'paused' ||
+              coupon.status === 'expired' ||
+              isCouponExpired(coupon, today) ? (
                 <span className="absolute inset-0 bg-bg/55" aria-hidden="true" />
               ) : null}
-              {isCouponExpired(coupon, today) && !coupon.isUsed ? (
+              {coupon.status === 'paused' ? (
+                <span className="absolute top-10 right-10 rounded-4 bg-bg/90 px-8 py-4 text-caption text-text-2">
+                  사용 중지
+                </span>
+              ) : null}
+              {(coupon.status === 'expired' || isCouponExpired(coupon, today)) && !coupon.isUsed ? (
                 <span className="absolute top-10 right-10 rounded-4 bg-bg/90 px-8 py-4 text-caption text-text-2">
                   기간 만료
                 </span>
@@ -259,7 +288,19 @@ export function CouponsView({
   );
 }
 
-export function PointsView({ memberBalance, points }: { memberBalance: number; points: Point[] }) {
+export function PointsView({
+  memberBalance,
+  points: initialPoints,
+  initialPage,
+}: {
+  memberBalance: number;
+  points: Point[];
+  initialPage?: PagedResult<Point>;
+}) {
+  const [points, setPoints] = useState(initialPoints);
+  const [pointsPage, setPointsPage] = useState(initialPage);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState('');
   const [tab, setTab] = useState<PointTab>('all');
   const [periodMonths, setPeriodMonths] = useState(3);
   const [currentPage, setCurrentPage] = useState(1);
@@ -294,6 +335,22 @@ export function PointsView({ memberBalance, points }: { memberBalance: number; p
     ...rows.map((point) => ({ kind: 'point' as const, point })),
     ...pointLayoutRows.map((point) => ({ kind: 'layout' as const, point })),
   ].slice(0, 8);
+  const loadMorePoints = async () => {
+    if (!pointsPage || isLoadingMore || points.length >= pointsPage.totalCount) return;
+    setIsLoadingMore(true);
+    setLoadMoreError('');
+    try {
+      const api = await getShopApi();
+      if (!api.points.listBuyerPage) throw new Error('적립금 내역을 더 불러올 수 없습니다.');
+      const nextPage = await api.points.listBuyerPage(pointsPage.page + 1, pointsPage.pageSize);
+      setPoints((current) => [...current, ...nextPage.items]);
+      setPointsPage(nextPage);
+    } catch {
+      setLoadMoreError('적립금 내역을 불러오지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
   return (
     <div className="space-y-20">
       <section className="grid grid-cols-1 divide-y divide-line rounded-12 bg-surface px-16 sm:grid-cols-3 sm:divide-x sm:divide-y-0 lg:px-24">
@@ -401,6 +458,15 @@ export function PointsView({ memberBalance, points }: { memberBalance: number; p
           />
         </>
       )}
+      {pointsPage && points.length < pointsPage.totalCount ? (
+        <div className="flex flex-col items-center gap-8">
+          <p className="text-caption text-text-2">{points.length} / {pointsPage.totalCount}건 조회</p>
+          {loadMoreError ? <p role="alert" className="text-body-s text-danger">{loadMoreError}</p> : null}
+          <Button variant="secondary" onClick={loadMorePoints} disabled={isLoadingMore}>
+            {isLoadingMore ? '불러오는 중…' : '적립금 내역 더 보기'}
+          </Button>
+        </div>
+      ) : null}
       <NoticeInline>
         적립금은 결제 시 사용할 수 있습니다. 적립 예정 정보는 현재 제공되지 않습니다.
       </NoticeInline>

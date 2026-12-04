@@ -119,14 +119,14 @@ describe('회원 클레임 상세', () => {
     expect(screen.getByText('사이즈 변경')).toBeInTheDocument();
     expect(screen.getByText('서울')).toBeInTheDocument();
     const timeline = screen.getByRole('list', { name: '신청 진행 상태' });
-    expect(within(timeline).getAllByRole('listitem')).toHaveLength(4);
-    expect(within(timeline).getByText('상품 회수').closest('li')).toHaveAttribute(
+    expect(within(timeline).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(timeline).getByText('진행 단계').closest('li')).toHaveAttribute(
       'aria-current',
       'step',
     );
     const processingBadge = screen.getByText('처리 중');
     expect(processingBadge).toHaveClass('rounded-capsule', 'bg-[#f3f8f6]', 'text-[#0a6e57]');
-    expect(screen.getByText('반품 상품 회수를 진행하고 있습니다.')).toBeInTheDocument();
+    expect(screen.getByText('신청 건을 처리하고 있습니다.')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: '회수 및 교환 정보' })).toBeInTheDocument();
     expect(screen.getByText('정보 미제공')).toBeInTheDocument();
     expect(apiMocks.claimsList).toHaveBeenCalledWith(
@@ -170,6 +170,30 @@ describe('회원 클레임 상세', () => {
     expect(await screen.findByText('주문번호 202610010001')).toBeInTheDocument();
     expect(screen.getByText('서울')).toBeInTheDocument();
     expect(apiMocks.ordersList).toHaveBeenCalledTimes(2);
+  });
+
+  it('주문 조회 없이도 클레임에 저장된 품목 스냅샷을 표시합니다', async () => {
+    apiMocks.claimsList.mockResolvedValue([
+      {
+        ...claim,
+        items: [
+          {
+            productId: 'product-snapshot',
+            skuId: 'sku-snapshot',
+            productName: '신청 당시 상품명',
+            optionName: '신청 당시 옵션',
+            unitPrice: 23000,
+            quantity: 2,
+          },
+        ],
+      },
+    ]);
+    apiMocks.ordersList.mockResolvedValue([]);
+    renderDetail('claim-a');
+
+    expect(await screen.findByText('신청 당시 상품명 · 신청 당시 옵션')).toBeInTheDocument();
+    expect(screen.getByText('2개 · ₩23,000')).toBeInTheDocument();
+    expect(screen.queryByText('주문 상품 정보를 제공하지 않습니다.')).not.toBeInTheDocument();
   });
 
   it('주문 API가 구현되지 않았으면 준비 안내만 표시하고 재시도를 숨깁니다', async () => {
@@ -243,23 +267,23 @@ describe('회원 클레임 상세', () => {
     {
       type: 'cancel',
       badgeLabel: '처리 중',
-      activeStep: '결제 취소',
-      waitingStep: '환불 완료',
-      description: '결제 취소를 진행하고 있습니다.',
+      activeStep: '진행 단계',
+      waitingStep: '결과 확인',
+      description: '신청 건을 처리하고 있습니다.',
     },
     {
       type: 'return',
       badgeLabel: '처리 중',
-      activeStep: '상품 회수',
-      waitingStep: '상품 검수',
-      description: '반품 상품 회수를 진행하고 있습니다.',
+      activeStep: '진행 단계',
+      waitingStep: '결과 확인',
+      description: '신청 건을 처리하고 있습니다.',
     },
     {
       type: 'exchange',
       badgeLabel: '교환 · 검수 중',
-      activeStep: '상품 검수',
-      waitingStep: '교환 상품 발송',
-      description: '회수된 상품을 검수하고 있습니다.',
+      activeStep: '진행 단계',
+      waitingStep: '결과 확인',
+      description: '신청 건을 처리하고 있습니다.',
     },
   ] as const)('$type 처리 중 상태는 실제 활성 단계와 설명을 표시합니다', async (expected) => {
     apiMocks.claimsList.mockResolvedValue([

@@ -629,6 +629,8 @@ export type OrderStatus =
 
 /** 주문 상품 한 줄 */
 export interface OrderLine {
+  orderItemId?: string;
+  remainingQuantity?: number;
   productId: string;
   productName: string;
   unitPrice: number;
@@ -653,6 +655,9 @@ export interface Order {
   discountTotal: number;
   pointUsed: number;
   paymentTotal: number;
+  refundAccountRequired?: boolean;
+  claimCancelEligible?: boolean;
+  claimReturnEligible?: boolean;
   shippingAddress: Address;
   trackingCarrier?: string | null;
   trackingNumber?: string | null;
@@ -680,8 +685,10 @@ export interface BuyerOrderSummary {
 }
 
 export interface BuyerOrderDetail extends BuyerOrderSummary {
+  refundAccountRequired: boolean;
   itemAmount: number;
   discountAmount: number;
+  pointsUsed: number;
   shippingFee: number;
   shippingAddress: {
     recipient: string;
@@ -700,6 +707,7 @@ export interface BuyerOrderDetail extends BuyerOrderSummary {
     optionName: string;
     orderPrice: number;
     quantity: number;
+    returnedQuantity: number;
   }[];
 }
 
@@ -889,7 +897,7 @@ export interface AdminApiPage<T> {
 export type ClaimType = 'cancel' | 'return' | 'exchange';
 
 /** 취소·반품·교환 처리 상태 */
-export type ClaimStatus = 'requested' | 'processing' | 'completed' | 'rejected';
+export type ClaimStatus = 'requested' | 'processing' | 'completed' | 'rejected' | 'withdrawn';
 
 export type ClaimReturnMethod = 'pickup' | 'direct';
 
@@ -917,6 +925,9 @@ export interface Claim {
     quantity: number;
     skuId?: string | null;
     optionLabel?: string | null;
+    productName?: string;
+    optionName?: string;
+    unitPrice?: number;
   }[];
   returnMethod?: ClaimReturnMethod;
   returnAddress?: ClaimReturnAddress;
@@ -930,7 +941,7 @@ export interface ClaimSubmitInput {
   type: ClaimType;
   reason: string;
   description: string;
-  items: { productId: string; quantity: number; skuId?: string | null }[];
+  items: { productId: string; quantity: number; skuId?: string | null; orderItemId?: string }[];
   returnMethod?: ClaimReturnMethod;
   returnAddress?: ClaimReturnAddress;
   attachments?: ClaimAttachmentMetadata[];
@@ -953,6 +964,7 @@ export interface Coupon {
   minOrderAmount: number;
   expiresAt: string;
   isUsed: boolean;
+  status?: 'available' | 'paused' | 'used' | 'expired';
   /** 회원에게 이미 발급된 쿠폰의 운영 카탈로그 ID */
   adminCouponId?: string;
 }
