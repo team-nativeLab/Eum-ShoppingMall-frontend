@@ -68,6 +68,11 @@ export interface MemberLoginOptions {
   remember?: boolean;
 }
 
+export interface MemberSocialLoginOptions extends MemberLoginOptions {
+  /** 취소 시 결과 반영을 막습니다. refresh cookie 순서를 위해 로그인 POST 자체는 중단하지 않습니다. */
+  signal?: AbortSignal;
+}
+
 export interface MemberAuthRequestOptions {
   signal?: AbortSignal;
 }
@@ -166,7 +171,7 @@ export interface MemberAuthClientWithSignup extends MemberAuthClient {
   }): Promise<MemberEmailVerificationResult>;
   socialLogin?: (
     input: MemberSocialLoginInput,
-    options?: MemberLoginOptions,
+    options?: MemberSocialLoginOptions,
   ) => Promise<MemberSocialLoginResult>;
   socialSignup?: (
     input: MemberSocialSignupInput,
@@ -716,6 +721,8 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
       sessionRevision += 1;
       const loginRevision = sessionRevision;
       accessToken = null;
+      // The login response may set a refresh cookie. Keep this mutation queued until the server
+      // responds so a cancellation-triggered logout cannot clear the cookie before it is set.
       const response = await serializeCookieMutation(() =>
         client.request(`/api/v1/auth/social/${input.provider}/login`, {
           method: 'POST',
@@ -728,6 +735,9 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
           requireEnvelope: true,
         }),
       );
+      if (options.signal?.aborted) {
+        throw new DOMException('소셜 로그인이 취소되었습니다.', 'AbortError');
+      }
       if (!isRecord(response) || typeof response.signupRequired !== 'boolean') {
         throw new ApiError('INVALID_RESPONSE', '소셜 로그인 응답 형식이 올바르지 않습니다.');
       }
@@ -752,7 +762,7 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
       accessToken = tokenResponse.accessToken;
       refreshPreference = writeRefreshPreference(options.remember === true);
       try {
-        const member = await getCurrentUser();
+        const member = await getCurrentUser({ signal: options.signal });
         if (loginRevision !== sessionRevision || member === null) {
           throw new ApiError('INVALID_RESPONSE', '로그인한 회원 정보를 확인할 수 없습니다.');
         }

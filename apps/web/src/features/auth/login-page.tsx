@@ -13,7 +13,7 @@ import { ApiError } from '@eum/api/errors';
 import { SignupForm } from './signup-form';
 import { useSignupDraft } from './signup-draft';
 import { AuthFrame } from './auth-frame';
-import { getWebApiConfig } from '@/lib/api-config';
+import { getWebAuthApiConfig } from '@/lib/auth-api-config';
 import { useMemberSession } from './member-session';
 import { getMemberAuth, getUnifiedAuth } from '@/lib/member-auth';
 import { startSocialOAuth, consumeKakaoOAuthTransaction } from './kakao-oauth';
@@ -140,6 +140,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
   const [error, setError] = useState('');
   const [isSignup, setIsSignup] = useState(false);
   const [socialError, setSocialError] = useState('');
+  const [sessionCleanupError, setSessionCleanupError] = useState('');
   const [isSocialSubmitting, setIsSocialSubmitting] = useState(false);
   const [socialSignup, setSocialSignup] = useState<{
     signupToken: string;
@@ -150,6 +151,17 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
     returnPath: string;
     remember: boolean;
   } | null>(null);
+  const cancelSocialLoginRef = useRef<(() => void) | null>(null);
+  const isLoginPageMountedRef = useRef(false);
+
+  useEffect(() => {
+    isLoginPageMountedRef.current = true;
+    return () => {
+      isLoginPageMountedRef.current = false;
+      cancelSocialLoginRef.current?.();
+      cancelSocialLoginRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!socialSignup) return;
@@ -182,7 +194,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
     flushSync(() => leaveSignupMode());
     loginTabRef.current?.focus();
   };
-  const isMockMode = getWebApiConfig().mode === 'mock';
+  const isMockMode = getWebAuthApiConfig().mode === 'mock';
   const redirectPath = sanitizeRedirectPath(rawRedirect, '/');
   const recoveryRedirectQuery = `?redirect=${encodeURIComponent(redirectPath)}`;
 
@@ -229,6 +241,9 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
     }
 
     setIsSocialSubmitting(true);
+    setSessionCleanupError('');
+    let cancelled = false;
+    let cancelPendingCallback: (() => void) | null = null;
     try {
       let transactionState: string | null = null;
       const callback = await new Promise<{
@@ -236,17 +251,25 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
         state: string | null;
         error?: string;
       }>((resolve, reject) => {
+        let callbackSettled = false;
         const cleanup = () => {
           window.removeEventListener('message', handleMessage);
           window.clearTimeout(timeoutId);
           window.clearInterval(closePollId);
         };
         const rejectAttempt = (failure: Error) => {
+          if (callbackSettled) return;
+          callbackSettled = true;
           cleanup();
           if (transactionState) consumeKakaoOAuthTransaction(provider, transactionState);
           popupWindow.close();
           reject(failure);
         };
+        cancelPendingCallback = () => {
+          cancelled = true;
+          rejectAttempt(new Error('로그인이 취소되었습니다.'));
+        };
+        cancelSocialLoginRef.current = cancelPendingCallback;
         const handleMessage = (event: MessageEvent<unknown>) => {
           if (event.origin !== window.location.origin || event.source !== popupWindow) return;
           if (!isSocialCallbackMessage(event.data) || event.data.provider !== provider) {
@@ -257,6 +280,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
             rejectAttempt(new Error('로그인 요청이 일치하지 않습니다. 다시 시도해 주세요.'));
             return;
           }
+          callbackSettled = true;
           cleanup();
           resolve({
             state: event.data.state,
@@ -285,23 +309,42 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
         })
           .then((authorizationUrl) => {
             transactionState = new URL(authorizationUrl).searchParams.get('state');
+            if (cancelled) {
+              if (transactionState) consumeKakaoOAuthTransaction(provider, transactionState);
+              return;
+            }
             popupWindow.location.replace(authorizationUrl);
           })
           .catch((startFailure: unknown) => {
             rejectAttempt(
               startFailure instanceof Error
                 ? startFailure
-                : new Error('카카오 로그인을 시작하지 못했습니다. 다시 시도해 주세요.'),
+                : new Error(`${providerName} 로그인을 시작하지 못했습니다. 다시 시도해 주세요.`),
             );
           });
       });
+      if (cancelled) return;
       const transaction = consumeKakaoOAuthTransaction(provider, callback.state);
       if (!transaction) throw new Error('로그인 요청을 확인할 수 없습니다. 다시 시도해 주세요.');
       if (callback.error || !callback.code) {
         throw new Error(`${providerName} 로그인이 취소되었거나 완료되지 않았습니다.`);
       }
       const auth = await getMemberAuth();
+      if (cancelled) return;
       if (!auth.socialLogin) throw new Error('소셜 로그인을 사용할 수 없습니다.');
+      const socialLoginAbortController = new AbortController();
+      cancelPendingCallback = () => {
+        cancelled = true;
+        socialLoginAbortController.abort();
+        void auth.logout().catch(() => {
+          if (isLoginPageMountedRef.current) {
+            setSessionCleanupError(
+              '로그인 취소 후 세션 정리를 확인하지 못했습니다. 네트워크 연결을 확인한 뒤 로그인 탭에서 다시 로그인해 주세요.',
+            );
+          }
+        });
+      };
+      cancelSocialLoginRef.current = cancelPendingCallback;
       const loginResult = await auth.socialLogin(
         {
           provider,
@@ -309,8 +352,9 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
           redirectUri: transaction.redirectUri,
           codeVerifier: transaction.codeVerifier,
         },
-        { remember: rememberLogin },
+        { remember: rememberLogin, signal: socialLoginAbortController.signal },
       );
+      if (cancelled) return;
       const memberReturnPath = getSocialMemberReturnPath(transaction.returnPath);
       if (loginResult.signupRequired) {
         setSocialSignup({
@@ -327,6 +371,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
         router.replace(memberReturnPath);
       }
     } catch (socialFailure: unknown) {
+      if (cancelled) return;
       setSocialError(
         socialFailure instanceof ApiError
           ? getSocialAuthFailureMessage(socialFailure)
@@ -335,7 +380,10 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
             : '소셜 로그인에 실패했습니다. 다시 시도해 주세요.',
       );
     } finally {
-      setIsSocialSubmitting(false);
+      if (cancelSocialLoginRef.current === cancelPendingCallback) {
+        cancelSocialLoginRef.current = null;
+      }
+      if (!cancelled) setIsSocialSubmitting(false);
     }
   };
 
@@ -449,6 +497,9 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
       tab={{
         value: socialSignup || isSignup ? 'signup' : 'login',
         onChange: (next) => {
+          cancelSocialLoginRef.current?.();
+          cancelSocialLoginRef.current = null;
+          setIsSocialSubmitting(false);
           setSocialSignup(null);
           if (next === 'signup') enterSignupMode();
           else leaveSignupMode();
@@ -456,6 +507,11 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
         tabRefs: { login: loginTabRef, signup: signupTabRef },
       }}
     >
+      {sessionCleanupError ? (
+        <p role="alert" className="rounded-8 bg-danger-tint p-12 text-body-s text-danger">
+          {sessionCleanupError}
+        </p>
+      ) : null}
       {socialSignup ? (
         <SocialSignupForm
           key={socialSignup.provider}

@@ -33,7 +33,12 @@ export function SocialSignupForm({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const nextNameError = name.trim() === '' ? '이름을 입력해 주세요.' : '';
+    const nextNameError =
+      name.trim() === ''
+        ? '이름을 입력해 주세요.'
+        : name.trim().length > 50
+          ? '이름은 50자 이하로 입력해 주세요.'
+          : '';
     const nextConsentError =
       termsAgreed && privacyAgreed ? '' : '필수 약관과 개인정보 수집·이용에 동의해 주세요.';
     setNameError(nextNameError);
@@ -52,6 +57,7 @@ export function SocialSignupForm({
           label="이름"
           name="name"
           autoComplete="name"
+          maxLength={50}
           required
           showRequiredIndicator
           value={name}

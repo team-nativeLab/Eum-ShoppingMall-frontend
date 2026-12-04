@@ -31,6 +31,13 @@ describe('Kakao OAuth transaction', () => {
     await expect(startKakaoOAuth({ mode: 'real', clientId: 'public-key' })).rejects.toThrow(
       '설정이 완료되지 않았습니다',
     );
+    await expect(
+      startSocialOAuth({
+        mode: 'real',
+        provider: 'google',
+        redirectUri: 'https://shop.example.test/',
+      }),
+    ).rejects.toThrow('Google 로그인 설정이 완료되지 않았습니다.');
   });
 
   it('allows exact localhost HTTP callbacks and rejects non-loopback HTTP callbacks', async () => {

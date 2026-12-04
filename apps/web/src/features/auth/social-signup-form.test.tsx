@@ -94,4 +94,32 @@ describe('SocialSignupForm', () => {
 
     expect(screen.getByRole('textbox', { name: '이름' })).toHaveValue('Google 이름');
   });
+
+  it('limits names to 50 characters and reports an overlong value on the name field', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(
+      <SocialSignupForm
+        provider="google"
+        email="new@example.test"
+        isSubmitting={false}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    const nameInput = screen.getByRole('textbox', { name: '이름' });
+    expect(nameInput).toHaveAttribute('maxLength', '50');
+    fireEvent.change(nameInput, { target: { value: '가'.repeat(51) } });
+    await user.click(screen.getByRole('checkbox', { name: '[필수] 이용약관 동의' }));
+    await user.click(screen.getByRole('checkbox', { name: '[필수] 개인정보 수집·이용 동의' }));
+    await user.click(screen.getByRole('button', { name: '가입 완료' }));
+
+    expect(nameInput).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText('이름은 50자 이하로 입력해 주세요.')).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(nameInput, { target: { value: '가'.repeat(50) } });
+    await user.click(screen.getByRole('button', { name: '가입 완료' }));
+    expect(onSubmit).toHaveBeenCalledWith('가'.repeat(50), false);
+  });
 });

@@ -64,13 +64,15 @@ function validateRedirectUri(redirectUri: string, provider: 'google' | 'kakao'):
 /** Kakao PKCE transaction을 시작하고 authorization URL을 반환합니다. */
 export async function startSocialOAuth(input: StartKakaoOAuthInput): Promise<string> {
   const provider = input.provider ?? 'kakao';
+  const providerName = provider === 'google' ? 'Google' : '카카오';
   if (input.mode !== 'real') throw new Error('목 데모에서는 외부 로그인을 사용할 수 없습니다.');
-  if (typeof window === 'undefined') throw new Error('브라우저에서 카카오 로그인을 시작해 주세요.');
+  if (typeof window === 'undefined')
+    throw new Error(`브라우저에서 ${providerName} 로그인을 시작해 주세요.`);
 
   const clientId = input.clientId?.trim();
   const configuredRedirectUri = input.redirectUri?.trim();
   if (!clientId || !configuredRedirectUri) {
-    throw new Error('카카오 로그인 설정이 완료되지 않았습니다.');
+    throw new Error(`${providerName} 로그인 설정이 완료되지 않았습니다.`);
   }
 
   const redirectUri = validateRedirectUri(configuredRedirectUri, provider);

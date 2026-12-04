@@ -18,8 +18,8 @@ const memberSessionMock = vi.hoisted(() => ({ setMember: vi.fn() }));
 vi.mock('@/lib/member-auth', () => ({
   getMemberAuth: vi.fn().mockResolvedValue(authMock),
 }));
-vi.mock('@/lib/api-config', () => ({
-  getWebApiConfig: () => ({
+vi.mock('@/lib/auth-api-config', () => ({
+  getWebAuthApiConfig: () => ({
     mode: apiModeMock.mode,
     baseUrl: '',
     mockLatencyMs: 0,
