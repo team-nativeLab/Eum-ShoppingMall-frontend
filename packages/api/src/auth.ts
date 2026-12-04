@@ -502,6 +502,13 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
   let sessionRevision = 0;
   let cookieMutationQueue: Promise<void> = Promise.resolve();
 
+  const clearLocalSession = (): void => {
+    sessionRevision += 1;
+    accessToken = null;
+    refreshPreference = 'none';
+    clearRefreshPreference();
+  };
+
   const serializeCookieMutation = <T>(operation: () => Promise<T>): Promise<T> => {
     const pendingMutation = cookieMutationQueue.then(async () => {
       const lockManager = globalThis.navigator?.locks;
@@ -874,12 +881,7 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
     getCurrentUser,
     getAuthorizationHeader,
     withAuthorization,
-    clearLocalSession() {
-      sessionRevision += 1;
-      accessToken = null;
-      refreshPreference = 'none';
-      clearRefreshPreference();
-    },
+    clearLocalSession,
     requestPasswordReset: async ({ email }) => {
       const requestedEmail = email.trim();
       if (requestedEmail === '') throw new ApiError('VALIDATION', '이메일을 입력해 주세요.');
@@ -909,7 +911,7 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
         allowVoidEnvelope: true,
       });
       assertVoidAuthResponse(response);
-      realMemberAuth.clearLocalSession();
+      clearLocalSession();
     },
     changePassword: async ({ currentPassword, newPassword }) => {
       if (currentPassword.length === 0 || !/^[\x21-\x7e]{8,64}$/.test(newPassword)) {
