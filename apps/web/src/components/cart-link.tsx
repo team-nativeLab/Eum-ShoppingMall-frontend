@@ -9,7 +9,7 @@ import { useCartContent, useCartStatus } from '@/features/cart/cart-context';
 /** 장바구니 바로가기와 현재 메모리·저장 장바구니 수량 배지. 0개면 배지를 숨깁니다. */
 export function CartLink() {
   const { totalQuantity } = useCartContent();
-  const { isOrderPending } = useCartStatus();
+  const { isOrderPending, serverMutationError } = useCartStatus();
   const cartLinkContent = (
     <>
       <Icon icon={ShoppingCart} size={24} />
@@ -24,17 +24,26 @@ export function CartLink() {
   const className =
     'relative inline-flex size-44 items-center justify-center rounded-8 focus-ring hover:bg-surface';
 
-  if (isOrderPending) {
-    return (
-      <span aria-disabled="true" className={className}>
-        {cartLinkContent}
-      </span>
-    );
-  }
-
-  return (
+  const link = isOrderPending ? (
+    <span aria-disabled="true" className={className}>
+      {cartLinkContent}
+    </span>
+  ) : (
     <Link href="/cart" className={className}>
       {cartLinkContent}
     </Link>
+  );
+  return (
+    <div className="relative">
+      {link}
+      {serverMutationError ? (
+        <span
+          role="alert"
+          className="absolute top-full right-0 z-20 mt-4 w-240 rounded-8 bg-danger p-8 text-caption text-inverse shadow-2"
+        >
+          {serverMutationError}
+        </span>
+      ) : null}
+    </div>
   );
 }

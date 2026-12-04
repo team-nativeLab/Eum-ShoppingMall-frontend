@@ -565,6 +565,81 @@ export interface ShippingPolicy {
   updatedAt: string | null;
 }
 
+export type ServerCartItemStatus = 'ORDERABLE' | 'PRICE_HIDDEN' | 'NOT_ON_SALE' | 'OUT_OF_STOCK';
+export interface ServerCartItem {
+  skuId: number;
+  productId: number;
+  productName: string;
+  optionName: string;
+  imageUrl: string | null;
+  priceVisible: boolean;
+  price: number | null;
+  quantity: number;
+  amount: number | null;
+  selected: boolean;
+  status: ServerCartItemStatus;
+}
+export interface ServerCart {
+  items: ServerCartItem[];
+  orderableCount: number;
+  itemAmount: number;
+  shippingFee: number;
+  paymentAmount: number;
+  totalAmount: number;
+}
+export interface CartItemInput {
+  skuId: number;
+  quantity: number;
+}
+export interface CartItemUpdateInput {
+  quantity?: number;
+  selected?: boolean;
+}
+export interface OrderPreviewInput {
+  items: CartItemInput[];
+  zipCode?: string | null;
+  memberCouponId?: number | null;
+  pointsToUse?: number | null;
+}
+export interface OrderPreview {
+  itemAmount: number;
+  discountAmount: number;
+  shippingFee: number;
+  remoteAreaFee: number;
+  pointsUsed: number;
+  totalAmount: number;
+  pointBalance: number;
+  maxUsablePoints: number;
+}
+export interface ServerOrderCreateInput {
+  items: CartItemInput[];
+  memberCouponId?: number | null;
+  pointsToUse?: number | null;
+  delivery: {
+    recipient: string;
+    recipientPhone: string;
+    zipCode: string;
+    address: string;
+    addressDetail?: string | null;
+    deliveryRequest?: string | null;
+  };
+}
+export interface RemoteAreaPolicy {
+  zipCode: string;
+  area: 'NONE' | 'JEJU' | 'ISLAND';
+  extraFee: number;
+}
+export interface MemberCheckoutCoupon {
+  id: number;
+  name: string;
+  discountType: 'AMOUNT' | 'RATE';
+  discountValue: number;
+  maxDiscountAmount: number | null;
+  minOrderAmount: number;
+  expiresAt: string;
+  status: 'AVAILABLE' | 'PAUSED' | 'USED' | 'EXPIRED';
+}
+
 /** 관리자 배송·할인 정책. 목 주문의 배송비 계산과 checkout 표시에서 사용합니다. */
 export interface AdminShopSettings {
   baseShippingFee: number;

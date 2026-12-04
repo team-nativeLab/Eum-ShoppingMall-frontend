@@ -8,7 +8,11 @@ import { Button } from '@eum/ui/components/Button';
 import { EmptyState } from '@eum/ui/components/EmptyState';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { PackageOpen } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useCartActions, useCartStatus } from '@/features/cart/cart-context';
+import { useMemberSession } from '@/features/auth/member-session';
+import { getWebApiConfig } from '@/lib/api-config';
+import { useState } from 'react';
 import { useProductsQuery } from './use-products-query';
 
 /** 목 API 연결 확인용 상품 미리보기(로딩·에러·빈·목록 상태). 2단계에서 HF/Web/ProductCard로 바꿉니다. */
@@ -90,10 +94,34 @@ function ProductLoadError({
 
 // 상품 한 개 미리보기 카드
 function ProductPreviewCard({ product }: { product: Product }) {
+  const router = useRouter();
   const { addToCart } = useCartActions();
   const { isOrderPending } = useCartStatus();
+  const { member, status: memberStatus } = useMemberSession();
+  const [isAdding, setIsAdding] = useState(false);
+  const [announcement, setAnnouncement] = useState('');
   const priceDisplay = getPriceDisplay(product);
   const isSoldOut = product.stockStatus === 'soldOut';
+  const handleAdd = async () => {
+    if (isAdding || isOrderPending) return;
+    if (getWebApiConfig().mode === 'real') {
+      if (memberStatus === 'loading') return;
+      if (!member) {
+        router.push(`/login?redirect=${encodeURIComponent(`/products/${product.id}`)}`);
+        return;
+      }
+    }
+    setIsAdding(true);
+    const added = await addToCart(product);
+    setIsAdding(false);
+    setAnnouncement(
+      added.status === 'added'
+        ? '장바구니에 담았습니다.'
+        : added.status === 'unknown'
+          ? '장바구니 반영 여부를 확인하지 못했습니다. 장바구니에서 확인해 주세요.'
+          : '장바구니에 추가하지 못했습니다. 다시 시도해 주세요.',
+    );
+  };
   return (
     <article className="flex h-full flex-col gap-8 rounded-8 border border-line p-16">
       {priceDisplay.isPriceVisible && !isSoldOut ? null : (
@@ -111,11 +139,14 @@ function ProductPreviewCard({ product }: { product: Product }) {
         variant="secondary"
         size="s"
         className="mt-auto"
-        disabled={isOrderPending || !canAddToCart(product)}
-        onClick={() => addToCart(product)}
+        disabled={isOrderPending || isAdding || !canAddToCart(product)}
+        onClick={() => void handleAdd()}
       >
-        장바구니 담기
+        {isAdding ? '담는 중…' : '장바구니 담기'}
       </Button>
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
     </article>
   );
 }

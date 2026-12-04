@@ -56,6 +56,13 @@ import type {
   CreateOrderInput,
   OrderReceipt,
   ShippingPolicy,
+  ServerCart,
+  ServerCartItem,
+  CartItemInput,
+  CartItemUpdateInput,
+  OrderPreview,
+  ServerOrderCreateInput,
+  MemberCheckoutCoupon,
   LegalDocumentId,
   Category,
   FacetCount,
@@ -217,6 +224,92 @@ function mapCheckoutOptions(input: unknown): CheckoutOptions {
     deliveryRequests: options.deliveryRequests.map((entry) => mapOption(entry, '배송 요청')),
     shippingMethods,
     paymentMethods,
+  };
+}
+
+function mapServerCart(input: unknown): ServerCart {
+  const cart = asRecord(input, '장바구니');
+  if (!Array.isArray(cart.items))
+    throw new ApiError('INVALID_RESPONSE', '장바구니 항목 형식이 올바르지 않습니다.');
+  const statuses = ['ORDERABLE', 'PRICE_HIDDEN', 'NOT_ON_SALE', 'OUT_OF_STOCK'] as const;
+  const items: ServerCartItem[] = cart.items.map((entry) => {
+    const item = asRecord(entry, '장바구니 항목');
+    const priceVisible = asBoolean(item.priceVisible, '가격 표시 여부');
+    const price = item.price === null ? null : asNonNegativeSafeInteger(item.price, '상품 가격');
+    const amount = item.amount === null ? null : asNonNegativeSafeInteger(item.amount, '상품 합계');
+    const quantity = asNonNegativeSafeInteger(item.quantity, '수량');
+    const status = asString(item.status, '상품 상태');
+    if (
+      !statuses.includes(status as (typeof statuses)[number]) ||
+      quantity < 1 ||
+      (priceVisible && (price === null || amount === null))
+    )
+      throw new ApiError(
+        'INVALID_RESPONSE',
+        '장바구니 항목 상태 또는 가격 형식이 올바르지 않습니다.',
+      );
+    return {
+      skuId: asNonNegativeSafeInteger(item.skuId, 'SKU ID'),
+      productId: asNonNegativeSafeInteger(item.productId, '상품 ID'),
+      productName: asString(item.productName, '상품명'),
+      optionName: asString(item.optionName, '옵션명'),
+      imageUrl: asNullableString(item.imageUrl, '상품 이미지'),
+      priceVisible,
+      price,
+      quantity,
+      amount,
+      selected: asBoolean(item.selected, '선택 여부'),
+      status: status as ServerCartItem['status'],
+    };
+  });
+  return {
+    items,
+    orderableCount: asNonNegativeSafeInteger(cart.orderableCount, '주문 가능 항목 수'),
+    itemAmount: asNonNegativeSafeInteger(cart.itemAmount, '상품 금액'),
+    shippingFee: asNonNegativeSafeInteger(cart.shippingFee, '배송비'),
+    paymentAmount: asNonNegativeSafeInteger(cart.paymentAmount, '결제 금액'),
+    totalAmount: asNonNegativeSafeInteger(cart.totalAmount, '총 금액'),
+  };
+}
+
+function mapOrderPreview(input: unknown): OrderPreview {
+  const value = asRecord(input, '주문 미리보기');
+  return {
+    itemAmount: asNonNegativeSafeInteger(value.itemAmount, '상품 금액'),
+    discountAmount: asNonNegativeSafeInteger(value.discountAmount, '할인 금액'),
+    shippingFee: asNonNegativeSafeInteger(value.shippingFee, '배송비'),
+    remoteAreaFee: asNonNegativeSafeInteger(value.remoteAreaFee, '도서산간 배송비'),
+    pointsUsed: asNonNegativeSafeInteger(value.pointsUsed, '사용 포인트'),
+    totalAmount: asNonNegativeSafeInteger(value.totalAmount, '결제 금액'),
+    pointBalance: asNonNegativeSafeInteger(value.pointBalance, '포인트 잔액'),
+    maxUsablePoints: asNonNegativeSafeInteger(value.maxUsablePoints, '최대 사용 포인트'),
+  };
+}
+
+function mapCheckoutCoupon(input: unknown): MemberCheckoutCoupon {
+  const coupon = asRecord(input, '보유 쿠폰');
+  const discountType = asString(coupon.discountType, '쿠폰 할인 유형');
+  const status = asString(coupon.status, '쿠폰 상태');
+  if (
+    (discountType !== 'AMOUNT' && discountType !== 'RATE') ||
+    !['AVAILABLE', 'PAUSED', 'USED', 'EXPIRED'].includes(status)
+  )
+    throw new ApiError('INVALID_RESPONSE', '쿠폰 유형 또는 상태 형식이 올바르지 않습니다.');
+  const expiresAt = asString(coupon.expiresAt, '쿠폰 만료일');
+  if (Number.isNaN(Date.parse(expiresAt)))
+    throw new ApiError('INVALID_RESPONSE', '쿠폰 만료일 형식이 올바르지 않습니다.');
+  return {
+    id: asNonNegativeSafeInteger(coupon.id, '쿠폰 ID'),
+    name: asString(coupon.name, '쿠폰명'),
+    discountType,
+    discountValue: asNonNegativeSafeInteger(coupon.discountValue, '쿠폰 할인 값'),
+    maxDiscountAmount:
+      coupon.maxDiscountAmount === null
+        ? null
+        : asNonNegativeSafeInteger(coupon.maxDiscountAmount, '최대 할인 금액'),
+    minOrderAmount: asNonNegativeSafeInteger(coupon.minOrderAmount, '최소 주문 금액'),
+    expiresAt,
+    status: status as MemberCheckoutCoupon['status'],
   };
 }
 
@@ -2817,6 +2910,45 @@ export function createRealApi(
     checkout: {
       getOptions: async (options): Promise<CheckoutOptions> =>
         mapCheckoutOptions(await get('/api/v1/checkout/options', options?.signal, true)),
+      preview: async (input, options) =>
+        mapOrderPreview(
+          await requestAuthenticated('/api/v1/orders/preview', {
+            method: 'POST',
+            json: input,
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        ),
+    },
+    cart: {
+      get: async (options) =>
+        mapServerCart(await getAuthenticated('/api/v1/cart', options?.signal, true)),
+      add: async (input: CartItemInput, options) =>
+        mapServerCart(
+          await requestAuthenticated('/api/v1/cart/items', {
+            method: 'POST',
+            json: input,
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        ),
+      update: async (skuId: number, input: CartItemUpdateInput, options) =>
+        mapServerCart(
+          await requestAuthenticated(`/api/v1/cart/items/${encodeURIComponent(String(skuId))}`, {
+            method: 'PATCH',
+            json: input,
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        ),
+      delete: async (skuId: number, options) =>
+        mapServerCart(
+          await requestAuthenticated(`/api/v1/cart/items/${encodeURIComponent(String(skuId))}`, {
+            method: 'DELETE',
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        ),
     },
     shippingPolicy: {
       get: async (requestOptions): Promise<ShippingPolicy> => {
@@ -2835,6 +2967,26 @@ export function createRealApi(
           shippingFee: asNonNegativeSafeInteger(response.shippingFee, '기본 배송비'),
           freeShippingThreshold,
           updatedAt,
+        };
+      },
+      getRemoteArea: async (zipCode, options) => {
+        if (!/^\d{5}$/.test(zipCode))
+          throw orderValidationError('zipCode', '우편번호는 숫자 5자리여야 합니다.');
+        const response = asRecord(
+          await get(
+            `/api/v1/shipping-policy/remote-area?zipCode=${encodeURIComponent(zipCode)}`,
+            options?.signal,
+            true,
+          ),
+          '도서산간 배송 정책',
+        );
+        const area = asString(response.area, '배송 지역');
+        if (area !== 'NONE' && area !== 'JEJU' && area !== 'ISLAND')
+          throw new ApiError('INVALID_RESPONSE', '배송 지역 형식이 올바르지 않습니다.');
+        return {
+          zipCode: asString(response.zipCode, '우편번호'),
+          area,
+          extraFee: asNonNegativeSafeInteger(response.extraFee, '추가 배송비'),
         };
       },
     },
@@ -3058,6 +3210,37 @@ export function createRealApi(
           ...(amountBreakdown ?? {}),
         };
       },
+      createFromCheckout: async (
+        input: ServerOrderCreateInput,
+        idempotencyKey: string,
+        options,
+      ): Promise<OrderReceipt> => {
+        if (
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+            idempotencyKey,
+          )
+        )
+          throw orderValidationError('idempotencyKey', '주문 재시도 키는 UUID 형식이어야 합니다.');
+        const response = await requestWithAuthorization(
+          (authorization) =>
+            client.request('/api/v1/orders', {
+              method: 'POST',
+              json: input,
+              headers: { Authorization: authorization, 'Idempotency-Key': idempotencyKey },
+              credentials: 'omit',
+              requireEnvelope: true,
+              signal: options?.signal,
+            }),
+          options?.signal,
+        );
+        const created = mapOrderCreateResponse(response);
+        return {
+          orderNumber: created.orderNo,
+          paymentTotal: created.amount,
+          expiresAt: created.expiresAt,
+          pointsUsed: input.pointsToUse ?? 0,
+        };
+      },
       listBuyerSummaries: async (page = 0, options) => {
         const requestedPage = Number.isSafeInteger(page) ? Math.max(0, page) : 0;
         const result = mapBuyerPage(
@@ -3098,6 +3281,16 @@ export function createRealApi(
     },
     coupons: {
       list: notImplemented('coupons.list'),
+      listCheckoutAvailable: async (options) => {
+        const response = await getAuthenticated(
+          '/api/v1/me/coupons?status=AVAILABLE',
+          options?.signal,
+          true,
+        );
+        if (!Array.isArray(response))
+          throw new ApiError('INVALID_RESPONSE', '보유 쿠폰 목록 형식이 올바르지 않습니다.');
+        return response.map(mapCheckoutCoupon);
+      },
       historyList: notImplemented('coupons.historyList'),
       availableList: notImplemented('coupons.availableList'),
       acquire: notImplemented('coupons.acquire'),

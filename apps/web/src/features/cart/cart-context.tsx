@@ -13,19 +13,30 @@ import {
 } from '@eum/api/cart';
 import { ApiError } from '@eum/api/errors';
 import { queryKeys } from '@eum/api/query-keys';
-import type { ApiProductDetail, CartItem, Product, ProductDetailItem } from '@eum/api/types';
+import type {
+  ApiProductDetail,
+  CartItem,
+  Product,
+  ProductDetailItem,
+  ProductSku,
+  ServerCart,
+} from '@eum/api/types';
 import {
   createContext,
   use,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
+  useState,
   type ReactNode,
 } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getShopApi } from '@/lib/shop-api';
+import { getWebApiConfig } from '@/lib/api-config';
+import { useMemberSession } from '@/features/auth/member-session';
 import { useCheckout } from '@/features/checkout/checkout-context';
 import {
   CART_STORAGE_KEY,
@@ -89,25 +100,6 @@ function createCartItemId(productId: string, optionId: string | null): string {
 }
 
 function mapApiProductDetailToProduct(detail: ApiProductDetail): Product {
-  const optionId = 'server-sku';
-  const getSkuPriceDelta = (skuPrice: number | null) =>
-    detail.price !== null && skuPrice !== null ? skuPrice - detail.price : 0;
-  const options =
-    detail.skus.length > 1
-      ? [
-          {
-            id: optionId,
-            label: '옵션',
-            required: true,
-            choices: detail.skus.map((sku) => ({
-              id: sku.id,
-              label: sku.optionName,
-              priceDelta: getSkuPriceDelta(sku.price),
-            })),
-          },
-        ]
-      : [];
-
   return {
     id: detail.id,
     name: detail.name,
@@ -123,14 +115,8 @@ function mapApiProductDetailToProduct(detail: ApiProductDetail): Product {
     detailDescriptionFormat: detail.detailDescriptionFormat,
     modelName: detail.modelName,
     images: detail.images,
-    options,
-    skus: detail.skus.map((sku) => ({
-      id: sku.id,
-      optionLabels: detail.skus.length > 1 ? [`옵션: ${sku.optionName}`] : [],
-      priceDelta: getSkuPriceDelta(sku.price),
-      isAvailable: !sku.soldOut && sku.price !== null,
-      imageUrl: null,
-    })),
+    options: [],
+    skus: [],
     specifications: detail.specifications,
     certifications: detail.certifications,
     shipping: {
@@ -151,6 +137,110 @@ function mapApiProductDetailToProduct(detail: ApiProductDetail): Product {
 
 function toCartProduct(detail: ProductDetailItem): Product {
   return 'kind' in detail ? mapApiProductDetailToProduct(detail) : detail;
+}
+
+function mapServerCartToItems(serverCart: ServerCart): CartItem[] {
+  return serverCart.items.map((item) => {
+    const productId = String(item.productId);
+    return {
+      id: `server-cart-${item.skuId}`,
+      productId,
+      quantity: item.quantity,
+      optionId: null,
+      optionLabel: item.optionName,
+      product: {
+        id: productId,
+        name: item.productName,
+        brand: '',
+        categoryId: '',
+        price: item.priceVisible ? item.price : null,
+        listPrice: null,
+        priceVisible: item.status !== 'PRICE_HIDDEN' && item.priceVisible && item.price !== null,
+        stockStatus:
+          item.status === 'PRICE_HIDDEN' ||
+          (item.status === 'ORDERABLE' &&
+            item.priceVisible &&
+            item.price !== null &&
+            item.amount !== null)
+            ? 'inStock'
+            : 'soldOut',
+        thumbnailUrl: item.imageUrl,
+        summary: '',
+        modelName: null,
+        images: [],
+        options: [],
+        skus: [],
+        specifications: [],
+        certifications: [],
+        shipping: { method: '', estimate: '', fee: 0, countryOfOrigin: '', policy: '' },
+        purchaseNotices: [],
+        rating: null,
+        reviewCount: 0,
+        createdAt: '',
+        isFeatured: false,
+      },
+    };
+  });
+}
+
+function getServerSkuId(cartItemId: string): number | null {
+  const match = /^server-cart-(\d+)$/.exec(cartItemId);
+  if (!match) return null;
+  const skuId = Number(match[1]);
+  return Number.isSafeInteger(skuId) && skuId > 0 ? skuId : null;
+}
+
+function isCartMutationOutcomeUnknown(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    if (error.code === 'NETWORK' || error.code === 'INVALID_RESPONSE') return true;
+    if (error.status !== undefined && error.status >= 500) return true;
+    return (
+      error.status === undefined &&
+      error.code !== 'INVALID_CREDENTIALS' &&
+      error.code !== 'VALIDATION'
+    );
+  }
+  return true;
+}
+
+export type CartAddResult = { status: 'added' } | { status: 'rejected' } | { status: 'unknown' };
+
+function getSelectedCartSku(product: Product, optionId: string | null): ProductSku | undefined {
+  if (!product.skus?.length) return undefined;
+  if (optionId === null && product.options.length === 0) {
+    return product.skus.length === 1 ? product.skus[0] : undefined;
+  }
+
+  const selectedChoices = new Map<string, string>();
+  for (const pair of optionId?.split('|') ?? []) {
+    const separator = pair.indexOf(':');
+    if (separator <= 0) return undefined;
+    const optionIdPart = pair.slice(0, separator);
+    if (selectedChoices.has(optionIdPart)) return undefined;
+    selectedChoices.set(optionIdPart, pair.slice(separator + 1));
+  }
+  const selectedLabels: string[] = [];
+  for (const selectedOptionId of selectedChoices.keys()) {
+    if (!product.options.some((option) => option.id === selectedOptionId)) return undefined;
+  }
+  for (const option of product.options) {
+    const choiceId = selectedChoices.get(option.id);
+    const choice = choiceId ? option.choices.find((item) => item.id === choiceId) : undefined;
+    if (!choice) {
+      if (option.required) return undefined;
+      continue;
+    }
+    selectedLabels.push(`${option.label}: ${choice.label}`);
+  }
+  const normalizedLabels = selectedLabels.sort();
+  const matchingSkus = product.skus.filter((sku) => {
+    const skuLabels = [...sku.optionLabels].sort();
+    return (
+      skuLabels.length === normalizedLabels.length &&
+      skuLabels.every((label, index) => label === normalizedLabels[index])
+    );
+  });
+  return matchingSkus.length === 1 ? matchingSkus[0] : undefined;
 }
 
 function serializeStoredCartSnapshot(storedLines: readonly StoredCartLine[]): string {
@@ -307,13 +397,18 @@ export interface CartContextValue {
   cartGroups: CartGroups;
   cartTotals: CartTotals;
   totalQuantity: number;
+  serverCart: ServerCart | null;
+  serverMutationError: string | null;
+  isCartSelectionPending: boolean;
+  setServerCartSelection: (cartItemIds: readonly string[]) => void;
+  retryServerCartSelection: () => void;
   isOrderPending: boolean;
   addToCart: (
     product: Product,
     quantity?: number,
     optionId?: string | null,
     optionLabel?: string | null,
-  ) => boolean;
+  ) => Promise<CartAddResult>;
   changeQuantity: (cartItemId: string, quantity: number) => void;
   removeFromCart: (cartItemIds: ReadonlySet<string>) => void;
   retryRestore: () => void;
@@ -323,24 +418,166 @@ export interface CartContextValue {
 const CartContext = createContext<CartContextValue | null>(null);
 type CartContentContextValue = Pick<
   CartContextValue,
-  'cartItems' | 'cartGroups' | 'cartTotals' | 'totalQuantity'
+  'cartItems' | 'cartGroups' | 'cartTotals' | 'totalQuantity' | 'serverCart'
 >;
 type CartStatusContextValue = Pick<
   CartContextValue,
-  'hasRestored' | 'restoreError' | 'orderCleanupError' | 'hasPendingOrderCleanup' | 'isOrderPending'
+  | 'hasRestored'
+  | 'restoreError'
+  | 'orderCleanupError'
+  | 'hasPendingOrderCleanup'
+  | 'isOrderPending'
+  | 'isCartSelectionPending'
+  | 'serverMutationError'
 >;
 type CartActionsContextValue = Pick<
   CartContextValue,
-  'addToCart' | 'changeQuantity' | 'removeFromCart' | 'retryRestore' | 'consumeOrderedCartItems'
+  | 'addToCart'
+  | 'changeQuantity'
+  | 'removeFromCart'
+  | 'retryRestore'
+  | 'consumeOrderedCartItems'
+  | 'setServerCartSelection'
+  | 'retryServerCartSelection'
 >;
 
 const CartContentContext = createContext<CartContentContextValue | null>(null);
 const CartStatusContext = createContext<CartStatusContextValue | null>(null);
 const CartActionsContext = createContext<CartActionsContextValue | null>(null);
+const unknownAddSkusKey = (memberId: string) =>
+  `eum.cart.unknown-add-skus.v1:${encodeURIComponent(memberId)}`;
+interface UnknownCartAddMarker {
+  skuId: number;
+  baselineQuantity: number;
+  expectedQuantity: number;
+}
+const unknownAddSkuMemory = new Map<string, Map<number, UnknownCartAddMarker>>();
+const pendingUnknownAddSkuMemory = new Map<string, Set<number>>();
+
+function readUnknownAddSkus(memberId: string): Map<number, UnknownCartAddMarker> {
+  const markers = new Map(unknownAddSkuMemory.get(memberId) ?? []);
+  try {
+    const value: unknown = JSON.parse(
+      window.localStorage.getItem(unknownAddSkusKey(memberId)) ?? '[]',
+    );
+    if (Array.isArray(value)) {
+      value.forEach((candidate: unknown) => {
+        if (!candidate || typeof candidate !== 'object') return;
+        const marker = candidate as Partial<UnknownCartAddMarker>;
+        if (
+          Number.isSafeInteger(marker.skuId) &&
+          Number.isSafeInteger(marker.baselineQuantity) &&
+          Number.isSafeInteger(marker.expectedQuantity) &&
+          (marker.skuId ?? 0) > 0 &&
+          (marker.baselineQuantity ?? -1) >= 0 &&
+          (marker.expectedQuantity ?? 0) > (marker.baselineQuantity ?? -1)
+        ) {
+          markers.set(marker.skuId!, marker as UnknownCartAddMarker);
+        }
+      });
+    }
+  } catch {
+    return markers;
+  }
+  return markers;
+}
+
+function writeUnknownAddSku(
+  memberId: string,
+  skuId: number,
+  baselineQuantity: number,
+  quantity: number,
+): void {
+  const markers = readUnknownAddSkus(memberId);
+  markers.set(skuId, {
+    skuId,
+    baselineQuantity,
+    expectedQuantity: baselineQuantity + quantity,
+  });
+  unknownAddSkuMemory.set(memberId, markers);
+  try {
+    window.localStorage.setItem(unknownAddSkusKey(memberId), JSON.stringify([...markers.values()]));
+  } catch {
+    // The in-memory member/SKU guard remains active for this page session.
+  }
+}
+
+function removeUnknownAddSku(memberId: string, skuId: number): void {
+  const markers = readUnknownAddSkus(memberId);
+  markers.delete(skuId);
+  if (markers.size === 0) unknownAddSkuMemory.delete(memberId);
+  else unknownAddSkuMemory.set(memberId, markers);
+  try {
+    if (markers.size === 0) window.localStorage.removeItem(unknownAddSkusKey(memberId));
+    else
+      window.localStorage.setItem(
+        unknownAddSkusKey(memberId),
+        JSON.stringify([...markers.values()]),
+      );
+  } catch {
+    // The server cart remains authoritative if storage is unavailable.
+  }
+}
+
+function markUnknownAddPending(memberId: string, skuId: number): void {
+  const pendingSkuIds = pendingUnknownAddSkuMemory.get(memberId) ?? new Set<number>();
+  pendingSkuIds.add(skuId);
+  pendingUnknownAddSkuMemory.set(memberId, pendingSkuIds);
+}
+
+function unmarkUnknownAddPending(memberId: string, skuId: number): void {
+  const pendingSkuIds = pendingUnknownAddSkuMemory.get(memberId);
+  pendingSkuIds?.delete(skuId);
+  if (pendingSkuIds?.size === 0) pendingUnknownAddSkuMemory.delete(memberId);
+}
+
+export function reconcileUnknownCartAddMarkers(memberId: string, serverCart: ServerCart): void {
+  const markers = readUnknownAddSkus(memberId);
+  for (const marker of markers.values()) {
+    if (pendingUnknownAddSkuMemory.get(memberId)?.has(marker.skuId)) continue;
+    const item = serverCart.items.find((candidate) => candidate.skuId === marker.skuId);
+    if (item && item.quantity >= marker.expectedQuantity) {
+      removeUnknownAddSku(memberId, marker.skuId);
+    }
+  }
+}
+
+function confirmsUnknownCartAdd(memberId: string, skuId: number, serverCart: ServerCart): boolean {
+  const marker = readUnknownAddSkus(memberId).get(skuId);
+  if (!marker) return false;
+  const item = serverCart.items.find((candidate) => candidate.skuId === skuId);
+  if (!item || item.quantity < marker.expectedQuantity) return false;
+  removeUnknownAddSku(memberId, skuId);
+  return true;
+}
+
+function isConfirmedCartAddRejection(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.code === 'VALIDATION' ||
+      error.code === 'INVALID_CREDENTIALS' ||
+      error.code === 'NOT_FOUND' ||
+      (error.status !== undefined &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 408 &&
+        error.status !== 429))
+  );
+}
 
 /** 저장된 상품 ID와 옵션으로 최신 상품을 병렬 조회해 장바구니를 복원합니다. */
 export function CartProvider({ children }: { children: ReactNode }) {
-  const { isOrderPending: isCheckoutOrderPending, isOrderRequestPending } = useCheckout();
+  const {
+    isOrderPending: isCheckoutOrderPending,
+    isOrderRequestPending,
+    setCartSelection,
+  } = useCheckout();
+  const { member, status: memberStatus } = useMemberSession();
+  const currentMemberIdRef = useRef<string | null>(member?.id ?? null);
+  useLayoutEffect(() => {
+    currentMemberIdRef.current = member?.id ?? null;
+  }, [member?.id]);
+  const isRealMode = getWebApiConfig().mode === 'real';
   const [cartState, dispatch] = useReducer(cartReducer, {
     cartItems: [],
     hasRestored: false,
@@ -352,6 +589,37 @@ export function CartProvider({ children }: { children: ReactNode }) {
     storageRestoreBaseItems: null,
   });
   const queryClient = useQueryClient();
+  const serverCartQuery = useQuery({
+    queryKey: queryKeys.cart.byMember(member?.id ?? 'anonymous'),
+    enabled: isRealMode && memberStatus === 'ready' && Boolean(member),
+    queryFn: async ({ signal }) => (await getShopApi()).cart.get({ signal }),
+    staleTime: 0,
+  });
+  const [serverMutationError, setServerMutationError] = useState<string | null>(null);
+  const [isCartSelectionPending, setIsCartSelectionPending] = useState(false);
+  const inFlightAddRequests = useRef(new Map<string, Promise<CartAddResult>>());
+  const activeCartMutationControllers = useRef(new Set<AbortController>());
+  const pendingQuantitySkuIds = useRef(new Set<number>());
+  const pendingDeleteSkuIds = useRef(new Set<number>());
+  const pendingSelectionSkuIds = useRef(new Set<number>());
+  const previousMemberIdRef = useRef<string | null>(member?.id ?? null);
+  const serverCart = isRealMode ? (serverCartQuery.data ?? null) : null;
+  useEffect(() => {
+    if (memberStatus === 'loading') return;
+    const previousMemberId = previousMemberIdRef.current;
+    const nextMemberId = member?.id ?? null;
+    if (previousMemberId && previousMemberId !== nextMemberId) {
+      setIsCartSelectionPending(false);
+      pendingSelectionSkuIds.current.clear();
+      activeCartMutationControllers.current.forEach((controller) => controller.abort());
+      activeCartMutationControllers.current.clear();
+      const previousCartKey = queryKeys.cart.byMember(previousMemberId);
+      void queryClient.cancelQueries({ queryKey: previousCartKey }).finally(() => {
+        queryClient.removeQueries({ queryKey: previousCartKey });
+      });
+    }
+    previousMemberIdRef.current = nextMemberId;
+  }, [member?.id, memberStatus, queryClient]);
   const restoreSequence = useRef(0);
   const lastObservedStorageSnapshot = useRef<string | null>(null);
   const isStorageRestorePendingRef = useRef(false);
@@ -433,6 +701,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const restoreCurrentStoredCart = useCallback(
     (isStorageEvent = false) => {
+      if (isRealMode) return;
       isStorageRestorePendingRef.current = isStorageEvent;
       if (isStorageEvent) dispatch({ type: 'storageRestoreStarted' });
       const storageRead = tryReadStoredCart();
@@ -443,7 +712,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       }
       void restoreCart(storageRead.cartLines, isStorageEvent);
     },
-    [restoreCart],
+    [isRealMode, restoreCart],
   );
 
   const retryPendingOrderCleanup = useCallback(
@@ -643,6 +912,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
+    if (isRealMode) return;
     const pendingOrderedLines = readPendingOrderedCartCleanup();
     dispatch({ type: 'cleanupIntentLoaded', orderedLines: pendingOrderedLines });
     if (pendingOrderedLines.length > 0) {
@@ -666,9 +936,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
       restoreSequence.current += 1;
       window.removeEventListener('storage', handleStorage);
     };
-  }, [restoreCurrentStoredCart, retryPendingOrderCleanup]);
+  }, [isRealMode, restoreCurrentStoredCart, retryPendingOrderCleanup]);
 
   useEffect(() => {
+    if (isRealMode) return;
     if (
       !cartState.hasRestored ||
       cartState.restoreError ||
@@ -697,6 +968,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       lastObservedStorageSnapshot.current = serializeStoredCartSnapshot(cartLines);
     }
   }, [
+    isRealMode,
     cartState.cartItems,
     cartState.hasRestored,
     cartState.isReconciling,
@@ -704,72 +976,409 @@ export function CartProvider({ children }: { children: ReactNode }) {
     cartState.restoreError,
   ]);
 
-  const hasPendingOrderCleanup = cartState.pendingOrderedLines.length > 0;
+  const hasPendingOrderCleanup = !isRealMode && cartState.pendingOrderedLines.length > 0;
+  const hasRestored = isRealMode
+    ? memberStatus !== 'loading' &&
+      (!member || serverCartQuery.isSuccess || serverCartQuery.isError)
+    : cartState.hasRestored;
+  const restoreError = isRealMode ? serverCartQuery.isError : cartState.restoreError;
+  const cartItems =
+    isRealMode && serverCart ? mapServerCartToItems(serverCart) : cartState.cartItems;
   const isCartOperationPending =
     isCheckoutOrderPending ||
     cartState.isReconciling ||
     hasPendingOrderCleanup ||
-    !cartState.cleanupIntentLoaded;
-  const cartItems = cartState.cartItems;
+    (!isRealMode && !cartState.cleanupIntentLoaded) ||
+    (isRealMode && (serverCartQuery.isFetching || memberStatus === 'loading'));
 
   const cartContentValue = useMemo<CartContentContextValue>(() => {
     return {
       cartItems,
       cartGroups: groupCartItems(cartItems),
       cartTotals: calculateCartTotals(cartItems),
+      serverCart,
       totalQuantity: cartItems.reduce(
         (quantitySum, cartItem) => quantitySum + cartItem.quantity,
         0,
       ),
     };
-  }, [cartItems]);
+  }, [cartItems, serverCart]);
 
   const cartStatusValue = useMemo<CartStatusContextValue>(
     () => ({
-      hasRestored: cartState.hasRestored,
-      restoreError: cartState.restoreError,
-      orderCleanupError: cartState.orderCleanupError,
+      hasRestored,
+      restoreError,
+      orderCleanupError: isRealMode ? false : cartState.orderCleanupError,
       hasPendingOrderCleanup,
       isOrderPending: isCartOperationPending,
+      isCartSelectionPending,
+      serverMutationError,
     }),
     [
-      cartState.hasRestored,
-      cartState.restoreError,
+      hasRestored,
+      restoreError,
+      isRealMode,
       cartState.orderCleanupError,
       hasPendingOrderCleanup,
       isCartOperationPending,
+      isCartSelectionPending,
+      serverMutationError,
     ],
   );
 
   const addToCart = useCallback<CartContextValue['addToCart']>(
-    (product, quantity = 1, optionId = null, optionLabel = null) => {
+    async (product, quantity = 1, optionId = null, optionLabel = null) => {
       if (isStorageRestorePendingRef.current || isOrderRequestPending() || isCartOperationPending) {
-        return false;
+        return { status: 'rejected' };
+      }
+      if (isRealMode) {
+        if (!member || memberStatus !== 'ready') {
+          setServerMutationError('장바구니를 사용하려면 로그인해 주세요.');
+          return { status: 'rejected' };
+        }
+        setServerMutationError(null);
+        const requestKey = `${member.id}:${product.id}:${optionId ?? 'default'}`;
+        const existingRequest = inFlightAddRequests.current.get(requestKey);
+        if (existingRequest) return existingRequest;
+        const request = (async (): Promise<CartAddResult> => {
+          const controller = new AbortController();
+          activeCartMutationControllers.current.add(controller);
+          let attemptedSkuId: number | null = null;
+          let didStartSkuRequest = false;
+          try {
+            const api = await getShopApi();
+            if (currentMemberIdRef.current !== member.id) return { status: 'unknown' };
+            let sku: ProductSku | undefined;
+            if (product.skus?.length) {
+              sku = getSelectedCartSku(product, optionId);
+            } else {
+              const detail = await api.products.getDetailById(product.id, {
+                signal: controller.signal,
+              });
+              if ('kind' in detail && detail.kind === 'api-detail') {
+                sku =
+                  !optionId && detail.skus.length === 1
+                    ? {
+                        id: detail.skus[0]?.id ?? '',
+                        optionLabels: [],
+                        priceDelta: 0,
+                        isAvailable: true,
+                        imageUrl: null,
+                      }
+                    : undefined;
+              } else {
+                sku = getSelectedCartSku(toCartProduct(detail), optionId);
+              }
+            }
+            const skuId = sku && /^[1-9]\d*$/.test(sku.id) ? Number(sku.id) : NaN;
+            if (!Number.isSafeInteger(skuId) || skuId < 1) {
+              setServerMutationError('상품 옵션을 확인할 수 없어 장바구니에 추가하지 못했습니다.');
+              return { status: 'rejected' };
+            }
+            attemptedSkuId = skuId;
+            if (readUnknownAddSkus(member.id).has(skuId)) {
+              setServerMutationError(
+                '장바구니 반영 여부를 확인할 수 없습니다. 장바구니를 열어 확인해 주세요.',
+              );
+              return { status: 'unknown' };
+            }
+            if (currentMemberIdRef.current !== member.id) return { status: 'unknown' };
+            const baselineQuantity =
+              serverCart?.items.find((item) => item.skuId === skuId)?.quantity ?? 0;
+            attemptedSkuId = skuId;
+            writeUnknownAddSku(member.id, skuId, baselineQuantity, quantity);
+            markUnknownAddPending(member.id, skuId);
+            didStartSkuRequest = true;
+            const addedCart = await api.cart.add(
+              { skuId, quantity },
+              { signal: controller.signal },
+            );
+            unmarkUnknownAddPending(member.id, skuId);
+            didStartSkuRequest = false;
+            if (currentMemberIdRef.current !== member.id) return { status: 'unknown' };
+            let addConfirmed =
+              addedCart && Array.isArray(addedCart.items)
+                ? confirmsUnknownCartAdd(member.id, skuId, addedCart)
+                : false;
+            if (!addConfirmed) {
+              try {
+                const confirmedCart = await queryClient.fetchQuery({
+                  queryKey: queryKeys.cart.byMember(member.id),
+                  queryFn: async ({ signal }) => (await getShopApi()).cart.get({ signal }),
+                  staleTime: 0,
+                });
+                addConfirmed = confirmsUnknownCartAdd(member.id, skuId, confirmedCart);
+              } catch {
+                // Keep the marker until a cart response confirms the expected quantity.
+              }
+            }
+            if (!addConfirmed) {
+              setServerMutationError(
+                '장바구니 반영 여부를 확인하지 못했습니다. 장바구니를 다시 불러와 확인해 주세요.',
+              );
+              return { status: 'unknown' };
+            }
+            return { status: 'added' };
+          } catch (error: unknown) {
+            if (attemptedSkuId !== null && isConfirmedCartAddRejection(error)) {
+              removeUnknownAddSku(member.id, attemptedSkuId);
+            }
+            if (didStartSkuRequest && attemptedSkuId !== null) {
+              unmarkUnknownAddPending(member.id, attemptedSkuId);
+              didStartSkuRequest = false;
+            }
+            if (currentMemberIdRef.current !== member.id) return { status: 'unknown' };
+            const isAuthenticationRejection =
+              error instanceof ApiError &&
+              (error.code === 'INVALID_CREDENTIALS' || error.status === 401);
+            let isCartConfirmed = false;
+            if (attemptedSkuId !== null && !isConfirmedCartAddRejection(error)) {
+              try {
+                const confirmedCart = await queryClient.fetchQuery({
+                  queryKey: queryKeys.cart.byMember(member.id),
+                  queryFn: async ({ signal }) => (await getShopApi()).cart.get({ signal }),
+                  staleTime: 0,
+                });
+                isCartConfirmed = confirmsUnknownCartAdd(member.id, attemptedSkuId, confirmedCart);
+              } catch {
+                // Keep the member/SKU marker when the cart state cannot be read.
+              }
+            }
+            const outcomeUnknown =
+              !isConfirmedCartAddRejection(error) &&
+              (isCartMutationOutcomeUnknown(error) || !isCartConfirmed);
+            setServerMutationError(
+              isAuthenticationRejection
+                ? '로그인이 만료되었습니다. 다시 로그인해 주세요.'
+                : outcomeUnknown
+                  ? '장바구니 반영 여부를 확인하지 못했습니다. 장바구니를 다시 불러와 확인해 주세요.'
+                  : '장바구니에 추가하지 못했습니다. 다시 시도해 주세요.',
+            );
+            return outcomeUnknown ? { status: 'unknown' } : { status: 'rejected' };
+          } finally {
+            if (didStartSkuRequest && attemptedSkuId !== null) {
+              unmarkUnknownAddPending(member.id, attemptedSkuId);
+            }
+            activeCartMutationControllers.current.delete(controller);
+          }
+        })();
+        inFlightAddRequests.current.set(requestKey, request);
+        try {
+          return await request;
+        } finally {
+          if (inFlightAddRequests.current.get(requestKey) === request) {
+            inFlightAddRequests.current.delete(requestKey);
+          }
+        }
       }
       dispatch({ type: 'add', product, quantity, optionId, optionLabel });
-      return true;
+      return { status: 'added' };
     },
-    [isCartOperationPending, isOrderRequestPending],
+    [
+      isCartOperationPending,
+      isOrderRequestPending,
+      isRealMode,
+      member,
+      memberStatus,
+      queryClient,
+      serverCart,
+    ],
   );
   const changeQuantity = useCallback<CartContextValue['changeQuantity']>(
     (cartItemId, quantity) => {
+      if (isRealMode) {
+        const skuId = getServerSkuId(cartItemId);
+        if (
+          !skuId ||
+          !member ||
+          currentMemberIdRef.current !== member.id ||
+          pendingQuantitySkuIds.current.has(skuId)
+        )
+          return;
+        pendingQuantitySkuIds.current.add(skuId);
+        setServerMutationError(null);
+        const controller = new AbortController();
+        activeCartMutationControllers.current.add(controller);
+        void getShopApi()
+          .then((api) => {
+            if (currentMemberIdRef.current !== member.id) return null;
+            return api.cart.update(skuId, { quantity }, { signal: controller.signal });
+          })
+          .then(() =>
+            currentMemberIdRef.current === member.id
+              ? queryClient.invalidateQueries({ queryKey: queryKeys.cart.byMember(member.id) })
+              : undefined,
+          )
+          .catch(async (error: unknown) => {
+            if (currentMemberIdRef.current !== member.id) return;
+            await queryClient.invalidateQueries({ queryKey: queryKeys.cart.byMember(member.id) });
+            setServerMutationError(
+              isCartMutationOutcomeUnknown(error)
+                ? '수량 변경 여부를 확인하지 못했습니다. 장바구니를 다시 확인해 주세요.'
+                : '수량을 변경하지 못했습니다. 다시 시도해 주세요.',
+            );
+          })
+          .finally(() => {
+            activeCartMutationControllers.current.delete(controller);
+            pendingQuantitySkuIds.current.delete(skuId);
+          });
+        return;
+      }
       if (!isStorageRestorePendingRef.current && !isCartOperationPending) {
         dispatch({ type: 'updateQuantity', cartItemId, quantity });
       }
     },
-    [isCartOperationPending],
+    [isCartOperationPending, isRealMode, member, queryClient],
   );
   const removeFromCart = useCallback<CartContextValue['removeFromCart']>(
     (cartItemIds) => {
+      if (isRealMode) {
+        const skuIds = [...cartItemIds]
+          .map(getServerSkuId)
+          .filter((skuId): skuId is number => skuId !== null)
+          .filter((skuId) => !pendingDeleteSkuIds.current.has(skuId));
+        if (!member || skuIds.length === 0) return;
+        if (currentMemberIdRef.current !== member.id) return;
+        setServerMutationError(null);
+        const controller = new AbortController();
+        activeCartMutationControllers.current.add(controller);
+        skuIds.forEach((skuId) => pendingDeleteSkuIds.current.add(skuId));
+        void (async () => {
+          try {
+            const api = await getShopApi();
+            for (const skuId of skuIds) {
+              if (currentMemberIdRef.current !== member.id) return;
+              await api.cart.delete(skuId, { signal: controller.signal });
+            }
+            if (currentMemberIdRef.current !== member.id) return;
+            await queryClient.invalidateQueries({ queryKey: queryKeys.cart.byMember(member.id) });
+          } catch {
+            if (currentMemberIdRef.current !== member.id) return;
+            await queryClient.invalidateQueries({ queryKey: queryKeys.cart.byMember(member.id) });
+            setServerMutationError(
+              '선택한 상품 변경 여부를 확인하지 못했습니다. 장바구니를 다시 확인해 주세요.',
+            );
+          } finally {
+            activeCartMutationControllers.current.delete(controller);
+            skuIds.forEach((skuId) => pendingDeleteSkuIds.current.delete(skuId));
+          }
+        })();
+        return;
+      }
       if (!isStorageRestorePendingRef.current && !isCartOperationPending) {
         dispatch({ type: 'remove', cartItemIds });
       }
     },
-    [isCartOperationPending],
+    [isCartOperationPending, isRealMode, member, queryClient],
   );
+  const refreshServerCartSelection = useCallback(
+    async (desiredCartItemIds?: readonly string[]) => {
+      if (!member || currentMemberIdRef.current !== member.id) return false;
+      setIsCartSelectionPending(true);
+      try {
+        const cartKey = queryKeys.cart.byMember(member.id);
+        const latestCart = await queryClient.fetchQuery({
+          queryKey: cartKey,
+          queryFn: async ({ signal }) => (await getShopApi()).cart.get({ signal }),
+          staleTime: 0,
+        });
+        if (currentMemberIdRef.current !== member.id) return false;
+        const latestSelectedIds = latestCart.items
+          .filter((item) => item.selected && item.status === 'ORDERABLE')
+          .map((item) => `server-cart-${item.skuId}`);
+        setCartSelection(latestSelectedIds);
+        if (
+          desiredCartItemIds &&
+          latestSelectedIds.length === desiredCartItemIds.length &&
+          latestSelectedIds.every((itemId) => desiredCartItemIds.includes(itemId))
+        ) {
+          setServerMutationError(null);
+        } else if (!desiredCartItemIds) {
+          setServerMutationError(null);
+        } else if (desiredCartItemIds) {
+          setServerMutationError('장바구니 선택을 저장하지 못했습니다. 다시 시도해 주세요.');
+        }
+        setIsCartSelectionPending(false);
+        return true;
+      } catch {
+        if (currentMemberIdRef.current === member.id) {
+          setServerMutationError('장바구니 선택 상태를 확인하지 못했습니다. 다시 불러와 주세요.');
+        }
+        return false;
+      }
+    },
+    [member, queryClient, setCartSelection],
+  );
+  const setServerCartSelection = useCallback<CartContextValue['setServerCartSelection']>(
+    (cartItemIds) => {
+      if (!isRealMode || !member || !serverCart) return;
+      if (currentMemberIdRef.current !== member.id) return;
+      const selectedIds = new Set(cartItemIds);
+      const changes = serverCart.items.filter(
+        (item) =>
+          !pendingSelectionSkuIds.current.has(item.skuId) &&
+          item.selected !== selectedIds.has(`server-cart-${item.skuId}`),
+      );
+      if (changes.length === 0) return;
+      changes.forEach((item) => pendingSelectionSkuIds.current.add(item.skuId));
+      setIsCartSelectionPending(true);
+      setServerMutationError(null);
+      const controller = new AbortController();
+      activeCartMutationControllers.current.add(controller);
+      void (async () => {
+        try {
+          const api = await getShopApi();
+          if (currentMemberIdRef.current !== member.id) return;
+          const results = await Promise.allSettled(
+            changes.map((item) =>
+              api.cart.update(
+                item.skuId,
+                { selected: selectedIds.has(`server-cart-${item.skuId}`) },
+                { signal: controller.signal },
+              ),
+            ),
+          );
+          if (currentMemberIdRef.current !== member.id) return;
+          setServerMutationError(
+            results.some((result) => result.status === 'rejected')
+              ? '장바구니 선택을 저장하지 못했습니다. 다시 시도해 주세요.'
+              : null,
+          );
+        } catch {
+          if (currentMemberIdRef.current !== member.id) return;
+        } finally {
+          activeCartMutationControllers.current.delete(controller);
+          changes.forEach((item) => pendingSelectionSkuIds.current.delete(item.skuId));
+          if (currentMemberIdRef.current === member.id) {
+            await refreshServerCartSelection(cartItemIds);
+          }
+        }
+      })();
+    },
+    [isRealMode, member, refreshServerCartSelection, serverCart],
+  );
+  const retryServerCartSelection = useCallback(() => {
+    void refreshServerCartSelection();
+  }, [refreshServerCartSelection]);
   const cartActionsValue = useMemo<CartActionsContextValue>(
-    () => ({ addToCart, changeQuantity, removeFromCart, retryRestore, consumeOrderedCartItems }),
-    [addToCart, changeQuantity, removeFromCart, retryRestore, consumeOrderedCartItems],
+    () => ({
+      addToCart,
+      changeQuantity,
+      removeFromCart,
+      retryRestore,
+      consumeOrderedCartItems,
+      setServerCartSelection,
+      retryServerCartSelection,
+    }),
+    [
+      addToCart,
+      changeQuantity,
+      removeFromCart,
+      retryRestore,
+      consumeOrderedCartItems,
+      setServerCartSelection,
+      retryServerCartSelection,
+    ],
   );
 
   const contextValue = useMemo<CartContextValue>(

@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { ApiProductDetail, Product } from '@eum/api/types';
+import { queryKeys } from '@eum/api/query-keys';
 import { CartLink } from '@/components/cart-link';
 import { CheckoutProvider, useCheckout } from '@/features/checkout/checkout-context';
 import { CartProvider, useCart, useCartActions, useCartStatus } from './cart-context';
@@ -16,10 +17,30 @@ import {
   writePendingOrderedCartCleanup,
 } from './cart-storage';
 
-const { getProductDetailById } = vi.hoisted(() => ({ getProductDetailById: vi.fn() }));
+const cartTestMocks = vi.hoisted(() => ({
+  getProductDetailById: vi.fn(),
+  getCart: vi.fn(),
+  addCartItem: vi.fn(),
+  updateCartItem: vi.fn(),
+  deleteCartItem: vi.fn(),
+  mode: 'mock',
+  member: null as null | { id: string },
+}));
+vi.mock('@/features/auth/member-session', () => ({
+  useMemberSession: () => ({ member: cartTestMocks.member, status: 'ready' }),
+}));
+vi.mock('@/lib/api-config', () => ({ getWebApiConfig: () => ({ mode: cartTestMocks.mode }) }));
 
 vi.mock('@/lib/shop-api', () => ({
-  getShopApi: async () => ({ products: { getDetailById: getProductDetailById } }),
+  getShopApi: async () => ({
+    products: { getDetailById: cartTestMocks.getProductDetailById },
+    cart: {
+      get: cartTestMocks.getCart,
+      add: cartTestMocks.addCartItem,
+      update: cartTestMocks.updateCartItem,
+      delete: cartTestMocks.deleteCartItem,
+    },
+  }),
 }));
 
 vi.mock('next/link', () => ({
@@ -91,6 +112,18 @@ const hiddenProduct: Product = {
   price: null,
   priceVisible: false,
 };
+const numericSkuProduct: Product = {
+  ...visibleProduct,
+  skus: [
+    {
+      id: '123',
+      optionLabels: [],
+      priceDelta: 0,
+      isAvailable: true,
+      imageUrl: null,
+    },
+  ],
+};
 const apiProductDetail: ApiProductDetail = {
   kind: 'api-detail',
   id: 'p-real',
@@ -134,8 +167,11 @@ function CartProbe() {
     isOrderPending,
     retryRestore,
     consumeOrderedCartItems,
+    changeQuantity,
+    removeFromCart,
   } = useCart();
   const checkout = useCheckout();
+  const [addResult, setAddResult] = useState<string>('');
   const orderRequestIdRef = useRef<number | null>(null);
   return (
     <div>
@@ -147,8 +183,22 @@ function CartProbe() {
       <p data-testid="cart-total-quantity">수량 {totalQuantity}</p>
       <p>합계 {cartTotals.productTotal}</p>
       <p>주문 불가 {cartGroups.unorderableItems.length}</p>
+      <output data-testid="cart-unavailable-reasons">
+        {JSON.stringify(
+          cartGroups.unorderableItems.map(({ cartItem, reason }) => [cartItem.id, reason]),
+        )}
+      </output>
       <output data-testid="order-pending">{String(checkout.isOrderPending)}</output>
       <CartLink />
+      <output data-testid="add-result">{addResult}</output>
+      <button
+        type="button"
+        onClick={() =>
+          void addToCart(numericSkuProduct).then((result) => setAddResult(result.status))
+        }
+      >
+        서버 SKU 담기
+      </button>
       <button type="button" onClick={() => addToCart(visibleProduct, 2)}>
         표시 상품 담기
       </button>
@@ -170,7 +220,7 @@ function CartProbe() {
           const requestId = checkout.beginOrderRequest(checkout.checkoutGeneration);
           if (requestId === null) return;
           orderRequestIdRef.current = requestId;
-          addToCart(optionProduct, 1, 'wall', '벽걸이형');
+          void addToCart(optionProduct, 1, 'wall', '벽걸이형');
         }}
       >
         주문 시작 후 같은 옵션 상품 담기
@@ -190,6 +240,15 @@ function CartProbe() {
       </button>
       <button type="button" onClick={retryRestore}>
         복원 다시 시도
+      </button>
+      <button type="button" onClick={() => changeQuantity('server-cart-123', 2)}>
+        서버 수량 2로 변경
+      </button>
+      <button type="button" onClick={() => changeQuantity('server-cart-123', 3)}>
+        서버 수량 3으로 변경
+      </button>
+      <button type="button" onClick={() => removeFromCart(new Set(['server-cart-123']))}>
+        서버 상품 삭제
       </button>
       <button
         type="button"
@@ -241,7 +300,9 @@ function CartRestoreRaceProbe({ tab }: { tab: 'a' | 'b' }) {
 function StorageRestoreProbe({
   onAddToCartReady,
 }: {
-  onAddToCartReady: (attemptAdd: () => boolean) => void;
+  onAddToCartReady: (
+    attemptAdd: () => Promise<{ status: 'added' | 'rejected' | 'unknown' }>,
+  ) => void;
 }) {
   const { addToCart, totalQuantity, isOrderPending } = useCart();
   useLayoutEffect(() => {
@@ -259,11 +320,11 @@ function CleanupIntentLoadingProbe() {
   const { addToCart, totalQuantity, isOrderPending } = useCart();
   const attemptedRef = useRef(false);
   const [initialPending] = useState(isOrderPending);
-  const [addResult, setAddResult] = useState<boolean | null>(null);
+  const [addResult, setAddResult] = useState<string | null>(null);
   useLayoutEffect(() => {
     if (attemptedRef.current) return;
     attemptedRef.current = true;
-    setAddResult(addToCart(visibleProduct));
+    void addToCart(visibleProduct).then((result) => setAddResult(result.status));
   }, [addToCart]);
   return (
     <section>
@@ -275,10 +336,11 @@ function CleanupIntentLoadingProbe() {
   );
 }
 
-const renderCart = () => {
-  const queryClient = new QueryClient({
+const renderCart = (
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 0 } },
-  });
+  }),
+) => {
   return render(
     <QueryClientProvider client={queryClient}>
       <CheckoutProvider>
@@ -348,9 +410,15 @@ async function waitForRestore() {
 }
 
 beforeEach(() => {
+  cartTestMocks.mode = 'mock';
+  cartTestMocks.member = null;
+  cartTestMocks.getCart.mockReset();
+  cartTestMocks.addCartItem.mockReset();
+  cartTestMocks.updateCartItem.mockReset();
+  cartTestMocks.deleteCartItem.mockReset();
   window.localStorage.clear();
   window.sessionStorage.clear();
-  getProductDetailById.mockImplementation(async (productId: string) => {
+  cartTestMocks.getProductDetailById.mockImplementation(async (productId: string) => {
     if (productId === visibleProduct.id) return visibleProduct;
     if (productId === hiddenProduct.id) return hiddenProduct;
     if (productId === optionProduct.id) return optionProduct;
@@ -363,6 +431,507 @@ afterEach(() => {
 });
 
 describe('CartProvider', () => {
+  it('real mode reads the member cart from the server without hydrating the mock localStorage cart', async () => {
+    cartTestMocks.mode = 'real';
+    cartTestMocks.member = { id: 'member-real' };
+    const serverCart = {
+      items: [
+        {
+          skuId: 37,
+          productId: 12,
+          productName: '서버 장바구니 상품',
+          optionName: '기본형',
+          imageUrl: null,
+          priceVisible: true,
+          price: 4100,
+          quantity: 2,
+          amount: 8200,
+          selected: true,
+          status: 'ORDERABLE',
+        },
+      ],
+      orderableCount: 1,
+      itemAmount: 8200,
+      shippingFee: 3000,
+      paymentAmount: 11200,
+      totalAmount: 8200,
+    };
+    cartTestMocks.getCart.mockResolvedValue(serverCart);
+    window.localStorage.setItem(
+      CART_STORAGE_KEY,
+      serializeCart([
+        { productId: visibleProduct.id, quantity: 8, optionId: null, optionLabel: null },
+      ]),
+    );
+
+    renderCart();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('cart-total-quantity')).toHaveTextContent('수량 2'),
+    );
+    expect(cartTestMocks.getCart).toHaveBeenCalledTimes(1);
+    expect(cartTestMocks.getProductDetailById).not.toHaveBeenCalled();
+    expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([
+      { productId: visibleProduct.id, quantity: 8, optionId: null, optionLabel: null },
+    ]);
+  });
+
+  it('waits for the real add response and coalesces repeated in-flight adds for one SKU', async () => {
+    const user = userEvent.setup();
+    cartTestMocks.mode = 'real';
+    cartTestMocks.member = { id: 'member-real' };
+    cartTestMocks.getCart.mockResolvedValue({
+      items: [],
+      orderableCount: 0,
+      itemAmount: 0,
+      shippingFee: 0,
+      paymentAmount: 0,
+      totalAmount: 0,
+    });
+    const addedCart = {
+      items: [
+        {
+          skuId: 123,
+          productId: 1,
+          productName: '서버 상품',
+          optionName: '',
+          imageUrl: null,
+          priceVisible: true,
+          price: 10_000,
+          quantity: 1,
+          amount: 10_000,
+          selected: true,
+          status: 'ORDERABLE' as const,
+        },
+      ],
+      orderableCount: 1,
+      itemAmount: 10_000,
+      shippingFee: 0,
+      paymentAmount: 10_000,
+      totalAmount: 10_000,
+    };
+    let resolveAdd: (() => void) | undefined;
+    cartTestMocks.addCartItem.mockImplementation(
+      () =>
+        new Promise<unknown>((resolve) => {
+          resolveAdd = () => resolve(addedCart);
+        }),
+    );
+    renderCart();
+    await screen.findByText('복원 완료');
+
+    const addButton = screen.getByRole('button', { name: '서버 SKU 담기' });
+    await user.click(addButton);
+    await user.click(addButton);
+    await waitFor(() => expect(cartTestMocks.addCartItem).toHaveBeenCalledTimes(1));
+    expect(cartTestMocks.addCartItem).toHaveBeenCalledWith(
+      { skuId: 123, quantity: 1 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(screen.getByTestId('add-result')).toBeEmptyDOMElement();
+
+    await act(async () => resolveAdd?.());
+    await waitFor(() => expect(screen.getByTestId('add-result')).toHaveTextContent('added'));
+  });
+
+  it('removes the previous member cart query when the session changes', async () => {
+    cartTestMocks.mode = 'real';
+    cartTestMocks.member = { id: 'member-before' };
+    cartTestMocks.getCart.mockResolvedValue({
+      items: [],
+      orderableCount: 0,
+      itemAmount: 0,
+      shippingFee: 0,
+      paymentAmount: 0,
+      totalAmount: 0,
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(queryKeys.cart.byMember('member-before'), {
+      items: [],
+      orderableCount: 0,
+      itemAmount: 0,
+      shippingFee: 0,
+      paymentAmount: 0,
+      totalAmount: 0,
+    });
+    const view = renderCart(queryClient);
+    await screen.findByText('복원 완료');
+
+    cartTestMocks.member = { id: 'member-after' };
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <CheckoutProvider>
+          <CartProvider>
+            <CartProbe />
+          </CartProvider>
+        </CheckoutProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(queryKeys.cart.byMember('member-before'))).toBeUndefined(),
+    );
+  });
+
+  it('refetches after an uncertain add response and does not recommend an unsafe retry', async () => {
+    const user = userEvent.setup();
+    cartTestMocks.mode = 'real';
+    cartTestMocks.member = { id: 'member-network-refetch' };
+    cartTestMocks.getCart.mockResolvedValue({
+      items: [],
+      orderableCount: 0,
+      itemAmount: 0,
+      shippingFee: 0,
+      paymentAmount: 0,
+      totalAmount: 0,
+    });
+    cartTestMocks.addCartItem.mockRejectedValue(new ApiError('NETWORK', 'offline'));
+    renderCart();
+    await screen.findByText('복원 완료');
+
+    await user.click(screen.getByRole('button', { name: '서버 SKU 담기' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '장바구니 반영 여부를 확인하지 못했습니다. 장바구니를 다시 불러와 확인해 주세요.',
+    );
+    expect(screen.getByTestId('add-result')).toHaveTextContent('unknown');
+    expect(cartTestMocks.getCart).toHaveBeenCalledTimes(2);
+  });
+
+  it('locks an unknown SKU add for that member until a cart read succeeds', async () => {
+    const user = userEvent.setup();
+    cartTestMocks.mode = 'real';
+    cartTestMocks.member = { id: 'member-lock-specific' };
+    cartTestMocks.getCart
+      .mockResolvedValueOnce({
+        items: [],
+        orderableCount: 0,
+        itemAmount: 0,
+        shippingFee: 0,
+        paymentAmount: 0,
+        totalAmount: 0,
+      })
+      .mockRejectedValueOnce(new ApiError('NETWORK', 'offline'));
+    cartTestMocks.addCartItem.mockRejectedValue(new ApiError('NETWORK', 'offline'));
+    renderCart();
+    await screen.findByText('복원 완료');
+
+    await user.click(screen.getByRole('button', { name: '서버 SKU 담기' }));
+    await waitFor(() => expect(screen.getByTestId('add-result')).toHaveTextContent('unknown'));
+    await user.click(screen.getByRole('button', { name: '서버 SKU 담기' }));
+
+    expect(cartTestMocks.addCartItem).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem('eum.cart.unknown-add-skus.v1:member-lock-specific')).toBe(
+      JSON.stringify([{ skuId: 123, baselineQuantity: 0, expectedQuantity: 1 }]),
+    );
+  });
+
+  it('clears a prewritten marker after a confirmed rejection and permits a safe retry', async () => {
+    const user = userEvent.setup();
+    cartTestMocks.mode = 'real';
+    cartTestMocks.member = { id: 'member-confirm-rejection' };
+    cartTestMocks.getCart.mockResolvedValue({
+      items: [],
+      orderableCount: 0,
+      itemAmount: 0,
+      shippingFee: 0,
+      paymentAmount: 0,
+      totalAmount: 0,
+    });
+    const addedCart = {
+      items: [
+        {
+          skuId: 123,
+          productId: 1,
+          productName: '서버 상품',
+          optionName: '',
+          imageUrl: null,
+          priceVisible: true,
+          price: 10_000,
+          quantity: 1,
+          amount: 10_000,
+          selected: true,
+          status: 'ORDERABLE' as const,
+        },
+      ],
+      orderableCount: 1,
+      itemAmount: 10_000,
+      shippingFee: 0,
+      paymentAmount: 10_000,
+      totalAmount: 10_000,
+    };
+    cartTestMocks.addCartItem
+      .mockRejectedValueOnce(new ApiError('VALIDATION', 'invalid'))
+      .mockResolvedValue(addedCart);
+    renderCart();
+    await screen.findByText('복원 완료');
+    const addButton = screen.getByRole('button', { name: '서버 SKU 담기' });
+
+    await user.click(addButton);
+    await waitFor(() => expect(screen.getByTestId('add-result')).toHaveTextContent('rejected'));
+    expect(
+      window.localStorage.getItem('eum.cart.unknown-add-skus.v1:member-confirm-rejection'),
+    ).toBeNull();
+
+    await user.click(addButton);
+    await waitFor(() => expect(screen.getByTestId('add-result')).toHaveTextContent('added'));
+    expect(cartTestMocks.addCartItem).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears an add marker only after a cart GET observes the expected quantity', async () => {
+    const user = userEvent.setup();
+    cartTestMocks.mode = 'real';
+    cartTestMocks.member = { id: 'member-success-reconcile' };
+    const emptyCart = {
+      items: [],
+      orderableCount: 0,
+      itemAmount: 0,
+      shippingFee: 0,
+      paymentAmount: 0,
+      totalAmount: 0,
+    };
+    const cartWithAddedSku = {
+      ...emptyCart,
+      items: [
+        {
+          skuId: 123,
+          productId: 1,
+          productName: '서버 상품',
+          optionName: '',
+          imageUrl: null,
+          priceVisible: true,
+          price: 10_000,
+          quantity: 1,
+          amount: 10_000,
+          selected: true,
+          status: 'ORDERABLE' as const,
+        },
+      ],
+      orderableCount: 1,
+      itemAmount: 10_000,
+      paymentAmount: 10_000,
+      totalAmount: 10_000,
+    };
+    cartTestMocks.getCart.mockResolvedValue(emptyCart);
+    cartTestMocks.addCartItem.mockResolvedValue(cartWithAddedSku);
+    renderCart();
+    await screen.findByText('복원 완료');
+
+    await user.click(screen.getByRole('button', { name: '서버 SKU 담기' }));
+
+    await waitFor(() => expect(screen.getByTestId('add-result')).toHaveTextContent('added'));
+    expect(
+      window.localStorage.getItem('eum.cart.unknown-add-skus.v1:member-success-reconcile'),
+    ).toBeNull();
+    expect(cartTestMocks.getCart).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not announce success when add response and follow-up cart GET cannot confirm quantity', async () => {
+    const user = userEvent.setup();
+    cartTestMocks.mode = 'real';
+    cartTestMocks.member = { id: 'member-unconfirmed-post' };
+    const emptyCart = {
+      items: [],
+      orderableCount: 0,
+      itemAmount: 0,
+      shippingFee: 0,
+      paymentAmount: 0,
+      totalAmount: 0,
+    };
+    cartTestMocks.getCart
+      .mockResolvedValueOnce(emptyCart)
+      .mockRejectedValueOnce(new ApiError('NETWORK', 'offline'));
+    cartTestMocks.addCartItem.mockResolvedValue(emptyCart);
+    renderCart();
+    await screen.findByText('복원 완료');
+
+    await user.click(screen.getByRole('button', { name: '서버 SKU 담기' }));
+
+    await waitFor(() => expect(screen.getByTestId('add-result')).toHaveTextContent('unknown'));
+    expect(
+      window.localStorage.getItem('eum.cart.unknown-add-skus.v1:member-unconfirmed-post'),
+    ).toBe(JSON.stringify([{ skuId: 123, baselineQuantity: 0, expectedQuantity: 1 }]));
+  });
+
+  it('keeps the captured member marker when logout aborts an in-flight add', async () => {
+    const user = userEvent.setup();
+    cartTestMocks.mode = 'real';
+    cartTestMocks.member = { id: 'member-abort-a' };
+    cartTestMocks.getCart.mockResolvedValue({
+      items: [],
+      orderableCount: 0,
+      itemAmount: 0,
+      shippingFee: 0,
+      paymentAmount: 0,
+      totalAmount: 0,
+    });
+    cartTestMocks.addCartItem.mockImplementation(
+      (_body: unknown, { signal }: { signal: AbortSignal }) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const renderMemberCart = () => (
+      <QueryClientProvider client={queryClient}>
+        <CheckoutProvider>
+          <CartProvider>
+            <CartProbe />
+          </CartProvider>
+        </CheckoutProvider>
+      </QueryClientProvider>
+    );
+    const view = render(renderMemberCart());
+    await screen.findByText('복원 완료');
+    await user.click(screen.getByRole('button', { name: '서버 SKU 담기' }));
+    await waitFor(() => expect(cartTestMocks.addCartItem).toHaveBeenCalledTimes(1));
+
+    cartTestMocks.member = { id: 'member-abort-b' };
+    view.rerender(renderMemberCart());
+    await waitFor(() =>
+      expect(window.localStorage.getItem('eum.cart.unknown-add-skus.v1:member-abort-a')).toBe(
+        JSON.stringify([{ skuId: 123, baselineQuantity: 0, expectedQuantity: 1 }]),
+      ),
+    );
+
+    cartTestMocks.member = { id: 'member-abort-a' };
+    view.rerender(renderMemberCart());
+    await screen.findByText('복원 완료');
+    await user.click(screen.getByRole('button', { name: '서버 SKU 담기' }));
+
+    expect(cartTestMocks.addCartItem).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('add-result')).toHaveTextContent('unknown');
+  });
+
+  it('coalesces rapid quantity and delete requests for a member SKU', async () => {
+    const user = userEvent.setup();
+    cartTestMocks.mode = 'real';
+    cartTestMocks.member = { id: 'member-real' };
+    cartTestMocks.getCart.mockResolvedValue({
+      items: [
+        {
+          skuId: 123,
+          productId: 12,
+          productName: '서버 상품',
+          optionName: '',
+          imageUrl: null,
+          priceVisible: true,
+          price: 10_000,
+          quantity: 1,
+          amount: 10_000,
+          selected: true,
+          status: 'ORDERABLE',
+        },
+      ],
+      orderableCount: 1,
+      itemAmount: 10_000,
+      shippingFee: 0,
+      paymentAmount: 10_000,
+      totalAmount: 10_000,
+    });
+    let resolveUpdate: (() => void) | undefined;
+    let resolveDelete: (() => void) | undefined;
+    cartTestMocks.updateCartItem.mockImplementation(
+      () => new Promise<void>((resolve) => (resolveUpdate = resolve)),
+    );
+    cartTestMocks.deleteCartItem.mockImplementation(
+      () => new Promise<void>((resolve) => (resolveDelete = resolve)),
+    );
+    renderCart();
+    await screen.findByText('복원 완료');
+
+    await user.click(screen.getByRole('button', { name: '서버 수량 2로 변경' }));
+    await user.click(screen.getByRole('button', { name: '서버 수량 3으로 변경' }));
+    expect(cartTestMocks.updateCartItem).toHaveBeenCalledTimes(1);
+    await act(async () => resolveUpdate?.());
+    await waitFor(() => expect(cartTestMocks.updateCartItem).toHaveBeenCalledTimes(1));
+
+    await user.click(screen.getByRole('button', { name: '서버 상품 삭제' }));
+    await user.click(screen.getByRole('button', { name: '서버 상품 삭제' }));
+    expect(cartTestMocks.deleteCartItem).toHaveBeenCalledTimes(1);
+    await act(async () => resolveDelete?.());
+  });
+
+  it('keeps remote cart statuses out of the orderable group and preserves hidden-price inquiry state', async () => {
+    cartTestMocks.mode = 'real';
+    cartTestMocks.member = { id: 'member-real' };
+    cartTestMocks.getCart.mockResolvedValue({
+      items: [
+        {
+          skuId: 37,
+          productId: 12,
+          productName: '판매 상품',
+          optionName: '',
+          imageUrl: null,
+          priceVisible: true,
+          price: 4100,
+          quantity: 1,
+          amount: 4100,
+          selected: true,
+          status: 'ORDERABLE',
+        },
+        {
+          skuId: 38,
+          productId: 13,
+          productName: '판매 종료 상품',
+          optionName: '',
+          imageUrl: null,
+          priceVisible: true,
+          price: 4200,
+          quantity: 1,
+          amount: 4200,
+          selected: true,
+          status: 'NOT_ON_SALE',
+        },
+        {
+          skuId: 39,
+          productId: 14,
+          productName: '품절 상품',
+          optionName: '',
+          imageUrl: null,
+          priceVisible: true,
+          price: 4300,
+          quantity: 1,
+          amount: 4300,
+          selected: true,
+          status: 'OUT_OF_STOCK',
+        },
+        {
+          skuId: 40,
+          productId: 15,
+          productName: '가격 미표시 상품',
+          optionName: '',
+          imageUrl: null,
+          priceVisible: false,
+          price: null,
+          quantity: 1,
+          amount: null,
+          selected: true,
+          status: 'PRICE_HIDDEN',
+        },
+      ],
+      orderableCount: 1,
+      itemAmount: 4100,
+      shippingFee: 0,
+      paymentAmount: 4100,
+      totalAmount: 4100,
+    });
+    renderCart();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('cart-total-quantity')).toHaveTextContent('수량 4'),
+    );
+
+    expect(screen.getByText('주문 불가 3')).toBeInTheDocument();
+    expect(screen.getByTestId('cart-unavailable-reasons')).toHaveTextContent(
+      JSON.stringify([
+        ['server-cart-38', 'soldOut'],
+        ['server-cart-39', 'soldOut'],
+        ['server-cart-40', 'priceHidden'],
+      ]),
+    );
+  });
+
   it('measures action and status consumers while cart contents change', async () => {
     window.localStorage.setItem(
       CART_STORAGE_KEY,
@@ -379,7 +948,7 @@ describe('CartProvider', () => {
     await user.click(screen.getByRole('button', { name: 'false' }));
     await waitFor(() => expect(onRender).toHaveBeenCalledTimes(renderCountBeforeCartUpdate));
 
-    expect(getProductDetailById).toHaveBeenCalledTimes(1);
+    expect(cartTestMocks.getProductDetailById).toHaveBeenCalledTimes(1);
   });
 
   it('retries the recorded order cleanup until localStorage accepts it', async () => {
@@ -592,14 +1161,14 @@ describe('CartProvider', () => {
     ]);
     window.localStorage.setItem(CART_STORAGE_KEY, originalCart);
     let resolveProduct: (product: Product) => void = () => undefined;
-    getProductDetailById.mockImplementationOnce(
+    cartTestMocks.getProductDetailById.mockImplementationOnce(
       () =>
         new Promise<Product>((resolve) => {
           resolveProduct = resolve;
         }),
     );
     renderCart();
-    await waitFor(() => expect(getProductDetailById).toHaveBeenCalled());
+    await waitFor(() => expect(cartTestMocks.getProductDetailById).toHaveBeenCalled());
 
     const originalGetItem = Storage.prototype.getItem;
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (
@@ -765,7 +1334,9 @@ describe('CartProvider', () => {
 
     renderCleanupIntentLoadingCart();
 
-    expect(screen.getByTestId('cleanup-gate-add-result')).toHaveTextContent('false');
+    await waitFor(() =>
+      expect(screen.getByTestId('cleanup-gate-add-result')).toHaveTextContent('rejected'),
+    );
     expect(screen.getByTestId('cleanup-gate-initial-pending')).toHaveTextContent('true');
     await waitFor(() =>
       expect(screen.getByTestId('cleanup-gate-pending')).toHaveTextContent('true'),
@@ -842,7 +1413,7 @@ describe('CartProvider', () => {
       ]),
     );
     let resolveTabBRestore: ((product: Product) => void) | undefined;
-    getProductDetailById
+    cartTestMocks.getProductDetailById
       .mockImplementationOnce(async () => visibleProduct)
       .mockImplementationOnce(
         () =>
@@ -908,7 +1479,7 @@ describe('CartProvider', () => {
       serializeCart([{ productId: 'p-visible', quantity: 1, optionId: null, optionLabel: null }]),
     );
     let resolveProduct: (product: Product) => void = () => undefined;
-    getProductDetailById.mockImplementationOnce(
+    cartTestMocks.getProductDetailById.mockImplementationOnce(
       () =>
         new Promise<Product>((resolve) => {
           resolveProduct = resolve;
@@ -980,7 +1551,7 @@ describe('CartProvider', () => {
     );
     renderCart();
     await waitFor(() => expect(screen.getByText('수량 1')).toBeInTheDocument());
-    expect(getProductDetailById).toHaveBeenCalledWith('p-visible', expect.anything());
+    expect(cartTestMocks.getProductDetailById).toHaveBeenCalledWith('p-visible', expect.anything());
     await userEvent.click(screen.getByRole('button', { name: '표시 상품 담기' }));
     const storedCart = JSON.parse(window.localStorage.getItem(CART_STORAGE_KEY) ?? '{}');
     expect(storedCart.cartItems[0].quantity).toBe(3);
@@ -1010,7 +1581,7 @@ describe('CartProvider', () => {
       { productId: 'p-fails', quantity: 2, optionId: null, optionLabel: null },
     ]);
     window.localStorage.setItem(CART_STORAGE_KEY, rawStoredCart);
-    getProductDetailById.mockRejectedValueOnce(
+    cartTestMocks.getProductDetailById.mockRejectedValueOnce(
       new ApiError('NETWORK', '잠시 후 다시 시도해 주세요.'),
     );
     renderCart();
@@ -1029,18 +1600,19 @@ describe('CartProvider', () => {
       },
     ]);
     window.localStorage.setItem(CART_STORAGE_KEY, rawStoredCart);
-    getProductDetailById.mockResolvedValueOnce(apiProductDetail);
+    cartTestMocks.getProductDetailById.mockResolvedValueOnce(apiProductDetail);
 
     renderCart();
 
     await waitFor(() => expect(screen.getByText('수량 2')).toBeInTheDocument());
-    expect(screen.getByText('합계 36000')).toBeInTheDocument();
+    expect(screen.getByText('합계 0')).toBeInTheDocument();
+    expect(screen.getByText('주문 불가 1')).toBeInTheDocument();
     expect(JSON.parse(window.localStorage.getItem(CART_STORAGE_KEY) ?? '{}').cartItems).toEqual([
       {
         productId: apiProductDetail.id,
         quantity: 2,
         optionId: 'server-sku:sku-1',
-        optionLabel: '옵션: 기본형',
+        optionLabel: null,
       },
     ]);
   });
@@ -1050,7 +1622,7 @@ describe('CartProvider', () => {
       { productId: apiProductDetail.id, quantity: 2, optionId: null, optionLabel: null },
     ]);
     window.localStorage.setItem(CART_STORAGE_KEY, rawStoredCart);
-    getProductDetailById.mockResolvedValueOnce({ ...apiProductDetail, skus: [] });
+    cartTestMocks.getProductDetailById.mockResolvedValueOnce({ ...apiProductDetail, skus: [] });
 
     renderCart();
 
@@ -1065,7 +1637,7 @@ describe('CartProvider', () => {
       { productId: 'p-visible', quantity: 2, optionId: null, optionLabel: null },
     ]);
     window.localStorage.setItem(CART_STORAGE_KEY, rawStoredCart);
-    getProductDetailById.mockRejectedValueOnce(
+    cartTestMocks.getProductDetailById.mockRejectedValueOnce(
       new ApiError('NETWORK', '잠시 후 다시 시도해 주세요.'),
     );
     renderCart();
@@ -1077,7 +1649,7 @@ describe('CartProvider', () => {
     await waitFor(() => expect(screen.getByText('복원 완료')).toBeInTheDocument());
     expect(screen.getByText('수량 2')).toBeInTheDocument();
     expect(screen.getByText('복원 정상')).toBeInTheDocument();
-    expect(getProductDetailById).toHaveBeenCalledTimes(2);
+    expect(cartTestMocks.getProductDetailById).toHaveBeenCalledTimes(2);
   });
 
   it('다른 탭의 storage 이벤트로 장바구니를 다시 조회해 맞춥니다', async () => {
@@ -1105,7 +1677,7 @@ describe('CartProvider', () => {
     ];
     window.localStorage.setItem(CART_STORAGE_KEY, serializeCart(currentLines));
     let resolveExternalProduct: ((product: Product) => void) | undefined;
-    getProductDetailById
+    cartTestMocks.getProductDetailById
       .mockImplementationOnce(async () => visibleProduct)
       .mockImplementationOnce(
         () =>
@@ -1113,8 +1685,10 @@ describe('CartProvider', () => {
             resolveExternalProduct = resolve;
           }),
       );
-    let attemptAddToCart: (() => boolean) | undefined;
-    const handleAddToCartReady = (attempt: () => boolean) => {
+    let attemptAddToCart: (() => Promise<{ status: 'added' | 'rejected' | 'unknown' }>) | undefined;
+    const handleAddToCartReady = (
+      attempt: () => Promise<{ status: 'added' | 'rejected' | 'unknown' }>,
+    ) => {
       attemptAddToCart = attempt;
     };
     const queryClient = new QueryClient({
@@ -1144,7 +1718,7 @@ describe('CartProvider', () => {
 
     expect(screen.getByTestId('storage-restore-quantity')).toHaveTextContent('1');
     expect(screen.getByTestId('storage-restore-pending')).toHaveTextContent('true');
-    expect(addUsingPreviousContext?.()).toBe(false);
+    await expect(addUsingPreviousContext?.()).resolves.toEqual({ status: 'rejected' });
     expect(screen.getByTestId('storage-restore-quantity')).toHaveTextContent('1');
 
     await waitFor(() => expect(resolveExternalProduct).toBeDefined());
@@ -1166,7 +1740,7 @@ describe('CartProvider', () => {
       serializeCart([{ productId: 'p-visible', quantity: 1, optionId: null, optionLabel: null }]),
     );
     let resolveProduct: (product: Product) => void = () => undefined;
-    getProductDetailById.mockImplementationOnce(
+    cartTestMocks.getProductDetailById.mockImplementationOnce(
       () =>
         new Promise<Product>((resolve) => {
           resolveProduct = resolve;
@@ -1192,7 +1766,7 @@ describe('CartProvider', () => {
       CART_STORAGE_KEY,
       serializeCart([{ productId: 'p-visible', quantity: 2, optionId: null, optionLabel: null }]),
     );
-    getProductDetailById.mockRejectedValueOnce(
+    cartTestMocks.getProductDetailById.mockRejectedValueOnce(
       new ApiError('NETWORK', '잠시 후 다시 시도해 주세요.'),
     );
     renderCart();

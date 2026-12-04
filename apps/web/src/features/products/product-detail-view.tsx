@@ -27,6 +27,8 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type UIEvent } from 'react';
 import { PageContainer } from '@/components/page-container';
 import { useCartActions, useCartStatus } from '@/features/cart/cart-context';
+import { useMemberSession } from '@/features/auth/member-session';
+import { getWebApiConfig } from '@/lib/api-config';
 import { useCheckout } from '@/features/checkout/checkout-context';
 import { getMemberAuth } from '@/lib/member-auth';
 import { buildProductInquiryHref } from '@/features/company-pages/product-inquiry-link';
@@ -606,6 +608,7 @@ function ProductDetailContent({
   const router = useRouter();
   const { addToCart } = useCartActions();
   const { isOrderPending } = useCartStatus();
+  const { member, status: memberStatus } = useMemberSession();
   const { beginDirectCheckout } = useCheckout();
   const { wishlistIds, toggleWishlist } = useLocalCollections();
   const [purchaseLines, setPurchaseLines] = useState<PurchaseLine[]>(() =>
@@ -620,6 +623,7 @@ function ProductDetailContent({
   const focusNextRequiredOptionRef = useRef(false);
   // 바로 구매 처리 중(로그인 확인·이동) 연타 방지. ref는 같은 틱 안의 중복 클릭까지 막습니다.
   const [isBuyingNow, setIsBuyingNow] = useState(false);
+  const [isAddingToCart, setIsAddingToCart] = useState(false);
   const isBuyingNowRef = useRef(false);
   const optionsContainerRef = useRef<HTMLDivElement>(null);
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -763,7 +767,11 @@ function ProductDetailContent({
   };
 
   // 선택 줄을 모두 장바구니에 담는 함수. 담을 줄이 없으면 옵션 선택을 안내하고 옵션 셀렉트로 이동합니다.
-  const addLinesToCart = (): boolean => {
+  const addLinesToCart = async (): Promise<{
+    didAddAll: boolean;
+    addedCount: number;
+    unknownCount: number;
+  }> => {
     if (purchaseLines.length === 0) {
       const firstMissingOption = getMissingRequiredOptions(product, pendingChoices)[0];
       if (firstMissingOption) {
@@ -775,18 +783,58 @@ function ProductDetailContent({
         setNotice({ tone: 'danger', message: '옵션을 고른 뒤 추가 버튼을 눌러 주세요.' });
         focusFirstMissingOption();
       }
-      return false;
+      return { didAddAll: false, addedCount: 0, unknownCount: 0 };
     }
     setRequiredOptionErrorId(null);
+    const addedLineIds: string[] = [];
     for (const line of purchaseLines) {
-      if (!addToCart(product, line.quantity, line.optionId, line.optionLabel)) return false;
+      const result = await addToCart(product, line.quantity, line.optionId, line.optionLabel);
+      if (result.status !== 'added') {
+        setPurchaseLines((currentLines) =>
+          currentLines.filter(
+            (currentLine) =>
+              !addedLineIds.includes(currentLine.lineId) &&
+              !(result.status === 'unknown' && currentLine.lineId === line.lineId),
+          ),
+        );
+        return {
+          didAddAll: false,
+          addedCount: addedLineIds.length,
+          unknownCount: result.status === 'unknown' ? 1 : 0,
+        };
+      }
+      addedLineIds.push(line.lineId);
     }
-    return true;
+    return { didAddAll: true, addedCount: addedLineIds.length, unknownCount: 0 };
   };
 
-  const handleAddToCart = () => {
-    if (!isCartAddable) return;
-    if (addLinesToCart()) setNotice({ tone: 'success', message: '장바구니에 담았습니다.' });
+  const handleAddToCart = async () => {
+    if (!isCartAddable || isAddingToCart) return;
+    if (getWebApiConfig().mode === 'real') {
+      if (memberStatus === 'loading') return;
+      if (!member) {
+        const returnPath = `/products/${encodeURIComponent(product.id)}`;
+        router.push('/login?redirect=' + encodeURIComponent(returnPath));
+        return;
+      }
+    }
+    setIsAddingToCart(true);
+    const addResult = await addLinesToCart();
+    setIsAddingToCart(false);
+    if (addResult.didAddAll) setNotice({ tone: 'success', message: '장바구니에 담았습니다.' });
+    else if (purchaseLines.length > 0) {
+      setNotice({
+        tone: addResult.addedCount > 0 ? 'success' : 'danger',
+        message:
+          addResult.unknownCount > 0
+            ? addResult.addedCount > 0
+              ? '일부 상품은 담겼고 일부는 반영 여부를 확인할 수 없습니다. 장바구니에서 확인해 주세요.'
+              : '장바구니 반영 여부를 확인할 수 없습니다. 장바구니에서 확인해 주세요.'
+            : addResult.addedCount > 0
+              ? '일부 상품을 장바구니에 담았습니다. 남은 상품을 다시 시도해 주세요.'
+              : '장바구니에 추가하지 못했습니다. 다시 시도해 주세요.',
+      });
+    }
   };
 
   // 바로 구매: 선택 줄을 세션 주문 intent에 저장하고, 카트 변경 없이 주문서로 보냅니다.
@@ -1036,8 +1084,8 @@ function ProductDetailContent({
                 <Button
                   variant="primary"
                   size="l"
-                  disabled={!isCartAddable}
-                  onClick={handleAddToCart}
+                  disabled={!isCartAddable || isAddingToCart}
+                  onClick={() => void handleAddToCart()}
                 >
                   장바구니 담기
                 </Button>
@@ -1316,8 +1364,8 @@ function ProductDetailContent({
             variant="primary"
             size="l"
             isFullWidth
-            disabled={!isCartAddable}
-            onClick={handleAddToCart}
+            disabled={!isCartAddable || isAddingToCart}
+            onClick={() => void handleAddToCart()}
             className="px-8"
           >
             <span className="min-w-0 truncate">장바구니 담기</span>

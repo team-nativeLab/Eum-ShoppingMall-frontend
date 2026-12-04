@@ -19,6 +19,9 @@ const detailMocks = vi.hoisted(() => ({
   recordRecent: vi.fn(),
   routerPush: vi.fn(),
   productReviewsSection: vi.fn(),
+  apiMode: 'mock',
+  member: null as null | { id: string },
+  memberStatus: 'ready',
 }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: detailMocks.routerPush }) }));
@@ -45,6 +48,10 @@ vi.mock('@/features/cart/cart-context', () => ({
     isOrderPending: detailMocks.isOrderPending,
   }),
 }));
+vi.mock('@/features/auth/member-session', () => ({
+  useMemberSession: () => ({ member: detailMocks.member, status: detailMocks.memberStatus }),
+}));
+vi.mock('@/lib/api-config', () => ({ getWebApiConfig: () => ({ mode: detailMocks.apiMode }) }));
 vi.mock('@/lib/member-auth', () => ({
   getMemberAuth: async () => ({ getCurrentUser: detailMocks.getCurrentUser }),
 }));
@@ -191,6 +198,9 @@ function render(ui: ReactNode) {
 }
 
 beforeEach(() => {
+  detailMocks.apiMode = 'mock';
+  detailMocks.member = null;
+  detailMocks.memberStatus = 'ready';
   detailMocks.productQuery.mockReturnValue({
     data: testProduct,
     isPending: false,
@@ -199,7 +209,7 @@ beforeEach(() => {
   detailMocks.categoriesQuery.mockReturnValue({ data: [], isPending: false });
   detailMocks.relatedQuery.mockReturnValue({ data: [] });
   detailMocks.addToCart.mockReset();
-  detailMocks.addToCart.mockReturnValue(true);
+  detailMocks.addToCart.mockResolvedValue({ status: 'added' });
   detailMocks.isOrderPending = false;
   detailMocks.getCurrentUser.mockResolvedValue(null);
   detailMocks.isDesktop = true;
@@ -410,6 +420,47 @@ describe('ProductDetailView required option validation', () => {
     expect(screen.getAllByText('장바구니에 담았습니다.').length).toBeGreaterThan(0);
   });
 
+  it('reports partial cart success and retries only option rows that did not succeed', async () => {
+    const user = userEvent.setup();
+    detailMocks.addToCart
+      .mockResolvedValueOnce({ status: 'added' })
+      .mockResolvedValueOnce({ status: 'rejected' });
+    renderWithOptions([sizeOption, colorOption]);
+
+    await user.selectOptions(screen.getByLabelText('사이즈'), 'medium');
+    await user.selectOptions(screen.getByLabelText('색상'), 'black');
+    await user.selectOptions(screen.getByLabelText('사이즈'), 'large');
+    await user.selectOptions(screen.getByLabelText('색상'), 'black');
+    expect(screen.getByText('총 금액 (2개)')).toBeInTheDocument();
+
+    await user.click(getButtonAt(screen.getAllByRole('button', { name: '장바구니 담기' }), 0));
+    expect(
+      (
+        await screen.findAllByText(
+          '일부 상품을 장바구니에 담았습니다. 남은 상품을 다시 시도해 주세요.',
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(detailMocks.addToCart).toHaveBeenCalledTimes(2);
+    expect(detailMocks.addToCart).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ id: testProduct.id }),
+      expect.any(Number),
+      'size:medium|color:black',
+      '사이즈: M / 색상: 검정',
+    );
+
+    await user.click(getButtonAt(screen.getAllByRole('button', { name: '장바구니 담기' }), 0));
+    await waitFor(() => expect(detailMocks.addToCart).toHaveBeenCalledTimes(3));
+    expect(detailMocks.addToCart).toHaveBeenNthCalledWith(
+      3,
+      expect.any(Object),
+      expect.any(Number),
+      'size:large|color:black',
+      '사이즈: L / 색상: 검정',
+    );
+  });
+
   it('does not show a required option error for a product with only optional options', async () => {
     const user = userEvent.setup();
     renderWithOptions([optionalOption]);
@@ -423,6 +474,38 @@ describe('ProductDetailView required option validation', () => {
         .some((status) => status.textContent === '옵션을 고른 뒤 추가 버튼을 눌러 주세요.'),
     ).toBe(true);
     expect(screen.getByLabelText('액세서리')).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('routes anonymous real cart additions to login without submitting a cart request', async () => {
+    const user = userEvent.setup();
+    detailMocks.apiMode = 'real';
+    detailMocks.member = null;
+    render(<ProductDetailView productId="product-test" />);
+
+    await user.click(getButtonAt(screen.getAllByRole('button', { name: '장바구니 담기' }), 0));
+
+    expect(detailMocks.routerPush).toHaveBeenCalledWith(
+      '/login?redirect=%2Fproducts%2Fproduct-test',
+    );
+    expect(detailMocks.addToCart).not.toHaveBeenCalled();
+  });
+
+  it('removes an item with an unknown add result from retryable purchase rows', async () => {
+    const user = userEvent.setup();
+    detailMocks.addToCart.mockResolvedValue({ status: 'unknown' });
+    render(<ProductDetailView productId="product-test" />);
+
+    await user.click(getButtonAt(screen.getAllByRole('button', { name: '장바구니 담기' }), 0));
+
+    expect(
+      (
+        await screen.findAllByText(
+          '장바구니 반영 여부를 확인할 수 없습니다. 장바구니에서 확인해 주세요.',
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(detailMocks.addToCart).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('총 금액 (1개)')).not.toBeInTheDocument();
   });
 
   it('starts direct checkout without adding the product to the cart', async () => {

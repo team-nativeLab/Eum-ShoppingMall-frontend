@@ -7,6 +7,8 @@ import type {
   OrderReceipt,
   Product,
   ProductDetailItem,
+  ServerCart,
+  OrderPreview,
 } from '@eum/api/types';
 import type { ApiConfig } from '@eum/api/config';
 import { ApiError } from '@eum/api/errors';
@@ -17,7 +19,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemberSessionProvider } from '@/features/auth/member-session';
+import { MemberSessionProvider, useMemberSession } from '@/features/auth/member-session';
 import { CartProvider, useCart } from '@/features/cart/cart-context';
 import {
   CART_STORAGE_KEY,
@@ -123,6 +125,15 @@ const product: Product = {
 
 const productWithOption: Product = {
   ...product,
+  skus: [
+    {
+      id: '123',
+      optionLabels: ['사이즈: M'],
+      priceDelta: 0,
+      isAvailable: true,
+      imageUrl: null,
+    },
+  ],
   options: [
     {
       id: 'size',
@@ -180,6 +191,40 @@ const receipt: OrderReceipt = {
   paymentTotal: 21_000,
 };
 
+const serverCart: ServerCart = {
+  items: [
+    {
+      skuId: 123,
+      productId: 1,
+      productName: product.name,
+      optionName: '',
+      imageUrl: null,
+      priceVisible: true,
+      price: 18_000,
+      quantity: 1,
+      amount: 18_000,
+      selected: true,
+      status: 'ORDERABLE',
+    },
+  ],
+  orderableCount: 1,
+  itemAmount: 18_000,
+  shippingFee: 3000,
+  paymentAmount: 21_000,
+  totalAmount: 21_000,
+};
+
+const orderPreview: OrderPreview = {
+  itemAmount: 18_000,
+  discountAmount: 0,
+  shippingFee: 3000,
+  remoteAreaFee: 0,
+  pointsUsed: 0,
+  totalAmount: 21_000,
+  pointBalance: 0,
+  maxUsablePoints: 0,
+};
+
 const productById = new Map([[product.id, product]]);
 
 function configureApi({
@@ -188,17 +233,22 @@ function configureApi({
   createOrder = vi.fn(async (_input: CreateOrderInput) => receipt),
   productResponses = productById,
   listAddresses = async () => [shippingAddress],
+  previewOrder = async () => orderPreview,
+  createFromCheckout = vi.fn(async () => receipt),
 }: {
   getOptions?: () => Promise<CheckoutOptions>;
   listCoupons?: () => Promise<Coupon[]>;
   createOrder?: (input: CreateOrderInput) => Promise<OrderReceipt>;
   productResponses?: ReadonlyMap<string, Product>;
   listAddresses?: () => Promise<Address[]>;
+  previewOrder?: () => Promise<OrderPreview>;
+  createFromCheckout?: (input: unknown, key: string) => Promise<OrderReceipt>;
 } = {}) {
   const shopApi = {
-    checkout: { getOptions },
-    coupons: { list: listCoupons },
-    orders: { create: createOrder },
+    cart: { get: async () => serverCart },
+    checkout: { getOptions, preview: previewOrder },
+    coupons: { list: listCoupons, listCheckoutAvailable: async () => [] },
+    orders: { create: createOrder, createFromCheckout },
     addresses: { list: listAddresses },
     products: {
       getDetailById: async (productId: string): Promise<ProductDetailItem> => {
@@ -213,6 +263,7 @@ function configureApi({
 }
 
 function CheckoutTestHarness({ includeShippingPage = false }: { includeShippingPage?: boolean }) {
+  const { refreshMember } = useMemberSession();
   const checkout = useCheckout();
   const { totalQuantity } = useCart();
   const didSetShippingAddress = useRef(false);
@@ -242,6 +293,9 @@ function CheckoutTestHarness({ includeShippingPage = false }: { includeShippingP
       </button>
       <button type="button" onClick={() => checkout.setShipping(shippingAddress, 'none')}>
         테스트용 원래 배송지 복귀
+      </button>
+      <button type="button" onClick={() => void refreshMember()}>
+        테스트용 회원 세션 갱신
       </button>
     </>
   );
@@ -296,6 +350,18 @@ function savePaymentCart(quantity = 1) {
   );
 }
 
+function saveServerPaymentCart() {
+  window.sessionStorage.setItem(
+    CHECKOUT_SELECTION_STORAGE_KEY,
+    JSON.stringify({
+      version: 1,
+      cartItemIds: ['server-cart-123'],
+      selectionMode: 'explicit',
+      checkoutStarted: true,
+    }),
+  );
+}
+
 function saveDirectPaymentIntent() {
   window.localStorage.setItem(
     CART_STORAGE_KEY,
@@ -336,9 +402,45 @@ afterEach(() => {
 });
 
 describe('PaymentPageView', () => {
+  it('real preview가 실패하면 요약 금액을 로컬 계산으로 대신하지 않고 주문을 막습니다', async () => {
+    apiMocks.apiMode = 'real';
+    saveServerPaymentCart();
+    configureApi({
+      previewOrder: async () => {
+        throw new ApiError('NETWORK', 'offline');
+      },
+    });
+    renderPaymentPage();
+
+    await screen.findByText('주문 금액을 확인하지 못했습니다.');
+    const summary = screen.getByRole('complementary');
+    expect(within(summary).getAllByText('확인 필요').length).toBeGreaterThan(0);
+    expect(within(summary).getByRole('button', { name: '주문 접수하기 (1)' })).toBeDisabled();
+  });
+
+  it('회원 전환 후 마운트된 배송 입력에 이전 회원 정보가 남지 않습니다', async () => {
+    const user = userEvent.setup();
+    apiMocks.apiMode = 'real';
+    saveServerPaymentCart();
+    apiMocks.getCurrentUser
+      .mockResolvedValueOnce(member)
+      .mockResolvedValueOnce({ ...member, id: 'member-b', name: '회원 B' });
+    renderPaymentPage(true);
+    await screen.findByText(/주문 상품 \(1\)/);
+    await user.click(screen.getByRole('button', { name: '변경' }));
+    await user.click(screen.getByRole('button', { name: '새 배송지 직접 입력' }));
+    const recipient = screen.getByLabelText('받는 분');
+    await user.clear(recipient);
+    await user.type(recipient, '회원 A 이름');
+
+    await user.click(screen.getByRole('button', { name: '테스트용 회원 세션 갱신' }));
+
+    await waitFor(() => expect(screen.queryByText('회원 A 이름')).not.toBeInTheDocument());
+  });
+
   it('real 모드에서 비활성 쿠폰 조회의 pending 상태가 결제 화면을 막지 않습니다', async () => {
     apiMocks.apiMode = 'real';
-    savePaymentCart();
+    saveServerPaymentCart();
     renderPaymentPage();
 
     await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull());
@@ -623,11 +725,13 @@ describe('PaymentPageView', () => {
       );
       expect(screen.getByTestId('saved-payment-method')).toHaveTextContent('bankTransfer');
       expect(screen.getByTestId('completed-payment-method')).toHaveTextContent('bankTransfer');
-      expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([]);
+      expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([
+        { productId: product.id, quantity: 1, optionId: null, optionLabel: null },
+      ]);
     });
   });
 
-  it('subtracts only the submitted cart quantity after a cross-tab add and ignores stale restore events', async () => {
+  it('leaves the cart unchanged after order acceptance and ignores stale restore events', async () => {
     const user = userEvent.setup();
     let resolveOrder: ((orderReceipt: OrderReceipt) => void) | undefined;
     let resolveStaleProduct: ((restoredProduct: ProductDetailItem) => void) | undefined;
@@ -689,7 +793,7 @@ describe('PaymentPageView', () => {
     });
 
     expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([
-      { productId: product.id, quantity: 3, optionId: null, optionLabel: null },
+      { productId: product.id, quantity: 5, optionId: null, optionLabel: null },
     ]);
 
     const resolvePendingProduct = resolveStaleProduct;
@@ -700,7 +804,7 @@ describe('PaymentPageView', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    await waitFor(() => expect(screen.getByTestId('cart-total-quantity')).toHaveTextContent('3'));
+    await waitFor(() => expect(screen.getByTestId('cart-total-quantity')).toHaveTextContent('5'));
 
     act(() => {
       window.dispatchEvent(
@@ -708,9 +812,9 @@ describe('PaymentPageView', () => {
       );
     });
     await waitFor(() => expect(pendingGetDetailById).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByTestId('cart-total-quantity')).toHaveTextContent('3'));
+    await waitFor(() => expect(screen.getByTestId('cart-total-quantity')).toHaveTextContent('5'));
     expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([
-      { productId: product.id, quantity: 3, optionId: null, optionLabel: null },
+      { productId: product.id, quantity: 5, optionId: null, optionLabel: null },
     ]);
   });
 
@@ -1084,16 +1188,36 @@ describe('PaymentPageView 주문 접수 처리', () => {
     });
   }
 
-  it('real 모드에서 결제 버튼은 비활성이고 연동 전 안내를 보여 준다', async () => {
+  it('real 모드에서 서버 미리보기 후 주문 접수 요청을 서버 계약대로 보낸다', async () => {
+    const user = userEvent.setup();
     apiMocks.apiMode = 'real';
-    savePaymentCart();
+    const createFromCheckout = vi.fn(async () => receipt);
+    configureApi({ createFromCheckout });
+    saveServerPaymentCart();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
-    expect(screen.getByRole('button', { name: '결제하기 (1)' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: '주문 접수하기 (1)' })).toBeDisabled();
     expect(
-      screen.getByText('실제 주문·결제는 결제 연동 전까지 사용할 수 없습니다.'),
+      screen.getByText(
+        '주문을 접수하면 결제는 아직 진행되지 않습니다. 결제 연동은 추후 제공됩니다.',
+      ),
     ).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
+
+    await waitFor(() =>
+      expect(createFromCheckout).toHaveBeenCalledWith(
+        expect.objectContaining({
+          items: [{ skuId: 123, quantity: 1 }],
+          delivery: expect.objectContaining({ recipient: member.name, zipCode: '12345' }),
+          memberCouponId: null,
+          pointsToUse: 0,
+        }),
+        expect.any(String),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
+    );
+    expect(screen.queryByRole('radio', { name: '계좌 이체' })).not.toBeInTheDocument();
   });
 
   it('접수 응답을 읽지 못하면 주문 실패가 아니라 접수 확인 안내를 보여 주고 재시도 키를 남긴다', async () => {
@@ -1774,7 +1898,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
     });
   });
 
-  it('장바구니 주문은 접수가 확정되면 주문한 줄을 정리하고, 거절이나 접수 확인 필요 상태에서는 줄을 남긴다', async () => {
+  it('장바구니 주문은 접수 뒤에도 cart를 자동으로 정리하지 않고 실패 시에도 줄을 남긴다', async () => {
     const user = userEvent.setup();
     configureApi({ createOrder: vi.fn(async (_input: CreateOrderInput) => receipt) });
     savePaymentCart(1);
@@ -1783,9 +1907,9 @@ describe('PaymentPageView 주문 접수 처리', () => {
     await agreeAndPay(user);
 
     await waitFor(() => expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete'));
-    await waitFor(() =>
-      expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([]),
-    );
+    expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([
+      { productId: product.id, quantity: 1, optionId: null, optionLabel: null },
+    ]);
     acceptedView.unmount();
 
     window.localStorage.clear();

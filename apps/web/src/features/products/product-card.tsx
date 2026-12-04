@@ -10,6 +10,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useCartActions, useCartStatus } from '@/features/cart/cart-context';
+import { useMemberSession } from '@/features/auth/member-session';
+import { getWebApiConfig } from '@/lib/api-config';
 import { useLocalCollections } from './local-collections-context';
 import { ProductImage } from './product-image';
 import { ProductRatingStars } from './product-rating-stars';
@@ -44,6 +46,7 @@ function FullProductCard({
   const router = useRouter();
   const { addToCart } = useCartActions();
   const { isOrderPending } = useCartStatus();
+  const { member, status: memberStatus } = useMemberSession();
   const { wishlistIds, toggleWishlist } = useLocalCollections();
   const priceDisplay = getPriceDisplay(product);
   const isWishlisted = wishlistIds.includes(product.id);
@@ -62,6 +65,7 @@ function FullProductCard({
   const hasRequiredOptions = product.options.some((productOption) => productOption.required);
   const productHref = `/products/${encodeURIComponent(product.id)}`;
   const [cartAnnouncement, setCartAnnouncement] = useState('');
+  const [isAddingToCart, setIsAddingToCart] = useState(false);
 
   const productBadges = (
     <>
@@ -94,15 +98,30 @@ function FullProductCard({
     </button>
   );
 
-  const handleCartAction = () => {
-    if (isOrderPending) return;
+  const handleCartAction = async () => {
+    if (isOrderPending || isAddingToCart) return;
     if (hasRequiredOptions) {
       router.push(productHref);
       return;
     }
-    if (addToCart(product)) {
-      setCartAnnouncement(`${product.name}을(를) 장바구니에 담았습니다.`);
+    if (getWebApiConfig().mode === 'real') {
+      if (memberStatus === 'loading') return;
+      if (!member) {
+        router.push(`/login?redirect=${encodeURIComponent(productHref)}`);
+        return;
+      }
     }
+    setIsAddingToCart(true);
+    setCartAnnouncement('');
+    const wasAdded = await addToCart(product);
+    setIsAddingToCart(false);
+    setCartAnnouncement(
+      wasAdded.status === 'added'
+        ? `${product.name}을(를) 장바구니에 담았습니다.`
+        : wasAdded.status === 'unknown'
+          ? '장바구니 반영 여부를 확인하지 못했습니다. 장바구니에서 확인해 주세요.'
+          : '장바구니에 추가하지 못했습니다. 다시 시도해 주세요.',
+    );
   };
 
   return (
@@ -267,8 +286,8 @@ function FullProductCard({
             aria-label={
               hasRequiredOptions ? `${product.name} 옵션 선택` : `${product.name} 장바구니 담기`
             }
-            onClick={handleCartAction}
-            disabled={isOrderPending || !canAddToCart(product)}
+            onClick={() => void handleCartAction()}
+            disabled={isOrderPending || isAddingToCart || !canAddToCart(product)}
             className={cx(
               'size-36 shrink-0 items-center justify-center rounded-8 border border-line-strong bg-bg text-text-1 focus-ring enabled:hover:bg-surface disabled:cursor-not-allowed disabled:border-line disabled:text-text-disabled',
               isCompactOnMobile ? 'hidden lg:inline-flex' : 'inline-flex',

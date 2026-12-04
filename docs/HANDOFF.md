@@ -1,3 +1,42 @@
+# Web 장바구니·checkout 서버 API 연동 — 2026-12-05
+
+## 현재 상태
+
+- 이슈: [#218 웹 장바구니·checkout 서버 API 연동](https://github.com/team-nativeLab/Eum-ShoppingMall-frontend/issues/218) — OPEN
+- 브랜치: `feature/#218-cart-checkout-api`
+- 기준 SHA: `48cdb8a1cbcd7faf8eeaa499f610c264a258f7cc` (`origin/dev` 확인 시점 기준)
+- Worktree: `/Users/bagjiseong/.codex/worktrees/cart-checkout-api/Eum-ShoppingMall-frontend`
+- 코드 변경은 로컬 worktree에만 있습니다. 커밋·push·PR은 하지 않았습니다.
+
+## 범위와 결정
+
+- 사용자는 2026-12-04에 이번 요청을 Issue #218의 기존 보류보다 우선해 장바구니·배송·server preview와 쿠폰/포인트를 반영하고 SKU UI는 보류한다고 확인했습니다. 결제창 연동은 보류하고 주문 생성까지 진행합니다.
+- 사용자는 2026-12-05에 상품 카드·상세 호출부까지 범위를 넓혀 서버 응답 성공 후 성공 안내를 표시하도록 확인했습니다.
+- real/mock ShopApi에 회원 장바구니 CRUD, checkout options, 원격지역 배송 확인, 회원 가용 쿠폰, 주문 preview와 주문 생성을 연결했습니다. 주문 금액은 서버 cart/preview 응답을 사용합니다.
+- 주문 생성은 `Idempotency-Key`를 사용합니다. 결제 승인·결제창, 주문 취소, 환불 계좌 확인은 UI에서 호출하지 않습니다. Webhook도 브라우저에서 호출하지 않습니다.
+- 주문 성공 후 서버 cart를 자동 삭제하지 않습니다. 사용자가 UI에서 삭제한 항목에만 DELETE를 호출합니다.
+- SKU 가격/옵션 의미는 보류 상태입니다. 직접 주문에 쓸 SKU ID를 정확히 매핑하지 못하는 경우 주문 대상에서 제외합니다.
+
+## 검증
+
+- API 집중 테스트: 253/253 PASS
+- 관련 Web 테스트: 193/193 PASS
+- `npm run typecheck --workspace @eum/web` — PASS
+- 변경 Web 파일 ESLint 및 Prettier 검사 — PASS
+- `npm run build --workspace @eum/web` — PASS
+- `git diff --check` — PASS
+- 사용자 실행 판정은 browser/screenshot 도구가 없어 수행할 수 없었습니다. 실서버 계정도 없어 회원 실서버 smoke는 미수행입니다.
+
+## 미연결·남은 확인
+
+- `GET /api/v1/shipping-policy`는 별도 UI 동작이 없어 직접 연결하지 않았습니다. 현재 배송비 합계는 서버 cart/preview, 배송 안내 옵션은 checkout options 응답을 사용합니다.
+- 결제 승인 `/api/v1/payments/confirm`, 회원 주문 취소, 환불 계좌 확인은 사용자 결정 및 현재 UI 범위에 따라 미연결입니다.
+- SKU 옵션 의미와 다중 SKU direct checkout의 정확한 SKU ID 매핑은 사용자 결정 전까지 미확정입니다.
+- Swagger에서 장바구니 endpoint별 확정 `serverCode` 매핑과 `POST /api/v1/cart/items` 중복 요청/deduplication 정책을 확인하지 못했습니다. UI는 미확정 코드를 만들지 않고 일반 안전 오류 안내를 사용합니다. 추가 요청 결과가 미확인인 경우 회원별 표식을 유지하고, 응답 장바구니 또는 GET에서 요청 SKU의 기대 수량이 확인된 경우에만 해제합니다.
+- 주문 생성에 사용하는 order-level `Idempotency-Key`는 적용했지만, cart add endpoint 자체의 서버 중복 요청 또는 read-after-write 보장은 확인되지 않았습니다. 같은 SKU를 다른 기기에서 동시에 추가하면 수량 비교만으로는 요청 주체의 반영을 확정할 수 없습니다.
+
+---
+
 # Web/Admin 기능 호환성 — 작업 인계
 
 기준일: 2026-10-19

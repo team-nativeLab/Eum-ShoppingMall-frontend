@@ -38,6 +38,21 @@ function countBuyerVisibleMockProducts(brandName?: string): number {
 }
 
 describe('목 API 시나리오', () => {
+  it('서버 장바구니 계약의 mock 응답과 배송 우편번호 검증을 제공합니다', async () => {
+    const api = createMockApi(testConfig);
+    await expect(api.cart?.get()).resolves.toMatchObject({
+      items: [],
+      totalAmount: expect.any(Number),
+    });
+    await expect(api.shippingPolicy?.getRemoteArea('12345')).resolves.toEqual({
+      zipCode: '12345',
+      area: 'NONE',
+      extraFee: 0,
+    });
+    await expect(api.shippingPolicy?.getRemoteArea('1234')).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+  });
   it('카탈로그 요약 어댑터는 기존 목 상품 전체 모델과 목록 동작을 유지합니다', async () => {
     const api = createMockApi(testConfig);
     const [catalogPage, productPage] = await Promise.all([

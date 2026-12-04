@@ -1,6 +1,7 @@
 'use client';
 
 import { calculateCartTotals, groupCartItems, resolveCartOption } from '@eum/api/cart';
+import { queryKeys } from '@eum/api/query-keys';
 import { formatKrw, getPriceDisplay } from '@eum/api/price';
 import type { CartItem } from '@eum/api/types';
 import { Button, buttonClassName } from '@eum/ui/components/Button';
@@ -13,11 +14,14 @@ import { cx } from '@eum/ui/lib/cx';
 import { ShoppingCart, Trash2, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { getWebApiConfig } from '@/lib/api-config';
+import { getShopApi } from '@/lib/shop-api';
 import { PageContainer } from '@/components/page-container';
 import { useMemberSession } from '@/features/auth/member-session';
 import { buildProductInquiryHref } from '@/features/company-pages/product-inquiry-link';
-import { useCart } from '@/features/cart/cart-context';
+import { reconcileUnknownCartAddMarkers, useCart } from '@/features/cart/cart-context';
 import { ProductImage } from '@/features/products/product-image';
 import { useCheckout } from './checkout-context';
 import { calculateShippingFee, resolveCheckoutOptions } from './checkout-utils';
@@ -26,6 +30,7 @@ import { useCheckoutOptionsQuery } from './use-checkout-queries';
 /** W-05, W-05h, W-05h2: 주문 가능 상품만 선택·합산하고 숨은 가격·품절을 분리합니다. */
 export function CartPageView() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const {
     cartItems,
     hasRestored,
@@ -35,7 +40,13 @@ export function CartPageView() {
     changeQuantity,
     removeFromCart,
     retryRestore,
+    serverCart,
+    serverMutationError,
+    isCartSelectionPending,
+    setServerCartSelection,
+    retryServerCartSelection,
   } = useCart();
+  const isRealMode = getWebApiConfig().mode === 'real';
   const { member, status: memberStatus } = useMemberSession();
   const {
     beginCheckout,
@@ -46,6 +57,19 @@ export function CartPageView() {
     setCartSelection,
   } = useCheckout();
   const isOrderPending = isCheckoutPending || isCartOperationPending;
+  const isCartMutationDisabled = isOrderPending || isCartSelectionPending;
+  useEffect(() => {
+    if (!isRealMode || memberStatus !== 'ready' || !member) return;
+    const cartKey = queryKeys.cart.byMember(member.id);
+    void queryClient
+      .fetchQuery({
+        queryKey: cartKey,
+        queryFn: async ({ signal }) => (await getShopApi()).cart.get({ signal }),
+        staleTime: 0,
+      })
+      .then((confirmedCart) => reconcileUnknownCartAddMarkers(member.id, confirmedCart))
+      .catch(() => undefined);
+  }, [isRealMode, member, memberStatus, queryClient]);
   const optionsQuery = useCheckoutOptionsQuery();
   const resolvedOptions = optionsQuery.isError ? null : resolveCheckoutOptions(optionsQuery.data);
   const options = resolvedOptions?.options;
@@ -59,12 +83,22 @@ export function CartPageView() {
   const selectedIds = useMemo(
     () =>
       selectionMode === 'defaultAll'
-        ? new Set(orderableIds)
+        ? new Set(
+            isRealMode && serverCart
+              ? serverCart.items
+                  .filter((item) => item.selected && item.status === 'ORDERABLE')
+                  .map((item) => `server-cart-${item.skuId}`)
+              : orderableIds,
+          )
         : new Set(persistedCartItemIds.filter((id) => orderableIds.includes(id))),
-    [orderableIds, persistedCartItemIds, selectionMode],
+    [isRealMode, orderableIds, persistedCartItemIds, selectionMode, serverCart],
   );
   const selectedCount = selectedIds.size;
-  const selectedTotals = calculateCartTotals(cartItems, selectedIds);
+  const localSelectedTotals = calculateCartTotals(cartItems, selectedIds);
+  const selectedTotals =
+    isRealMode && serverCart
+      ? { ...localSelectedTotals, productTotal: serverCart.itemAmount }
+      : localSelectedTotals;
   const allSelected = orderableIds.length > 0 && selectedCount === orderableIds.length;
   const partiallySelected = selectedCount > 0 && !allSelected;
 
@@ -111,9 +145,16 @@ export function CartPageView() {
           title="장바구니를 불러오지 못했습니다"
           description="상품 정보를 확인할 수 없습니다. 연결을 확인한 뒤 다시 시도해 주세요."
           action={
-            <Button variant="secondary" onClick={retryRestore}>
-              다시 시도
-            </Button>
+            <div className="flex flex-wrap justify-center gap-8">
+              <Button variant="secondary" onClick={retryRestore}>
+                다시 시도
+              </Button>
+              {isCartSelectionPending && serverMutationError ? (
+                <Button variant="secondary" onClick={retryServerCartSelection}>
+                  선택 상태 다시 불러오기
+                </Button>
+              ) : null}
+            </div>
           }
         />
       </PageContainer>
@@ -155,26 +196,37 @@ export function CartPageView() {
     options.freeShippingThreshold !== null &&
     (options.freeShippingThreshold <= 0 ||
       selectedTotals.productTotal >= options.freeShippingThreshold);
-  const shippingFee = options ? calculateShippingFee(selectedTotals.productTotal, options) : null;
+  const shippingFee = isRealMode
+    ? (serverCart?.shippingFee ?? null)
+    : options
+      ? calculateShippingFee(selectedTotals.productTotal, options)
+      : null;
+  const paymentAmount = isRealMode
+    ? (serverCart?.paymentAmount ?? null)
+    : shippingFee === null
+      ? null
+      : selectedTotals.productTotal + shippingFee;
   const showFreeShippingBanner = Boolean(options && resolvedOptions?.hasFreeShippingThreshold);
   const toggleSelected = (itemId: string, checked: boolean) => {
-    if (isOrderPending) return;
+    if (isCartMutationDisabled) return;
     const next = new Set(selectedIds);
     if (checked) next.add(itemId);
     else next.delete(itemId);
     setCartSelection([...next]);
+    setServerCartSelection([...next]);
   };
   const deleteSelected = () => {
-    if (isOrderPending || selectedIds.size === 0) return;
+    if (isCartMutationDisabled || selectedIds.size === 0) return;
     removeFromCart(selectedIds);
     setCartSelection([]);
   };
   const handleToggleAll = () => {
-    if (isOrderPending) return;
+    if (isCartMutationDisabled) return;
     setCartSelection(allSelected ? [] : orderableIds);
+    setServerCartSelection(allSelected ? [] : orderableIds);
   };
   const handleRemoveItem = (itemId: string) => {
-    if (isOrderPending) return;
+    if (isCartMutationDisabled) return;
     removeFromCart(new Set([itemId]));
     if (selectedIds.has(itemId)) {
       setCartSelection([...selectedIds].filter((selectedId) => selectedId !== itemId));
@@ -208,6 +260,29 @@ export function CartPageView() {
           <Button variant="secondary" className="mt-12" onClick={retryRestore}>
             주문 후 장바구니 정리 다시 시도
           </Button>
+        </div>
+      ) : null}
+      {serverMutationError ? (
+        <NoticeInline tone="danger" role="alert" className="mb-16">
+          {serverMutationError}
+        </NoticeInline>
+      ) : null}
+      {isCartSelectionPending ? (
+        <div role="status" aria-busy="true" className="mb-16 text-body-s text-text-2">
+          <span>
+            장바구니 선택 상태를 서버와 확인하고 있습니다. 확인이 끝날 때까지 장바구니 변경을 잠시
+            기다려 주세요.
+          </span>
+          {serverMutationError ? (
+            <Button
+              variant="secondary"
+              size="s"
+              className="ml-8"
+              onClick={retryServerCartSelection}
+            >
+              선택 상태 다시 불러오기
+            </Button>
+          ) : null}
         </div>
       ) : null}
       <div className="grid items-start gap-24 lg:grid-cols-[minmax(0,1fr)_416px]">
@@ -295,7 +370,7 @@ export function CartPageView() {
             <Checkbox
               checked={allSelected}
               isIndeterminate={partiallySelected}
-              disabled={isOrderPending || orderableIds.length === 0}
+              disabled={isCartMutationDisabled || orderableIds.length === 0}
               aria-label="주문 가능한 상품 전체 선택"
               onChange={handleToggleAll}
             >
@@ -303,7 +378,7 @@ export function CartPageView() {
             </Checkbox>
             <button
               type="button"
-              disabled={isOrderPending || selectedCount === 0}
+              disabled={isCartMutationDisabled || selectedCount === 0}
               onClick={deleteSelected}
               className="inline-flex items-center gap-6 rounded-4 text-label-s text-text-2 underline focus-ring disabled:text-text-disabled"
             >
@@ -323,19 +398,27 @@ export function CartPageView() {
                 주문 가능 상품 ({groups.orderableItems.length})
               </h2>
               <ul className="divide-y divide-line">
-                {groups.orderableItems.map((item) => (
-                  <CartLine
-                    key={item.id}
-                    item={item}
-                    selected={selectedIds.has(item.id)}
-                    isMutationDisabled={isOrderPending}
-                    onSelect={(checked) => toggleSelected(item.id, checked)}
-                    onQuantity={(quantity) => {
-                      if (!isOrderPending) changeQuantity(item.id, quantity);
-                    }}
-                    onRemove={() => handleRemoveItem(item.id)}
-                  />
-                ))}
+                {groups.orderableItems.map((item) => {
+                  const skuId = Number(item.id.replace(/^server-cart-/, ''));
+                  const serverItem = isRealMode
+                    ? serverCart?.items.find((cartItem) => cartItem.skuId === skuId)
+                    : undefined;
+                  return (
+                    <CartLine
+                      key={item.id}
+                      item={item}
+                      selected={selectedIds.has(item.id)}
+                      isMutationDisabled={isCartMutationDisabled}
+                      serverAmount={serverItem?.amount}
+                      isRealMode={isRealMode}
+                      onSelect={(checked) => toggleSelected(item.id, checked)}
+                      onQuantity={(quantity) => {
+                        if (!isCartMutationDisabled) changeQuantity(item.id, quantity);
+                      }}
+                      onRemove={() => handleRemoveItem(item.id)}
+                    />
+                  );
+                })}
               </ul>
             </section>
           ) : null}
@@ -345,24 +428,41 @@ export function CartPageView() {
                 주문할 수 없는 상품 ({groups.unorderableItems.length})
               </h2>
               <p className="mt-4 mb-12 text-body-s text-text-2">
-                금액 미표시·품절·옵션 재고 부족 상품은 주문에서 제외됩니다. 수량 변경이나 삭제만 할
-                수 있습니다.
+                금액 미표시·판매 중이 아닌 상품·품절 상품은 주문에서 제외됩니다. 수량 변경이나
+                삭제만 할 수 있습니다.
               </p>
               <ul className="divide-y divide-line">
-                {groups.unorderableItems.map(({ cartItem, reason }) => (
-                  <CartLine
-                    key={cartItem.id}
-                    item={cartItem}
-                    selected={false}
-                    isMutationDisabled={isOrderPending}
-                    unavailableReason={reason}
-                    onSelect={() => undefined}
-                    onQuantity={(quantity) => {
-                      if (!isOrderPending) changeQuantity(cartItem.id, quantity);
-                    }}
-                    onRemove={() => handleRemoveItem(cartItem.id)}
-                  />
-                ))}
+                {groups.unorderableItems.map(({ cartItem, reason }) =>
+                  (() => {
+                    const skuId = Number(cartItem.id.replace(/^server-cart-/, ''));
+                    const serverItem = isRealMode
+                      ? serverCart?.items.find((item) => item.skuId === skuId)
+                      : undefined;
+                    const unavailableLabel =
+                      serverItem?.status === 'NOT_ON_SALE'
+                        ? '판매 중이 아닙니다'
+                        : serverItem?.status === 'ORDERABLE' && serverItem.amount === null
+                          ? '금액 확인 필요'
+                          : undefined;
+                    return (
+                      <CartLine
+                        key={cartItem.id}
+                        item={cartItem}
+                        selected={false}
+                        isMutationDisabled={isCartMutationDisabled}
+                        unavailableReason={reason}
+                        unavailableLabel={unavailableLabel}
+                        serverAmount={serverItem?.amount}
+                        isRealMode={isRealMode}
+                        onSelect={() => undefined}
+                        onQuantity={(quantity) => {
+                          if (!isCartMutationDisabled) changeQuantity(cartItem.id, quantity);
+                        }}
+                        onRemove={() => handleRemoveItem(cartItem.id)}
+                      />
+                    );
+                  })(),
+                )}
               </ul>
             </section>
           ) : null}
@@ -378,9 +478,7 @@ export function CartPageView() {
           <div className="flex items-center justify-between gap-12">
             <span className="text-label-l">결제예정금액</span>
             <strong className="text-price-l">
-              {shippingFee === null
-                ? unresolvedAmountLabel
-                : formatKrw(selectedTotals.productTotal + shippingFee)}
+              {paymentAmount === null ? unresolvedAmountLabel : formatKrw(paymentAmount)}
             </strong>
           </div>
           {groups.unorderableItems.length > 0 ? (
@@ -457,6 +555,9 @@ function CartLine({
   selected,
   isMutationDisabled,
   unavailableReason,
+  unavailableLabel,
+  serverAmount,
+  isRealMode = false,
   onSelect,
   onQuantity,
   onRemove,
@@ -465,6 +566,9 @@ function CartLine({
   selected: boolean;
   isMutationDisabled: boolean;
   unavailableReason?: 'priceHidden' | 'soldOut' | 'optionUnavailable' | 'skuUnavailable';
+  unavailableLabel?: string;
+  serverAmount?: number | null;
+  isRealMode?: boolean;
   onSelect: (checked: boolean) => void;
   onQuantity: (quantity: number) => void;
   onRemove: () => void;
@@ -473,8 +577,13 @@ function CartLine({
   const soldOut = unavailableReason === 'soldOut';
   const price = getPriceDisplay(item.product);
   const option = resolveCartOption(item.product, item.optionId);
-  const linePrice =
-    price.isPriceVisible && option.isAvailable
+  const linePrice = isRealMode
+    ? typeof serverAmount === 'number'
+      ? formatKrw(serverAmount)
+      : serverAmount === null && price.isPriceVisible
+        ? '금액 확인 필요'
+        : '구매 불가'
+    : price.isPriceVisible && option.isAvailable
       ? formatKrw(((item.product.price ?? 0) + option.priceDelta) * item.quantity)
       : '구매 불가';
 
@@ -510,9 +619,14 @@ function CartLine({
           >
             {item.product.name}
           </Link>
-          {soldOut ? (
+          {soldOut && !unavailableLabel ? (
             <p className="mt-4 inline-flex rounded-4 bg-text-2 px-6 py-2 text-caption text-inverse">
               품절
+            </p>
+          ) : null}
+          {unavailableLabel ? (
+            <p className="mt-4 inline-flex rounded-4 bg-text-2 px-6 py-2 text-caption text-inverse">
+              {unavailableLabel}
             </p>
           ) : null}
           {unavailableReason === 'priceHidden' ? (

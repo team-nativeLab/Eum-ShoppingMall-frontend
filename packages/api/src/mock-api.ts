@@ -85,6 +85,12 @@ import type {
   Category,
   ShopPopup,
   CheckoutOptions,
+  ServerCart,
+  CartItemInput,
+  CartItemUpdateInput,
+  OrderPreview,
+  ServerOrderCreateInput,
+  RemoteAreaPolicy,
   CreateOrderInput,
   FacetCount,
   HomeContent,
@@ -552,6 +558,7 @@ export function createMockApi(
   assertMockAllowed(config);
   let orderSequence = 0;
   const products = structuredClone(mockProducts);
+  const checkoutCart = new Map<string, ServerCart['items']>();
   const suppliers = structuredClone(mockSuppliers);
   for (const product of products) product.supplierId ??= suppliers[0]?.id;
   const categories = structuredClone(mockCategories);
@@ -993,7 +1000,7 @@ export function createMockApi(
     };
   }
 
-  return {
+  const api: ShopApi = {
     dashboard: {
       async getAdminSummary(period, options) {
         await wait(config.mockLatencyMs, options?.signal);
@@ -1759,6 +1766,137 @@ export function createMockApi(
           options,
         );
       },
+      async preview(input, options): Promise<OrderPreview> {
+        const itemAmount = input.items.reduce((sum, item) => {
+          const product = products.find((candidate) =>
+            candidate.skus?.some((sku) => Number(sku.id) === item.skuId),
+          );
+          const sku = product?.skus?.find((candidate) => Number(candidate.id) === item.skuId);
+          if (!product || !sku || !product.priceVisible)
+            throw new ApiError('VALIDATION', '주문할 수 없는 상품이 포함되어 있습니다.');
+          return sum + ((product.price ?? 0) + sku.priceDelta) * item.quantity;
+        }, 0);
+        const shippingFee =
+          adminSettings.baseFeeMode === 'included' ||
+          (adminSettings.freeShippingEnabled && itemAmount >= adminSettings.freeShippingThreshold)
+            ? 0
+            : adminSettings.baseShippingFee;
+        const pointsUsed = Math.max(0, Math.min(input.pointsToUse ?? 0, itemAmount));
+        return respondOne(
+          {
+            itemAmount,
+            discountAmount: 0,
+            shippingFee,
+            remoteAreaFee: 0,
+            pointsUsed,
+            totalAmount: Math.max(0, itemAmount + shippingFee - pointsUsed),
+            pointBalance: 0,
+            maxUsablePoints: itemAmount,
+          },
+          '주문 미리보기',
+          options,
+        );
+      },
+    },
+    cart: {
+      async get(options) {
+        const member = await getCurrentMember();
+        const items = checkoutCart.get(member.id) ?? [];
+        const itemAmount = items
+          .filter((item) => item.selected && item.status === 'ORDERABLE' && item.amount !== null)
+          .reduce((sum, item) => sum + (item.amount ?? 0), 0);
+        const shippingFee =
+          adminSettings.baseFeeMode === 'included' ||
+          (adminSettings.freeShippingEnabled && itemAmount >= adminSettings.freeShippingThreshold)
+            ? 0
+            : adminSettings.baseShippingFee;
+        return respondOne(
+          {
+            items,
+            orderableCount: items.filter((item) => item.selected && item.status === 'ORDERABLE')
+              .length,
+            itemAmount,
+            shippingFee,
+            paymentAmount: itemAmount + shippingFee,
+            totalAmount: itemAmount,
+          },
+          '장바구니',
+          options,
+        );
+      },
+      async add(input: CartItemInput, options) {
+        await prepareMutation(options, '장바구니');
+        const member = await getCurrentMember();
+        const items = checkoutCart.get(member.id) ?? [];
+        const item = items.find((candidate) => candidate.skuId === input.skuId);
+        if (item) {
+          item.quantity += input.quantity;
+          item.amount = item.price === null ? null : item.price * item.quantity;
+        } else {
+          const product = products.find((candidate) =>
+            candidate.skus?.some((sku) => Number(sku.id) === input.skuId),
+          );
+          const sku = product?.skus?.find((candidate) => Number(candidate.id) === input.skuId);
+          if (!product || !sku) throw new ApiError('NOT_FOUND', '상품 옵션을 찾을 수 없습니다.');
+          items.push({
+            skuId: input.skuId,
+            productId: Number(product.id),
+            productName: product.name,
+            optionName: sku.optionLabels.join(' / '),
+            imageUrl: product.thumbnailUrl,
+            priceVisible: product.priceVisible,
+            price: product.priceVisible ? (product.price ?? 0) + sku.priceDelta : null,
+            quantity: input.quantity,
+            amount: product.priceVisible
+              ? ((product.price ?? 0) + sku.priceDelta) * input.quantity
+              : null,
+            selected: true,
+            status: product.priceVisible ? 'ORDERABLE' : 'PRICE_HIDDEN',
+          });
+        }
+        checkoutCart.set(member.id, items);
+        return api.cart!.get(options);
+      },
+      async update(skuId: number, input: CartItemUpdateInput, options) {
+        await prepareMutation(options, '장바구니');
+        const member = await getCurrentMember();
+        const item = (checkoutCart.get(member.id) ?? []).find(
+          (candidate) => candidate.skuId === skuId,
+        );
+        if (!item) throw new ApiError('NOT_FOUND', '장바구니 상품을 찾을 수 없습니다.');
+        if (input.quantity !== undefined) item.quantity = input.quantity;
+        if (input.selected !== undefined) item.selected = input.selected;
+        item.amount = item.price === null ? null : item.price * item.quantity;
+        return api.cart!.get(options);
+      },
+      async delete(skuId: number, options) {
+        await prepareMutation(options, '장바구니');
+        const member = await getCurrentMember();
+        checkoutCart.set(
+          member.id,
+          (checkoutCart.get(member.id) ?? []).filter((item) => item.skuId !== skuId),
+        );
+        return api.cart!.get(options);
+      },
+    },
+    shippingPolicy: {
+      get: async (options) =>
+        respondOne(
+          {
+            shippingFee: adminSettings.baseShippingFee,
+            freeShippingThreshold: adminSettings.freeShippingEnabled
+              ? adminSettings.freeShippingThreshold
+              : null,
+            updatedAt: null,
+          },
+          '배송비 정책',
+          options,
+        ),
+      getRemoteArea: async (zipCode: string, options): Promise<RemoteAreaPolicy> => {
+        if (!/^\d{5}$/.test(zipCode))
+          throw new ApiError('VALIDATION', '우편번호는 숫자 5자리여야 합니다.');
+        return respondOne({ zipCode, area: 'NONE', extraFee: 0 }, '도서산간 배송 정책', options);
+      },
     },
     settings: {
       getAdmin: (options) => respondOne(adminSettings, '운영 설정', options),
@@ -2265,6 +2403,58 @@ export function createMockApi(
           inFlightOrdersByIdempotencyKey.delete(scopedKey);
         }
       },
+      async createFromCheckout(
+        input: ServerOrderCreateInput,
+        idempotencyKey: string,
+        options,
+      ): Promise<OrderReceipt> {
+        const preview = await api.checkout.preview!(input, options);
+        const member = await getCurrentMember();
+        const availableCoupons = getCheckoutBuyerCoupons(member.id);
+        const couponIndex = input.memberCouponId == null ? -1 : input.memberCouponId - 1;
+        const selectedCouponId =
+          couponIndex >= 0 && couponIndex < availableCoupons.length
+            ? (availableCoupons[couponIndex]?.id ?? null)
+            : null;
+        const receipt = await api.orders.create(
+          {
+            idempotencyKey,
+            lines: input.items.map((item) => ({
+              productId: String(
+                products.find((product) =>
+                  product.skus?.some((sku) => Number(sku.id) === item.skuId),
+                )?.id ?? item.skuId,
+              ),
+              quantity: item.quantity,
+              optionId: null,
+              skuId: String(item.skuId),
+            })),
+            shippingAddress: {
+              id: 'checkout',
+              label: '주문 배송지',
+              recipientName: input.delivery.recipient,
+              phone: input.delivery.recipientPhone,
+              postalCode: input.delivery.zipCode,
+              address1: input.delivery.address,
+              address2: input.delivery.addressDetail ?? '',
+              isDefault: false,
+            },
+            deliveryRequest: input.delivery.deliveryRequest ?? '',
+            paymentMethod: 'creditCard',
+            couponId: selectedCouponId,
+            pointsToUse: input.pointsToUse ?? 0,
+          },
+          options,
+        );
+        return {
+          ...receipt,
+          paymentTotal: preview.totalAmount,
+          pointsUsed: preview.pointsUsed,
+          productTotal: preview.itemAmount,
+          discountTotal: preview.discountAmount,
+          shippingFee: preview.shippingFee,
+        };
+      },
     },
     claims: {
       adminList: (options) => respondList(claims, options),
@@ -2529,6 +2719,20 @@ export function createMockApi(
       async list(options) {
         const member = await getCurrentMember();
         return respondList(getCheckoutBuyerCoupons(member.id), options);
+      },
+      async listCheckoutAvailable(options) {
+        const member = await getCurrentMember();
+        const coupons = getCheckoutBuyerCoupons(member.id).map((coupon, index) => ({
+          id: index + 1,
+          name: coupon.name,
+          discountType: coupon.discountType === 'amount' ? ('AMOUNT' as const) : ('RATE' as const),
+          discountValue: coupon.discountValue,
+          maxDiscountAmount: coupon.maxDiscountAmount ?? null,
+          minOrderAmount: coupon.minOrderAmount,
+          expiresAt: coupon.expiresAt,
+          status: 'AVAILABLE' as const,
+        }));
+        return respondList(coupons, options);
       },
       async historyList(options) {
         const member = await getCurrentMember();
@@ -2969,4 +3173,5 @@ export function createMockApi(
       adminList: (options) => respondList(members.map(toMemberContract), options),
     },
   };
+  return api;
 }
