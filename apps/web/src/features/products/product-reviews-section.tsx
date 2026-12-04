@@ -99,7 +99,7 @@ export function ProductReviewsSection({
   /** 상품 응답의 리뷰 수(제목 표시용). 목록을 불러오면 목록의 전체 수를 씁니다. */
   reviewCount: number;
   sectionId: string;
-  brand: string;
+  brand: string | null;
 }) {
   const [page, setPage] = useState(1);
   const sectionRef = useRef<HTMLElement>(null);
@@ -147,7 +147,7 @@ export function ProductReviewsSection({
           리뷰 전체 보기
         </Link>
       </div>
-      <p className="-mt-8 text-caption text-text-3">브랜드: {brand}</p>
+      {brand ? <p className="-mt-8 text-caption text-text-3">브랜드: {brand}</p> : null}
       {reviewsQuery.isPending ? (
         <div className="flex flex-col gap-12">
           {Array.from({ length: 2 }, (_, skeletonIndex) => (
@@ -156,9 +156,20 @@ export function ProductReviewsSection({
         </div>
       ) : reviewsQuery.isError ? (
         <NoticeInline tone="danger" role="alert">
-          {getApiFailureKind(reviewsQuery.error) === 'notImplemented'
-            ? '리뷰 조회 기능을 준비하고 있습니다.'
-            : '리뷰를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'}
+          <div className="flex flex-wrap items-center justify-between gap-12">
+            {getApiFailureKind(reviewsQuery.error) === 'notImplemented'
+              ? '리뷰 조회 기능을 준비하고 있습니다.'
+              : '리뷰를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'}
+            {getApiFailureKind(reviewsQuery.error) === 'temporary' ? (
+              <button
+                type="button"
+                className="rounded-4 underline focus-ring"
+                onClick={() => void reviewsQuery.refetch()}
+              >
+                다시 시도
+              </button>
+            ) : null}
+          </div>
         </NoticeInline>
       ) : reviewsQuery.data.items.length === 0 ? (
         <EmptyState

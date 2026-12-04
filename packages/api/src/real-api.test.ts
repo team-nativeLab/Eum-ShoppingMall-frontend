@@ -403,6 +403,23 @@ describe('real ShopApi stubs', () => {
     expect(fetchMock.mock.calls[2]?.[1]?.credentials).toBe('omit');
   });
 
+  it('converts one-based review UI pages to zero-based API pages', async () => {
+    const fetchMock = stubApiResponse({
+      content: [],
+      page: 0,
+      size: 5,
+      totalElements: 0,
+      totalPages: 0,
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    await api.products.listReviews('12', { page: 1, pageSize: 5 });
+    await api.products.listReviews('12', { page: 2, pageSize: 5 });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/reviews?page=0&size=5');
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain('/reviews?page=1&size=5');
+  });
+
   it('protects buyer order requests and fails closed without an access token', async () => {
     const fetchMock = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', fetchMock);
