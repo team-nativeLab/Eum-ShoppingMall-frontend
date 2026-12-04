@@ -151,6 +151,9 @@ export interface MemberAuthClient extends AuthClient<BuyerSessionMember, MemberL
   login(input: MemberLoginInput, options?: MemberLoginOptions): Promise<BuyerSessionMember>;
   getCurrentUser(options?: MemberAuthRequestOptions): Promise<BuyerSessionMember | null>;
   getAuthorizationHeader?(options?: MemberAuthRequestOptions): Promise<string | null>;
+  /** 현재 메모리 Access token을 갱신 없이 읽습니다. OAuth 계정 연결에서만 스냅샷 용도로 씁니다. */
+  getAccessTokenSnapshot?(): string | null;
+  getMemberForAccessToken?(accessToken: string): Promise<BuyerSessionMember>;
   withAuthorization?<T>(
     request: (authorization: string) => Promise<T>,
     options?: MemberAuthRequestOptions,
@@ -179,14 +182,26 @@ export interface MemberAuthClientWithSignup extends MemberAuthClient {
   ) => Promise<BuyerSessionMember>;
   updateMarketingConsent?(agreed: boolean): Promise<{ agreed: boolean; changedAt: string }>;
   getSocialAccounts?(options?: MemberAuthRequestOptions): Promise<MemberSocialAccount[]>;
+  linkSocialAccount?(input: {
+    provider: SocialAuthProvider;
+    code: string;
+    redirectUri: string;
+    codeVerifier: string;
+    authorization: string;
+  }): Promise<MemberSocialAccount[]>;
   unlinkSocialAccount?(provider: SocialAuthProvider): Promise<void>;
+  findEmail?(input: { name: string; phone: string }): Promise<void>;
+  requestPasswordReset?(input: { email: string }): Promise<void>;
+  confirmPasswordReset?(input: { email: string; code: string; newPassword: string }): Promise<void>;
+  changePassword?(input: { currentPassword: string; newPassword: string }): Promise<void>;
+  clearLocalSession?(): void;
 }
 
 export type SocialAuthProvider = 'google' | 'kakao';
 
 export interface MemberSocialAccount {
   provider: SocialAuthProvider;
-  email: string;
+  email: string | null;
   linkedAt: string;
 }
 
@@ -278,6 +293,12 @@ function readMemberAccessTokenResponse(response: unknown): MemberAccessTokenResp
   return { accessToken: response.accessToken, expiresIn: response.expiresIn };
 }
 
+function assertVoidAuthResponse(response: unknown): void {
+  if (response !== undefined && response !== null) {
+    throw new ApiError('INVALID_RESPONSE', '인증 API 응답 형식이 올바르지 않습니다.');
+  }
+}
+
 function readSocialSignupRequiredResponse(
   response: unknown,
 ): Extract<MemberSocialLoginResult, { signupRequired: true }> {
@@ -350,8 +371,8 @@ function readSocialAccounts(response: unknown): MemberSocialAccount[] {
       !isRecord(item) ||
       Object.keys(item).some((key) => !['provider', 'email', 'linkedAt'].includes(key)) ||
       (item.provider !== 'KAKAO' && item.provider !== 'GOOGLE') ||
-      typeof item.email !== 'string' ||
-      item.email.trim() === '' ||
+      (item.email !== null && typeof item.email !== 'string') ||
+      (typeof item.email === 'string' && item.email.trim() === '') ||
       typeof item.linkedAt !== 'string' ||
       item.linkedAt.trim() === '' ||
       Number.isNaN(Date.parse(item.linkedAt))
@@ -491,6 +512,13 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
   let refreshRequest: { revision: number; promise: Promise<string | null> } | null = null;
   let sessionRevision = 0;
   let cookieMutationQueue: Promise<void> = Promise.resolve();
+
+  const clearLocalSession = (): void => {
+    sessionRevision += 1;
+    accessToken = null;
+    refreshPreference = 'none';
+    clearRefreshPreference();
+  };
 
   const serializeCookieMutation = <T>(operation: () => Promise<T>): Promise<T> => {
     const pendingMutation = cookieMutationQueue.then(async () => {
@@ -863,7 +891,78 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
     },
     getCurrentUser,
     getAuthorizationHeader,
+    getAccessTokenSnapshot: () => accessToken,
+    getMemberForAccessToken: async (token) => {
+      if (token.trim() === '') throw new ApiError('INVALID_CREDENTIALS', '로그인이 필요합니다.');
+      return requestMember(token);
+    },
     withAuthorization,
+    clearLocalSession,
+    findEmail: async ({ name, phone }) => {
+      const requestedName = name.trim();
+      const phoneDigits = phone.replaceAll('-', '');
+      const isValidPhone =
+        /^01[016789]\d{7,8}$/.test(phoneDigits) &&
+        (/^01[016789]-\d{3,4}-\d{4}$/.test(phone) || /^01[016789]\d{7,8}$/.test(phone));
+      if (requestedName === '' || !isValidPhone) {
+        throw new ApiError('VALIDATION', '이름과 휴대폰 번호를 확인해 주세요.');
+      }
+      const response = await client.request('/api/v1/auth/find-email', {
+        method: 'POST',
+        json: { name: requestedName, phone },
+        credentials: 'omit',
+        requireEnvelope: true,
+        allowVoidEnvelope: true,
+      });
+      assertVoidAuthResponse(response);
+    },
+    requestPasswordReset: async ({ email }) => {
+      const requestedEmail = email.trim();
+      if (requestedEmail === '') throw new ApiError('VALIDATION', '이메일을 입력해 주세요.');
+      const response = await client.request('/api/v1/auth/password-reset', {
+        method: 'POST',
+        json: { email: requestedEmail },
+        credentials: 'omit',
+        requireEnvelope: true,
+        allowVoidEnvelope: true,
+      });
+      assertVoidAuthResponse(response);
+    },
+    confirmPasswordReset: async ({ email, code, newPassword }) => {
+      const requestedEmail = email.trim();
+      if (
+        requestedEmail === '' ||
+        !/^[A-Za-z0-9]{6}$/.test(code) ||
+        !/^[\x21-\x7e]{8,64}$/.test(newPassword)
+      ) {
+        throw new ApiError('VALIDATION', '이메일, 인증번호와 새 비밀번호를 확인해 주세요.');
+      }
+      const response = await client.request('/api/v1/auth/password-reset/confirm', {
+        method: 'POST',
+        json: { email: requestedEmail, code, newPassword },
+        credentials: 'omit',
+        requireEnvelope: true,
+        allowVoidEnvelope: true,
+      });
+      assertVoidAuthResponse(response);
+      clearLocalSession();
+    },
+    changePassword: async ({ currentPassword, newPassword }) => {
+      if (currentPassword.length === 0 || !/^[\x21-\x7e]{8,64}$/.test(newPassword)) {
+        throw new ApiError('VALIDATION', '현재 비밀번호와 새 비밀번호를 확인해 주세요.');
+      }
+      const response = await withAuthorization((authorization) =>
+        client.request('/api/v1/me/password', {
+          method: 'PATCH',
+          json: { currentPassword, newPassword },
+          headers: { Authorization: authorization },
+          credentials: 'omit',
+          requireEnvelope: true,
+          allowVoidEnvelope: true,
+        }),
+      );
+      assertVoidAuthResponse(response);
+    },
     isEmailAvailable: notImplemented('member.isEmailAvailable'),
     // 가입 요청은 쿠키를 보내지 않습니다(로그인 전 호출). 성공하면 같은 계정으로 login을 재사용해 /me 결과를 돌려줍니다.
     signup: async (input) => {
@@ -968,6 +1067,44 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
           }),
         options,
       );
+      return readSocialAccounts(response);
+    },
+    linkSocialAccount: async ({ provider, code, redirectUri, codeVerifier, authorization }) => {
+      if (
+        (provider !== 'google' && provider !== 'kakao') ||
+        code.trim() === '' ||
+        codeVerifier.trim() === '' ||
+        authorization.trim() === '' ||
+        !/^Bearer\s+\S+$/.test(authorization) ||
+        accessToken === null ||
+        authorization !== `Bearer ${accessToken}`
+      ) {
+        throw new ApiError('VALIDATION', '소셜 계정 연결 정보를 확인해 주세요.');
+      }
+      let parsedRedirectUri: URL;
+      try {
+        parsedRedirectUri = new URL(redirectUri);
+      } catch {
+        throw new ApiError('VALIDATION', '소셜 계정 연결 주소를 확인해 주세요.');
+      }
+      const isSecureRedirect = parsedRedirectUri.protocol === 'https:';
+      const isLocalhostRedirect =
+        parsedRedirectUri.protocol === 'http:' && parsedRedirectUri.hostname === 'localhost';
+      if (
+        (!isSecureRedirect && !isLocalhostRedirect) ||
+        parsedRedirectUri.pathname !== `/auth/callback/${provider}` ||
+        parsedRedirectUri.search !== '' ||
+        parsedRedirectUri.hash !== ''
+      ) {
+        throw new ApiError('VALIDATION', '소셜 계정 연결 주소를 확인해 주세요.');
+      }
+      const response = await client.request(`/api/v1/me/social-accounts/${provider}`, {
+        method: 'POST',
+        json: { code, redirectUri, codeVerifier },
+        headers: { Authorization: authorization },
+        credentials: 'omit',
+        requireEnvelope: true,
+      });
       return readSocialAccounts(response);
     },
     unlinkSocialAccount: async (provider) => {

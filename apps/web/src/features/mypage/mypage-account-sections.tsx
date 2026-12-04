@@ -19,6 +19,7 @@ import { DividerTitle, NoticeResult, type LocalNotice } from './mypage-ui';
 import { PasswordChangeDemoModal } from './password-change-demo-modal';
 import { ADDRESS_LAYOUT_SAMPLE_KEYS, ADDRESS_LAYOUT_SAMPLE } from './mypage-presentation-fixtures';
 import { getMemberAuth } from '@/lib/member-auth';
+import { getWebAuthApiConfig } from '@/lib/auth-api-config';
 import { SocialAccountsSection } from './social-accounts-section';
 
 export function ProfileView({
@@ -36,6 +37,7 @@ export function ProfileView({
   const [isConsentSaving, setIsConsentSaving] = useState(false);
   const [isProfileSaving, setIsProfileSaving] = useState(false);
   const isRealMode = getWebApiConfig().mode === 'real';
+  const isRealAuthMode = getWebAuthApiConfig().mode === 'real';
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [notice, setNotice] = useState<LocalNotice>(null);
   if (!editable)
@@ -117,11 +119,7 @@ export function ProfileView({
           />
         </ProfileRow>
         <ProfileRow label="비밀번호">
-          <Button
-            variant="secondary"
-            onClick={() => setIsPasswordModalOpen(true)}
-            disabled={isRealMode}
-          >
+          <Button variant="secondary" onClick={() => setIsPasswordModalOpen(true)}>
             비밀번호 변경
           </Button>
         </ProfileRow>
@@ -214,14 +212,10 @@ export function ProfileView({
         </Button>
       </div>
       <NoticeResult notice={notice} />
-      {isRealMode ? (
-        <p className="text-center text-caption text-text-3">
-          비밀번호 변경은 서버 기능 준비 후 사용할 수 있습니다.
-        </p>
-      ) : null}
       <PasswordChangeDemoModal
         isOpen={isPasswordModalOpen}
         onClose={() => setIsPasswordModalOpen(false)}
+        isRealMode={isRealAuthMode}
       />
     </div>
   );
