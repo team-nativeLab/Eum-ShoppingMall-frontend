@@ -117,6 +117,12 @@ describe('createRealMemberAuth 회원가입과 이메일 인증', () => {
       String(input).endsWith('/api/v1/me/social-accounts'),
     );
     expect(new Headers(getRequest?.[1]?.headers).get('authorization')).toBe('Bearer memory-token');
+    fetcher.mockImplementationOnce(async () =>
+      envelope([{ provider: 'KAKAO', email: null, linkedAt: '2026-11-02T00:00:00Z' }]),
+    );
+    await expect(getAccounts()).resolves.toEqual([
+      { provider: 'kakao', email: null, linkedAt: '2026-11-02T00:00:00Z' },
+    ]);
     await expect(unlink('kakao')).resolves.toBeUndefined();
     fetcher.mockImplementationOnce(async () =>
       envelope([{ provider: 'OTHER', email: 'a@example.test', linkedAt: '2026-11-01' }]),
@@ -126,6 +132,96 @@ describe('createRealMemberAuth 회원가입과 이메일 인증', () => {
       envelope([{ provider: 'KAKAO', email: 'a@example.test', linkedAt: 'bad', extra: true }]),
     );
     await expect(getAccounts()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('links a social account with the captured Bearer token without refreshing it', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith('/api/v1/auth/login'))
+        return envelope({ accessToken: 'captured-token', expiresIn: 900 });
+      if (String(input).endsWith('/api/v1/me')) return envelope(member('link-member'));
+      return envelope([
+        { provider: 'GOOGLE', email: 'g@example.test', linkedAt: '2026-11-01T00:00:00Z' },
+      ]);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+    const link = requireOptional(auth.linkSocialAccount, 'linkSocialAccount');
+    await auth.login({ email: 'member@example.test', password: 'password' });
+    expect(auth.getAccessTokenSnapshot?.()).toBe('captured-token');
+    fetcher.mockClear();
+
+    await expect(
+      link({
+        provider: 'google',
+        code: 'provider-code',
+        redirectUri: 'https://shop.example.test/auth/callback/google',
+        codeVerifier: 'pkce-verifier',
+        authorization: 'Bearer captured-token',
+      }),
+    ).resolves.toEqual([
+      { provider: 'google', email: 'g@example.test', linkedAt: '2026-11-01T00:00:00Z' },
+    ]);
+    const [input, init] = fetcher.mock.calls[0] ?? [];
+    expect(new URL(String(input)).pathname).toBe('/api/v1/me/social-accounts/google');
+    expect(init?.method).toBe('POST');
+    expect(init?.credentials).toBe('omit');
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer captured-token');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      code: 'provider-code',
+      redirectUri: 'https://shop.example.test/auth/callback/google',
+      codeVerifier: 'pkce-verifier',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    fetcher.mockClear();
+    await link({
+      provider: 'kakao',
+      code: 'provider-code',
+      redirectUri: 'http://localhost:3000/auth/callback/kakao',
+      codeVerifier: 'pkce-verifier',
+      authorization: 'Bearer captured-token',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    fetcher.mockClear();
+    const invalidRedirectUris = [
+      'ftp://localhost/auth/callback/kakao',
+      'http://shop.example.test/auth/callback/kakao',
+      'https://shop.example.test/auth/callback/wrong',
+      'https://shop.example.test/auth/callback/kakao?next=/',
+      'https://shop.example.test/auth/callback/kakao#fragment',
+    ];
+    for (const redirectUri of invalidRedirectUris) {
+      await expect(
+        link({
+          provider: 'kakao',
+          code: 'provider-code',
+          redirectUri,
+          codeVerifier: 'pkce-verifier',
+          authorization: 'Bearer captured-token',
+        }),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+    }
+    await expect(
+      link({
+        provider: 'kakao',
+        code: 'provider-code',
+        redirectUri: 'https://shop.example.test/auth/callback/kakao',
+        codeVerifier: 'pkce-verifier',
+        authorization: '',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      link({
+        provider: 'kakao',
+        code: 'provider-code',
+        redirectUri: 'https://shop.example.test/auth/callback/kakao',
+        codeVerifier: 'pkce-verifier',
+        authorization: 'Bearer other-member-token',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('signup은 동의·인증 토큰만 보내고 쿠키 없이 가입한 뒤 같은 계정으로 자동 로그인해 /me를 돌려줍니다', async () => {
