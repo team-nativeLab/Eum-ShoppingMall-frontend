@@ -62,6 +62,7 @@ export function AccountRecoveryPage({
     if (submitLock.current) return;
     if (!name.trim()) {
       setEmailError('이름을 입력해 주세요.');
+      window.requestAnimationFrame(() => document.getElementById('recovery-name')?.focus());
       return;
     }
     submitLock.current = true;
@@ -74,6 +75,7 @@ export function AccountRecoveryPage({
     event.preventDefault();
     if (!email.trim()) {
       setEmailError('이메일을 입력해 주세요.');
+      window.requestAnimationFrame(() => document.getElementById('recovery-email')?.focus());
       return;
     }
     setName('');
