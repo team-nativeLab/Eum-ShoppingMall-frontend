@@ -1,5 +1,6 @@
 import type { AdminPopup } from '@eum/api/types';
 import type { AdminPopupInput } from '@eum/api/shop-api';
+import { ApiError } from '@eum/api/errors';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -200,6 +201,56 @@ describe('ShopApi 기반 팝업 관리', () => {
     await waitFor(() =>
       expect(saveAdmin).toHaveBeenCalledWith(expect.objectContaining({ imageUrl: null })),
     );
+  });
+
+  it('real mode rejects an arbitrary new remote image URL but preserves the server image URL', async () => {
+    const user = userEvent.setup();
+    vi.stubEnv('VITE_API_MODE', 'real');
+    popups = [];
+    const popupView = render(<AdminPopupsPage />, { wrapper: createWrapper() });
+    await user.click(await screen.findByRole('button', { name: '새로 등록' }));
+    await user.type(screen.getByLabelText('제목'), '새 팝업');
+    await user.type(screen.getByLabelText('내용'), '새 안내');
+    await user.type(screen.getByLabelText('사진 URL'), 'https://images.example.test/new.png');
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('/assets/ 경로 또는 이미지 파일');
+    expect(saveAdmin).not.toHaveBeenCalled();
+
+    await user.clear(screen.getByLabelText('사진 URL'));
+    await user.type(screen.getByLabelText('사진 URL'), '/assets/popup.png');
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() =>
+      expect(saveAdmin).toHaveBeenCalledWith(
+        expect.objectContaining({ imageUrl: '/assets/popup.png' }),
+      ),
+    );
+
+    popupView.unmount();
+    popups = [structuredClone(fixturePopup)];
+    render(<AdminPopupsPage />, { wrapper: createWrapper() });
+    await user.click(await screen.findByRole('button', { name: '수정' }));
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() =>
+      expect(saveAdmin).toHaveBeenCalledWith(
+        expect.objectContaining({ id: fixturePopup.id, imageUrl: fixturePopup.imageUrl }),
+      ),
+    );
+  });
+
+  it('does not expose a raw server mutation message', async () => {
+    const user = userEvent.setup();
+    popups = [];
+    saveAdmin.mockRejectedValueOnce(new ApiError('HTTP', '내부 서버 세부정보', { status: 500 }));
+    render(<AdminPopupsPage />, { wrapper: createWrapper() });
+    await user.click(await screen.findByRole('button', { name: '새로 등록' }));
+    await user.type(screen.getByLabelText('제목'), '안내 팝업');
+    await user.type(screen.getByLabelText('내용'), '팝업 내용');
+    await user.click(screen.getByRole('button', { name: '저장' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '팝업 저장에 실패했습니다. 잠시 후 목록을 새로고침하고 다시 시도해 주세요.',
+    );
+    expect(screen.queryByText('내부 서버 세부정보')).not.toBeInTheDocument();
   });
 
   it('keeps the most recently selected image when earlier reads finish later', async () => {
