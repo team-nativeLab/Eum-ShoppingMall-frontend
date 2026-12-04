@@ -180,6 +180,10 @@ export interface MemberAuthClientWithSignup extends MemberAuthClient {
   updateMarketingConsent?(agreed: boolean): Promise<{ agreed: boolean; changedAt: string }>;
   getSocialAccounts?(options?: MemberAuthRequestOptions): Promise<MemberSocialAccount[]>;
   unlinkSocialAccount?(provider: SocialAuthProvider): Promise<void>;
+  requestPasswordReset?(input: { email: string }): Promise<void>;
+  confirmPasswordReset?(input: { email: string; code: string; newPassword: string }): Promise<void>;
+  changePassword?(input: { currentPassword: string; newPassword: string }): Promise<void>;
+  clearLocalSession?(): void;
 }
 
 export type SocialAuthProvider = 'google' | 'kakao';
@@ -276,6 +280,12 @@ function readMemberAccessTokenResponse(response: unknown): MemberAccessTokenResp
     throw new ApiError('INVALID_RESPONSE', '인증 서버 응답 형식이 올바르지 않습니다.');
   }
   return { accessToken: response.accessToken, expiresIn: response.expiresIn };
+}
+
+function assertVoidAuthResponse(response: unknown): void {
+  if (response !== undefined && response !== null) {
+    throw new ApiError('INVALID_RESPONSE', '인증 API 응답 형식이 올바르지 않습니다.');
+  }
 }
 
 function readSocialSignupRequiredResponse(
@@ -864,6 +874,59 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
     getCurrentUser,
     getAuthorizationHeader,
     withAuthorization,
+    clearLocalSession() {
+      sessionRevision += 1;
+      accessToken = null;
+      refreshPreference = 'none';
+      clearRefreshPreference();
+    },
+    requestPasswordReset: async ({ email }) => {
+      const requestedEmail = email.trim();
+      if (requestedEmail === '') throw new ApiError('VALIDATION', '이메일을 입력해 주세요.');
+      const response = await client.request('/api/v1/auth/password-reset', {
+        method: 'POST',
+        json: { email: requestedEmail },
+        credentials: 'omit',
+        requireEnvelope: true,
+        allowVoidEnvelope: true,
+      });
+      assertVoidAuthResponse(response);
+    },
+    confirmPasswordReset: async ({ email, code, newPassword }) => {
+      const requestedEmail = email.trim();
+      if (
+        requestedEmail === '' ||
+        !/^[A-Za-z0-9]{6}$/.test(code) ||
+        !/^[\x21-\x7e]{8,64}$/.test(newPassword)
+      ) {
+        throw new ApiError('VALIDATION', '이메일, 인증번호와 새 비밀번호를 확인해 주세요.');
+      }
+      const response = await client.request('/api/v1/auth/password-reset/confirm', {
+        method: 'POST',
+        json: { email: requestedEmail, code, newPassword },
+        credentials: 'omit',
+        requireEnvelope: true,
+        allowVoidEnvelope: true,
+      });
+      assertVoidAuthResponse(response);
+      realMemberAuth.clearLocalSession();
+    },
+    changePassword: async ({ currentPassword, newPassword }) => {
+      if (currentPassword.length === 0 || !/^[\x21-\x7e]{8,64}$/.test(newPassword)) {
+        throw new ApiError('VALIDATION', '현재 비밀번호와 새 비밀번호를 확인해 주세요.');
+      }
+      const response = await withAuthorization((authorization) =>
+        client.request('/api/v1/me/password', {
+          method: 'PATCH',
+          json: { currentPassword, newPassword },
+          headers: { Authorization: authorization },
+          credentials: 'omit',
+          requireEnvelope: true,
+          allowVoidEnvelope: true,
+        }),
+      );
+      assertVoidAuthResponse(response);
+    },
     isEmailAvailable: notImplemented('member.isEmailAvailable'),
     // 가입 요청은 쿠키를 보내지 않습니다(로그인 전 호출). 성공하면 같은 계정으로 login을 재사용해 /me 결과를 돌려줍니다.
     signup: async (input) => {

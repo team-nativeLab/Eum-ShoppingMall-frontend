@@ -16,6 +16,10 @@ vi.mock('next/link', () => ({
   ),
 }));
 
+vi.mock('./member-session', () => ({
+  useMemberSession: () => ({ setMember: vi.fn() }),
+}));
+
 describe('계정 복구 데모 화면', () => {
   beforeEach(() => {
     window.localStorage.clear();

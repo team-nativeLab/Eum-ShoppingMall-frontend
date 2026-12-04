@@ -10,7 +10,7 @@ function getInputErrorTextId(input: HTMLElement) {
 describe('비밀번호 변경 데모 모달 오류 연결', () => {
   it('짧은 새 비밀번호 오류를 새 비밀번호 입력에 연결합니다', async () => {
     const user = userEvent.setup();
-    render(<PasswordChangeDemoModal isOpen onClose={vi.fn()} />);
+    render(<PasswordChangeDemoModal isOpen onClose={vi.fn()} isRealMode={false} />);
 
     const dialog = screen.getByRole('dialog', { name: '비밀번호 변경' });
     const newPassword = within(dialog).getByLabelText('새 비밀번호');
@@ -27,7 +27,7 @@ describe('비밀번호 변경 데모 모달 오류 연결', () => {
 
   it('불일치 오류를 비밀번호 확인 입력에 연결합니다', async () => {
     const user = userEvent.setup();
-    render(<PasswordChangeDemoModal isOpen onClose={vi.fn()} />);
+    render(<PasswordChangeDemoModal isOpen onClose={vi.fn()} isRealMode={false} />);
 
     const dialog = screen.getByRole('dialog', { name: '비밀번호 변경' });
     const newPassword = within(dialog).getByLabelText('새 비밀번호');
