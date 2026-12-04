@@ -2472,6 +2472,7 @@ describe('회사 정보·법률 문서 운영 목 API', () => {
   it('회사 변경과 공개 정책 버전이 같은 mock API의 Web 조회 응답에 반영됩니다', async () => {
     const api = createMockApi(testConfig);
     const company = await api.company.getAdminInfo();
+    if (!company) throw new Error('mock 회사 정보가 비어 있습니다.');
     await api.company.saveAdminInfo({ ...company, customerCenterPhone: '02-555-0100' });
     expect(await api.company.getInfo()).toMatchObject({ customerCenterPhone: '02-555-0100' });
 

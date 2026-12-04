@@ -42,6 +42,7 @@ import type {
   LegalDocumentId,
   AdminPoint,
   AdminShopSettings,
+  AdminShippingPolicy,
   CheckoutOptions,
   ShippingPolicy,
   CreateOrderInput,
@@ -401,7 +402,11 @@ export interface ShopApi {
   search: { recommendedKeywords(options?: RequestOptions): Promise<string[]> };
   /** 주문서의 mock 배송·결제 선택지. real API 미연결 상태에서는 NOT_IMPLEMENTED입니다. */
   checkout: { getOptions(options?: RequestOptions): Promise<CheckoutOptions> };
-  shippingPolicy?: { get(options?: RequestOptions): Promise<ShippingPolicy> };
+  shippingPolicy?: {
+    get(options?: RequestOptions): Promise<ShippingPolicy>;
+    adminGet?(options?: RequestOptions): Promise<AdminShippingPolicy>;
+    saveAdmin?(input: Omit<AdminShippingPolicy, 'updatedAt'>, options?: RequestOptions): Promise<AdminShippingPolicy>;
+  };
   categories: {
     list(options?: RequestOptions): Promise<Category[]>;
     adminList(options?: RequestOptions): Promise<Category[]>;
@@ -422,7 +427,7 @@ export interface ShopApi {
   /** 푸터 사업자·고객센터 정보 */
   company: {
     getInfo(options?: RequestOptions): Promise<CompanyInfo>;
-    getAdminInfo(options?: RequestOptions): Promise<CompanyInfo>;
+    getAdminInfo(options?: RequestOptions): Promise<CompanyInfo | null>;
     saveAdminInfo(input: CompanyInfo, options?: RequestOptions): Promise<CompanyInfo>;
   };
   legalDocuments: {

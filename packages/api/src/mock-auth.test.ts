@@ -264,7 +264,7 @@ describe('목 인증과 모드 연결', () => {
     expect(() => createAdminMockAuth(realConfig, createMemoryStore())).toThrow(ApiConfigError);
   });
 
-  it('real 회원 인증은 Web API를 사용하고 관리자 인증은 아직 연결되지 않았습니다', async () => {
+  it('real 회원 인증과 Admin 전용 refresh/me API는 분리되어 있습니다', async () => {
     const realConfig = buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.com' });
     const fetcher = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
@@ -313,8 +313,14 @@ describe('목 인증과 모드 연결', () => {
     } finally {
       vi.unstubAllGlobals();
     }
-    await expect(createRealAdminAuth(realConfig).getCurrentUser()).rejects.toMatchObject({
-      code: 'NOT_IMPLEMENTED',
+    const adminFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/admin/auth/refresh')) return new Response(JSON.stringify({ success: true, data: { accessToken: 'admin-token', expiresIn: 900 } }));
+      if (url.endsWith('/api/v1/admin/me')) return new Response(JSON.stringify({ success: true, data: { id: 2, email: 'admin@example.com', name: 'Admin', role: 'ADMIN', status: 'ACTIVE' } }));
+      throw new Error(`Unexpected request: ${url}`);
     });
+    vi.stubGlobal('fetch', adminFetch);
+    await expect(createRealAdminAuth(realConfig).getCurrentUser()).resolves.toMatchObject({ id: '2', role: 'ADMIN', status: 'ACTIVE' });
+    expect(adminFetch.mock.calls[0]?.[1]?.credentials).toBe('include');
   });
 });

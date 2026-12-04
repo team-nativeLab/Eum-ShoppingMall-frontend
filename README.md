@@ -25,11 +25,13 @@ npm workspaces 모노레포로 구성되며, 두 앱이 디자인 토큰·공통
 - **Web** (`apps/web`): 구매자용 쇼핑몰. 데스크톱(1440) 디자인과, 모바일 디자인이 있는 일부 화면(메인, 상품 상세)의 모바일웹(390) 디자인을 함께 대응합니다. 스타일은 모바일 우선으로 작성합니다([디자인 토큰](#디자인-토큰) 참고).
 - **Admin** (`apps/admin`): 상품·카테고리·주문·회원·고객지원 문의와 홈 배송·서비스 혜택을 관리하는 관리자 SPA. 데스크톱만 대응합니다.
 
-Web의 `real` 모드는 일부 구매자 조회와 회원 로그인을 실제 서버에 연결합니다. 현재 홈 조회(`home.getContent`, `GET /api/v1/home`; 화면 사용 필드 `heroSlides`, `promoBanners`, `serviceBenefits`, `featuredProducts`), 노출 중인 팝업 조회(`popups.list`, `GET /api/v1/popups`), 상품 목록·검색·자동완성·카테고리·브랜드 목록·필터 집계·추천 상품·상품 상세·관련 상품과 추천 검색어(`search.recommendedKeywords`, `GET /api/v1/search/recommended-keywords`)를 지원합니다. 회원 로그인은 `POST /api/v1/auth/login`, 현재 회원 조회는 `GET /api/v1/me`, Access token 갱신과 로그아웃은 HttpOnly refresh cookie를 사용하는 API에 연결되어 있습니다. 실제 관리자 인증은 아직 미구현이며, 그 밖의 연결되지 않은 API는 `NOT_IMPLEMENTED` 오류를 반환합니다. `mock` 모드에서는 화면과 로그인에 목 API·목 인증을 사용합니다. 상품명·가격·이름·전화번호처럼 서버에서 와야 할 값을 화면 코드에 하드코딩하지 않습니다.
+Web의 `real` 모드는 일부 구매자 조회와 공용 로그인을 실제 서버에 연결합니다. 현재 홈 조회(`home.getContent`, `GET /api/v1/home`; 화면 사용 필드 `heroSlides`, `promoBanners`, `serviceBenefits`, `featuredProducts`), 노출 중인 팝업 조회(`popups.list`, `GET /api/v1/popups`), 상품 목록·검색·자동완성·카테고리·브랜드 목록·필터 집계·추천 상품·상품 상세·관련 상품과 추천 검색어(`search.recommendedKeywords`, `GET /api/v1/search/recommended-keywords`)를 지원합니다. 로그인은 `POST /api/v1/auth/login`에 연결되어 있고, 응답 역할에 따라 회원은 쇼핑몰로, 관리자는 Admin 인증 단계로 이동합니다. 회원 정보 조회는 `GET /api/v1/me`, Admin은 MFA 설정·검증을 거친 뒤 관리자 전용 세션으로 보호 API를 사용합니다. Access token은 각 인증 클라이언트 인스턴스 메모리에만 보관하며 refresh token은 HttpOnly cookie로 전달됩니다. 그 밖의 연결되지 않은 API는 `NOT_IMPLEMENTED` 오류를 반환합니다. `mock` 모드에서는 화면과 로그인에 목 API·목 인증을 사용합니다. 상품명·가격·이름·전화번호처럼 서버에서 와야 할 값을 화면 코드에 하드코딩하지 않습니다.
 
-Admin의 `real` 모드는 대시보드 집계(`dashboard.getAdminSummary`, `GET /api/v1/admin/dashboard`), 홈 편성(`home.getAdminContent`, `GET /api/v1/admin/home`; `home.saveAdminContent`, `PUT /api/v1/admin/home`), 고객지원의 1:1 문의·상품 문의·리뷰·FAQ·공지 Swagger API를 지원합니다. 조회 기간은 `TODAY`(오늘), `WEEK`(최근 7일), `MONTH`(최근 30일)이며, 결제 완료 주문 수·매출·신규 회원 수·현재 대기 문의 수를 표시합니다. 대기 문의 수는 조회 기간과 무관한 현재 값입니다. API 응답의 대기 견적 수는 제거된 견적 흐름에 따라 화면에 표시하지 않습니다. Admin 인증·token wiring·권한 연결은 아직 미구현이므로 보호 API의 실제 화면 사용과 E2E는 검증되지 않았습니다. 홈 추천 상품 편집은 상품 목록 API 연결 전까지 real mode에서 사용할 수 없으며, 기존 서버 추천 상품 ID는 전체 저장 payload에 보존됩니다. 그 밖의 연결되지 않은 API는 `NOT_IMPLEMENTED` 오류를 반환합니다.
+Admin의 `real` 모드는 로그인·MFA 설정/검증·세션 갱신/종료와 현재 관리자 조회, 대시보드 집계(`dashboard.getAdminSummary`, `GET /api/v1/admin/dashboard`), 홈 편성(`home.getAdminContent`, `GET /api/v1/admin/home`; `home.saveAdminContent`, `PUT /api/v1/admin/home`), 고객지원의 1:1 문의·상품 문의·리뷰·FAQ·공지 Swagger API를 지원합니다. 로그인은 Web의 공용 로그인 화면에서 시작하며, Admin 계정은 서버가 반환한 역할로 Admin 흐름에 진입합니다. MFA 인증 후 발급된 Admin Access token은 메모리에만 보관하고, 관리자 refresh cookie로 갱신합니다. 보호 API 요청에는 Admin bearer token을 사용하며 회원 세션과 분리됩니다. 조회 기간은 `TODAY`(오늘), `WEEK`(최근 7일), `MONTH`(최근 30일)이며, 결제 완료 주문 수·매출·신규 회원 수·현재 대기 문의 수를 표시합니다. 대기 문의 수는 조회 기간과 무관한 현재 값입니다. API 응답의 대기 견적 수는 제거된 견적 흐름에 따라 화면에 표시하지 않습니다. 홈 추천 상품 편집은 상품 목록 API 연결 전까지 real mode에서 사용할 수 없으며, 기존 서버 추천 상품 ID는 전체 저장 payload에 보존됩니다. 그 밖의 연결되지 않은 API는 `NOT_IMPLEMENTED` 오류를 반환합니다. 프론트엔드 빌드·테스트는 실서버 smoke test를 대신하지 않으며 실제 서버 연동 성공 여부는 확인되지 않았습니다.
 
-Admin real mode는 기존 고객지원 API와 함께 주문·회원 목록 및 상세 조회와 회원 상태 변경 계약을 지원합니다. 회원 상태 변경은 현재 회원 상세를 먼저 조회하며, `WITHDRAWN` 상태이거나 상세 상태를 확인할 수 없으면 PATCH하지 않습니다. 클라이언트의 사전 조회만으로 조회와 변경 사이의 상태 경쟁을 막을 수 없으므로, 서버도 상태 변경 시점에 회원 상태를 원자적으로 검증해야 합니다. 주문 상태 변경·송장 등록은 상태 전이 규칙 확인 전까지, 주문 취소는 취소 허용 상태 계약 확인 전까지 연결되지 않았습니다. 보호된 API를 실제로 사용하려면 Admin 인증과 token wiring이 먼저 연결되어야 하며, 실제 Admin OTP/MFA 인증은 별도 범위입니다.
+Admin real mode는 기존 고객지원 API와 함께 주문·회원 목록 및 상세 조회와 회원 상태 변경 계약을 지원합니다. 회원 상태 변경은 현재 회원 상세를 먼저 조회하며, `WITHDRAWN` 상태이거나 상세 상태를 확인할 수 없으면 PATCH하지 않습니다. 클라이언트의 사전 조회만으로 조회와 변경 사이의 상태 경쟁을 막을 수 없으므로, 서버도 상태 변경 시점에 회원 상태를 원자적으로 검증해야 합니다. 주문 상태 변경·송장 등록은 상태 전이 규칙 확인 전까지, 주문 취소는 취소 허용 상태 계약 확인 전까지 연결되지 않았습니다.
+
+Admin 운영 정보 화면은 회사 정보 조회·저장(`GET/PUT /api/v1/admin/company`), 법률 문서 목록·유형별 저장(`GET /api/v1/admin/legal-documents`, `PUT /api/v1/admin/legal-documents/{id}`), 배송 정책 조회·저장(`GET/PUT /api/v1/admin/shipping-policy`)을 사용합니다. 배송 정책은 서버 스키마가 지원하는 배송 관련 필드만 real mode에서 편집할 수 있습니다. UI에 남아 있는 할인율 등 서버 계약이 지원하지 않는 설정은 real mode에서 사용할 수 없으며, mock mode에서는 기존 mock 동작을 유지합니다.
 
 `mock` 모드에서는 화면과 로그인에 목 API·목 인증을 사용합니다. 상품명·가격·이름·전화번호처럼 서버에서 와야 할 값을 화면 코드에 하드코딩하지 않습니다.
 
@@ -141,11 +143,11 @@ Eum-ShoppingMall-frontend/
 │           ├── config.ts        # 환경변수 검증 → ApiConfig
 │           ├── shop-api.ts      # ShopApi 인터페이스
 │           ├── mock-api.ts      # 목 구현 (createMockApi)
-│           ├── real-api.ts      # 실제 API (구매자 홈·팝업·상품 조회 연결, 미구현 메서드는 NOT_IMPLEMENTED)
+│           ├── real-api.ts      # 실제 API (구매자 조회, 공용/Admin 인증, 지원되는 Admin API 연결; 미구현 메서드는 NOT_IMPLEMENTED)
 │           ├── mock/            # 목 데이터 (패키지 내부 전용)
 │           ├── price.ts         # 금액 표시 규칙
 │           ├── cart.ts          # 장바구니 그룹·합계 규칙
-│           ├── auth.ts          # 인증 클라이언트 타입, real 회원 인증, 관리자 인증 스텁
+│           ├── auth.ts          # 인증 클라이언트 타입, real 회원·관리자 인증
 │           ├── mock-auth.ts     # 개발용 목 인증 스텁
 │           └── types.ts, errors.ts, query-keys.ts, redirect.ts
 ├── e2e/                         # Playwright 스펙 (web.*.spec.ts, admin.*.spec.ts)
@@ -212,7 +214,7 @@ Eum-ShoppingMall-frontend/
 - 단, Web은 커밋된 `apps/web/.env.production`이 로컬에서 모드가 비어 있으면 검증용 목 빌드가 됩니다([배포(Vercel Preview 목 데모)](#배포vercel-preview-목-데모)). 셸·CI·Vercel에서 지정한 환경변수가 이 파일보다 우선합니다.
 - 검사 시점: Web은 `next build`(`next typegen` 제외), Admin은 `vite build`면 `--mode`와 무관하게(예: `--mode staging`) 항상 검사합니다. Admin의 운영 여부는 `NODE_ENV`(없으면 `production`) 기준입니다.
 - 각 앱의 `src/lib/shop-api.ts`·인증 로더는 빌드 때 치환되는 모드 상수로 분기하므로, `real`로 빌드하면 목 구현·목 데이터·목 인증 chunk가 산출물에서 제외됩니다.
-- `real` API는 부분 구현입니다. 구매자 홈·팝업·상품 목록·검색·상세와 회원 로그인을 지원하며, Admin 대시보드·홈 편성 및 고객지원의 1:1 문의·상품 문의·리뷰·FAQ·공지 Swagger API를 연결했습니다. 미구현 API를 호출하는 화면은 `NOT_IMPLEMENTED` 오류를 보여 줍니다. Admin 인증·token wiring·권한 연결은 미구현이고 보호 API의 실제 화면 사용 및 E2E 검증도 미완료입니다. real mode 홈 추천 상품 선택은 상품 목록 API가 연결될 때까지 비활성화되며 서버 추천 상품 ID는 저장 시 보존됩니다. 실제 배포 대상·배포 환경은 확인 필요입니다.
+  - `real` API는 부분 구현입니다. 구매자 홈·팝업·상품 조회, 공용 역할 로그인과 회원 인증, Admin MFA·별도 세션 인증, Admin 대시보드·홈 편성·고객지원 및 회사 정보·법률 문서·배송 정책을 연결했습니다. 미구현 API를 호출하는 화면은 `NOT_IMPLEMENTED` 오류를 보여 줍니다. 서버의 MFA 운영 플래그와 refresh cookie의 `Secure`/`SameSite`/`Domain`, CORS 허용 출처 및 Origin/CSRF 정책은 배포 환경에서 확인 필요하며, 실서버 smoke test는 수행하지 않았습니다. real mode 홈 추천 상품 선택은 상품 목록 API가 연결될 때까지 비활성화되며 서버 추천 상품 ID는 저장 시 보존됩니다. 실제 배포 대상·배포 환경은 확인 필요입니다.
 
 ### 목 데이터 접근 제한
 `packages/api/src/mock/*`는 패키지 내부 전용입니다. 앱과 `packages/ui`에서 `@eum/api/mock`을 import하면 ESLint(`no-restricted-imports`) 오류가 납니다. 반드시 `getShopApi()`가 돌려주는 `ShopApi`로 조회합니다.
@@ -232,15 +234,16 @@ Admin의 배송·서비스 혜택 항목은 제목·설명·순서·노출 여�
 - mock mode의 히어로·프로모션·추천 상품은 기존 메모리 mock 동작을 유지합니다. real mode의 히어로·프로모션·서비스 혜택·추천 상품 ID는 Admin 홈 API에 저장합니다. 추천 상품 선택 UI는 real mode에서 상품 목록 API 미연결 상태로 비활성화되며, Admin 인증 연결 전 실제 보호 API E2E는 완료되지 않았습니다.
 
 ### 인증
-인증은 API 모드에 따라 목 또는 real 클라이언트를 사용합니다. `@eum/api/auth`는 회원·관리자 인증 타입을 정의합니다. Web real 회원 인증은 `createRealMemberAuth`를 사용하고, Admin real 인증은 아직 `NOT_IMPLEMENTED` 스텁입니다. 각 앱의 로더(`apps/web/src/lib/member-auth.ts`, `apps/admin/src/lib/admin-auth.ts`)는 `mock` 모드에서 `@eum/api/mock-auth`를 동적 import하므로 real 모드 번들에 목 인증을 포함하지 않습니다.
+인증은 API 모드에 따라 목 또는 real 클라이언트를 사용합니다. `@eum/api/auth`는 회원·관리자 인증 타입과 real 인증 클라이언트를 정의합니다. Web은 공용 로그인 `POST /api/v1/auth/login` 응답의 역할에 따라 구매자 세션과 Admin MFA 흐름으로 분기합니다. Admin 로그인은 MFA 설정(`POST /api/v1/admin/auth/mfa/setup`) 또는 검증(`POST /api/v1/admin/auth/mfa/verify`)을 거쳐 Admin 세션을 구성합니다. 관리자 세션은 회원 세션과 별도 클라이언트·메모리 Access token을 사용하고, 각 앱의 로더(`apps/web/src/lib/member-auth.ts`, `apps/admin/src/lib/admin-auth.ts`)는 `mock` 모드에서 `@eum/api/mock-auth`를 동적 import하므로 real 모드 번들에 목 인증을 포함하지 않습니다.
 
-- 회원 로그인은 이메일·비밀번호를 `POST /api/v1/auth/login`에 보내고, 응답의 Access token은 인증 클라이언트 인스턴스 메모리에만 둡니다. 인증 후 `GET /api/v1/me`로 회원 정보를 확인하고, 권한 없는 응답이면 refresh cookie로 Access token을 갱신한 뒤 다시 조회합니다. 로그아웃은 서버 API를 호출하고 메모리 토큰과 갱신 선호도를 지웁니다.
+- Web 로그인은 이메일·비밀번호를 `POST /api/v1/auth/login`에 보내고 서버 응답 역할로 회원 또는 관리자 흐름을 선택합니다. 회원은 Access token을 회원 인증 클라이언트 인스턴스 메모리에 두고 `GET /api/v1/me`로 정보를 확인합니다. 회원 refresh/logout은 회원 인증 API와 cookie를 사용합니다.
+- Admin MFA 검증 `POST /api/v1/admin/auth/mfa/verify` 응답에는 Access token이 정의되어 있지만, 이 응답에서 Admin refresh cookie를 발급하는지는 Swagger에 설명되어 있지 않습니다. Admin 앱은 세션 복원에 `POST /api/v1/admin/auth/refresh`의 cookie를 사용하므로, MFA 완료 뒤 cookie 발급 여부를 서버에서 확인하기 전에는 로그인 완료를 보장할 수 없습니다. Admin Access token은 별도 Admin 인증 클라이언트 인스턴스 메모리에만 둡니다. 현재 관리자 조회 `GET /api/v1/admin/me`와 Admin 보호 API에는 bearer token을 보내고, 갱신 `POST /api/v1/admin/auth/refresh`와 로그아웃 `POST /api/v1/admin/auth/logout`은 관리자 refresh cookie를 사용합니다. 로그아웃 후 Admin 메모리 token과 갱신 상태를 지웁니다. Web 회원의 refresh cookie와 Admin refresh cookie는 서로 다른 세션입니다.
 - `로그인 상태 유지` 선호도는 토큰이 아닌 `remember`/`session` 문자열로 브라우저 저장소에 기록되어 refresh 요청 여부를 정하며 API body에는 전송하지 않습니다. 체크를 해제해도 서버 HttpOnly refresh cookie가 바로 지워지지 않을 수 있습니다. `sessionStorage`는 브라우저 세션 복원 기능에 따라 복원될 수 있으므로 현재 세션에서만 refresh된다는 보장은 없습니다. 서버 refresh cookie의 만료 기간과 이 선호도의 관계는 공개 API 계약에 정의되어 있지 않습니다.
 - 브라우저가 Web Locks를 지원하면 로그인·refresh·로그아웃의 cookie 변경 요청을 탭 사이에서 직렬화합니다. 미지원 환경의 fallback은 같은 인증 클라이언트 인스턴스 안에서만 직렬화하므로, 별도 탭 사이의 동시 refresh 경합은 남습니다.
 - real mode의 `GET /api/v1/me` 응답에는 `joinedAt`과 `pointBalance`가 없으므로 값을 합성하지 않습니다. 회원가입일과 포인트 표시·사용은 real mode에서 제공하지 않으며, mock 모드의 기존 동작은 유지합니다.
-- 실제 브라우저 연동에는 CORS 403 및 빈 응답 이력이 있어 성공 여부가 확인되지 않았습니다. 공용 API 설정 검증(`packages/api/src/config.ts`)은 URL scheme을 제한하지 않습니다. 다만 Web production real 빌드는 `apps/web/next.config.ts`에서 HTTPS API 주소를 요구하고, Admin은 Vercel Production real 빌드에서 `apps/admin/vite.config.ts`가 HTTPS를 요구합니다. 다른 빌드·개발 환경의 URL scheme은 각 환경 설정을 확인해야 합니다. 배포 전 쿠키 요청을 허용할 정확한 출처, refresh cookie의 `HttpOnly`·`Secure`·`SameSite` 속성, CSRF/Origin 방어를 확인해야 하며 CORS만으로 CSRF가 방지되지는 않습니다.
+- Admin·회원 인증은 CORS와 cookie가 브라우저에서 허용되어야 합니다. Web과 Admin의 API 주소는 각각 `NEXT_PUBLIC_API_BASE_URL`, `VITE_API_BASE_URL`로 설정합니다. 두 API 주소의 origin이 다를 때 Admin refresh cookie가 양쪽 요청에서 사용 가능한지, cookie `Domain` 설정이 필요한지 공개 계약만으로 확정할 수 없으므로 서버에서 확인해야 합니다. 공용 API 설정 검증(`packages/api/src/config.ts`)은 URL scheme을 제한하지 않습니다. Web production real 빌드는 `apps/web/next.config.ts`에서 HTTPS API 주소를 요구하고, Admin은 Vercel Production real 빌드에서 `apps/admin/vite.config.ts`가 HTTPS를 요구합니다. 관리자 refresh cookie의 `HttpOnly`는 계약에 정의되어 있으나 `Secure`·`SameSite`·`Domain`, 허용 Origin 및 credentials 설정, CSRF 방어, 서버 MFA 운영 플래그는 배포 설정 확인이 필요합니다. 실서버 smoke test는 수행하지 않았으며 CORS만으로 CSRF가 방지되지는 않습니다.
 - 로그인 UI는 `LOGIN_LOCKED`, `ACCOUNT_SUSPENDED` 등 서버 코드를 별도 안내로 연결합니다. 해당 코드가 자격 증명 검증 전 반환되는지 서버 계약에서 확인해야 계정 상태 노출 여부를 판단할 수 있습니다.
-- 관리자 인증은 회원 인증과 분리되어 있습니다. 현재 Web Swagger는 일반 Web 로그인에서 관리자 계정을 거부한다고 명시하고 있으며, Admin real 인증은 연결되지 않았습니다. 관리자 인증 방식은 서버 API 계약 갱신 후 확인해야 합니다.
+- 관리자 인증은 회원 인증과 분리되어 있습니다. 공용 Web 로그인 응답 역할로 Admin 흐름에 진입하고, 별도의 MFA·refresh cookie·Access token을 사용합니다. 서버 배포에서 MFA 활성화 정책 및 cookie/CORS/Origin 속성이 계약대로 적용되는지는 확인 필요입니다.
 
 - `@eum/api/mock-auth`는 개발·검증용 스텁입니다. 비밀번호를 검증·저장하지 않고 토큰도 만들지 않으며, 어떤 목 계정으로 로그인했는지(userId)만 저장합니다. 운영 빌드에서 허용 플래그 없이 만들면 `ApiConfigError`로 거부됩니다.
 - 목 모드의 관리자 계정 분기는 개발 검증 전용입니다. 실제 역할 판정과 세션 인가는 서버가 담당하며, 화면 가드는 권한 경계가 아닙니다.
@@ -286,7 +289,7 @@ Admin의 배송·서비스 혜택 항목은 제목·설명·순서·노출 여�
   - 미표시: 가격 자리에 **"구매 불가"** 를 표시하고 주문할 수 없습니다. 상품 상세와 장바구니에서 고객센터 상품 문의로 연결할 수 있습니다.
   - `canBuyNow()`는 금액 표시이면서 재고가 있을 때만 `true`, `canAddToCart()`는 품절만 막습니다.
   - Admin에서 홈 배송·서비스 혜택의 제목·설명, 항목 추가·삭제, 순서와 노출 여부를 편집할 수 있습니다. 기존 항목에 노출 필드가 없으면 표시 상태로 취급합니다.
-  - 상품 가격·카테고리 순서·배송·서비스 혜택을 제외한 일반 운영 콘텐츠의 mock 변경은 메모리 인스턴스에서 동작하며 실제 서버 저장은 구현되지 않았습니다. 배송·서비스 혜택 저장은 위 Preview mock 저장 안내를 따르고, 1:1 문의는 위 [문의 저장 안내](#11-문의-mock-저장)를 따릅니다. 실제 금액이 API 응답에서 `null`이면 임의의 가격을 만들지 않고 `실제 금액 미제공`으로 표시합니다.
+  - 상품 가격·카테고리 순서·배송·서비스 혜택을 제외한 일반 운영 콘텐츠의 mock 변경은 메모리 인스턴스에서 동작합니다. Admin 회사 정보·법률 문서·배송 정책은 real mode에서 지원되는 서버 필드를 저장하며, 서버 계약에 없는 배송 할인율 설정은 real mode에서 편집할 수 없습니다. 배송·서비스 혜택 mock 저장은 위 Preview mock 저장 안내를 따르고, 1:1 문의는 위 [문의 저장 안내](#11-문의-mock-저장)를 따릅니다. 실제 금액이 API 응답에서 `null`이면 임의의 가격을 만들지 않고 `실제 금액 미제공`으로 표시합니다.
 - **장바구니** (`cart.ts`): 금액 미표시 상품과 품절 상품은 **'주문할 수 없는 상품'** 그룹으로 분리되고 합계에서 빠집니다. 수량은 1~999로 제한합니다(상한은 임시 값).
 - **회원**: Web 회원가입은 개인회원만 지원합니다. 회원·주문 기능은 로그인이 필요하며, 실제 역할 판정과 권한 검사는 서버가 담당합니다.
 - **통합 로그인**: 이메일 로그인 결과의 역할에 따라 관리자는 `/admin`, 일반 회원은 쇼핑몰로 이동합니다. Web 회원가입은 개인회원으로 고정되어 있습니다.
@@ -313,7 +316,7 @@ Vercel Preview에서 Web과 Admin을 한 도메인으로 검증합니다. Previe
 - Production에서 실 API를 쓰면 실제 HTTPS 주소가 필요합니다. 현재 테스트 단계에서만 앱별 `*_API_MODE=mock`과 `*_ALLOW_MOCK_IN_PRODUCTION=true`를 함께 설정해 mock 배포를 허용합니다. 문의를 제외한 mock 데이터는 테스트용 초기 데이터이며 실제 서버 영속 저장·실제 인증이 없습니다. 문의 mock은 브라우저에 자동 만료 없이 저장되고 실제 API 제출은 미구현입니다. 실제 사용자 운영에는 사용하지 마세요. opt-in이 없으면 빌드가 실패합니다.
 - Production opt-in은 Vercel 환경변수에서 제거할 때까지 유지되므로, 실제 서비스 전에 mock 변수를 제거하고 실 API 설정으로 전환해야 합니다.
 - 로컬에서 API 모드를 지정하지 않으면 검증용 mock 빌드를 사용합니다. Vercel Production에는 이 기본값을 적용하지 않습니다.
-- Admin real 인증·상품 저장과 장바구니·주문·결제 등 아직 연결되지 않은 API는 `NOT_IMPLEMENTED` 상태입니다. Admin 홈 편성·대시보드·고객지원(1:1 문의·상품 문의·리뷰·FAQ·공지)과 Web 회원 로그인·구매자 홈·팝업·상품 조회(목록·검색·상세 등)는 real API에 연결되어 있습니다. Admin 인증·token wiring·권한 연결과 보호 API E2E는 미완료입니다. 주문 완료 이메일/팩스 전송 및 발주처 직배송 처리는 서버 구현이 필요합니다.
+- 상품 저장과 장바구니·주문·결제 등 아직 연결되지 않은 API는 `NOT_IMPLEMENTED` 상태입니다. Admin 로그인/MFA·별도 세션, 대시보드·홈 편성·고객지원(1:1 문의·상품 문의·리뷰·FAQ·공지)·회사 정보·법률 문서·배송 정책과 Web 역할 로그인·회원 인증·구매자 홈·팝업·상품 조회(목록·검색·상세 등)는 real API에 연결되어 있습니다. 실서버 smoke test는 수행하지 않았으며 cookie 속성·CORS/Origin·MFA 운영 설정은 서버 배포 확인이 필요합니다. 주문 완료 이메일/팩스 전송 및 발주처 직배송 처리는 서버 구현이 필요합니다.
 - Web과 Admin의 mock 인증은 비밀번호를 검증하지 않고 실제 세션을 발급하지 않습니다. 목 관리자 분기는 화면 시연 기능일 뿐 권한 경계가 아닙니다.
 - Vercel Preview의 SSO 보호는 Preview 접근만 보호하며 앱 인증·인가를 대체하지 않습니다. 실제 운영 권한 검사는 서버가 담당해야 합니다.
 
