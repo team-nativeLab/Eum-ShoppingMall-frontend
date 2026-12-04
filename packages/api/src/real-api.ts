@@ -31,6 +31,10 @@ import type {
   AdminProductReview,
   AdminBrand,
   AdminHomeContentInput,
+  AdminPopup,
+  AdminShopEvent,
+  AdminLegalDocument,
+  CompanyInfo,
   AdminApiPage,
   AdminOrderApiStatus,
   AdminOrderSummaryDto,
@@ -57,8 +61,6 @@ import type {
   OrderReceipt,
   ShippingPolicy,
   AdminShippingPolicy,
-  CompanyInfo,
-  AdminLegalDocument,
   LegalDocumentId,
   Category,
   FacetCount,
@@ -239,30 +241,6 @@ function mapPublishedLegalDocument(input: unknown, expectedId: LegalDocumentId) 
     body: asString(document.body, '문서 본문'),
     isPublished: true,
   };
-}
-
-function mapCompanyInfo(input: unknown): CompanyInfo {
-  const company = asRecord(input, '회사 정보');
-  return {
-    companyName: asString(company.companyName, '상호'), representative: asString(company.representative, '대표자'),
-    businessRegistrationNumber: asString(company.businessRegistrationNumber, '사업자등록번호'),
-    mailOrderSalesNumber: asString(company.mailOrderSalesNumber ?? '', '통신판매업 신고번호'),
-    address: asString(company.address, '사업장 주소'), email: asString(company.email, '대표 이메일'),
-    quoteEmail: asNullableString(company.quoteEmail, '견적 문의 이메일'),
-    privacyOfficer: asString(company.privacyOfficer ?? '', '개인정보 보호책임자'),
-    customerCenterPhone: asString(company.customerCenterPhone, '고객센터 번호'),
-    customerCenterTel: asNullableString(company.customerCenterTel, '전화 링크 번호'),
-    customerCenterHours: asString(company.customerCenterHours, '고객센터 운영 시간'),
-  };
-}
-
-function mapAdminLegalDocument(input: unknown): AdminLegalDocument {
-  const document = asRecord(input, '관리자 정책 문서');
-  const id = asString(document.type, '문서 종류');
-  if (!['terms', 'privacy', 'guide', 'shipping'].includes(id)) throw new ApiError('INVALID_RESPONSE', '문서 종류 응답 형식이 올바르지 않습니다.');
-  const effectiveAt = asString(document.effectiveAt, '문서 시행일');
-  if (Number.isNaN(Date.parse(effectiveAt))) throw new ApiError('INVALID_RESPONSE', '문서 시행일 형식이 올바르지 않습니다.');
-  return { id: id as LegalDocumentId, title: asString(document.title, '문서명'), version: asString(document.version, '문서 버전'), effectiveAt, body: asString(document.body, '문서 본문'), isPublished: asBoolean(document.published, '공개 여부'), locked: asBoolean(document.locked, '문서 잠금 상태') };
 }
 
 function mapBuyerProductReview(input: unknown, productId: string): ProductReview {
@@ -1483,6 +1461,106 @@ function mapPopup(input: unknown): ShopPopup {
   };
 }
 
+function mapAdminPopup(input: unknown): AdminPopup {
+  const popup = asRecord(input, '관리자 팝업');
+  const imageUrl = asNullableString(popup.imageUrl, '팝업 이미지');
+  return {
+    id: asSafeId(popup.id, '팝업'),
+    title: asString(popup.title, '팝업 제목'),
+    imageUrl: imageUrl === null ? null : asImageUrl(imageUrl, '팝업 이미지'),
+    body: asString(popup.body, '팝업 본문'),
+    isVisible: asBoolean(popup.visible, '팝업 공개 여부'),
+    sortOrder: asInt32(popup.sortOrder, '팝업 정렬 순서'),
+  };
+}
+
+function mapAdminEvent(input: unknown): AdminShopEvent {
+  const event = asRecord(input, '관리자 이벤트');
+  const serverStatus = asString(event.status, '이벤트 상태');
+  const status =
+    serverStatus === 'ONGOING'
+      ? 'ongoing'
+      : serverStatus === 'UPCOMING'
+        ? 'upcoming'
+        : serverStatus === 'ENDED'
+          ? 'ended'
+          : null;
+  if (!status)
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(이벤트 상태) 형식이 올바르지 않습니다.');
+  const sections = event.sections;
+  if (!Array.isArray(sections))
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(이벤트 섹션) 형식이 올바르지 않습니다.');
+  const heroTitle = event.heroTitle;
+  if (!Array.isArray(heroTitle))
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(이벤트 제목) 형식이 올바르지 않습니다.');
+  return {
+    id: asSafeId(event.id, '이벤트'),
+    title: asString(event.title, '이벤트 제목'),
+    subtitle: asString(event.subtitle, '이벤트 부제목'),
+    status,
+    startAt: asString(event.startAt, '이벤트 시작 시각'),
+    endAt: asString(event.endAt, '이벤트 종료 시각'),
+    eyebrow: asString(event.eyebrow, '이벤트 상단 문구'),
+    heroTitle: heroTitle.map((line) => asString(line, '이벤트 히어로 제목')),
+    heroDescription: asString(event.heroDescription, '이벤트 히어로 설명'),
+    body: asString(event.body, '이벤트 본문'),
+    sections: sections.map((entry) => {
+      const section = asRecord(entry, '이벤트 섹션');
+      return {
+        heading: asString(section.heading, '이벤트 섹션 제목'),
+        body: asString(section.body, '이벤트 섹션 본문'),
+      };
+    }),
+    searchKeyword: asString(event.searchKeyword, '이벤트 검색어'),
+    isVisible: asBoolean(event.visible, '이벤트 공개 여부'),
+    sortOrder: asInt32(event.sortOrder, '이벤트 정렬 순서'),
+  };
+}
+
+function mapCompanyInfo(input: unknown): CompanyInfo {
+  const company = asRecord(input, '회사 정보');
+  const quoteEmail =
+    company.quoteEmail === undefined
+      ? undefined
+      : asNullableString(company.quoteEmail, '견적 문의 이메일');
+  const customerCenterTel =
+    company.customerCenterTel === undefined
+      ? undefined
+      : asNullableString(company.customerCenterTel, '고객센터 전화 링크');
+  return {
+    companyName: asString(company.companyName, '상호'),
+    representative: asString(company.representative, '대표자'),
+    businessRegistrationNumber: asString(company.businessRegistrationNumber, '사업자 등록번호'),
+    mailOrderSalesNumber: asString(company.mailOrderSalesNumber, '통신판매업 신고번호'),
+    address: asString(company.address, '주소'),
+    email: asString(company.email, '이메일'),
+    privacyOfficer: asString(company.privacyOfficer, '개인정보보호책임자'),
+    customerCenterPhone: asString(company.customerCenterPhone, '고객센터 전화번호'),
+    customerCenterHours: asString(company.customerCenterHours, '고객센터 운영 시간'),
+    ...(quoteEmail === undefined ? {} : { quoteEmail }),
+    ...(customerCenterTel === undefined ? {} : { customerCenterTel }),
+  };
+}
+
+function mapAdminLegalDocument(input: unknown): AdminLegalDocument {
+  const document = asRecord(input, '관리자 문서');
+  const id = asString(document.type, '문서 종류');
+  if (!['terms', 'privacy', 'guide', 'shipping'].includes(id))
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(문서 종류) 형식이 올바르지 않습니다.');
+  const effectiveAt = asString(document.effectiveAt, '문서 시행일');
+  if (Number.isNaN(Date.parse(effectiveAt)))
+    throw new ApiError('INVALID_RESPONSE', '문서 시행일 형식이 올바르지 않습니다.');
+  return {
+    id: id as LegalDocumentId,
+    title: asString(document.title, '문서명'),
+    version: asString(document.version, '문서 버전'),
+    effectiveAt,
+    body: asString(document.body, '문서 본문'),
+    isPublished: asBoolean(document.published, '문서 공개 여부'),
+    locked: asBoolean(document.locked, '문서 잠금 여부'),
+  };
+}
+
 function mapFacetRows(input: unknown, field: string, numericValue = false): FacetCount[] {
   if (!Array.isArray(input))
     throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
@@ -2510,7 +2588,7 @@ export function createRealApi(
       },
       listReviews: async (productId, params = {}, options) => {
         const query = new URLSearchParams({
-          page: String(params.page ?? 0),
+          page: String(Math.max(0, (params.page ?? 1) - 1)),
           size: String(params.pageSize ?? 20),
         });
         const page = await get(
@@ -2984,19 +3062,34 @@ export function createRealApi(
       },
     },
     company: {
-      getInfo: async (requestOptions) => mapCompanyInfo(await get('/api/v1/company', requestOptions?.signal, true)),
-      getAdminInfo: async (requestOptions) => { const response = await client.request('/api/v1/admin/company', { signal: requestOptions?.signal, requireEnvelope: true }); return response === null ? null : mapCompanyInfo(response); },
-      saveAdminInfo: async (input, requestOptions) => {
-        const body = {
-          ...input,
-          quoteEmail: input.quoteEmail?.trim() || null,
-          customerCenterTel: input.customerCenterTel?.trim() || null,
-        };
+      getInfo: async (options) =>
+        mapCompanyInfo(await get('/api/v1/company', options?.signal, true)),
+      getAdminInfo: async (options) => {
+        const response = await get('/api/v1/admin/company', options?.signal, true);
+        return response === null ? null : mapCompanyInfo(response);
+      },
+      saveAdminInfo: async (input, options) => {
         return mapCompanyInfo(
           await client.request('/api/v1/admin/company', {
             method: 'PUT',
-            json: body,
-            signal: requestOptions?.signal,
+            json: {
+              companyName: input.companyName,
+              representative: input.representative,
+              businessRegistrationNumber: input.businessRegistrationNumber,
+              mailOrderSalesNumber: input.mailOrderSalesNumber,
+              address: input.address,
+              email: input.email,
+              privacyOfficer: input.privacyOfficer,
+              customerCenterPhone: input.customerCenterPhone,
+              customerCenterHours: input.customerCenterHours,
+              ...(input.customerCenterTel === undefined
+                ? {}
+                : { customerCenterTel: input.customerCenterTel?.trim() || null }),
+              ...(input.quoteEmail === undefined
+                ? {}
+                : { quoteEmail: input.quoteEmail?.trim() || null }),
+            },
+            signal: options?.signal,
             requireEnvelope: true,
           }),
         );
@@ -3012,8 +3105,30 @@ export function createRealApi(
           ),
           documentId,
         ),
-      adminList: async (requestOptions) => { const response = await client.request('/api/v1/admin/legal-documents', { signal: requestOptions?.signal, requireEnvelope: true }); if (!Array.isArray(response)) throw new ApiError('INVALID_RESPONSE', '관리자 정책 문서 응답 형식이 올바르지 않습니다.'); return response.map(mapAdminLegalDocument); },
-      saveAdmin: async (input, requestOptions) => mapAdminLegalDocument(await client.request(`/api/v1/admin/legal-documents/${encodeURIComponent(input.id)}`, { method: 'PUT', json: { version: input.version, title: input.title, body: input.body, effectiveAt: input.effectiveAt, published: input.isPublished }, signal: requestOptions?.signal, requireEnvelope: true })),
+      adminList: async (options) => {
+        const response = await get('/api/v1/admin/legal-documents', options?.signal, true);
+        if (!Array.isArray(response))
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '실제 API 응답(관리자 문서 목록) 형식이 올바르지 않습니다.',
+          );
+        return response.map(mapAdminLegalDocument);
+      },
+      saveAdmin: async (input, options) =>
+        mapAdminLegalDocument(
+          await client.request(`/api/v1/admin/legal-documents/${encodeURIComponent(input.id)}`, {
+            method: 'PUT',
+            json: {
+              version: input.version,
+              title: input.title,
+              body: input.body,
+              effectiveAt: input.effectiveAt.slice(0, 10),
+              published: input.isPublished,
+            },
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        ),
     },
     adminOrders: {
       list: async (params, options) => {
@@ -3293,16 +3408,122 @@ export function createRealApi(
           );
         return response.map(mapPopup);
       },
-      adminList: notImplemented('popups.adminList'),
-      saveAdmin: notImplemented('popups.saveAdmin'),
-      deleteAdmin: notImplemented('popups.deleteAdmin'),
+      adminList: async (options) => {
+        const response = await get('/api/v1/admin/popups', options?.signal, true);
+        if (!Array.isArray(response))
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '실제 API 응답(관리자 팝업 목록) 형식이 올바르지 않습니다.',
+          );
+        return response.map(mapAdminPopup);
+      },
+      saveAdmin: async (input, options) => {
+        let imageUrl = input.imageUrl;
+        if (imageUrl?.startsWith('data:')) {
+          const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(
+            imageUrl,
+          );
+          if (!match?.[1] || !match[2])
+            throw new ApiError('VALIDATION', '팝업 이미지는 JPG, PNG, WEBP 형식이어야 합니다.');
+          let binary: string;
+          try {
+            binary = atob(match[2]);
+          } catch {
+            throw new ApiError('VALIDATION', '팝업 이미지 파일 형식이 올바르지 않습니다.');
+          }
+          const blob = new Blob([Uint8Array.from(binary, (character) => character.charCodeAt(0))], {
+            type: match[1],
+          });
+          if (blob.size > 2 * 1024 * 1024)
+            throw new ApiError('VALIDATION', '2MB 이하의 이미지만 올릴 수 있습니다.');
+          const form = new FormData();
+          form.append('file', blob, `popup-image.${match[1].split('/')[1]}`);
+          const upload = asRecord(
+            await client.request('/api/v1/uploads', {
+              method: 'POST',
+              body: form,
+              signal: options?.signal,
+              requireEnvelope: true,
+            }),
+            '팝업 이미지 업로드',
+          );
+          imageUrl = asImageUrl(upload.url, '팝업 이미지 URL');
+        }
+        const id = input.id ? encodeAdminId(input.id, '팝업') : null;
+        const payload = {
+          title: input.title,
+          body: input.body,
+          imageUrl,
+          visible: input.isVisible,
+          sortOrder: input.sortOrder,
+        };
+        const response = await client.request(
+          id ? `/api/v1/admin/popups/${id}` : '/api/v1/admin/popups',
+          {
+            method: id ? 'PUT' : 'POST',
+            json: payload,
+            signal: options?.signal,
+            requireEnvelope: true,
+          },
+        );
+        return mapAdminPopup(response);
+      },
+      deleteAdmin: async (popupId, options) => {
+        await client.request(`/api/v1/admin/popups/${encodeAdminId(popupId, '팝업')}`, {
+          method: 'DELETE',
+          signal: options?.signal,
+          requireEnvelope: true,
+          allowVoidEnvelope: true,
+        });
+      },
     },
     events: {
       list: notImplemented('events.list'),
       getById: notImplemented('events.getById'),
-      adminList: notImplemented('events.adminList'),
-      saveAdmin: notImplemented('events.saveAdmin'),
-      deleteAdmin: notImplemented('events.deleteAdmin'),
+      adminList: async (options) => {
+        const response = await get('/api/v1/admin/events', options?.signal, true);
+        if (!Array.isArray(response))
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '실제 API 응답(관리자 이벤트 목록) 형식이 올바르지 않습니다.',
+          );
+        return response.map(mapAdminEvent);
+      },
+      saveAdmin: async (input, options) => {
+        const id = input.id ? encodeAdminId(input.id, '이벤트') : null;
+        const payload = {
+          title: input.title,
+          startAt: input.startAt,
+          endAt: input.endAt,
+          heroTitle: input.heroTitle,
+          subtitle: input.subtitle,
+          eyebrow: input.eyebrow,
+          heroDescription: input.heroDescription,
+          body: input.body,
+          sections: input.sections,
+          searchKeyword: input.searchKeyword,
+          visible: input.isVisible,
+          sortOrder: input.sortOrder,
+        };
+        const response = await client.request(
+          id ? `/api/v1/admin/events/${id}` : '/api/v1/admin/events',
+          {
+            method: id ? 'PUT' : 'POST',
+            json: payload,
+            signal: options?.signal,
+            requireEnvelope: true,
+          },
+        );
+        return mapAdminEvent(response);
+      },
+      deleteAdmin: async (eventId, options) => {
+        await client.request(`/api/v1/admin/events/${encodeAdminId(eventId, '이벤트')}`, {
+          method: 'DELETE',
+          signal: options?.signal,
+          requireEnvelope: true,
+          allowVoidEnvelope: true,
+        });
+      },
     },
     faqs: {
       list: async (options): Promise<Faq[]> => {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, InquirySubmitUnconfirmedError } from './errors';
 import { createRealApi } from './real-api';
 import { buildMockConfig } from './test-fixtures';
-import type { AdminBrandInput, AdminSupplierInput } from './shop-api';
+import type { AdminBrandInput, AdminShopEventInput, AdminSupplierInput } from './shop-api';
 import type { Address, CompanyInfo, CreateOrderInput } from './types';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -401,6 +401,23 @@ describe('real ShopApi stubs', () => {
       'Bearer member-access',
     );
     expect(fetchMock.mock.calls[2]?.[1]?.credentials).toBe('omit');
+  });
+
+  it('converts one-based review UI pages to zero-based API pages', async () => {
+    const fetchMock = stubApiResponse({
+      content: [],
+      page: 0,
+      size: 5,
+      totalElements: 0,
+      totalPages: 0,
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    await api.products.listReviews('12', { page: 1, pageSize: 5 });
+    await api.products.listReviews('12', { page: 2, pageSize: 5 });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/reviews?page=0&size=5');
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain('/reviews?page=1&size=5');
   });
 
   it('protects buyer order requests and fails closed without an access token', async () => {
@@ -1887,11 +1904,278 @@ describe('real ShopApi stubs', () => {
     await expect(api.search.recommendedKeywords()).resolves.toEqual(['안전모']);
   });
 
-  it('reports event endpoints as NOT_IMPLEMENTED', async () => {
-    const api = createRealApi(buildMockConfig());
+  it('maps Admin events from server status and omits status from write payloads', async () => {
+    const event = {
+      id: 17,
+      title: '안전 주간',
+      subtitle: '부제',
+      startAt: '2026-12-01T00:00:00+09:00',
+      endAt: '2026-12-31T23:59:59+09:00',
+      status: 'ONGOING',
+      eyebrow: '기획전',
+      heroTitle: ['현장 안전'],
+      heroDescription: '설명',
+      body: '본문',
+      sections: [],
+      searchKeyword: '안전',
+      visible: true,
+      sortOrder: 4,
+    };
+    const fetchMock = stubApiResponse([event]);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    await expect(api.events.adminList()).resolves.toMatchObject([{ id: '17', status: 'ongoing' }]);
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: event }), { status: 200 }),
+    );
+    const eventInput: AdminShopEventInput = {
+      id: '17',
+      title: '안전 주간',
+      subtitle: '부제',
+      status: 'ended',
+      startAt: '2026-12-01T00:00:00+09:00',
+      endAt: '2026-12-31T23:59:59+09:00',
+      eyebrow: '기획전',
+      heroTitle: ['현장 안전'],
+      heroDescription: '설명',
+      body: '본문',
+      sections: [],
+      searchKeyword: '안전',
+      isVisible: true,
+      sortOrder: 4,
+    };
+    await api.events.saveAdmin(eventInput);
+    const request = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as Record<
+      string,
+      unknown
+    >;
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT');
+    expect(new URL(String(fetchMock.mock.calls[1]?.[0])).pathname).toBe('/api/v1/admin/events/17');
+    expect(request).not.toHaveProperty('status');
+    expect(request).toMatchObject({ title: '안전 주간', visible: true, sortOrder: 4 });
+  });
 
-    await expect(api.events.list()).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
-    await expect(api.events.getById('event-a')).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
+  it('rejects unknown Admin event status and preserves server error codes', async () => {
+    stubApiResponse([{ id: 17, title: '이벤트', status: 'PAUSED' }]);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    await expect(api.events.adminList()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        rawJsonResponse({ success: false, code: 'LEGAL_DOCUMENT_LOCKED', message: '잠금' }, 409),
+      ),
+    );
+    const lockedApi = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    await expect(
+      lockedApi.legalDocuments.saveAdmin({
+        id: 'terms',
+        title: '약관',
+        version: '2',
+        effectiveAt: '2027-01-01',
+        body: '본문',
+        isPublished: true,
+      }),
+    ).rejects.toMatchObject({ serverCode: 'LEGAL_DOCUMENT_LOCKED' });
+    const lockedRequest = vi.mocked(fetch).mock.calls.at(-1);
+    expect(new URL(String(lockedRequest?.[0])).pathname).toBe(
+      '/api/v1/admin/legal-documents/terms',
+    );
+    expect(lockedRequest?.[1]?.method).toBe('PUT');
+    expect(JSON.parse(String(lockedRequest?.[1]?.body))).toMatchObject({
+      version: '2',
+      published: true,
+    });
+  });
+
+  it('uploads popup data URLs as multipart and persists only the returned URL', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ success: true, data: { url: 'https://cdn.example.test/popup.png' } }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              id: 19,
+              title: '팝업',
+              body: '본문',
+              imageUrl: 'https://cdn.example.test/popup.png',
+              visible: true,
+              sortOrder: 2,
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const saved = await api.popups.saveAdmin({
+      title: '팝업',
+      body: '본문',
+      imageUrl: 'data:image/png;base64,aGVsbG8=',
+      isVisible: true,
+      sortOrder: 2,
+    });
+    expect(saved.imageUrl).toBe('https://cdn.example.test/popup.png');
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).pathname).toBe('/api/v1/uploads');
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBeInstanceOf(FormData);
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST');
+    expect(new URL(String(fetchMock.mock.calls[1]?.[0])).pathname).toBe('/api/v1/admin/popups');
+    const payload = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as Record<
+      string,
+      unknown
+    >;
+    expect(payload.imageUrl).toBe('https://cdn.example.test/popup.png');
+    expect(payload.imageUrl).not.toContain('data:');
+  });
+
+  it('preserves optional company fields and legal document locked state', async () => {
+    const company = {
+      companyName: '상호',
+      representative: '대표',
+      businessRegistrationNumber: '1',
+      mailOrderSalesNumber: '2',
+      address: '주소',
+      email: 'a@b.test',
+      privacyOfficer: '담당',
+      customerCenterPhone: '전화',
+      customerCenterHours: '시간',
+      quoteEmail: null,
+      customerCenterTel: null,
+    };
+    const fetchMock = stubApiResponse(company);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    await expect(api.company.getAdminInfo()).resolves.toMatchObject({
+      quoteEmail: null,
+      customerCenterTel: null,
+    });
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: company }), { status: 200 }),
+    );
+    const abortController = new AbortController();
+    await api.company.saveAdminInfo(
+      { ...company, quoteEmail: null, customerCenterTel: null },
+      { signal: abortController.signal },
+    );
+    const companyRequest = fetchMock.mock.calls[1];
+    expect(new URL(String(companyRequest?.[0])).pathname).toBe('/api/v1/admin/company');
+    expect(companyRequest?.[1]?.method).toBe('PUT');
+    expect(companyRequest?.[1]?.signal).toBe(abortController.signal);
+    expect(JSON.parse(String(companyRequest?.[1]?.body))).toMatchObject({
+      quoteEmail: null,
+      customerCenterTel: null,
+    });
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: [
+            {
+              type: 'terms',
+              version: '1',
+              title: '약관',
+              body: '본문',
+              effectiveAt: '2026-01-01',
+              published: true,
+              locked: true,
+              updatedAt: '2026-01-01T00:00:00Z',
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    await expect(api.legalDocuments.adminList()).resolves.toMatchObject([
+      { id: 'terms', isPublished: true, locked: true },
+    ]);
+  });
+
+  it('rejects Admin popup responses missing a screen-required field', async () => {
+    stubApiResponse([{ id: 19, body: '본문', imageUrl: null, visible: true, sortOrder: 2 }]);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.popups.adminList()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('rejects Admin event responses missing a screen-required field', async () => {
+    stubApiResponse([
+      {
+        id: 17,
+        subtitle: '부제',
+        startAt: '2026-12-01T00:00:00+09:00',
+        endAt: '2026-12-31T23:59:59+09:00',
+        status: 'ONGOING',
+        eyebrow: '기획전',
+        heroTitle: ['현장 안전'],
+        heroDescription: '설명',
+        body: '본문',
+        sections: [],
+        searchKeyword: '안전',
+        visible: true,
+        sortOrder: 4,
+      },
+    ]);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.events.adminList()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('rejects company responses missing a screen-required field', async () => {
+    stubApiResponse({
+      companyName: '상호',
+      representative: '대표',
+      businessRegistrationNumber: '1',
+      mailOrderSalesNumber: '2',
+      address: '주소',
+      email: 'a@b.test',
+      privacyOfficer: '담당',
+      customerCenterPhone: '전화',
+      quoteEmail: null,
+      customerCenterTel: null,
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.company.getAdminInfo()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('rejects Admin legal document responses missing a screen-required field', async () => {
+    stubApiResponse([
+      {
+        type: 'terms',
+        version: '1',
+        body: '본문',
+        effectiveAt: '2026-01-01',
+        published: true,
+        locked: false,
+      },
+    ]);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.legalDocuments.adminList()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
   });
 
   it('reports purchase order endpoints as NOT_IMPLEMENTED until the server contract exists', async () => {
