@@ -70,15 +70,30 @@ describe('createRealAdminAuth 관리자 세션', () => {
   it('관리자 refresh 쿠키로 access token을 받고 /admin/me로 서버 역할과 상태를 복원한다', async () => {
     const fetcher = vi.fn<typeof fetch>(async (input, _init) => {
       const url = String(input);
-      if (url.endsWith('/api/v1/admin/auth/refresh')) return envelope({ accessToken: 'admin-access', expiresIn: 900 });
-      if (url.endsWith('/api/v1/admin/me')) return envelope({ id: 21, email: 'admin@example.test', name: 'Admin', role: 'SUPER_ADMIN', status: 'ACTIVE' });
+      if (url.endsWith('/api/v1/admin/auth/refresh'))
+        return envelope({ accessToken: 'admin-access', expiresIn: 900 });
+      if (url.endsWith('/api/v1/admin/me'))
+        return envelope({
+          id: 21,
+          email: 'admin@example.test',
+          name: 'Admin',
+          role: 'SUPER_ADMIN',
+          status: 'ACTIVE',
+        });
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', fetcher);
     const auth = createRealAdminAuth(config);
-    await expect(auth.getCurrentUser()).resolves.toMatchObject({ id: '21', email: 'admin@example.test', role: 'SUPER_ADMIN', status: 'ACTIVE' });
+    await expect(auth.getCurrentUser()).resolves.toMatchObject({
+      id: '21',
+      email: 'admin@example.test',
+      role: 'SUPER_ADMIN',
+      status: 'ACTIVE',
+    });
     expect(fetcher.mock.calls[0]?.[1]?.credentials).toBe('include');
-    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get('authorization')).toBe('Bearer admin-access');
+    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get('authorization')).toBe(
+      'Bearer admin-access',
+    );
     expect(fetcher.mock.calls[1]?.[1]?.credentials).toBe('omit');
   });
 
@@ -87,7 +102,14 @@ describe('createRealAdminAuth 관리자 세션', () => {
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.endsWith('/api/v1/admin/auth/refresh')) return pendingRefresh.promise;
-      if (url.endsWith('/api/v1/admin/me')) return envelope({ id: 8, email: 'admin@example.test', name: 'Admin', role: 'ADMIN', status: 'ACTIVE' });
+      if (url.endsWith('/api/v1/admin/me'))
+        return envelope({
+          id: 8,
+          email: 'admin@example.test',
+          name: 'Admin',
+          role: 'ADMIN',
+          status: 'ACTIVE',
+        });
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', fetcher);
@@ -100,7 +122,9 @@ describe('createRealAdminAuth 관리자 세션', () => {
 
     await expect(currentUser).resolves.toMatchObject({ role: 'ADMIN', status: 'ACTIVE' });
     await expect(authorizationHeader).resolves.toBe('Bearer rotated-admin-token');
-    expect(fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/auth/refresh'))).toHaveLength(1);
+    expect(
+      fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/auth/refresh')),
+    ).toHaveLength(1);
     expect(fetcher.mock.calls[0]?.[1]?.credentials).toBe('include');
   });
 
@@ -109,7 +133,14 @@ describe('createRealAdminAuth 관리자 세션', () => {
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.endsWith('/api/v1/admin/auth/refresh')) return pendingRefresh.promise;
-      if (url.endsWith('/api/v1/admin/me')) return envelope({ id: 9, email: 'admin@example.test', name: 'Admin', role: 'ADMIN', status: 'ACTIVE' });
+      if (url.endsWith('/api/v1/admin/me'))
+        return envelope({
+          id: 9,
+          email: 'admin@example.test',
+          name: 'Admin',
+          role: 'ADMIN',
+          status: 'ACTIVE',
+        });
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', fetcher);
@@ -123,7 +154,9 @@ describe('createRealAdminAuth 관리자 세션', () => {
     await expect(cancelledLookup).rejects.toMatchObject({ name: 'AbortError' });
     pendingRefresh.resolve(envelope({ accessToken: 'shared-admin-token', expiresIn: 600 }));
     await expect(activeLookup).resolves.toMatchObject({ id: '9' });
-    expect(fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/auth/refresh'))).toHaveLength(1);
+    expect(
+      fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/auth/refresh')),
+    ).toHaveLength(1);
   });
 
   it('logout는 대기 중 refresh보다 뒤에서 실행되고 늦은 refresh token을 메모리에 남기지 않는다', async () => {
@@ -151,20 +184,31 @@ describe('createRealAdminAuth 관리자 세션', () => {
     expect(fetcher.mock.calls[1]?.[1]?.credentials).toBe('include');
   });
 
-  it.each(['SUSPENDED', 'WITHDRAWN'] as const)('%s 관리자는 현재 세션으로 인정하지 않는다', async (status) => {
-    const fetcher = vi.fn<typeof fetch>(async (input) => {
-      const url = String(input);
-      if (url.endsWith('/api/v1/admin/auth/refresh')) return envelope({ accessToken: 'inactive-admin-token', expiresIn: 600 });
-      if (url.endsWith('/api/v1/admin/me')) return envelope({ id: 10, email: 'admin@example.test', name: 'Admin', role: 'ADMIN', status });
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetcher);
-    const auth = createRealAdminAuth(config);
+  it.each(['SUSPENDED', 'WITHDRAWN'] as const)(
+    '%s 관리자는 현재 세션으로 인정하지 않는다',
+    async (status) => {
+      const fetcher = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/admin/auth/refresh'))
+          return envelope({ accessToken: 'inactive-admin-token', expiresIn: 600 });
+        if (url.endsWith('/api/v1/admin/me'))
+          return envelope({
+            id: 10,
+            email: 'admin@example.test',
+            name: 'Admin',
+            role: 'ADMIN',
+            status,
+          });
+        throw new Error(`Unexpected request: ${url}`);
+      });
+      vi.stubGlobal('fetch', fetcher);
+      const auth = createRealAdminAuth(config);
 
-    await expect(auth.getCurrentUser()).resolves.toBeNull();
-    await expect(auth.getAuthorizationHeader?.()).resolves.toBeNull();
-    expect(fetcher).toHaveBeenCalledTimes(2);
-  });
+      await expect(auth.getCurrentUser()).resolves.toBeNull();
+      await expect(auth.getAuthorizationHeader?.()).resolves.toBeNull();
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it('Admin me TOKEN_EXPIRED 후 refresh를 회전하고 한 번만 재시도한다', async () => {
     let refreshCalls = 0;
@@ -178,26 +222,43 @@ describe('createRealAdminAuth 관리자 세션', () => {
       if (url.endsWith('/api/v1/admin/me')) {
         const authorization = new Headers(init?.headers).get('authorization');
         if (authorization === 'Bearer first-admin-token') return serverError(401, 'TOKEN_EXPIRED');
-        return envelope({ id: 11, email: 'admin@example.test', name: 'Admin', role: 'SUPER_ADMIN', status: 'ACTIVE' });
+        return envelope({
+          id: 11,
+          email: 'admin@example.test',
+          name: 'Admin',
+          role: 'SUPER_ADMIN',
+          status: 'ACTIVE',
+        });
       }
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', fetcher);
 
-    await expect(createRealAdminAuth(config).getCurrentUser()).resolves.toMatchObject({ id: '11', role: 'SUPER_ADMIN', status: 'ACTIVE' });
-    const refreshRequests = fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/auth/refresh'));
+    await expect(createRealAdminAuth(config).getCurrentUser()).resolves.toMatchObject({
+      id: '11',
+      role: 'SUPER_ADMIN',
+      status: 'ACTIVE',
+    });
+    const refreshRequests = fetcher.mock.calls.filter(([input]) =>
+      String(input).endsWith('/admin/auth/refresh'),
+    );
     const meRequests = fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/me'));
     expect(refreshRequests).toHaveLength(2);
     expect(meRequests).toHaveLength(2);
-    expect(new Headers(meRequests[0]?.[1]?.headers).get('authorization')).toBe('Bearer first-admin-token');
-    expect(new Headers(meRequests[1]?.[1]?.headers).get('authorization')).toBe('Bearer rotated-admin-token');
+    expect(new Headers(meRequests[0]?.[1]?.headers).get('authorization')).toBe(
+      'Bearer first-admin-token',
+    );
+    expect(new Headers(meRequests[1]?.[1]?.headers).get('authorization')).toBe(
+      'Bearer rotated-admin-token',
+    );
     expect(refreshRequests.every(([, init]) => init?.credentials === 'include')).toBe(true);
   });
 
   it('Admin me 재시도도 만료되면 추가 refresh 없이 세션을 차단한다', async () => {
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
-      if (url.endsWith('/api/v1/admin/auth/refresh')) return envelope({ accessToken: 'admin-token', expiresIn: 600 });
+      if (url.endsWith('/api/v1/admin/auth/refresh'))
+        return envelope({ accessToken: 'admin-token', expiresIn: 600 });
       if (url.endsWith('/api/v1/admin/me')) return serverError(401, 'TOKEN_EXPIRED');
       throw new Error(`Unexpected request: ${url}`);
     });
@@ -206,8 +267,12 @@ describe('createRealAdminAuth 관리자 세션', () => {
 
     await expect(auth.getCurrentUser()).resolves.toBeNull();
     await expect(auth.getCurrentUser()).resolves.toBeNull();
-    expect(fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/auth/refresh'))).toHaveLength(2);
-    expect(fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/me'))).toHaveLength(2);
+    expect(
+      fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/auth/refresh')),
+    ).toHaveLength(2);
+    expect(
+      fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/me')),
+    ).toHaveLength(2);
   });
 });
 
@@ -718,8 +783,16 @@ describe('createRealMemberAuth 회원가입과 이메일 인증', () => {
   it('관리자 로그아웃은 현재 bearer를 보내고 서버 실패여도 로컬 세션을 비웁니다', async () => {
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
-      if (url.endsWith('/api/v1/admin/auth/refresh')) return envelope({ accessToken: 'logout-admin-token', expiresIn: 600 });
-      if (url.endsWith('/api/v1/admin/me')) return envelope({ id: 12, email: 'admin@example.test', name: 'Admin', role: 'ADMIN', status: 'ACTIVE' });
+      if (url.endsWith('/api/v1/admin/auth/refresh'))
+        return envelope({ accessToken: 'logout-admin-token', expiresIn: 600 });
+      if (url.endsWith('/api/v1/admin/me'))
+        return envelope({
+          id: 12,
+          email: 'admin@example.test',
+          name: 'Admin',
+          role: 'ADMIN',
+          status: 'ACTIVE',
+        });
       if (url.endsWith('/api/v1/admin/auth/logout')) return serverError(500, 'INTERNAL_ERROR');
       throw new Error(`Unexpected request: ${url}`);
     });
@@ -729,8 +802,12 @@ describe('createRealMemberAuth 회원가입과 이메일 인증', () => {
 
     await expect(auth.logout()).rejects.toMatchObject({ serverCode: 'INTERNAL_ERROR' });
     await expect(auth.getCurrentUser()).resolves.toBeNull();
-    const logoutCall = fetcher.mock.calls.find(([input]) => String(input).endsWith('/admin/auth/logout'));
-    expect(new Headers(logoutCall?.[1]?.headers).get('authorization')).toBe('Bearer logout-admin-token');
+    const logoutCall = fetcher.mock.calls.find(([input]) =>
+      String(input).endsWith('/admin/auth/logout'),
+    );
+    expect(new Headers(logoutCall?.[1]?.headers).get('authorization')).toBe(
+      'Bearer logout-admin-token',
+    );
     expect(logoutCall?.[1]?.credentials).toBe('include');
     expect(fetcher).toHaveBeenCalledTimes(3);
   });

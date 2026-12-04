@@ -315,12 +315,31 @@ describe('목 인증과 모드 연결', () => {
     }
     const adminFetch = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
-      if (url.endsWith('/api/v1/admin/auth/refresh')) return new Response(JSON.stringify({ success: true, data: { accessToken: 'admin-token', expiresIn: 900 } }));
-      if (url.endsWith('/api/v1/admin/me')) return new Response(JSON.stringify({ success: true, data: { id: 2, email: 'admin@example.com', name: 'Admin', role: 'ADMIN', status: 'ACTIVE' } }));
+      if (url.endsWith('/api/v1/admin/auth/refresh'))
+        return new Response(
+          JSON.stringify({ success: true, data: { accessToken: 'admin-token', expiresIn: 900 } }),
+        );
+      if (url.endsWith('/api/v1/admin/me'))
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              id: 2,
+              email: 'admin@example.com',
+              name: 'Admin',
+              role: 'ADMIN',
+              status: 'ACTIVE',
+            },
+          }),
+        );
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', adminFetch);
-    await expect(createRealAdminAuth(realConfig).getCurrentUser()).resolves.toMatchObject({ id: '2', role: 'ADMIN', status: 'ACTIVE' });
+    await expect(createRealAdminAuth(realConfig).getCurrentUser()).resolves.toMatchObject({
+      id: '2',
+      role: 'ADMIN',
+      status: 'ACTIVE',
+    });
     expect(adminFetch.mock.calls[0]?.[1]?.credentials).toBe('include');
   });
 });

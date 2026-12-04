@@ -116,7 +116,9 @@ describe('회사·정책 관리', () => {
     );
     expect(titleField).toHaveValue('저장된 약관 제목');
     expect(screen.getByRole('button', { name: '정책 문서 저장' })).toBeDisabled();
-    expect(screen.getByText(/버전 이력에서 새 버전을 등록하는 흐름은 아직 연결되지 않았습니다/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/버전 이력에서 새 버전을 등록하는 흐름은 아직 연결되지 않았습니다/),
+    ).toBeInTheDocument();
   });
 
   it('선택형 전화 링크를 지우면 null로 보내고 견적 이메일을 보존한다', async () => {

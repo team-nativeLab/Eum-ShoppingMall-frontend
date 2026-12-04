@@ -751,11 +751,16 @@ describe('real ShopApi stubs', () => {
 
   it('adds the Admin bearer to protected dashboard requests when Admin auth is configured', async () => {
     const fetchMock = stubApiResponse(adminDashboardResponse({ period: 'TODAY' }));
-    const api = createRealApi(buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }), {
-      getAdminAuthorizationHeader: async () => 'Bearer admin-memory-token',
-    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      {
+        getAdminAuthorizationHeader: async () => 'Bearer admin-memory-token',
+      },
+    );
     await api.dashboard.getAdminSummary('TODAY');
-    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('authorization')).toBe('Bearer admin-memory-token');
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('authorization')).toBe(
+      'Bearer admin-memory-token',
+    );
     expect(fetchMock.mock.calls[0]?.[1]?.credentials).toBe('omit');
   });
 
@@ -798,15 +803,25 @@ describe('real ShopApi stubs', () => {
     };
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const pathname = new URL(String(input)).pathname;
-      if (pathname === '/api/v1/admin/company') return new Response(JSON.stringify({ success: true, data: companyResponse }));
-      if (pathname === '/api/v1/admin/legal-documents') return new Response(JSON.stringify({ success: true, data: [legalDocument] }));
-      if (pathname.startsWith('/api/v1/admin/legal-documents/')) return new Response(JSON.stringify({ success: true, data: legalDocument }));
-      if (pathname === '/api/v1/admin/shipping-policy') return new Response(JSON.stringify({ success: true, data: shippingPolicy }));
+      if (pathname === '/api/v1/admin/company')
+        return new Response(JSON.stringify({ success: true, data: companyResponse }));
+      if (pathname === '/api/v1/admin/legal-documents')
+        return new Response(JSON.stringify({ success: true, data: [legalDocument] }));
+      if (pathname.startsWith('/api/v1/admin/legal-documents/'))
+        return new Response(JSON.stringify({ success: true, data: legalDocument }));
+      if (pathname === '/api/v1/admin/shipping-policy')
+        return new Response(JSON.stringify({ success: true, data: shippingPolicy }));
       throw new Error(`Unexpected request: ${pathname}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    const api = createRealApi(buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }));
-    const companyInput: CompanyInfo = { ...companyResponse, quoteEmail: 'quotes@example.test', customerCenterTel: '' };
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const companyInput: CompanyInfo = {
+      ...companyResponse,
+      quoteEmail: 'quotes@example.test',
+      customerCenterTel: '',
+    };
 
     await expect(api.company.saveAdminInfo(companyInput)).resolves.toMatchObject({
       quoteEmail: null,
@@ -821,11 +836,20 @@ describe('real ShopApi stubs', () => {
       { id: 'terms', isPublished: true, locked: false },
     ]);
     await api.legalDocuments.saveAdmin({
-      id: 'terms', title: '이용약관', version: '1.0', effectiveAt: '2026-12-01', body: '문서 본문', isPublished: true,
+      id: 'terms',
+      title: '이용약관',
+      version: '1.0',
+      effectiveAt: '2026-12-01',
+      body: '문서 본문',
+      isPublished: true,
     });
     const legalWrite = fetchMock.mock.calls[2]?.[1];
     expect(JSON.parse(String(legalWrite?.body))).toEqual({
-      version: '1.0', title: '이용약관', body: '문서 본문', effectiveAt: '2026-12-01', published: true,
+      version: '1.0',
+      title: '이용약관',
+      body: '문서 본문',
+      effectiveAt: '2026-12-01',
+      published: true,
     });
     await expect(api.shippingPolicy?.adminGet?.()).resolves.toMatchObject(shippingPolicy);
     await api.shippingPolicy?.saveAdmin?.(shippingPolicy);
@@ -846,63 +870,161 @@ describe('real ShopApi stubs', () => {
   });
 
   it('preserves LEGAL_DOCUMENT_LOCKED server error code on Admin document save', async () => {
-    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ success: false, code: 'LEGAL_DOCUMENT_LOCKED', message: 'locked' }), { status: 409 }));
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({ success: false, code: 'LEGAL_DOCUMENT_LOCKED', message: 'locked' }),
+          { status: 409 },
+        ),
+    );
     vi.stubGlobal('fetch', fetchMock);
-    const api = createRealApi(buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }));
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
 
-    await expect(api.legalDocuments.saveAdmin({
-      id: 'terms', title: '이용약관', version: '1.0', effectiveAt: '2026-12-01', body: '문서 본문', isPublished: true,
-    })).rejects.toMatchObject({ status: 409, serverCode: 'LEGAL_DOCUMENT_LOCKED' });
+    await expect(
+      api.legalDocuments.saveAdmin({
+        id: 'terms',
+        title: '이용약관',
+        version: '1.0',
+        effectiveAt: '2026-12-01',
+        body: '문서 본문',
+        isPublished: true,
+      }),
+    ).rejects.toMatchObject({ status: 409, serverCode: 'LEGAL_DOCUMENT_LOCKED' });
   });
 
   it.each([
     ['company GET', (api: ReturnType<typeof createRealApi>) => api.company.getAdminInfo()],
-    ['company PUT', (api: ReturnType<typeof createRealApi>) => api.company.saveAdminInfo({
-      companyName: '이음', representative: '홍길동', businessRegistrationNumber: '123-45-67890',
-      mailOrderSalesNumber: '', address: '서울시', email: 'info@example.test', quoteEmail: null,
-      privacyOfficer: '', customerCenterPhone: '02-1234-5678', customerCenterTel: null, customerCenterHours: '평일 9-18시',
-    })],
+    [
+      'company PUT',
+      (api: ReturnType<typeof createRealApi>) =>
+        api.company.saveAdminInfo({
+          companyName: '이음',
+          representative: '홍길동',
+          businessRegistrationNumber: '123-45-67890',
+          mailOrderSalesNumber: '',
+          address: '서울시',
+          email: 'info@example.test',
+          quoteEmail: null,
+          privacyOfficer: '',
+          customerCenterPhone: '02-1234-5678',
+          customerCenterTel: null,
+          customerCenterHours: '평일 9-18시',
+        }),
+    ],
     ['legal GET', (api: ReturnType<typeof createRealApi>) => api.legalDocuments.adminList()],
-    ['legal PUT', (api: ReturnType<typeof createRealApi>) => api.legalDocuments.saveAdmin({
-      id: 'terms', title: '이용약관', version: '1.0', effectiveAt: '2026-12-01', body: '문서 본문', isPublished: true,
-    })],
+    [
+      'legal PUT',
+      (api: ReturnType<typeof createRealApi>) =>
+        api.legalDocuments.saveAdmin({
+          id: 'terms',
+          title: '이용약관',
+          version: '1.0',
+          effectiveAt: '2026-12-01',
+          body: '문서 본문',
+          isPublished: true,
+        }),
+    ],
     ['shipping GET', (api: ReturnType<typeof createRealApi>) => api.shippingPolicy!.adminGet!()],
-    ['shipping PUT', (api: ReturnType<typeof createRealApi>) => api.shippingPolicy!.saveAdmin!({
-      shippingFee: 5000, freeShippingThreshold: 100000, remoteAreaFeeEnabled: true, jejuExtraFee: 3000,
-      islandExtraFee: 5000, islandZipRanges: '40200-40240', returnShippingFee: 6000,
-      exchangeShippingFee: 6000, combineReturnShipping: true,
-    })],
+    [
+      'shipping PUT',
+      (api: ReturnType<typeof createRealApi>) =>
+        api.shippingPolicy!.saveAdmin!({
+          shippingFee: 5000,
+          freeShippingThreshold: 100000,
+          remoteAreaFeeEnabled: true,
+          jejuExtraFee: 3000,
+          islandExtraFee: 5000,
+          islandZipRanges: '40200-40240',
+          returnShippingFee: 6000,
+          exchangeShippingFee: 6000,
+          combineReturnShipping: true,
+        }),
+    ],
   ])('%s rejects malformed success data as INVALID_RESPONSE', async (_label, invoke) => {
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => rawJsonResponse({ success: true, data: {} }, 200)));
-    const api = createRealApi(buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => rawJsonResponse({ success: true, data: {} }, 200)),
+    );
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
 
     await expect(invoke(api)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
   });
 
   it.each([
     ['company GET', (api: ReturnType<typeof createRealApi>) => api.company.getAdminInfo()],
-    ['company PUT', (api: ReturnType<typeof createRealApi>) => api.company.saveAdminInfo({
-      companyName: '이음', representative: '홍길동', businessRegistrationNumber: '123-45-67890',
-      mailOrderSalesNumber: '', address: '서울시', email: 'info@example.test', quoteEmail: null,
-      privacyOfficer: '', customerCenterPhone: '02-1234-5678', customerCenterTel: null, customerCenterHours: '평일 9-18시',
-    })],
+    [
+      'company PUT',
+      (api: ReturnType<typeof createRealApi>) =>
+        api.company.saveAdminInfo({
+          companyName: '이음',
+          representative: '홍길동',
+          businessRegistrationNumber: '123-45-67890',
+          mailOrderSalesNumber: '',
+          address: '서울시',
+          email: 'info@example.test',
+          quoteEmail: null,
+          privacyOfficer: '',
+          customerCenterPhone: '02-1234-5678',
+          customerCenterTel: null,
+          customerCenterHours: '평일 9-18시',
+        }),
+    ],
     ['legal GET', (api: ReturnType<typeof createRealApi>) => api.legalDocuments.adminList()],
-    ['legal PUT', (api: ReturnType<typeof createRealApi>) => api.legalDocuments.saveAdmin({
-      id: 'terms', title: '이용약관', version: '1.0', effectiveAt: '2026-12-01', body: '문서 본문', isPublished: true,
-    })],
+    [
+      'legal PUT',
+      (api: ReturnType<typeof createRealApi>) =>
+        api.legalDocuments.saveAdmin({
+          id: 'terms',
+          title: '이용약관',
+          version: '1.0',
+          effectiveAt: '2026-12-01',
+          body: '문서 본문',
+          isPublished: true,
+        }),
+    ],
     ['shipping GET', (api: ReturnType<typeof createRealApi>) => api.shippingPolicy!.adminGet!()],
-    ['shipping PUT', (api: ReturnType<typeof createRealApi>) => api.shippingPolicy!.saveAdmin!({
-      shippingFee: 5000, freeShippingThreshold: 100000, remoteAreaFeeEnabled: true, jejuExtraFee: 3000,
-      islandExtraFee: 5000, islandZipRanges: '40200-40240', returnShippingFee: 6000,
-      exchangeShippingFee: 6000, combineReturnShipping: true,
-    })],
+    [
+      'shipping PUT',
+      (api: ReturnType<typeof createRealApi>) =>
+        api.shippingPolicy!.saveAdmin!({
+          shippingFee: 5000,
+          freeShippingThreshold: 100000,
+          remoteAreaFeeEnabled: true,
+          jejuExtraFee: 3000,
+          islandExtraFee: 5000,
+          islandZipRanges: '40200-40240',
+          returnShippingFee: 6000,
+          exchangeShippingFee: 6000,
+          combineReturnShipping: true,
+        }),
+    ],
   ])('%s preserves the server FORBIDDEN code', async (_label, invoke) => {
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => rawJsonResponse({
-      success: false, code: 'FORBIDDEN', message: 'forbidden',
-    }, 403)));
-    const api = createRealApi(buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () =>
+        rawJsonResponse(
+          {
+            success: false,
+            code: 'FORBIDDEN',
+            message: 'forbidden',
+          },
+          403,
+        ),
+      ),
+    );
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
 
-    await expect(invoke(api)).rejects.toMatchObject({ code: 'HTTP', status: 403, serverCode: 'FORBIDDEN' });
+    await expect(invoke(api)).rejects.toMatchObject({
+      code: 'HTTP',
+      status: 403,
+      serverCode: 'FORBIDDEN',
+    });
   });
 
   it('rejects dashboard summaries with mismatched periods, invalid dates, or invalid counts', async () => {

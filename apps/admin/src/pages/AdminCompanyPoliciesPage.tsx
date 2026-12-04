@@ -22,9 +22,17 @@ const EMPTY_LEGAL: AdminLegalDocument = {
   isPublished: false,
 };
 const EMPTY_COMPANY: CompanyInfo = {
-  companyName: '', representative: '', businessRegistrationNumber: '', mailOrderSalesNumber: '',
-  address: '', email: '', quoteEmail: null, privacyOfficer: '', customerCenterPhone: '',
-  customerCenterTel: null, customerCenterHours: '',
+  companyName: '',
+  representative: '',
+  businessRegistrationNumber: '',
+  mailOrderSalesNumber: '',
+  address: '',
+  email: '',
+  quoteEmail: null,
+  privacyOfficer: '',
+  customerCenterPhone: '',
+  customerCenterTel: null,
+  customerCenterHours: '',
 };
 
 /** 회사 정보와 Web 공개 문서를 관리합니다. */
@@ -125,7 +133,11 @@ export function AdminCompanyPoliciesPage() {
           : '정책 문서를 목 API에 저장했습니다. 공개 상태면 Web 문서 페이지가 같은 mock API 인스턴스에서 다시 조회합니다.',
       );
     } catch (error) {
-      if (error instanceof Error && 'serverCode' in error && error.serverCode === 'LEGAL_DOCUMENT_LOCKED') {
+      if (
+        error instanceof Error &&
+        'serverCode' in error &&
+        error.serverCode === 'LEGAL_DOCUMENT_LOCKED'
+      ) {
         setMessage('시행 중이거나 공개된 정책 문서는 잠겨 있어 수정할 수 없습니다.');
         return;
       }

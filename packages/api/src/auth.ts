@@ -158,7 +158,10 @@ export interface MemberAuthClient extends AuthClient<BuyerSessionMember, MemberL
     request: (authorization: string) => Promise<T>,
     options?: MemberAuthRequestOptions,
   ): Promise<T>;
-  acceptAccessToken?(accessToken: string, options?: MemberLoginOptions): Promise<BuyerSessionMember>;
+  acceptAccessToken?(
+    accessToken: string,
+    options?: MemberLoginOptions,
+  ): Promise<BuyerSessionMember>;
 }
 export interface AdminAuthClient extends AuthClient<AdminUser, AdminLoginInput> {
   getCurrentUser(options?: AdminAuthRequestOptions): Promise<AdminUser | null>;
@@ -708,13 +711,15 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
   // 가입 뒤 자동 로그인에서 같은 클라이언트의 login을 다시 쓰도록 객체를 이름 붙여 둡니다.
   const realMemberAuth: MemberAuthClientWithSignup = {
     async acceptAccessToken(token, options = {}) {
-      if (token.trim() === '' || token.trim() !== token) throw new ApiError('INVALID_RESPONSE', '인증 서버 응답 형식이 올바르지 않습니다.');
+      if (token.trim() === '' || token.trim() !== token)
+        throw new ApiError('INVALID_RESPONSE', '인증 서버 응답 형식이 올바르지 않습니다.');
       sessionRevision += 1;
       const currentRevision = sessionRevision;
       accessToken = token;
       refreshPreference = writeRefreshPreference(options.remember === true);
       const member = await getCurrentUser();
-      if (currentRevision !== sessionRevision || member === null) throw new ApiError('INVALID_RESPONSE', '로그인한 회원 정보를 확인할 수 없습니다.');
+      if (currentRevision !== sessionRevision || member === null)
+        throw new ApiError('INVALID_RESPONSE', '로그인한 회원 정보를 확인할 수 없습니다.');
       return member;
     },
     login(input, options = {}) {
@@ -1181,8 +1186,7 @@ export function createRealAdminAuth(config: ApiConfig): AdminAuthClient {
   const refresh = async (): Promise<string | null> => {
     if (isSessionBlocked) return null;
     const requestRevision = sessionRevision;
-    let currentRefresh =
-      refreshRequest?.revision === requestRevision ? refreshRequest : null;
+    let currentRefresh = refreshRequest?.revision === requestRevision ? refreshRequest : null;
     if (currentRefresh === null) {
       const refreshPromise = (async () => {
         try {
@@ -1201,10 +1205,7 @@ export function createRealAdminAuth(config: ApiConfig): AdminAuthClient {
             !Number.isFinite(response.expiresIn) ||
             response.expiresIn <= 0
           ) {
-            throw new ApiError(
-              'INVALID_RESPONSE',
-              '관리자 인증 응답 형식이 올바르지 않습니다.',
-            );
+            throw new ApiError('INVALID_RESPONSE', '관리자 인증 응답 형식이 올바르지 않습니다.');
           }
           if (requestRevision !== sessionRevision) return null;
           accessToken = response.accessToken;
@@ -1278,9 +1279,7 @@ export function createRealAdminAuth(config: ApiConfig): AdminAuthClient {
     if (requestRevision !== sessionRevision || !token || options.signal?.aborted) return null;
     try {
       const currentUser = await fetchCurrentAdmin(token, requestRevision, options.signal);
-      return requestRevision === sessionRevision && !options.signal?.aborted
-        ? currentUser
-        : null;
+      return requestRevision === sessionRevision && !options.signal?.aborted ? currentUser : null;
     } catch (currentUserFailure: unknown) {
       if (!isUnauthorized(currentUserFailure)) throw currentUserFailure;
       if (requestRevision !== sessionRevision) return null;

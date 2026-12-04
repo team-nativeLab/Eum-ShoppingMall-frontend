@@ -405,7 +405,10 @@ export interface ShopApi {
   shippingPolicy?: {
     get(options?: RequestOptions): Promise<ShippingPolicy>;
     adminGet?(options?: RequestOptions): Promise<AdminShippingPolicy>;
-    saveAdmin?(input: Omit<AdminShippingPolicy, 'updatedAt'>, options?: RequestOptions): Promise<AdminShippingPolicy>;
+    saveAdmin?(
+      input: Omit<AdminShippingPolicy, 'updatedAt'>,
+      options?: RequestOptions,
+    ): Promise<AdminShippingPolicy>;
   };
   categories: {
     list(options?: RequestOptions): Promise<Category[]>;
