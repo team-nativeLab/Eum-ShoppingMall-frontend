@@ -43,9 +43,13 @@ function SessionProbe() {
       </button>
       <button
         type="button"
-        onClick={() =>
-          queryClient.setQueryData(queryKeys.inquiries.byMember(firstMember.id), ['문의 본문'])
-        }
+        onClick={() => {
+          queryClient.setQueryData(queryKeys.inquiries.byMember(firstMember.id), ['문의 본문']);
+          queryClient.setQueryData(
+            [...queryKeys.productQuestions.byMember(firstMember.id), '12'],
+            ['비공개 상품 문의'],
+          );
+        }}
       >
         문의 캐시 설정
       </button>
@@ -134,6 +138,9 @@ describe('member inquiry cache privacy', () => {
     expect(queryClient.getQueryData(queryKeys.inquiries.byMember(firstMember.id))).toEqual([
       '문의 본문',
     ]);
+    expect(
+      queryClient.getQueryData([...queryKeys.productQuestions.byMember(firstMember.id), '12']),
+    ).toEqual(['비공개 상품 문의']);
     expect(queryClient.getQueryData(queryKeys.orders.byMember(firstMember.id))).toEqual(['주문']);
     expect(queryClient.getQueryData(queryKeys.addresses.byMember(firstMember.id))).toEqual([
       '주소',
@@ -148,6 +155,9 @@ describe('member inquiry cache privacy', () => {
         queryClient.getQueryData(queryKeys.inquiries.byMember(firstMember.id)),
       ).toBeUndefined();
       expect(queryClient.getQueryData(queryKeys.orders.byMember(firstMember.id))).toBeUndefined();
+      expect(
+        queryClient.getQueryData([...queryKeys.productQuestions.byMember(firstMember.id), '12']),
+      ).toBeUndefined();
       expect(
         queryClient.getQueryData(queryKeys.addresses.byMember(firstMember.id)),
       ).toBeUndefined();
@@ -257,6 +267,9 @@ describe('member inquiry cache privacy', () => {
         queryClient.getQueryData(queryKeys.inquiries.byMember(firstMember.id)),
       ).toBeUndefined();
       expect(queryClient.getQueryData(queryKeys.orders.byMember(firstMember.id))).toBeUndefined();
+      expect(
+        queryClient.getQueryData([...queryKeys.productQuestions.byMember(firstMember.id), '12']),
+      ).toBeUndefined();
       expect(
         queryClient.getQueryData(queryKeys.addresses.byMember(firstMember.id)),
       ).toBeUndefined();

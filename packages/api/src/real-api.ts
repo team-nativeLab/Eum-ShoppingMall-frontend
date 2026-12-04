@@ -2466,7 +2466,7 @@ export function createRealApi(
       },
       listReviews: async (productId, params = {}, options) => {
         const query = new URLSearchParams({
-          page: String(params.page ?? 0),
+          page: String(Math.max(0, (params.page ?? 1) - 1)),
           size: String(params.pageSize ?? 20),
         });
         const page = await get(

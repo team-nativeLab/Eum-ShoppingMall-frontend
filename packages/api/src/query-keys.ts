@@ -57,6 +57,10 @@ export const queryKeys = {
     all: ['support', 'inquiries'] as const,
     byMember: (memberId: string) => ['support', 'inquiries', memberId] as const,
   },
+  productQuestions: {
+    all: ['product-questions'] as const,
+    byMember: (memberId: string) => ['product-questions', memberId] as const,
+  },
   myPage: {
     all: ['mypage'] as const,
     byMember: (memberId: string) => ['mypage', memberId] as const,

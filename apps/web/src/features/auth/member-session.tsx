@@ -40,6 +40,7 @@ async function clearMemberScopedQueries(
       queryKeys.addresses.byMember(memberId),
       queryKeys.coupons.byMember(memberId),
       queryKeys.myPage.byMember(memberId),
+      queryKeys.productQuestions.byMember(memberId),
     ];
     await Promise.all(memberQueryKeys.map((queryKey) => queryClient.cancelQueries({ queryKey })));
     memberQueryKeys.forEach((queryKey) => queryClient.removeQueries({ queryKey }));
@@ -52,12 +53,14 @@ async function clearMemberScopedQueries(
     queryClient.cancelQueries({ queryKey: queryKeys.addresses.all }),
     queryClient.cancelQueries({ queryKey: queryKeys.coupons.all }),
     queryClient.cancelQueries({ queryKey: queryKeys.myPage.all }),
+    queryClient.cancelQueries({ queryKey: queryKeys.productQuestions.all }),
   ]);
   queryClient.removeQueries({ queryKey: queryKeys.inquiries.all });
   queryClient.removeQueries({ queryKey: queryKeys.orders.allByMember });
   queryClient.removeQueries({ queryKey: queryKeys.addresses.all });
   queryClient.removeQueries({ queryKey: queryKeys.coupons.all });
   queryClient.removeQueries({ queryKey: queryKeys.myPage.all });
+  queryClient.removeQueries({ queryKey: queryKeys.productQuestions.all });
 }
 
 /** 회원 목 세션은 userId만 저장하고, 프로필은 앱이 열린 동안 메모리에서만 유지합니다. */
