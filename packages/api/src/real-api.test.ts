@@ -333,7 +333,13 @@ describe('real ShopApi stubs', () => {
       const data = url.pathname.endsWith('/points')
         ? {
             balance: 500,
-            history: { content: [], page, size, totalElements: 27, totalPages: Math.ceil(27 / size) },
+            history: {
+              content: [],
+              page,
+              size,
+              totalElements: 27,
+              totalPages: Math.ceil(27 / size),
+            },
           }
         : { content: [], page, size, totalElements: 27, totalPages: Math.ceil(27 / size) };
       return rawJsonResponse({ success: true, code: 'SUCCESS', message: 'OK', data }, 200);
@@ -354,10 +360,9 @@ describe('real ShopApi stubs', () => {
       pageSize: 9,
       totalCount: 27,
     });
-    expect(fetchMock.mock.calls.map(([input]) => new URL(String(input)).searchParams.get('page'))).toEqual([
-      '1',
-      '2',
-    ]);
+    expect(
+      fetchMock.mock.calls.map(([input]) => new URL(String(input)).searchParams.get('page')),
+    ).toEqual(['1', '2']);
   });
 
   it('finds buyer claim details across server-reported pages', async () => {
@@ -417,10 +422,9 @@ describe('real ShopApi stubs', () => {
       ],
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls.map(([input]) => new URL(String(input)).searchParams.get('page'))).toEqual([
-      '0',
-      '1',
-    ]);
+    expect(
+      fetchMock.mock.calls.map(([input]) => new URL(String(input)).searchParams.get('page')),
+    ).toEqual(['0', '1']);
   });
 
   it('marks a successful claim response with malformed data as unconfirmed', async () => {
@@ -438,12 +442,12 @@ describe('real ShopApi stubs', () => {
       { getAuthorizationHeader: async () => 'Bearer web-member' },
     );
     const input = {
-        orderId: 'EUM-1',
-        type: 'cancel' as const,
-        reason: '주문 변경',
-        description: '주문 취소 요청',
-        items: [],
-      };
+      orderId: 'EUM-1',
+      type: 'cancel' as const,
+      reason: '주문 변경',
+      description: '주문 취소 요청',
+      items: [],
+    };
     await expect(api.claims.submitBuyer?.('EUM-1', input)).rejects.toMatchObject({
       code: 'INVALID_RESPONSE',
       status: 201,

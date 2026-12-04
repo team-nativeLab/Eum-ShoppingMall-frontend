@@ -326,9 +326,17 @@ function buildBuyerPageQuery(page: number, size: number, sort?: string): string 
   return query.toString();
 }
 
-function assertBuyerPageRequest(page: PagedResult<unknown>, requestedPage: number, requestedSize: number, label: string) {
+function assertBuyerPageRequest(
+  page: PagedResult<unknown>,
+  requestedPage: number,
+  requestedSize: number,
+  label: string,
+) {
   if (page.page !== requestedPage || page.pageSize !== requestedSize)
-    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${label}) 페이지 정보가 요청과 일치하지 않습니다.`);
+    throw new ApiError(
+      'INVALID_RESPONSE',
+      `실제 API 응답(${label}) 페이지 정보가 요청과 일치하지 않습니다.`,
+    );
 }
 
 function mapBuyerInquiry(input: unknown, memberId: string): Inquiry {
@@ -2838,7 +2846,11 @@ export function createRealApi(
       ),
       '회원 적립금',
     );
-    const result = mapBuyerPage(asRecord(response.history, '적립금 내역'), '적립금 내역', mapBuyerPoint);
+    const result = mapBuyerPage(
+      asRecord(response.history, '적립금 내역'),
+      '적립금 내역',
+      mapBuyerPoint,
+    );
     assertBuyerPageRequest(result, page, size, '적립금');
     return result;
   };
@@ -3572,11 +3584,7 @@ export function createRealApi(
       listBuyerSummaries: async (page = 0, options) => {
         const query = buildBuyerPageQuery(page, 20);
         const result = mapBuyerPage(
-          await getAuthenticated(
-            `/api/v1/orders?${query}`,
-            options?.signal,
-            true,
-          ),
+          await getAuthenticated(`/api/v1/orders?${query}`, options?.signal, true),
           '구매자 주문 목록',
           mapBuyerOrderSummary,
         );

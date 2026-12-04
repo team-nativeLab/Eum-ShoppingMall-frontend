@@ -767,9 +767,7 @@ export function createMockApi(
     });
   };
   const claims: AdminClaim[] = structuredClone(mockClaims)
-    .filter(
-      (claim): claim is Claim & { status: ClaimStatus } => claim.status !== 'withdrawn',
-    )
+    .filter((claim): claim is Claim & { status: ClaimStatus } => claim.status !== 'withdrawn')
     .map((claim) => ({
       ...claim,
       adminMemo: '',
@@ -2532,10 +2530,7 @@ export function createMockApi(
             .map(({ adminMemo: _adminMemo, statusHistory: _statusHistory, ...claim }) => claim),
           ...withdrawnBuyerClaims.filter((claim) => memberOrderIds.has(claim.orderId)),
         ];
-        return respondList(
-          buyerClaims,
-          options,
-        );
+        return respondList(buyerClaims, options);
       },
     },
     coupons: {

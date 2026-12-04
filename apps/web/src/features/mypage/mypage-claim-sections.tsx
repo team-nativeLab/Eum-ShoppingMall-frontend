@@ -60,7 +60,10 @@ function claimSubmitMessage(error: unknown) {
   if (
     error instanceof ApiError &&
     (error.serverCode === 'CLAIM_ACCEPTED_UNVERIFIED' ||
-      (error.status !== undefined && error.status >= 200 && error.status < 300 && error.code === 'INVALID_RESPONSE'))
+      (error.status !== undefined &&
+        error.status >= 200 &&
+        error.status < 300 &&
+        error.code === 'INVALID_RESPONSE'))
   )
     return '접수 여부를 확인할 수 없습니다. 신청 내역을 새로고침해 주세요.';
   if (!(error instanceof ApiError))
@@ -316,8 +319,14 @@ export function ClaimsView({
       ) : null}
       {claimPage && loadedClaims.length < claimPage.totalCount ? (
         <div className="flex flex-col items-center gap-8">
-          <p className="text-caption text-text-2">{loadedClaims.length} / {claimPage.totalCount}건 조회</p>
-          {loadMoreError ? <p role="alert" className="text-body-s text-danger">{loadMoreError}</p> : null}
+          <p className="text-caption text-text-2">
+            {loadedClaims.length} / {claimPage.totalCount}건 조회
+          </p>
+          {loadMoreError ? (
+            <p role="alert" className="text-body-s text-danger">
+              {loadMoreError}
+            </p>
+          ) : null}
           <Button variant="secondary" onClick={loadMoreClaims} disabled={isLoadingMore}>
             {isLoadingMore ? '불러오는 중…' : '신청 내역 더 보기'}
           </Button>
@@ -441,7 +450,10 @@ export function ClaimFormView({
     try {
       const api = await getShopApi();
       if (!api.orders.listBuyerDetailsPage) throw new Error('주문 목록을 더 불러올 수 없습니다.');
-      const nextPage = await api.orders.listBuyerDetailsPage(orderPage.page + 1, orderPage.pageSize);
+      const nextPage = await api.orders.listBuyerDetailsPage(
+        orderPage.page + 1,
+        orderPage.pageSize,
+      );
       setOrders((current) => [...current, ...nextPage.items]);
       setOrderPage(nextPage);
     } catch {
@@ -683,9 +695,20 @@ export function ClaimFormView({
       </div>
       {orderPage && orders.length < orderPage.totalCount ? (
         <div className="flex flex-col items-start gap-8">
-          <p className="text-caption text-text-2">{orders.length} / {orderPage.totalCount}건 조회</p>
-          {loadOrdersError ? <p role="alert" className="text-body-s text-danger">{loadOrdersError}</p> : null}
-          <Button variant="secondary" size="s" onClick={loadMoreOrders} disabled={isLoadingMoreOrders}>
+          <p className="text-caption text-text-2">
+            {orders.length} / {orderPage.totalCount}건 조회
+          </p>
+          {loadOrdersError ? (
+            <p role="alert" className="text-body-s text-danger">
+              {loadOrdersError}
+            </p>
+          ) : null}
+          <Button
+            variant="secondary"
+            size="s"
+            onClick={loadMoreOrders}
+            disabled={isLoadingMoreOrders}
+          >
             {isLoadingMoreOrders ? '불러오는 중…' : '신청 대상 주문 더 보기'}
           </Button>
         </div>

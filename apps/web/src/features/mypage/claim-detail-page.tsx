@@ -171,17 +171,17 @@ function ClaimDetailContent({
                       );
                     })
                   : availableOrder?.lines.map((line) => (
-                  <li
-                    key={`${line.productId}-${line.productName}`}
-                    className="flex flex-wrap justify-between gap-8 text-body-s"
-                  >
-                    <span>{line.productName}</span>
-                    <span className="text-text-2">
-                      {line.quantity.toLocaleString('ko-KR')}개 ·{' '}
-                      {formatMyPagePrice(line.unitPrice)}
-                    </span>
-                  </li>
-                ))}
+                      <li
+                        key={`${line.productId}-${line.productName}`}
+                        className="flex flex-wrap justify-between gap-8 text-body-s"
+                      >
+                        <span>{line.productName}</span>
+                        <span className="text-text-2">
+                          {line.quantity.toLocaleString('ko-KR')}개 ·{' '}
+                          {formatMyPagePrice(line.unitPrice)}
+                        </span>
+                      </li>
+                    ))}
                 {!availableOrder && !claim.items?.length ? (
                   <li className="text-body-s text-text-3">
                     {orderLookupFailed

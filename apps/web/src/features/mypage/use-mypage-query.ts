@@ -228,7 +228,8 @@ export function useMyPageData(
         };
       }
       if (isRealMode && scope === 'points') {
-        if (!api.points.listBuyerPage) throw new Error('실제 적립금 페이지 API를 사용할 수 없습니다.');
+        if (!api.points.listBuyerPage)
+          throw new Error('실제 적립금 페이지 API를 사용할 수 없습니다.');
         const [pointsPage, pointsBalance] = await Promise.all([
           api.points.listBuyerPage(0, 20, { signal }),
           api.points.getBuyerBalance?.({ signal }) ?? Promise.resolve(undefined),

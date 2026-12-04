@@ -1072,7 +1072,7 @@ export function BuyerOrdersView({
                 onClick={() => {
                   clearCancelRefundAccount();
                   setCancelDetail(null);
-                selectedOrderNoRef.current = order.orderNo;
+                  selectedOrderNoRef.current = order.orderNo;
                   setSelectedOrder(order);
                 }}
               >

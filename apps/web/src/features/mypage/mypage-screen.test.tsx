@@ -18,7 +18,9 @@ const apiMocks = vi.hoisted(() => ({
   verifyRefundAccount: vi.fn(),
 }));
 const apiConfigMock = vi.hoisted(() => ({ mode: 'mock' as 'mock' | 'real' }));
-const queryClientMock = vi.hoisted(() => ({ invalidateQueries: vi.fn().mockResolvedValue(undefined) }));
+const queryClientMock = vi.hoisted(() => ({
+  invalidateQueries: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: routerMock.push, replace: routerMock.replace }),
@@ -143,9 +145,15 @@ beforeEach(() => {
   routerMock.replace.mockReset();
   apiMocks.submitClaim.mockReset().mockResolvedValue({ id: 'claim-web-001' });
   apiMocks.listClaims.mockReset().mockResolvedValue([{ ...claim, id: 'claim-web-001' }]);
-  apiMocks.listClaimPage.mockReset().mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 21 });
-  apiMocks.listPointPage.mockReset().mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 21 });
-  apiMocks.listOrderDetailsPage.mockReset().mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 21 });
+  apiMocks.listClaimPage
+    .mockReset()
+    .mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 21 });
+  apiMocks.listPointPage
+    .mockReset()
+    .mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 21 });
+  apiMocks.listOrderDetailsPage
+    .mockReset()
+    .mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 21 });
   apiMocks.listRefundBanks.mockReset().mockResolvedValue([{ code: '88', name: '신한은행' }]);
   apiMocks.verifyRefundAccount.mockReset().mockResolvedValue(true);
   vi.mocked(useMemberSession).mockReturnValue({
@@ -456,7 +464,9 @@ describe('MyPageScreen claim application', () => {
     render(<MyPageScreen section="coupons" />);
 
     const couponTabs = screen.getByRole('group', { name: '쿠폰 상태' });
-    expect(within(couponTabs).getByRole('button', { name: /사용 완료 · 만료0/ })).toBeInTheDocument();
+    expect(
+      within(couponTabs).getByRole('button', { name: /사용 완료 · 만료0/ }),
+    ).toBeInTheDocument();
     fireEvent.click(within(couponTabs).getByRole('button', { name: /사용 중지1/ }));
     expect(screen.getByText('중지된 쿠폰')).toBeInTheDocument();
     expect(screen.getAllByText('사용 중지')).toHaveLength(2);

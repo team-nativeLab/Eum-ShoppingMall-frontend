@@ -962,11 +962,7 @@ export interface AdminClaim extends Omit<Claim, 'status'> {
 
 /** Swagger AdminClaimResponse wire enum. */
 export type AdminClaimResponseStatus =
-  | 'REQUESTED'
-  | 'PROCESSING'
-  | 'COMPLETED'
-  | 'REJECTED'
-  | 'WITHDRAWN';
+  'REQUESTED' | 'PROCESSING' | 'COMPLETED' | 'REJECTED' | 'WITHDRAWN';
 export type AdminClaimResponseType = 'CANCEL' | 'RETURN' | 'EXCHANGE';
 export type AdminClaimResponseReturnMethod = 'PICKUP' | 'DIRECT';
 

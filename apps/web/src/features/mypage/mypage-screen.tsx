@@ -140,7 +140,9 @@ function MyPageContent({
           return <BuyerOrderDetailView order={data.buyerOrderDetail ?? null} />;
         return <OrderDetailView order={data.orders.find((order) => order.id === itemId)} />;
       case 'claims':
-        return <ClaimsView claims={data.claims} orders={data.orders} initialPage={data.claimsPage} />;
+        return (
+          <ClaimsView claims={data.claims} orders={data.orders} initialPage={data.claimsPage} />
+        );
       case 'claim-new':
         return (
           <ClaimFormView

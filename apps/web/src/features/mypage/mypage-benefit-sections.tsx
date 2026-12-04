@@ -75,8 +75,18 @@ export function CouponsView({
   const visibleCoupons = coupons.filter((coupon) => {
     if (tab === 'paused') return coupon.status === 'paused';
     if (tab === 'used')
-      return coupon.isUsed || coupon.status === 'used' || coupon.status === 'expired' || isCouponExpired(coupon, today);
-    return coupon.status !== 'paused' && coupon.status !== 'expired' && !coupon.isUsed && !isCouponExpired(coupon, today);
+      return (
+        coupon.isUsed ||
+        coupon.status === 'used' ||
+        coupon.status === 'expired' ||
+        isCouponExpired(coupon, today)
+      );
+    return (
+      coupon.status !== 'paused' &&
+      coupon.status !== 'expired' &&
+      !coupon.isUsed &&
+      !isCouponExpired(coupon, today)
+    );
   });
   const refreshCoupons = async () => {
     await Promise.all([
@@ -460,8 +470,14 @@ export function PointsView({
       )}
       {pointsPage && points.length < pointsPage.totalCount ? (
         <div className="flex flex-col items-center gap-8">
-          <p className="text-caption text-text-2">{points.length} / {pointsPage.totalCount}건 조회</p>
-          {loadMoreError ? <p role="alert" className="text-body-s text-danger">{loadMoreError}</p> : null}
+          <p className="text-caption text-text-2">
+            {points.length} / {pointsPage.totalCount}건 조회
+          </p>
+          {loadMoreError ? (
+            <p role="alert" className="text-body-s text-danger">
+              {loadMoreError}
+            </p>
+          ) : null}
           <Button variant="secondary" onClick={loadMorePoints} disabled={isLoadingMore}>
             {isLoadingMore ? '불러오는 중…' : '적립금 내역 더 보기'}
           </Button>
