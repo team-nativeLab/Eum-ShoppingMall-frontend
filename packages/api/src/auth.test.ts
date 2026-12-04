@@ -532,6 +532,158 @@ describe('createRealMemberAuth 회원가입과 이메일 인증', () => {
   });
 });
 
+describe('createRealMemberAuth 비밀번호 복구와 변경', () => {
+  it('이메일 찾기는 이름과 전화번호를 unauthenticated POST로 보내고 void 응답을 처리합니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async () => envelope(null));
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+
+    await expect(
+      auth.findEmail?.({ name: ' 홍길동 ', phone: '010-1234-5678' }),
+    ).resolves.toBeUndefined();
+    const [input, init] = fetcher.mock.calls[0] ?? [];
+    expect(new URL(String(input)).pathname).toBe('/api/v1/auth/find-email');
+    expect(init?.method).toBe('POST');
+    expect(init?.credentials).toBe('omit');
+    expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    expect(JSON.parse(String(init?.body))).toEqual({ name: '홍길동', phone: '010-1234-5678' });
+
+    fetcher.mockClear();
+    for (const invalidPhone of [
+      'abc',
+      '010--1234-5678',
+      '010-12-34-5678',
+      '-01012345678',
+      '01012345678-',
+    ]) {
+      await expect(auth.findEmail?.({ name: '홍길동', phone: invalidPhone })).rejects.toMatchObject(
+        { code: 'VALIDATION' },
+      );
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('reset 요청은 정규화된 이메일만 쿠키 없이 보내고 서버 오류를 전달합니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async () => envelope(null));
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+
+    await expect(
+      auth.requestPasswordReset?.({ email: ' person@example.test ' }),
+    ).resolves.toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [input, init] = fetcher.mock.calls[0] ?? [];
+    expect(new URL(String(input)).pathname).toBe('/api/v1/auth/password-reset');
+    expect(init?.method).toBe('POST');
+    expect(init?.credentials).toBe('omit');
+    expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    expect(JSON.parse(String(init?.body))).toEqual({ email: 'person@example.test' });
+
+    fetcher.mockResolvedValueOnce(serverError(400, 'CAPTCHA_REQUIRED'));
+    await expect(
+      auth.requestPasswordReset?.({ email: 'person@example.test' }),
+    ).rejects.toMatchObject({
+      serverCode: 'CAPTCHA_REQUIRED',
+    });
+  });
+
+  it('비밀번호 재설정은 6자리 영숫자 코드와 새 비밀번호를 보내고 성공 시 세션을 비웁니다', async () => {
+    const sessionStorage = setBrowserStorage();
+    sessionStorage.setItem('eum.member-auth.refresh-preference.v1', 'session');
+    const localStorage = (window as unknown as { localStorage: Storage }).localStorage;
+    localStorage.setItem('eum.member-auth.refresh-preference.v1', 'remember');
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith('/api/v1/auth/login'))
+        return envelope({ accessToken: 'reset-test-token', expiresIn: 900 });
+      if (String(input).endsWith('/api/v1/me')) return envelope(member('reset-session-member'));
+      return envelope(null);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+    await auth.login({ email: 'member@example.test', password: 'old-password' });
+    fetcher.mockClear();
+
+    await expect(
+      auth.confirmPasswordReset?.({
+        email: ' person@example.test ',
+        code: 'A1b2C3',
+        newPassword: 'new-pass-123',
+      }),
+    ).resolves.toBeUndefined();
+    const [input, init] = fetcher.mock.calls[0] ?? [];
+    expect(new URL(String(input)).pathname).toBe('/api/v1/auth/password-reset/confirm');
+    expect(init?.method).toBe('POST');
+    expect(init?.credentials).toBe('omit');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      email: 'person@example.test',
+      code: 'A1b2C3',
+      newPassword: 'new-pass-123',
+    });
+    expect(sessionStorage.getItem('eum.member-auth.refresh-preference.v1')).toBeNull();
+    expect(localStorage.getItem('eum.member-auth.refresh-preference.v1')).toBeNull();
+
+    fetcher.mockClear();
+    await expect(
+      auth.confirmPasswordReset?.({
+        email: 'person@example.test',
+        code: 'bad',
+        newPassword: 'new-pass-123',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      auth.confirmPasswordReset?.({
+        email: 'person@example.test',
+        code: 'ABC123',
+        newPassword: 'has space',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetcher).not.toHaveBeenCalled();
+
+    fetcher.mockImplementationOnce(async () => serverError(400, 'INVALID_OR_EXPIRED_CODE'));
+    await expect(
+      auth.confirmPasswordReset?.({
+        email: 'person@example.test',
+        code: 'ABC123',
+        newPassword: 'new-pass-123',
+      }),
+    ).rejects.toMatchObject({ serverCode: 'INVALID_OR_EXPIRED_CODE' });
+  });
+
+  it('비밀번호 변경은 현재 회원의 Bearer 인증으로 PATCH하고 실패를 전달합니다', async () => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith('/api/v1/auth/login'))
+        return envelope({ accessToken: 'change-test-token', expiresIn: 900 });
+      if (String(input).endsWith('/api/v1/me')) return envelope(member('password-change-member'));
+      return envelope(null);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+    await auth.login({ email: 'member@example.test', password: 'old-password' });
+    fetcher.mockClear();
+
+    await expect(
+      auth.changePassword?.({ currentPassword: 'old-password', newPassword: 'new-pass-123' }),
+    ).resolves.toBeUndefined();
+    const [input, init] = fetcher.mock.calls[0] ?? [];
+    expect(new URL(String(input)).pathname).toBe('/api/v1/me/password');
+    expect(init?.method).toBe('PATCH');
+    expect(init?.credentials).toBe('omit');
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer change-test-token');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      currentPassword: 'old-password',
+      newPassword: 'new-pass-123',
+    });
+
+    fetcher.mockResolvedValueOnce(serverError(401, 'INVALID_CURRENT_PASSWORD'));
+    await expect(
+      auth.changePassword?.({ currentPassword: 'wrong-password', newPassword: 'new-pass-123' }),
+    ).rejects.toMatchObject({ serverCode: 'INVALID_CURRENT_PASSWORD' });
+  });
+});
+
 describe('createRealMemberAuth 세션 경합', () => {
   it('socialLogin returns signup requirements without persisting tokens', async () => {
     const sessionStorage = setBrowserStorage();
