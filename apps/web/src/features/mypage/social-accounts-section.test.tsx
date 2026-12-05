@@ -101,14 +101,16 @@ function preparePopup(provider: 'google' | 'kakao' = 'google') {
 }
 
 describe('SocialAccountsSection', () => {
-  it('hides account APIs when auth mode is mock even if general API mode is real', () => {
+  it('does not branch to mock account data when auth mode is set to mock', async () => {
     mocks.apiMode.mode = 'real';
     mocks.authMode.mode = 'mock';
+    mocks.get.mockResolvedValue([]);
     renderSection();
 
-    expect(screen.queryByText('연결된 소셜 계정')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Google 연결' })).not.toBeInTheDocument();
-    expect(mocks.get).not.toHaveBeenCalled();
+    expect(await screen.findByText('연결된 소셜 계정이 없습니다.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '연결된 소셜 계정' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Google 연결' })).toBeInTheDocument();
+    expect(mocks.get).toHaveBeenCalledOnce();
   });
 
   it('shows a safe fallback when the provider email is null', async () => {

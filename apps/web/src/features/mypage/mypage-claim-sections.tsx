@@ -21,7 +21,6 @@ import { ArrowDownToLine, Check, ChevronDown, Info, Package } from 'lucide-react
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { getWebApiConfig } from '@/lib/api-config';
 import { getShopApi } from '@/lib/shop-api';
 import { MyPageActionLink } from './mypage-shell';
 import { formatMyPageDate, formatMyPagePrice } from './mypage-data';
@@ -30,11 +29,9 @@ import {
   clampReturnQuantity,
   dateInputValue,
   getInitialClaimOrderId,
-  shouldShowPresentationRows,
   subtractMonthsClamped,
 } from './mypage-utils';
 import { DateRangeFilter, StatusBadge, TabBar } from './mypage-ui';
-import { CLAIM_LAYOUT_SAMPLE_DETAILS, CLAIM_LAYOUT_SAMPLES } from './mypage-presentation-fixtures';
 
 type ClaimTab = ClaimType | 'all';
 
@@ -119,18 +116,7 @@ export function ClaimsView({
   });
   const filteredClaims = dateFilteredClaims.filter((claim) => tab === 'all' || claim.type === tab);
   const pageClaims = filteredClaims.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const showLayoutSamples =
-    shouldShowPresentationRows(getWebApiConfig().mode) &&
-    appliedRange.start === dateInputValue(subtractMonthsClamped(today, 1)) &&
-    appliedRange.end === dateInputValue(today);
-  const displayClaims = [
-    ...pageClaims.map((claim) => ({ kind: 'claim' as const, claim })),
-    ...(showLayoutSamples
-      ? CLAIM_LAYOUT_SAMPLES.filter((claim) => tab === 'all' || claim.type === tab).map(
-          (claim) => ({ kind: 'sample' as const, claim }),
-        )
-      : []),
-  ];
+  const displayClaims = pageClaims;
   const loadMoreClaims = async () => {
     if (!claimPage || isLoadingMore || loadedClaims.length >= claimPage.totalCount) return;
     setIsLoadingMore(true);
@@ -218,54 +204,7 @@ export function ClaimsView({
             <span className="text-center">관리</span>
           </div>
           <ul className="divide-y divide-line">
-            {displayClaims.map((row) => {
-              if (row.kind === 'sample') {
-                return (
-                  <li
-                    key={row.claim.key}
-                    className="grid gap-10 py-16 lg:grid-cols-[128px_52px_minmax(140px,1.2fr)_minmax(132px,1fr)_72px_58px_112px_96px_104px] lg:items-center lg:px-12"
-                  >
-                    <div>
-                      <time className="text-body-s">{CLAIM_LAYOUT_SAMPLE_DETAILS.date}</time>
-                      <p className="mt-4 text-caption text-text-3">
-                        {CLAIM_LAYOUT_SAMPLE_DETAILS.orderNumber}
-                      </p>
-                    </div>
-                    <div
-                      aria-hidden="true"
-                      className="flex size-48 items-center justify-center rounded-8 bg-surface text-text-3"
-                    >
-                      <Package size={20} />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-label-m">
-                        {CLAIM_LAYOUT_SAMPLE_DETAILS.productName}
-                      </p>
-                      <p className="mt-4 truncate text-caption text-text-3">
-                        {CLAIM_LAYOUT_SAMPLE_DETAILS.optionName}
-                      </p>
-                    </div>
-                    <p className="truncate text-body-s text-text-2">—</p>
-                    <p className="text-body-s">{labels[row.claim.type]}</p>
-                    <p className="text-body-s lg:text-center">
-                      {CLAIM_LAYOUT_SAMPLE_DETAILS.quantity}
-                    </p>
-                    <p className="text-body-s lg:text-right">{row.claim.refund}</p>
-                    <div>
-                      <StatusBadge
-                        label={row.claim.statusLabel}
-                        tone={CLAIM_STATUS_META[row.claim.status].tone}
-                      />
-                    </div>
-                    <div className="lg:justify-self-center">
-                      <Button size="s" variant="secondary" disabled>
-                        {row.claim.action}
-                      </Button>
-                    </div>
-                  </li>
-                );
-              }
-              const claim = row.claim;
+            {displayClaims.map((claim) => {
               const order = orders.find((candidate) => candidate.id === claim.orderId);
               return (
                 <li
@@ -358,15 +297,10 @@ export function ClaimFormView({
   const [isLoadingMoreOrders, setIsLoadingMoreOrders] = useState(false);
   const [loadOrdersError, setLoadOrdersError] = useState('');
   const [claimType, setClaimType] = useState<ClaimType>(preferredClaimType ?? 'return');
-  const eligibleStatuses =
-    claimType === 'cancel' ? ['paymentPending', 'paid', 'preparing'] : ['shipping', 'delivered'];
-  const isRealMode = getWebApiConfig().mode === 'real';
   const eligible = orders.filter((order) =>
-    isRealMode
-      ? claimType === 'cancel'
-        ? order.claimCancelEligible === true
-        : order.claimReturnEligible === true
-      : eligibleStatuses.includes(order.status),
+    claimType === 'cancel'
+      ? order.claimCancelEligible === true
+      : order.claimReturnEligible === true,
   );
   const [orderId, setOrderId] = useState(() =>
     getInitialClaimOrderId(
@@ -587,27 +521,18 @@ export function ClaimFormView({
           : {}),
         ...(attachment ? { attachments: [attachment] } : {}),
       };
-      const claim =
-        getWebApiConfig().mode === 'real'
-          ? await api.claims.submitBuyer?.(
-              order.id,
-              claimInput,
-              needsRefundAccount
-                ? {
-                    bankCode: refundBankCode,
-                    accountNumber: refundAccountNumber,
-                    holderName: refundHolderName.trim(),
-                  }
-                : undefined,
-            )
-          : await api.claims.submit(claimInput);
+      const claim = await api.claims.submitBuyer?.(
+        order.id,
+        claimInput,
+        needsRefundAccount
+          ? {
+              bankCode: refundBankCode,
+              accountNumber: refundAccountNumber,
+              holderName: refundHolderName.trim(),
+            }
+          : undefined,
+      );
       if (!claim) throw new Error('신청 API를 사용할 수 없습니다.');
-      if (getWebApiConfig().mode !== 'real') {
-        const buyerClaims = await api.claims.listByMember(memberId);
-        if (!buyerClaims.some((buyerClaim) => buyerClaim.id === claim.id)) {
-          throw new Error('신청 접수 여부를 확인하지 못했습니다. 신청 내역을 새로고침해 주세요.');
-        }
-      }
       setSubmittedClaimId(claim.id);
       clearRefundAccount();
       await Promise.all([
@@ -616,12 +541,11 @@ export function ClaimFormView({
       ]);
     } catch (error) {
       const submissionMayHaveSucceeded =
-        getWebApiConfig().mode === 'real' &&
-        (!(error instanceof ApiError) ||
-          error.status === undefined ||
-          error.status >= 500 ||
-          (error.status >= 200 && error.status < 300 && error.code === 'INVALID_RESPONSE') ||
-          error.serverCode === 'CLAIM_ACCEPTED_UNVERIFIED');
+        !(error instanceof ApiError) ||
+        error.status === undefined ||
+        error.status >= 500 ||
+        (error.status >= 200 && error.status < 300 && error.code === 'INVALID_RESPONSE') ||
+        error.serverCode === 'CLAIM_ACCEPTED_UNVERIFIED';
       if (submissionMayHaveSucceeded) {
         setSubmitUnconfirmed(true);
         clearRefundAccount();
@@ -987,15 +911,13 @@ export function ClaimFormView({
               <ArrowDownToLine size={20} aria-hidden="true" className="text-text-2" />
               <span className="mt-8 text-body-s">사진을 선택해 첨부할 수 있습니다.</span>
               <span className="mt-4 text-caption text-text-3">
-                {getWebApiConfig().mode === 'real'
-                  ? '현재 서버는 실제 파일을 저장하지 않아 첨부 기능을 사용할 수 없습니다.'
-                  : '파일 바이트는 전송하지 않고 파일 정보만 mock API에 전달합니다.'}
+                현재 서버는 실제 파일을 저장하지 않아 첨부 기능을 사용할 수 없습니다.
               </span>
               <input
                 type="file"
                 accept="image/*"
                 className="sr-only"
-                disabled={getWebApiConfig().mode === 'real'}
+                disabled={true}
                 onChange={(event) => {
                   const selectedFile = event.target.files?.[0];
                   setAttachment(
@@ -1103,9 +1025,7 @@ export function ClaimFormView({
             </div>
           </ClaimFormSection>
           <NoticeInline tone="warning">
-            {getWebApiConfig().mode === 'real'
-              ? '신청 접수 후 회수·환불은 별도 처리 결과를 확인해 주세요.'
-              : '신청은 mock API에 접수됩니다. 첨부는 파일명·형식·크기만 전달하며 실제 파일 전송·회수·환불은 지원하지 않습니다.'}
+            신청 접수 후 회수·환불은 별도 처리 결과를 확인해 주세요.
           </NoticeInline>
           {submitError ? (
             <p role="alert" className="text-body-s text-danger">

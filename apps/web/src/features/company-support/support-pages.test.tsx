@@ -294,15 +294,7 @@ describe('company support routes', () => {
     mockMemberSession(createMember('mem-001'));
     renderWithQuery(<InquiryPage />);
     expect(await screen.findByRole('heading', { name: '문의 작성' })).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /Mock 문의는 현재 브라우저에 저장되며 같은 origin의 Preview Admin에서 확인할 수 있습니다/,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/만료되지 않으며 브라우저 사이트 데이터를 삭제하면 정리됩니다/),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/실제 개인정보 대신 테스트 내용만 입력해 주세요/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/문의 유형/)).toBeRequired();
     expect(screen.getByLabelText(/제목/)).toBeRequired();
     expect(screen.getByRole('textbox', { name: /문의 내용/ })).toBeRequired();
     expect(screen.getByText('0 / 5,000')).toBeInTheDocument();
@@ -357,6 +349,7 @@ describe('company support routes', () => {
     expect(await screen.findByText('안전모 · 색상: 백색 · 수량 3')).toBeInTheDocument();
     expect(screen.getByText('안전모 · 색상: 흑색 · 수량 2')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/제목/), { target: { value: '납기 문의' } });
+    fireEvent.change(screen.getByLabelText(/문의 유형/), { target: { value: '상품' } });
     fireEvent.change(screen.getByRole('textbox', { name: /문의 내용/ }), {
       target: { value: '입고 일정을 알려주세요.' },
     });
@@ -367,6 +360,7 @@ describe('company support routes', () => {
       memberId: 'mem-001',
       title: '상품 문의: 안전모 · 납기 문의',
       body: '문의 상품\n- 안전모 (색상: 백색) · 수량 3\n- 안전모 (색상: 흑색) · 수량 2\n\n입고 일정을 알려주세요.',
+      inquiryType: '상품',
     });
     expect(screen.getByRole('link', { name: '접수 내역 보기' })).toHaveAttribute(
       'href',
@@ -495,12 +489,15 @@ describe('company support routes', () => {
     } as unknown as ShopApi);
     renderWithQuery(<InquiryPage />);
     await screen.findByRole('heading', { name: '문의 작성' });
+    fireEvent.change(screen.getByLabelText(/문의 유형/), { target: { value: '배송' } });
     fireEvent.change(screen.getByLabelText(/제목/), { target: { value: '실패 제목' } });
     fireEvent.change(screen.getByRole('textbox', { name: /문의 내용/ }), {
       target: { value: '실패 본문' },
     });
     fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('저장 실패');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '문의 접수에 실패했습니다. 다시 시도해 주세요.',
+    );
     expect(screen.getByLabelText(/제목/)).toHaveValue('실패 제목');
     expect(screen.getByRole('textbox', { name: /문의 내용/ })).toHaveValue('실패 본문');
     expect(screen.queryByRole('heading', { name: '문의 접수 완료' })).not.toBeInTheDocument();
@@ -573,7 +570,7 @@ describe('company support routes', () => {
   it('로그아웃 상태에서는 회원 문의를 조회하지 않습니다', async () => {
     renderWithQuery(<InquiryPage />);
     expect(await screen.findByRole('status')).toHaveTextContent(
-      '문의 등록과 내역 확인은 회원 로그인 후 이용할 수 있습니다.',
+      '비회원 문의는 준비 중입니다. 회원으로 로그인한 뒤 문의해 주세요.',
     );
     expect(screen.queryByText('배송 일정 문의드립니다')).not.toBeInTheDocument();
     const api = await getShopApi();
@@ -959,8 +956,8 @@ describe('real 모드 문의 접수', () => {
     }
   });
 
-  it('does not refresh the member inquiry list in mock mode after a member submission', async () => {
-    // 이 describe는 real 모드가 기본이므로 이 테스트만 mock 모드로 되돌립니다.
+  it('invalidates the member inquiry list after a server submission regardless of the legacy mode flag', async () => {
+    // The production mode flag no longer selects a browser-local inquiry store.
     apiModeMock.mode = 'mock';
     mockMemberSession(createMember('mem-001'));
     const submit = vi.fn(async (_input: InquirySubmitInput) => acceptedInquiry);
@@ -971,6 +968,7 @@ describe('real 모드 문의 접수', () => {
     const { queryClient } = renderWithQuery(<InquiryPage />);
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     await screen.findByRole('heading', { name: '문의 작성' });
+    fireEvent.change(screen.getByLabelText(/문의 유형/), { target: { value: '배송' } });
     fireEvent.change(screen.getByLabelText(/제목/), { target: { value: '배송 문의' } });
     fireEvent.change(screen.getByRole('textbox', { name: /문의 내용/ }), {
       target: { value: '내용' },
@@ -979,6 +977,6 @@ describe('real 모드 문의 접수', () => {
     fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
 
     expect(await screen.findByRole('heading', { name: '문의 접수 완료' })).toBeInTheDocument();
-    expect(invalidate).not.toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['support', 'inquiries', 'mem-001'] });
   });
 });

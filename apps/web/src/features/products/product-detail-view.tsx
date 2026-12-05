@@ -28,7 +28,6 @@ import { useCallback, useEffect, useRef, useState, type UIEvent } from 'react';
 import { PageContainer } from '@/components/page-container';
 import { useCartActions, useCartStatus } from '@/features/cart/cart-context';
 import { useMemberSession } from '@/features/auth/member-session';
-import { getWebApiConfig } from '@/lib/api-config';
 import { useCheckout } from '@/features/checkout/checkout-context';
 import { getMemberAuth } from '@/lib/member-auth';
 import { buildProductInquiryHref } from '@/features/company-pages/product-inquiry-link';
@@ -861,7 +860,7 @@ function ProductDetailContent({
 
   const handleAddToCart = async () => {
     if (!isCartAddable || isAddingToCart) return;
-    if (getWebApiConfig().mode === 'real') {
+    {
       if (memberStatus === 'loading') return;
       if (!member) {
         const returnPath = `/products/${encodeURIComponent(product.id)}`;

@@ -1,13 +1,13 @@
 /**
- * 목 인증(개발·검증용 스텁). 앱은 mock 모드일 때만 이 모듈을 동적 import합니다.
+ * 테스트 전용 목 인증 adapter입니다. 앱 runtime에서는 import하거나 선택하지 않습니다.
  *
  * 주의: 이 모듈은 실제 인증이 아닙니다.
  * - 비밀번호를 검증하거나 저장하지 않습니다. 빈 값만 거절하고, 계정 존재 여부만 목 데이터로 확인합니다.
  * - 토큰을 만들거나 저장하지 않습니다. 저장소에는 "어떤 목 계정으로 로그인했는지"(userId)만 둡니다.
- * - 실제 연동 시에는 HttpOnly 쿠키 세션 기반 real 인증(auth.ts)으로 교체합니다.
+ * - 실제 인증은 HttpOnly 쿠키 세션 기반 adapter(auth.ts)를 사용합니다.
  *   localStorage에 토큰을 두는 방식으로 확장하지 않습니다.
  * - 화면의 로그인 확인은 UX일 뿐이고 실제 인가는 서버가 합니다.
- * - 운영 빌드에서 ALLOW_MOCK_IN_PRODUCTION 없이 만들면 ApiConfigError로 거부합니다.
+ * - 운영 API 설정으로 mock adapter를 만들면 거부합니다.
  */
 import type {
   AdminAuthClient,
@@ -15,7 +15,7 @@ import type {
   MemberAuthClientWithSignup,
   MemberSignupResult,
 } from './auth';
-import { assertMockAllowed, type ApiConfig } from './config';
+import { assertMockAllowed, type MockApiConfig } from './config';
 import { ApiError } from './errors';
 import { mockAdminUsers, mockMembers } from './mock/members';
 
@@ -70,7 +70,7 @@ function assertFilled(fieldValues: string[]): void {
 
 /** 일반 회원용 목 인증을 만드는 함수 */
 export function createMemberMockAuth(
-  config: ApiConfig,
+  config: MockApiConfig,
   store: KeyValueStore,
 ): MemberAuthClientWithSignup {
   assertMockAllowed(config);
@@ -141,7 +141,7 @@ export function createMemberMockAuth(
 }
 
 /** 관리자용 목 인증을 만드는 함수. 일반 회원 계정으로는 로그인할 수 없습니다. */
-export function createAdminMockAuth(config: ApiConfig, store: KeyValueStore): AdminAuthClient {
+export function createAdminMockAuth(config: MockApiConfig, store: KeyValueStore): AdminAuthClient {
   assertMockAllowed(config);
   return {
     async login({ loginId, password }) {

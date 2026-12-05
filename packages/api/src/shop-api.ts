@@ -289,9 +289,7 @@ export type AdminProductQuestionUpdate = Partial<
 >;
 
 /**
- * 화면이 쓰는 조회 함수 묶음. mock(mock-api.ts)과 real(real-api.ts)이 같은 모양을 구현합니다.
- * 어느 구현을 쓸지는 각 앱의 src/lib/shop-api.ts가 빌드 상수(API_MODE)로 정해서,
- * real 빌드에서는 목 구현과 목 데이터가 번들에서 빠지게 합니다.
+ * 화면이 사용하는 API 계약입니다. 앱 runtime은 real adapter를 사용하고, mock 구현은 테스트에 한정합니다.
  */
 export interface ShopApi {
   dashboard: {

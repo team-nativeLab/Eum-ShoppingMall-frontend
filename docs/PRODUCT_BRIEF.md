@@ -39,6 +39,7 @@
 - 2026-12-04: 핵심 사용자·구매 경험 브리프는 그대로 유효함(사용자 확인). 인증 완성 범위에 #238 이메일 기반 비밀번호 재설정·로그인 회원의 비밀번호 변경, #234 가입 이메일 찾기, #260 Google·Kakao 기존 계정 연결을 포함함. live Swagger의 이메일 찾기 계약에 맞춰 이름·휴대폰 입력을 사용하며, 2026-12-01에 제거한 계정 찾기 휴대폰 입력 결정을 이 화면에 한해 갱신함. 이메일 찾기 성공 응답은 항상 같고, 서버 알림톡 템플릿 `ALIMTALK_FIND_EMAIL_TEMPLATE`이 설정돼야 발송됨. CAPTCHA 위젯·토큰 전송 UI는 이번 범위에서 보류하고 `CAPTCHA_REQUIRED` 오류 안내만 제공함(사용자 답변, 2026-12-04; live Swagger `GET /v3/api-docs`, 확인 2026-12-04).
 - 2026-12-04: 소셜 계정 연결은 유효한 현재 로그인 세션으로 허용하고 별도 비밀번호·최근 로그인 재확인은 요구하지 않음. OAuth 실제 설정·활성화는 staging부터 진행함. 승인된 `/terms`·`/privacy` 문구를 사용자가 제공할 예정이며, 문구와 staging callback·서버 allowlist 및 provider 설정이 준비될 때까지 OAuth provider는 비활성 상태를 유지함(사용자 답변, 2026-12-04; Issue #238, #234, #260; 백엔드 PR #261).
 - 2026-12-05: README가 갱신된 뒤 제품 의도 브리프를 재확인했고, 사용자가 “그대로 맞음”으로 확인함. 다섯 항목은 유지함(사용자 확인, 2026-12-05).
+- 2026-12-05: 사용자 요청으로 Web·Admin runtime의 mock 선택 및 fallback 경로를 제거하고 실서버 API/auth만 사용합니다. 서버 미지원 동작은 `NOT_IMPLEMENTED` 또는 비활성/안내 상태로 처리하며, mock adapter는 앱 runtime import가 차단된 `@eum/api/testing/*` 경로에서 테스트용으로 유지합니다. Production API/auth origin은 `https://eum.https.gsmsv.site`입니다 (출처: 사용자 요청 및 사용자 확인, 2026-12-05).
 
 ## Admin 대시보드 API slice (2026-11-28)
 

@@ -6,16 +6,10 @@ import {
   getInitialClaimOrderId,
   getTrackingProgressIndex,
   isCouponExpired,
-  shouldShowPresentationRows,
   subtractMonthsClamped,
 } from './mypage-utils';
 
-describe('mypage presentation and date helpers', () => {
-  it('shows presentation rows only in mock API mode', () => {
-    expect(shouldShowPresentationRows('mock')).toBe(true);
-    expect(shouldShowPresentationRows('real')).toBe(false);
-  });
-
+describe('mypage pure helpers', () => {
   it('maps tracking steps from the selected order status', () => {
     expect(getTrackingProgressIndex('paid')).toBe(0);
     expect(getTrackingProgressIndex('preparing')).toBe(1);

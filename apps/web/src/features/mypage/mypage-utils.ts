@@ -1,12 +1,5 @@
 import type { Coupon, OrderLine, OrderStatus } from '@eum/api/types';
 
-export type MyPageApiMode = 'mock' | 'real';
-
-/** API mode alone determines whether presentation-only layout rows may appear. */
-export function shouldShowPresentationRows(mode: MyPageApiMode) {
-  return mode === 'mock';
-}
-
 /** Maps the available order status to the closest step in the tracking display. */
 export function getTrackingProgressIndex(status: OrderStatus) {
   const indexByStatus: Record<OrderStatus, number> = {
@@ -27,7 +20,7 @@ export function clampReturnQuantity(quantity: number, orderQuantity: number) {
   return Math.min(maximum, Math.max(1, Math.trunc(quantity)));
 }
 
-/** Sums selected fixture order lines using their requested return quantity when provided. */
+/** Sums selected order lines using their requested return quantity when provided. */
 export function calculateSelectedOrderAmount(
   lines: readonly OrderLine[],
   selectedLineIds: readonly string[],

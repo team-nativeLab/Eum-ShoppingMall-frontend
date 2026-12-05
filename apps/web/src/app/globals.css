@@ -79,11 +79,6 @@
   }
 }
 
-/* MyPage keeps the demo note available to screen readers without shifting the Figma layout. */
-body:has(#main-content [data-mypage-shell]) [data-demo-banner-visual] {
-  display: none;
-}
-
 /* The fixed desktop category launcher needs a matching content gutter; keep full-bleed section backgrounds intact. */
 @media (min-width: 64rem) {
   body:has([data-menu-trigger-location='global']) main .page-container {

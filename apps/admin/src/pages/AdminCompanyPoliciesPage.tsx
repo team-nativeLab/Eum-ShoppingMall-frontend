@@ -37,9 +37,6 @@ const EMPTY_COMPANY: CompanyInfo = {
 
 /** 회사 정보와 Web 공개 문서를 관리합니다. */
 export function AdminCompanyPoliciesPage() {
-  const isRealMode =
-    import.meta.env.VITE_API_MODE === 'real' ||
-    (import.meta.env.VITE_API_MODE !== 'mock' && import.meta.env.PROD);
   const queryClient = useQueryClient();
   const [company, setCompany] = useState<CompanyInfo | null>(null);
   const [legalDraft, setLegalDraft] = useState<{
@@ -93,19 +90,13 @@ export function AdminCompanyPoliciesPage() {
         await getShopApi()
       ).company.saveAdminInfo({
         ...companyValue,
-        ...(isRealMode
-          ? { customerCenterTel: companyValue.customerCenterTel?.trim() || null }
-          : {}),
+        customerCenterTel: companyValue.customerCenterTel?.trim() || null,
       });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin', 'company-info'] }),
         queryClient.invalidateQueries({ queryKey: ['company', 'info'] }),
       ]);
-      setMessage(
-        isRealMode
-          ? '회사·고객센터 정보를 서버 API에 저장했습니다.'
-          : '회사·고객센터 정보를 목 API에 저장했습니다. 같은 mock API 인스턴스를 사용하는 Web 푸터·문의 연락처에서 다시 조회됩니다.',
-      );
+      setMessage('회사·고객센터 정보를 서버 API에 저장했습니다.');
     } catch (error) {
       setMessage(getAdminMutationErrorMessage(error, '회사 정보', '저장'));
     } finally {
@@ -127,11 +118,7 @@ export function AdminCompanyPoliciesPage() {
         queryClient.invalidateQueries({ queryKey: ['admin', 'legal-documents'] }),
         queryClient.invalidateQueries({ queryKey: ['legal-document', documentId] }),
       ]);
-      setMessage(
-        isRealMode
-          ? '정책 문서를 서버 API에 저장했습니다.'
-          : '정책 문서를 목 API에 저장했습니다. 공개 상태면 Web 문서 페이지가 같은 mock API 인스턴스에서 다시 조회합니다.',
-      );
+      setMessage('정책 문서를 서버 API에 저장했습니다.');
     } catch (error) {
       if (
         error instanceof Error &&

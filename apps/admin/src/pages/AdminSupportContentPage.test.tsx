@@ -40,64 +40,30 @@ describe('Admin notice and FAQ filters', () => {
     mocks.getAdminApiConfig.mockReturnValue({ mode: 'mock' });
   });
 
-  it('compares notice schedule dates and new notice dates by the local calendar day', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-10-26T03:00:00.000Z'));
-    const notices: AdminNotice[] = [
-      {
-        id: 'notice-scheduled',
-        title: '예약 공지',
-        body: '내일 게시합니다.',
-        isPinned: false,
-        isVisible: true,
-        sortOrder: 1,
-        publishedAt: '2026-10-26T15:00:00.000Z',
-      },
-      {
-        id: 'notice-published',
-        title: '오늘 공지',
-        body: '오늘 게시합니다.',
-        isPinned: false,
-        isVisible: true,
-        sortOrder: 2,
-        publishedAt: '2026-10-25T15:00:00.000Z',
-      },
-    ];
-    const saveAdmin = vi.fn(async (input: Omit<AdminNotice, 'id'> & { id?: string }) => input);
+  it('does not expose the mock-only reserved-publication filter or date input', async () => {
+    const notice: AdminNotice = {
+      id: 'notice-real',
+      title: '서버 공지',
+      body: '서버에서 받은 공지입니다.',
+      isPinned: false,
+      isVisible: true,
+      sortOrder: 1,
+    };
     mocks.getShopApi.mockResolvedValue({
       notices: {
-        adminList: vi.fn(async () => notices),
-        adminListPage: vi.fn(async (params) => toAdminPage(notices, params)),
-        saveAdmin,
+        adminListPage: vi.fn(async (params) => toAdminPage([notice], params)),
+        saveAdmin: vi.fn(),
         deleteAdmin: vi.fn(),
       },
     });
-    const rendered = renderPage(<AdminNoticesPage />);
+    renderPage(<AdminNoticesPage />);
 
-    try {
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1);
-      });
-      fireEvent.click(screen.getByRole('button', { name: /예약\s*1/ }));
-      expect(screen.getByText('예약 공지')).toBeInTheDocument();
-      expect(screen.queryByText('오늘 공지')).not.toBeInTheDocument();
-
-      fireEvent.click(screen.getByRole('button', { name: '새로 등록' }));
-      expect(screen.getByLabelText('게시일')).toHaveValue('2026-10-26');
-      fireEvent.change(screen.getByLabelText('제목'), { target: { value: '신규 공지' } });
-      fireEvent.change(screen.getByLabelText('본문'), { target: { value: '본문' } });
-      fireEvent.click(screen.getByRole('button', { name: '저장' }));
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-      expect(saveAdmin).toHaveBeenCalledWith(
-        expect.objectContaining({ publishedAt: '2026-10-25T15:00:00.000Z' }),
-      );
-    } finally {
-      rendered.unmount();
-      vi.useRealTimers();
-    }
+    expect(await screen.findByText('서버 공지')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /예약/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('게시일')).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/예약 게시 날짜와 예약 필터는 API에서 제공하지 않습니다/),
+    ).toBeInTheDocument();
   });
 
   it('can select a FAQ category literally named 전체 separately from the all category', async () => {
@@ -322,7 +288,7 @@ describe('Admin notice and FAQ filters', () => {
 
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent(
-        '선택한 공지 1건을 게시했고 1건은 실패했습니다. 목 API 목록을 다시 확인했습니다.',
+        '선택한 공지 1건을 게시했고 1건은 실패했습니다. 서버 목록을 다시 확인했습니다.',
       ),
     );
     expect(saveCalls).toEqual(['notice-success', 'notice-failure']);
@@ -372,7 +338,7 @@ describe('Admin notice and FAQ filters', () => {
 
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent(
-        '선택한 공지 1건을 숨김했습니다. 목 API 목록을 다시 확인했습니다.',
+        '선택한 공지 1건을 숨김했습니다. 서버 목록을 다시 확인했습니다.',
       ),
     );
     expect(saveAdmin).toHaveBeenCalledTimes(1);
@@ -420,7 +386,7 @@ describe('Admin notice and FAQ filters', () => {
     expect(adminList).toHaveBeenCalledTimes(2);
   });
 
-  it('blocks publishing a future scheduled notice while allowing it to be hidden', async () => {
+  it('ignores unsupported scheduled publication metadata when publishing an existing notice', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-10-26T12:00:00.000Z'));
     const scheduledNotice: AdminNotice = {
@@ -451,27 +417,19 @@ describe('Admin notice and FAQ filters', () => {
       fireEvent.click(screen.getByRole('checkbox', { name: '예약 공지 선택' }));
 
       const publishButton = screen.getByRole('button', { name: '게시' });
-      expect(publishButton).toBeDisabled();
-      expect(
-        screen.getByText('예약 공지는 게시 시각 전까지 공개할 수 없습니다.'),
-      ).toBeInTheDocument();
-      expect(saveAdmin).not.toHaveBeenCalled();
-
-      const hideButton = screen.getByRole('button', { name: '숨김' });
-      expect(hideButton).toBeEnabled();
-      fireEvent.click(hideButton);
+      expect(publishButton).toBeEnabled();
+      fireEvent.click(publishButton);
 
       await waitFor(() =>
         expect(screen.getByRole('status')).toHaveTextContent(
-          '선택한 공지 1건을 숨김했습니다. 목 API 목록을 다시 확인했습니다.',
+          '선택한 공지 1건을 게시했습니다. 서버 목록을 다시 확인했습니다.',
         ),
       );
       expect(saveAdmin).toHaveBeenCalledTimes(1);
       expect(saveAdmin).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 'notice-scheduled',
-          isVisible: false,
-          publishedAt: '2026-10-27T00:00:00.000Z',
+          isVisible: true,
         }),
       );
     } finally {
@@ -480,7 +438,7 @@ describe('Admin notice and FAQ filters', () => {
     }
   });
 
-  it('enables bulk publishing when the selected notice reaches its scheduled time', async () => {
+  it('publishes immediately because the API has no scheduled-publication contract', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-26T12:00:00.000Z'));
     const scheduledNotice: AdminNotice = {
@@ -517,35 +475,20 @@ describe('Admin notice and FAQ filters', () => {
       fireEvent.click(scheduledNoticeCheckbox);
 
       const publishButton = screen.getByRole('button', { name: '게시' });
-      expect(publishButton).toBeDisabled();
-      expect(saveAdmin).not.toHaveBeenCalled();
-      expect(vi.getTimerCount()).toBeGreaterThan(0);
-
-      fireEvent.click(scheduledNoticeCheckbox);
-      expect(vi.getTimerCount()).toBe(0);
-      fireEvent.click(scheduledNoticeCheckbox);
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(12 * 60 * 60 * 1000);
-      });
-
-      const enabledPublishButton = screen.getByRole('button', { name: '게시' });
-      expect(enabledPublishButton).toBeEnabled();
-      expect(screen.queryByText('예약 공지는 게시 시각 전까지 공개할 수 없습니다.')).toBeNull();
-      fireEvent.click(enabledPublishButton);
+      expect(publishButton).toBeEnabled();
+      fireEvent.click(publishButton);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
       });
 
       expect(screen.getByRole('status')).toHaveTextContent(
-        '선택한 공지 1건을 게시했습니다. 목 API 목록을 다시 확인했습니다.',
+        '선택한 공지 1건을 게시했습니다. 서버 목록을 다시 확인했습니다.',
       );
       expect(saveAdmin).toHaveBeenCalledTimes(1);
       expect(saveAdmin).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 'notice-scheduled-boundary',
           isVisible: true,
-          publishedAt: '2026-10-27T00:00:00.000Z',
         }),
       );
     } finally {

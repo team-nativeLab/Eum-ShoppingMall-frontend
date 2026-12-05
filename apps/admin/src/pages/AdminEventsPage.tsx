@@ -45,9 +45,6 @@ export function AdminEventsPage() {
   const isNew = location.pathname.endsWith('/new');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const isRealMode =
-    import.meta.env.VITE_API_MODE === 'real' ||
-    (import.meta.env.VITE_API_MODE !== 'mock' && import.meta.env.PROD);
   const editing = Boolean(eventId && !isNew);
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
@@ -109,9 +106,7 @@ export function AdminEventsPage() {
           return { heading: heading.trim(), body: bodyParts.join('|').trim() };
         })
         .filter((section) => section.heading && section.body),
-      status: isRealMode
-        ? (event?.status ?? draft.status)
-        : (String(form.get('status') ?? draft.status) as AdminShopEventInput['status']),
+      status: event?.status ?? draft.status,
       sortOrder: Number(form.get('sortOrder') ?? draft.sortOrder) || 0,
       isVisible: form.get('isVisible') === 'on',
     };
@@ -124,7 +119,7 @@ export function AdminEventsPage() {
         queryClient.invalidateQueries({ queryKey: ['events'] }),
         queryClient.invalidateQueries({ queryKey: ['home', 'content'] }),
       ]);
-      setMessage(`이벤트를 ${isRealMode ? '서버 API' : '목 API'}에 저장했습니다.`);
+      setMessage('서버 API에 이벤트를 저장했습니다.');
       navigate('/events');
     } catch (error) {
       setMessage(getAdminMutationErrorMessage(error, '이벤트', '저장'));
@@ -143,9 +138,7 @@ export function AdminEventsPage() {
         queryClient.invalidateQueries({ queryKey: eventQueryKey }),
         queryClient.invalidateQueries({ queryKey: ['events'] }),
       ]);
-      setMessage(
-        `${deleteTarget.title} 이벤트를 ${isRealMode ? '서버 API' : '목 API'}에서 삭제했습니다.`,
-      );
+      setMessage(`${deleteTarget.title} 이벤트를 서버 API에서 삭제했습니다.`);
     } catch (error) {
       setMessage(getAdminMutationErrorMessage(error, '이벤트', '삭제'));
     } finally {
@@ -290,37 +283,22 @@ export function AdminEventsPage() {
                       className="h-40 rounded-8 border border-line-control px-12"
                     />
                   </label>
-                  {isRealMode ? (
-                    <div className="grid gap-4 text-label-s">
-                      진행 상태
-                      {event ? (
-                        <p className="h-40 rounded-8 border border-line bg-surface px-12 py-10 text-body-s">
-                          {event.status === 'ongoing'
-                            ? '진행중'
-                            : event.status === 'upcoming'
-                              ? '예정'
-                              : '종료'}
-                        </p>
-                      ) : (
-                        <p className="rounded-8 border border-line bg-surface px-12 py-10 text-body-s text-text-3">
-                          시작일·종료일을 기준으로 서버에서 자동 계산됩니다.
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    <label className="grid gap-4 text-label-s">
-                      진행 상태
-                      <AdminSelect
-                        name="status"
-                        defaultValue={draft.status}
-                        className="h-40 rounded-8 border border-line-control px-12"
-                      >
-                        <option value="upcoming">예정</option>
-                        <option value="ongoing">진행중</option>
-                        <option value="ended">종료</option>
-                      </AdminSelect>
-                    </label>
-                  )}
+                  <div className="grid gap-4 text-label-s">
+                    진행 상태
+                    {event ? (
+                      <p className="h-40 rounded-8 border border-line bg-surface px-12 py-10 text-body-s">
+                        {event.status === 'ongoing'
+                          ? '진행중'
+                          : event.status === 'upcoming'
+                            ? '예정'
+                            : '종료'}
+                      </p>
+                    ) : (
+                      <p className="rounded-8 border border-line bg-surface px-12 py-10 text-body-s text-text-3">
+                        시작일·종료일을 기준으로 서버에서 자동 계산됩니다.
+                      </p>
+                    )}
+                  </div>
                   <label className="flex items-center gap-8 border-t border-line pt-12 text-label-s">
                     <input name="isVisible" type="checkbox" defaultChecked={draft.isVisible} />
                     웹에 노출
@@ -423,9 +401,7 @@ export function AdminEventsPage() {
           }}
           title="이벤트 삭제"
           description={
-            deleteTarget
-              ? `${deleteTarget.title} 이벤트를 ${isRealMode ? '서버 API' : '목 API'}에서 삭제할까요?`
-              : undefined
+            deleteTarget ? `${deleteTarget.title} 이벤트를 서버 API에서 삭제할까요?` : undefined
           }
           actions={
             <>

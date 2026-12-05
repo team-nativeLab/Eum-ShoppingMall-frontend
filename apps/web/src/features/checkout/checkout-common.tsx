@@ -11,9 +11,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { PageContainer } from '@/components/page-container';
 import { useCartActions, useCartStatus } from '@/features/cart/cart-context';
-import { calculateCheckoutAmounts, getCouponDiscount } from './checkout-utils';
 import { useCheckout } from './checkout-context';
-import { getWebApiConfig } from '@/lib/api-config';
 
 export function CheckoutPageTitle({ children }: { children: ReactNode }) {
   const { isOrderPending: isCheckoutPending } = useCheckout();
@@ -57,7 +55,7 @@ export function CheckoutSection({
   );
 }
 
-export function MockOnlyNotice({ children }: { children: ReactNode }) {
+export function CheckoutNotice({ children }: { children: ReactNode }) {
   return (
     <p className="flex items-start gap-8 rounded-12 bg-warning-tint px-16 py-12 text-body-s text-warning">
       <Icon icon={CircleAlert} size={20} className="mt-1 shrink-0" />
@@ -69,10 +67,7 @@ export function MockOnlyNotice({ children }: { children: ReactNode }) {
 export function CheckoutOrderSummary({
   cartItems,
   selectedCartItemIds,
-  options,
-  coupon,
   serverPreview,
-  pointsToUse = 0,
   showPointsRow = true,
   amountsStatus = 'ready',
   buttonLabel,
@@ -95,28 +90,16 @@ export function CheckoutOrderSummary({
   onSubmit?: () => void;
   caption: string;
 }) {
-  const localAmounts = calculateCheckoutAmounts({
-    cartItems,
-    selectedCartItemIds,
-    options,
-    coupon,
-    pointsToUse,
-  });
-  const isRealMode = getWebApiConfig().mode === 'real';
-  const hasAuthoritativeAmounts = !isRealMode || Boolean(serverPreview);
   const amounts = serverPreview
     ? {
         productTotal: serverPreview.itemAmount,
-        discountTotal: serverPreview.discountAmount,
         pointsUsed: serverPreview.pointsUsed,
         shippingFee: serverPreview.shippingFee,
         paymentTotal: serverPreview.totalAmount,
       }
-    : localAmounts;
+    : null;
   const selectedCount = cartItems.filter((item) => selectedCartItemIds.includes(item.id)).length;
-  const couponDiscount =
-    serverPreview?.discountAmount ??
-    (isRealMode ? null : coupon ? getCouponDiscount(coupon, amounts.productTotal) : 0);
+  const couponDiscount = serverPreview?.discountAmount ?? null;
   const unresolvedAmountLabel = amountsStatus === 'loading' ? '확인 중' : '확인 필요';
   return (
     <aside className="h-fit rounded-12 border border-line bg-bg-subtle p-24 lg:sticky lg:top-96">
@@ -124,24 +107,24 @@ export function CheckoutOrderSummary({
       <dl className="mt-20 flex flex-col gap-12">
         <MoneyRow
           label="상품금액"
-          amount={hasAuthoritativeAmounts ? amounts.productTotal : null}
+          amount={amounts?.productTotal ?? null}
           unavailableLabel={unresolvedAmountLabel}
         />
         <MoneyRow
           label="할인"
-          amount={hasAuthoritativeAmounts && couponDiscount !== null ? -couponDiscount : null}
+          amount={couponDiscount === null ? null : -couponDiscount}
           unavailableLabel={unresolvedAmountLabel}
         />
         {showPointsRow ? (
           <MoneyRow
             label="적립금"
-            amount={hasAuthoritativeAmounts ? -amounts.pointsUsed : null}
+            amount={amounts ? -amounts.pointsUsed : null}
             unavailableLabel={unresolvedAmountLabel}
           />
         ) : null}
         <MoneyRow
           label="배송비"
-          amount={amountsStatus === 'ready' && hasAuthoritativeAmounts ? amounts.shippingFee : null}
+          amount={amountsStatus === 'ready' ? (amounts?.shippingFee ?? null) : null}
           unavailableLabel={unresolvedAmountLabel}
         />
       </dl>
@@ -151,7 +134,7 @@ export function CheckoutOrderSummary({
           {buttonLabel.includes('결제') ? '최종 결제금액' : '결제예정금액'}
         </span>
         <strong className="text-price-l">
-          {amountsStatus === 'ready' && hasAuthoritativeAmounts
+          {amountsStatus === 'ready' && amounts
             ? formatKrw(amounts.paymentTotal)
             : unresolvedAmountLabel}
         </strong>

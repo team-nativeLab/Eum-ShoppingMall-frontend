@@ -36,7 +36,7 @@ export function AdminBrandsPage() {
         queryClient.invalidateQueries({ queryKey: ['admin', 'brands'] }),
         queryClient.invalidateQueries({ queryKey: ['brands'] }),
       ]);
-      setMessage(`${brand.name} 브랜드를 목 API에 저장했습니다.`);
+      setMessage(`${brand.name} 브랜드를 서버에 저장했습니다.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '브랜드를 저장하지 못했습니다.');
     }
@@ -204,7 +204,7 @@ export function AdminBrandsPage() {
                     queryClient.invalidateQueries({ queryKey: ['admin', 'brands'] }),
                     queryClient.invalidateQueries({ queryKey: ['brands'] }),
                   ]);
-                  setMessage(`${deleteTarget.name} 브랜드를 목 API에서 삭제했습니다.`);
+                  setMessage(`${deleteTarget.name} 브랜드를 서버에서 삭제했습니다.`);
                 } catch (error) {
                   setMessage(
                     error instanceof Error ? error.message : '브랜드를 삭제하지 못했습니다.',

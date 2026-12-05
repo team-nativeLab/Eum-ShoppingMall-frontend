@@ -330,7 +330,6 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
         }, 500);
         window.addEventListener('message', handleMessage);
         void startSocialOAuth({
-          mode: 'real',
           provider,
           clientId,
           redirectUri,

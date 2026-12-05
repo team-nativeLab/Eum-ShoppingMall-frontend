@@ -63,7 +63,7 @@ describe('AdminBrandFormPage 이미지 경계', () => {
       'src',
       brandFixture.logoUrl,
     );
-    expect(screen.getByText(/서버 업로드 API로 전송됩니다/)).toBeInTheDocument();
+    expect(screen.getByText(/파일 선택 후 서버 API로 전송됩니다/)).toBeInTheDocument();
     await user.clear(screen.getByRole('textbox', { name: '로고 이미지 URL' }));
     await user.type(
       screen.getByRole('textbox', { name: '로고 이미지 URL' }),
@@ -82,7 +82,7 @@ describe('AdminBrandFormPage 이미지 경계', () => {
       'src',
       expect.stringMatching(/^data:image\/png;base64,/),
     );
-    expect(await screen.findByRole('status')).toHaveTextContent('서버 업로드 API');
+    expect(await screen.findByRole('status')).toHaveTextContent('저장 시 서버 API로 전송됩니다.');
   });
 
   it('real mode는 API 업로드 허용 타입과 5MB 경계를 적용한다', async () => {
@@ -122,7 +122,7 @@ describe('AdminBrandFormPage 이미지 경계', () => {
     );
   });
 
-  it('mock mode에서는 기존 수동 이미지 URL 미리보기를 유지한다', async () => {
+  it('수동 URL 입력은 미리보기에 사용하지 않고 서버 응답 이미지 또는 파일 미리보기만 사용한다', async () => {
     const user = userEvent.setup();
     renderBrandForm();
     await screen.findByRole('img', { name: '브랜드 로고 미리보기' });
@@ -130,11 +130,8 @@ describe('AdminBrandFormPage 이미지 경계', () => {
     await user.clear(logoInput);
     await user.type(logoInput, 'https://example.test/mock-logo.png');
 
-    expect(screen.getByRole('img', { name: '브랜드 로고 미리보기' })).toHaveAttribute(
-      'src',
-      'https://example.test/mock-logo.png',
-    );
-    expect(screen.getByText(/목 데이터에 보관됩니다/)).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: '브랜드 로고 미리보기' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/목 데이터에 보관됩니다/)).not.toBeInTheDocument();
   });
 
   it('real mode 신규 등록에서 빈 로고 URL과 정렬 순서 0을 저장한다', async () => {
@@ -196,19 +193,20 @@ describe('AdminBrandFormPage 이미지 경계', () => {
     expect(saveAdmin).not.toHaveBeenCalled();
   });
 
-  it('mock mode에서는 빈 로고 검증과 기존 정렬 입력 범위를 유지한다', async () => {
+  it('실제 등록 계약에서 빈 로고를 저장하고 정렬 순서 범위를 검증한다', async () => {
     const user = userEvent.setup();
     renderBrandForm('/brands/new');
     await user.type(await screen.findByRole('textbox', { name: /브랜드명/ }), '새 브랜드');
     await user.type(screen.getByRole('textbox', { name: /한 줄 소개/ }), '새 브랜드 소개');
     const sortOrderInput = screen.getByRole('spinbutton', { name: '정렬 순서' });
-    expect(sortOrderInput).not.toHaveAttribute('min');
-    expect(sortOrderInput).not.toHaveAttribute('max');
-    expect(sortOrderInput).not.toHaveAttribute('step');
+    expect(sortOrderInput).toHaveAttribute('min', '0');
+    expect(sortOrderInput).toHaveAttribute('max', '9999');
+    expect(sortOrderInput).toHaveAttribute('step', '1');
 
     await user.click(screen.getByRole('button', { name: '저장' }));
 
-    expect(await screen.findByRole('status')).toHaveTextContent('브랜드 로고 URL을 입력하거나');
-    expect(saveAdmin).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(saveAdmin).toHaveBeenCalledWith(expect.objectContaining({ logoUrl: '' })),
+    );
   });
 });

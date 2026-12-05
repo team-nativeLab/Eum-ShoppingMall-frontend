@@ -9,7 +9,7 @@ import {
 } from './mock-auth';
 import { mockAdminUsers, mockMembers } from './mock/members';
 import { buildMockConfig } from './test-fixtures';
-import { createMockUnifiedAuth } from './unified-auth';
+import { createMockUnifiedAuth } from './mock-unified-auth';
 
 const sampleMember = mockMembers[0]!;
 const sampleAdmin = mockAdminUsers[0]!;

@@ -2,7 +2,6 @@ import type {
   Address,
   CheckoutOptions,
   Coupon,
-  CreateOrderInput,
   Member,
   OrderReceipt,
   Product,
@@ -10,24 +9,19 @@ import type {
   ServerCart,
   OrderPreview,
 } from '@eum/api/types';
-import type { ApiConfig } from '@eum/api/config';
+import type { MockApiConfig } from '@eum/api/config';
 import { ApiError } from '@eum/api/errors';
-import { createMockApi } from '@eum/api/mock-api';
+import { createMockApi } from '@eum/api/testing/mock-api';
 import type { ShopApi } from '@eum/api/shop-api';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { MemberSessionProvider, useMemberSession } from '@/features/auth/member-session';
 import { CartProvider, useCart } from '@/features/cart/cart-context';
-import {
-  CART_STORAGE_KEY,
-  parseStoredCart,
-  serializeCart,
-  writePendingOrderedCartCleanup,
-} from '@/features/cart/cart-storage';
 import { getShopApi } from '@/lib/shop-api';
+import { CART_STORAGE_KEY, parseStoredCart, serializeCart } from '@/features/cart/cart-storage';
 import { queryKeys } from '@eum/api/query-keys';
 import {
   ACCEPTED_ORDER_NOTICE_STORAGE_PREFIX,
@@ -50,15 +44,21 @@ import { PaymentPageView } from './payment-page';
 import { ShippingPageView } from './shipping-page';
 import { useRemoteAreaQuery } from './use-checkout-queries';
 
+type CheckoutOrderInput = Parameters<ShopApi['orders']['createFromCheckout']>[0];
+type CheckoutOrderOptions = Parameters<ShopApi['orders']['createFromCheckout']>[2];
+type CheckoutOrderHandler = (
+  input: CheckoutOrderInput,
+  idempotencyKey: string,
+  options?: CheckoutOrderOptions,
+) => Promise<OrderReceipt>;
+
 const apiMocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   getShopApi: vi.fn(),
   routerPush: vi.fn(),
-  apiMode: 'mock',
 }));
 
 vi.mock('@/lib/shop-api', () => ({ getShopApi: apiMocks.getShopApi }));
-vi.mock('@/lib/api-config', () => ({ getWebApiConfig: () => ({ mode: apiMocks.apiMode }) }));
 vi.mock('@/lib/member-auth', () => ({
   getMemberAuth: async () => ({ getCurrentUser: apiMocks.getCurrentUser }),
 }));
@@ -95,7 +95,7 @@ vi.mock('./checkout-context', async (importOriginal) => {
 });
 
 const product: Product = {
-  id: 'payment-test-product',
+  id: '1',
   name: '테스트 상품',
   brand: '테스트 브랜드',
   categoryId: 'test-category',
@@ -108,6 +108,15 @@ const product: Product = {
   modelName: null,
   images: [],
   options: [],
+  skus: [
+    {
+      id: '123',
+      optionLabels: [],
+      priceDelta: 0,
+      isAvailable: true,
+      imageUrl: null,
+    },
+  ],
   specifications: [],
   certifications: [],
   shipping: {
@@ -126,6 +135,7 @@ const product: Product = {
 
 const productWithOption: Product = {
   ...product,
+  id: '2',
   skus: [
     {
       id: '123',
@@ -226,41 +236,54 @@ const orderPreview: OrderPreview = {
   maxUsablePoints: 0,
 };
 
-const productById = new Map([[product.id, product]]);
+const PAYMENT_INTEGRATION_NOTICE = '결제 수단 선택과 승인은 결제 연동 후 진행할 수 있습니다.';
+
+const productById = new Map([
+  [product.id, product],
+  [productWithOption.id, productWithOption],
+]);
+let activeServerCart = serverCart;
 
 function configureApi({
   getOptions = async () => checkoutOptions,
   listCoupons = async () => [],
-  createOrder = vi.fn(async (_input: CreateOrderInput) => receipt),
-  productResponses = productById,
+  listCheckoutAvailable = async () => [],
+  productResponses,
   listAddresses = async () => [shippingAddress],
   previewOrder = async () => orderPreview,
-  createFromCheckout = vi.fn(async () => receipt),
+  createFromCheckout = vi.fn(
+    async (_input: CheckoutOrderInput, _idempotencyKey: string, _options?: CheckoutOrderOptions) =>
+      receipt,
+  ),
 }: {
   getOptions?: () => Promise<CheckoutOptions>;
   listCoupons?: () => Promise<Coupon[]>;
-  createOrder?: (input: CreateOrderInput) => Promise<OrderReceipt>;
+  listCheckoutAvailable?: () => Promise<Coupon[]>;
   productResponses?: ReadonlyMap<string, Product>;
   listAddresses?: () => Promise<Address[]>;
   previewOrder?: () => Promise<OrderPreview>;
-  createFromCheckout?: (input: unknown, key: string) => Promise<OrderReceipt>;
+  createFromCheckout?: ShopApi['orders']['createFromCheckout'];
 } = {}) {
+  const resolvedProductResponses = new Map(productById);
+  productResponses?.forEach((response, productId) => {
+    resolvedProductResponses.set(productId, response);
+  });
   const shopApi = {
-    cart: { get: async () => serverCart },
+    cart: { get: async () => activeServerCart },
     checkout: { getOptions, preview: previewOrder },
-    coupons: { list: listCoupons, listCheckoutAvailable: async () => [] },
-    orders: { create: createOrder, createFromCheckout },
+    coupons: { list: listCoupons, listCheckoutAvailable },
+    orders: { create: vi.fn(async () => receipt), createFromCheckout },
     addresses: { list: listAddresses },
     products: {
       getDetailById: async (productId: string): Promise<ProductDetailItem> => {
-        const foundProduct = productResponses.get(productId);
+        const foundProduct = resolvedProductResponses.get(productId);
         if (!foundProduct) throw new Error(`Unknown product: ${productId}`);
         return foundProduct;
       },
     },
   } as unknown as ShopApi;
   vi.mocked(getShopApi).mockResolvedValue(shopApi);
-  return createOrder;
+  return createFromCheckout as Mock<CheckoutOrderHandler>;
 }
 
 function CheckoutTestHarness({ includeShippingPage = false }: { includeShippingPage?: boolean }) {
@@ -306,10 +329,6 @@ function CheckoutStateObserver() {
   const checkout = useCheckout();
   return (
     <>
-      <output data-testid="saved-payment-method">{checkout.paymentMethod}</output>
-      <output data-testid="completed-payment-method">
-        {checkout.receipt?.paymentMethod ?? ''}
-      </output>
       <output data-testid="completed-shipping-address">
         {checkout.receipt?.shippingAddress.address1 ?? ''}
       </output>
@@ -353,32 +372,47 @@ function renderPaymentPage(includeShippingPage = false) {
   );
 }
 
-function savePaymentCart(quantity = 1) {
-  window.localStorage.setItem(
-    CART_STORAGE_KEY,
-    serializeCart([{ productId: product.id, quantity, optionId: null, optionLabel: null }]),
-  );
+async function expectPaymentIntegrationNotice() {
+  expect(await screen.findByText(PAYMENT_INTEGRATION_NOTICE)).toBeInTheDocument();
+  expect(
+    screen.queryByRole('radio', { name: /계좌 이체|가상계좌|신용카드/ }),
+  ).not.toBeInTheDocument();
+}
+
+function saveServerCartSelection(quantity = 1) {
+  const itemAmount = 18_000 * quantity;
+  activeServerCart = {
+    ...serverCart,
+    items: serverCart.items.map((item) => ({
+      ...item,
+      quantity,
+      amount: item.price === null ? null : item.price * quantity,
+    })),
+    itemAmount,
+    paymentAmount: itemAmount + serverCart.shippingFee,
+    totalAmount: itemAmount + serverCart.shippingFee,
+  };
   window.sessionStorage.setItem(
     CHECKOUT_SELECTION_STORAGE_KEY,
     JSON.stringify({
       version: 1,
-      cartItemIds: [`cart-${product.id}-default`],
+      cartItemIds: [`server-cart-${serverCart.items[0]?.skuId}`],
       selectionMode: 'explicit',
       checkoutStarted: true,
     }),
   );
 }
 
-function saveServerPaymentCart() {
-  window.sessionStorage.setItem(
-    CHECKOUT_SELECTION_STORAGE_KEY,
-    JSON.stringify({
-      version: 1,
-      cartItemIds: ['server-cart-123'],
-      selectionMode: 'explicit',
-      checkoutStarted: true,
-    }),
+function savePaymentCart(quantity = 1) {
+  saveServerCartSelection(quantity);
+  window.localStorage.setItem(
+    CART_STORAGE_KEY,
+    serializeCart([{ productId: product.id, quantity, optionId: null, optionLabel: null }]),
   );
+}
+
+function saveServerPaymentCart() {
+  saveServerCartSelection();
 }
 
 function saveDirectPaymentIntent() {
@@ -407,7 +441,7 @@ function saveDirectPaymentIntent() {
 }
 
 beforeEach(() => {
-  apiMocks.apiMode = 'mock';
+  activeServerCart = serverCart;
   window.localStorage.clear();
   window.sessionStorage.clear();
   resetOrderRetryMemoryForTests();
@@ -421,15 +455,16 @@ afterEach(() => {
 });
 
 describe('PaymentPageView', () => {
-  it('비회원에게 결제 UI 구조와 로그인 안내를 보여 주고 이전 회원 배송정보는 숨깁니다', async () => {
+  it('비회원 결제 시 개인정보를 숨기고 로그인으로 안내합니다', async () => {
     savePaymentCart();
     apiMocks.getCurrentUser.mockResolvedValue(null);
     renderPaymentPage(true);
 
     expect(
-      await screen.findByText(/비회원도 결제 화면 구성을 확인할 수 있습니다/),
+      await screen.findByText(
+        '쿠폰·적립금·주문자 정보 확인과 주문 접수는 로그인 후 이용할 수 있습니다.',
+      ),
     ).toBeInTheDocument();
-    expect(screen.getByText('배송지 정보는 로그인 후 확인할 수 있습니다.')).toBeInTheDocument();
     expect(
       screen
         .getAllByRole('link', { name: '로그인' })
@@ -439,15 +474,10 @@ describe('PaymentPageView', () => {
     ).toBe(true);
     expect(screen.queryByText(member.name)).not.toBeInTheDocument();
     expect(screen.queryByText('테스트 주소')).not.toBeInTheDocument();
-    expect(
-      screen
-        .getAllByRole('button', { name: /주문 접수하기/ })
-        .every((button) => button.hasAttribute('disabled')),
-    ).toBe(true);
+    expect(screen.queryByRole('button', { name: /주문 접수하기/ })).not.toBeInTheDocument();
   });
 
   it('real preview가 실패하면 요약 금액을 로컬 계산으로 대신하지 않고 주문을 막습니다', async () => {
-    apiMocks.apiMode = 'real';
     saveServerPaymentCart();
     configureApi({
       previewOrder: async () => {
@@ -464,7 +494,6 @@ describe('PaymentPageView', () => {
 
   it('회원 전환 후 마운트된 배송 입력에 이전 회원 정보가 남지 않습니다', async () => {
     const user = userEvent.setup();
-    apiMocks.apiMode = 'real';
     saveServerPaymentCart();
     const memberBAddress: Address = {
       ...shippingAddress,
@@ -524,7 +553,6 @@ describe('PaymentPageView', () => {
   });
 
   it('real 모드에서 비활성 쿠폰 조회의 pending 상태가 결제 화면을 막지 않습니다', async () => {
-    apiMocks.apiMode = 'real';
     saveServerPaymentCart();
     renderPaymentPage();
 
@@ -533,7 +561,7 @@ describe('PaymentPageView', () => {
 
   it('회원 포인트 잔액이 없으면 입력과 전액 사용을 막고 0포인트로 주문한다', async () => {
     const user = userEvent.setup();
-    const createOrder = configureApi();
+    const createFromCheckout = configureApi();
     apiMocks.getCurrentUser.mockResolvedValue({
       id: 'real-buyer',
       email: 'buyer@example.test',
@@ -549,73 +577,66 @@ describe('PaymentPageView', () => {
     expect(screen.getByRole('button', { name: '전액 사용' })).toBeDisabled();
 
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
     await waitFor(() =>
-      expect(createOrder).toHaveBeenCalledWith(
+      expect(createFromCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ pointsToUse: 0 }),
+        expect.anything(),
         expect.anything(),
       ),
     );
   });
 
-  it('접수 확인 필요 기록이 있으면 결제 수단만 바꿔도 새 주문을 보내지 않는다', async () => {
+  it('접수 확인이 필요한 주문은 다시 제출해도 중복 전송하지 않는다', async () => {
     const user = userEvent.setup();
-    const createOrder = vi
-      .fn<(input: CreateOrderInput) => Promise<OrderReceipt>>()
+    const createFromCheckout = vi
+      .fn<CheckoutOrderHandler>()
       .mockRejectedValueOnce(new Error('Order creation failed'))
       .mockResolvedValueOnce(receipt);
     configureApi({
-      getOptions: async () => ({
-        ...checkoutOptions,
-        paymentMethods: [
-          { id: 'bankTransfer', label: '계좌 이체' },
-          { id: 'virtualAccount', label: '가상계좌' },
-        ],
-      }),
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
     await screen.findByRole('alert');
-    await user.click(screen.getByRole('radio', { name: '가상계좌' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '접수 여부를 확인할 주문이 있습니다. 주문 내역에서 먼저 확인해 주세요',
     );
-    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(createFromCheckout).toHaveBeenCalledTimes(1);
     expect(apiMocks.routerPush).not.toHaveBeenCalled();
   });
 
   it('서버로 가는 배송지 값이 바뀌면 새 Idempotency-Key를 쓴다', async () => {
     const user = userEvent.setup();
     // 접수 여부가 불명확한 실패 뒤에는 배송지 변경이 차단되므로(N1), 요청을 보내기 전 클라이언트 검증으로 확정 거절된 실패로 시작합니다.
-    const createOrder = vi
-      .fn<(input: CreateOrderInput) => Promise<OrderReceipt>>()
+    const createFromCheckout = vi
+      .fn<CheckoutOrderHandler>()
       .mockRejectedValueOnce(new ApiError('VALIDATION', '입력값을 확인해 주세요.'))
       .mockResolvedValueOnce(receipt);
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
     await screen.findByRole('alert');
     await user.click(screen.getByRole('button', { name: '테스트용 배송지 변경' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
     await waitFor(() => expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete'));
-    const firstKey = createOrder.mock.calls[0]?.[0].idempotencyKey;
-    const secondKey = createOrder.mock.calls[1]?.[0].idempotencyKey;
+    const firstKey = createFromCheckout.mock.calls[0]?.[1];
+    const secondKey = createFromCheckout.mock.calls[1]?.[1];
     expect(firstKey).toEqual(expect.any(String));
     expect(secondKey).toEqual(expect.any(String));
     expect(secondKey).not.toBe(firstKey);
@@ -623,26 +644,26 @@ describe('PaymentPageView', () => {
 
   it('배송 요청은 옵션 id 대신 문구로 주문 입력에 담는다', async () => {
     const user = userEvent.setup();
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => receipt);
     configureApi({
       getOptions: async () => ({
         ...checkoutOptions,
         deliveryRequests: [{ id: 'door', label: '문 앞에 놓아 주세요' }],
       }),
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('button', { name: '테스트용 배송지 변경' }));
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
-    await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
-    expect(createOrder.mock.calls[0]?.[0]).toMatchObject({
-      deliveryRequest: '문 앞에 놓아 주세요',
+    await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(1));
+    expect(createFromCheckout.mock.calls[0]?.[0]).toMatchObject({
+      delivery: { deliveryRequest: '문 앞에 놓아 주세요' },
     });
   });
 
@@ -651,51 +672,28 @@ describe('PaymentPageView', () => {
     const randomUUIDSpy = vi.spyOn(globalThis.crypto, 'randomUUID').mockImplementationOnce(() => {
       throw new Error('crypto unavailable');
     });
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => receipt);
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '주문을 완료하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.',
     );
     expect(screen.getByTestId('order-pending')).toHaveTextContent('false');
-    expect(createOrder).not.toHaveBeenCalled();
+    expect(createFromCheckout).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
     await waitFor(() => expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete'));
-    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(createFromCheckout).toHaveBeenCalledTimes(1);
     expect(randomUUIDSpy).toHaveBeenCalled();
-  });
-
-  it('현금영수증 소득공제용에는 식별 번호 입력이 없고, 지출증빙용에서만 사업자등록번호를 받는다', async () => {
-    const user = userEvent.setup();
-    savePaymentCart();
-    renderPaymentPage();
-
-    expect(await screen.findByRole('radio', { name: '소득공제용' })).toBeChecked();
-    expect(
-      screen.getByText('소득공제용은 결제 후 고객센터에서 발급 방법을 안내해 드립니다.'),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('textbox', { name: '휴대폰 번호' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('textbox', { name: '사업자등록번호' })).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole('radio', { name: '지출증빙용' }));
-    expect(screen.getByRole('textbox', { name: '사업자등록번호' })).toBeInTheDocument();
-    expect(
-      screen.queryByText('소득공제용은 결제 후 고객센터에서 발급 방법을 안내해 드립니다.'),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByRole('textbox', { name: '휴대폰 번호' })).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole('radio', { name: '신청 안 함' }));
-    expect(screen.queryByRole('textbox', { name: '사업자등록번호' })).not.toBeInTheDocument();
   });
 
   it('shows a session error instead of remaining in the pending-coupon skeleton', async () => {
@@ -708,31 +706,17 @@ describe('PaymentPageView', () => {
     expect(document.querySelector('[aria-busy="true"]')).toBeNull();
   });
 
-  it('shows the order-cleanup failure and blocks another payment until cleanup succeeds', async () => {
-    const createOrder = configureApi();
+  it('local cart storage does not replace server cart checkout', async () => {
+    const user = userEvent.setup();
+    const createFromCheckout = configureApi();
     savePaymentCart();
-    expect(
-      writePendingOrderedCartCleanup([{ productId: product.id, optionId: null, quantity: 1 }]),
-    ).toBe(true);
-    const originalSetItem = Storage.prototype.setItem;
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
-      this: Storage,
-      key: string,
-      value: string,
-    ) {
-      if (this === window.localStorage && key === CART_STORAGE_KEY) {
-        throw new DOMException('quota', 'QuotaExceededError');
-      }
-      originalSetItem.call(this, key, value);
-    });
     renderPaymentPage();
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      /주문은 완료됐지만 주문한 수량을 장바구니에서 정리하지 못했습니다/,
-    );
-    const paymentButton = await screen.findByRole('button', { name: '결제하기 (1)' });
-    expect(paymentButton).toBeDisabled();
-    expect(createOrder).not.toHaveBeenCalled();
+    await expectPaymentIntegrationNotice();
+    await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
+    await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(1));
+    expect(createFromCheckout.mock.calls[0]?.[0].items).toEqual([{ skuId: 123, quantity: 1 }]);
     expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([
       { productId: product.id, quantity: 1, optionId: null, optionLabel: null },
     ]);
@@ -743,7 +727,7 @@ describe('PaymentPageView', () => {
       getOptions: async () => {
         throw new Error('Checkout options unavailable');
       },
-      listCoupons: () => new Promise<Coupon[]>(() => undefined),
+      listCheckoutAvailable: () => new Promise<Coupon[]>(() => undefined),
     });
     renderPaymentPage();
 
@@ -766,7 +750,7 @@ describe('PaymentPageView', () => {
         if (optionsRequestCount === 1) throw new Error('Checkout options unavailable');
         return checkoutOptions;
       },
-      listCoupons: () => couponsPending,
+      listCheckoutAvailable: () => couponsPending,
     });
     savePaymentCart();
     renderPaymentPage();
@@ -784,79 +768,50 @@ describe('PaymentPageView', () => {
     if (!resolveCoupons) throw new Error('Expected the pending coupon request to be captured.');
     resolveCoupons([]);
 
-    expect(await screen.findByRole('radio', { name: '계좌 이체' })).toBeChecked();
+    await expectPaymentIntegrationNotice();
   });
 
-  it('uses an available payment method when the saved method is no longer offered', async () => {
+  it('결제 연동 전에는 결제 수단을 선택하지 않고 주문 요청에서 제외한다', async () => {
     const user = userEvent.setup();
-    const createOrder = configureApi();
+    const createFromCheckout = configureApi();
     savePaymentCart();
     renderPaymentPage();
 
-    const bankTransferRadio = await screen.findByRole('radio', { name: '계좌 이체' });
-    expect(bankTransferRadio).toBeChecked();
-    expect(screen.queryByRole('radio', { name: '신용카드' })).not.toBeInTheDocument();
+    await expectPaymentIntegrationNotice();
 
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
     await waitFor(() => {
-      expect(createOrder).toHaveBeenCalledWith(
-        expect.objectContaining({
-          lines: [{ productId: product.id, quantity: 1, optionId: null }],
-          paymentMethod: 'bankTransfer',
-        }),
-        expect.anything(),
-      );
-      expect(screen.getByTestId('saved-payment-method')).toHaveTextContent('bankTransfer');
-      expect(screen.getByTestId('completed-payment-method')).toHaveTextContent('bankTransfer');
+      expect(createFromCheckout).toHaveBeenCalledTimes(1);
+      expect(createFromCheckout.mock.calls[0]?.[0]).toMatchObject({
+        items: [{ skuId: 123, quantity: 1 }],
+      });
+      expect(createFromCheckout.mock.calls[0]?.[0]).not.toHaveProperty('paymentMethod');
+      expect(createFromCheckout.mock.calls[0]?.[0]).not.toHaveProperty('paymentMethodId');
       expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([
         { productId: product.id, quantity: 1, optionId: null, optionLabel: null },
       ]);
     });
   });
 
-  it('leaves the cart unchanged after order acceptance and ignores stale restore events', async () => {
+  it('keeps server cart state when an old local cart storage event arrives during checkout', async () => {
     const user = userEvent.setup();
     let resolveOrder: ((orderReceipt: OrderReceipt) => void) | undefined;
-    let resolveStaleProduct: ((restoredProduct: ProductDetailItem) => void) | undefined;
-    const createOrder = vi.fn(
+    const createFromCheckout = vi.fn(
       () =>
         new Promise<OrderReceipt>((resolve) => {
           resolveOrder = resolve;
         }),
     );
-    configureApi({ createOrder });
+    configureApi({ createFromCheckout });
     savePaymentCart(2);
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
-    await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
-
-    const currentShopApi = await getShopApi();
-    const pendingGetDetailById = vi.fn(
-      () =>
-        new Promise<ProductDetailItem>((resolve) => {
-          resolveStaleProduct = resolve;
-        }),
-    );
-    pendingGetDetailById.mockResolvedValue(product);
-    pendingGetDetailById.mockImplementationOnce(
-      () =>
-        new Promise<ProductDetailItem>((resolve) => {
-          resolveStaleProduct = resolve;
-        }),
-    );
-    const pendingProductApi = {
-      ...currentShopApi,
-      products: {
-        ...currentShopApi.products,
-        getDetailById: pendingGetDetailById,
-      },
-    };
-    vi.mocked(getShopApi).mockResolvedValue(pendingProductApi);
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
+    await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(1));
 
     const crossTabCartValue = serializeCart([
       { productId: product.id, quantity: 5, optionId: null, optionLabel: null },
@@ -867,8 +822,6 @@ describe('PaymentPageView', () => {
         new StorageEvent('storage', { key: CART_STORAGE_KEY, newValue: crossTabCartValue }),
       );
     });
-    await waitFor(() => expect(resolveStaleProduct).toBeDefined());
-
     const resolvePendingOrder = resolveOrder;
     if (!resolvePendingOrder) throw new Error('Expected the pending order request to be captured.');
     await act(async () => {
@@ -881,23 +834,12 @@ describe('PaymentPageView', () => {
       { productId: product.id, quantity: 5, optionId: null, optionLabel: null },
     ]);
 
-    const resolvePendingProduct = resolveStaleProduct;
-    if (!resolvePendingProduct) throw new Error('Expected the stale cart restore to be pending.');
-    await act(async () => {
-      resolvePendingProduct(product);
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    await waitFor(() => expect(screen.getByTestId('cart-total-quantity')).toHaveTextContent('5'));
-
     act(() => {
       window.dispatchEvent(
         new StorageEvent('storage', { key: CART_STORAGE_KEY, newValue: crossTabCartValue }),
       );
     });
-    await waitFor(() => expect(pendingGetDetailById).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByTestId('cart-total-quantity')).toHaveTextContent('5'));
+    await waitFor(() => expect(screen.getByTestId('cart-total-quantity')).toHaveTextContent('2'));
     expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([
       { productId: product.id, quantity: 5, optionId: null, optionLabel: null },
     ]);
@@ -905,21 +847,22 @@ describe('PaymentPageView', () => {
 
   it('preserves the same product and option cart line after direct order success', async () => {
     const user = userEvent.setup();
-    const createOrder = configureApi({
+    const createFromCheckout = configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
     await waitFor(() => {
-      expect(createOrder).toHaveBeenCalledWith(
+      expect(createFromCheckout).toHaveBeenCalledWith(
         expect.objectContaining({
-          lines: [{ productId: productWithOption.id, quantity: 2, optionId: 'size:m' }],
+          items: [{ skuId: 123, quantity: 2 }],
         }),
+        expect.anything(),
         expect.anything(),
       );
       expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete');
@@ -947,16 +890,16 @@ describe('PaymentPageView', () => {
     const user = userEvent.setup();
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder: vi.fn(async () => {
+      createFromCheckout: vi.fn(async () => {
         throw new ApiError('HTTP', '입력값이 올바르지 않습니다.', { status: 400 });
       }),
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '접수 확인이 필요합니다. 주문 내역에서 확인해 주세요',
@@ -984,7 +927,7 @@ describe('PaymentPageView', () => {
   it('preserves and completes the active order when a new cart selection is attempted', async () => {
     const user = userEvent.setup();
     let resolveOrder: ((orderReceipt: OrderReceipt) => void) | undefined;
-    const createOrder = vi.fn(
+    const createFromCheckout = vi.fn(
       () =>
         new Promise<OrderReceipt>((resolve) => {
           resolveOrder = resolve;
@@ -992,15 +935,15 @@ describe('PaymentPageView', () => {
     );
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
-    await waitFor(() => expect(createOrder).toHaveBeenCalled());
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
+    await waitFor(() => expect(createFromCheckout).toHaveBeenCalled());
     await user.click(screen.getByRole('button', { name: '테스트용 주문 선택 변경' }));
     expect(
       parseCheckoutSelection(window.sessionStorage.getItem(CHECKOUT_SELECTION_STORAGE_KEY)),
@@ -1020,7 +963,6 @@ describe('PaymentPageView', () => {
     });
 
     expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete');
-    expect(screen.getByTestId('completed-payment-method')).toHaveTextContent('bankTransfer');
     expect(
       parseCheckoutSelection(window.sessionStorage.getItem(CHECKOUT_SELECTION_STORAGE_KEY)),
     ).toMatchObject({
@@ -1034,7 +976,7 @@ describe('PaymentPageView', () => {
   it('keeps the active direct intent when a new cart selection is attempted before failure', async () => {
     const user = userEvent.setup();
     let rejectOrder: ((reason?: unknown) => void) | undefined;
-    const createOrder = vi.fn(
+    const createFromCheckout = vi.fn(
       () =>
         new Promise<OrderReceipt>((_resolve, reject) => {
           rejectOrder = reject;
@@ -1042,15 +984,15 @@ describe('PaymentPageView', () => {
     );
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
-    await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
+    await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(1));
     await user.click(screen.getByRole('button', { name: '테스트용 주문 선택 변경' }));
     expect(
       parseCheckoutSelection(window.sessionStorage.getItem(CHECKOUT_SELECTION_STORAGE_KEY)),
@@ -1073,7 +1015,6 @@ describe('PaymentPageView', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '접수 확인이 필요합니다. 주문 내역에서 확인해 주세요',
     );
-    expect(screen.getByTestId('completed-payment-method')).toBeEmptyDOMElement();
     expect(apiMocks.routerPush).not.toHaveBeenCalled();
     expect(
       parseCheckoutSelection(window.sessionStorage.getItem(CHECKOUT_SELECTION_STORAGE_KEY)),
@@ -1088,7 +1029,7 @@ describe('PaymentPageView', () => {
   it('submits only once when the payment button is clicked twice before React rerenders', async () => {
     const user = userEvent.setup();
     let resolveOrder: ((orderReceipt: OrderReceipt) => void) | undefined;
-    const createOrder = vi.fn(
+    const createFromCheckout = vi.fn(
       () =>
         new Promise<OrderReceipt>((resolve) => {
           resolveOrder = resolve;
@@ -1096,20 +1037,20 @@ describe('PaymentPageView', () => {
     );
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    const submitButton = screen.getByRole('button', { name: '결제하기 (1)' });
+    const submitButton = screen.getByRole('button', { name: '주문 접수하기 (1)' });
     act(() => {
       fireEvent.click(submitButton);
       fireEvent.click(submitButton);
     });
 
-    await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(1));
     const resolvePendingOrder = resolveOrder;
     if (!resolvePendingOrder) throw new Error('Expected the pending order request to be captured.');
     await act(async () => {
@@ -1124,26 +1065,28 @@ describe('PaymentPageView', () => {
   it('keeps the submitted shipping address and completes when a pending edit is attempted', async () => {
     const user = userEvent.setup();
     let resolveOrder: ((orderReceipt: OrderReceipt) => void) | undefined;
-    const createOrder = vi.fn(
+    const createFromCheckout = vi.fn(
       () =>
         new Promise<OrderReceipt>((resolve) => {
           resolveOrder = resolve;
         }),
     );
     configureApi({
-      listCoupons: async () => [activeCoupon],
+      listCheckoutAvailable: async () => [activeCoupon],
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
-    await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
+    await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('link', { name: '변경' })).not.toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: '계좌 이체' })).toBeDisabled();
+    expect(
+      screen.queryByRole('radio', { name: /계좌 이체|가상계좌|신용카드/ }),
+    ).not.toBeInTheDocument();
     const couponSelect = screen.getByLabelText('쿠폰');
     expect(couponSelect).toBeDisabled();
     expect(screen.getByRole('option', { name: /테스트 쿠폰/ })).toBeInTheDocument();
@@ -1159,7 +1102,6 @@ describe('PaymentPageView', () => {
 
     expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete');
     await waitFor(() => expect(screen.getByTestId('order-pending')).toHaveTextContent('false'));
-    expect(screen.getByTestId('completed-payment-method')).toHaveTextContent('bankTransfer');
     expect(screen.getByTestId('completed-shipping-address')).toHaveTextContent('테스트 주소');
     expect(
       parseCheckoutSelection(window.sessionStorage.getItem(CHECKOUT_SELECTION_STORAGE_KEY)),
@@ -1173,21 +1115,21 @@ describe('PaymentPageView', () => {
   it('disables shipping edits and continue while an order request is pending, then restores them', async () => {
     const user = userEvent.setup();
     let rejectOrder: ((reason?: unknown) => void) | undefined;
-    const createOrder = vi.fn(
+    const createFromCheckout = vi.fn(
       () =>
         new Promise<OrderReceipt>((_resolve, reject) => {
           rejectOrder = reject;
         }),
     );
     configureApi({
-      listCoupons: async () => [activeCoupon],
+      listCheckoutAvailable: async () => [activeCoupon],
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage(true);
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     const shippingContinueButton = await screen.findByRole('button', {
       name: '결제 단계로 (1)',
     });
@@ -1210,9 +1152,9 @@ describe('PaymentPageView', () => {
     await user.click(await screen.findByRole('button', { name: '새 배송지 직접 입력' }));
     const recipientField = screen.getByRole('textbox', { name: '받는 분' });
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
-    await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('link', { name: '장바구니로 돌아가기' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '닫기' })).toBeDisabled();
     expect(shippingContinueButton).toBeDisabled();
@@ -1243,9 +1185,9 @@ describe('PaymentPageView 주문 접수 처리', () => {
   });
 
   async function agreeAndPay(user: ReturnType<typeof userEvent.setup>) {
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
   }
 
   function readStoredJson(storageKey: string): unknown {
@@ -1275,7 +1217,6 @@ describe('PaymentPageView 주문 접수 처리', () => {
 
   it('real 모드에서 서버 미리보기 후 주문 접수 요청을 서버 계약대로 보낸다', async () => {
     const user = userEvent.setup();
-    apiMocks.apiMode = 'real';
     const createFromCheckout = vi.fn(async () => receipt);
     configureApi({ createFromCheckout });
     saveServerPaymentCart();
@@ -1307,14 +1248,14 @@ describe('PaymentPageView 주문 접수 처리', () => {
 
   it('접수 응답을 읽지 못하면 주문 실패가 아니라 접수 확인 안내를 보여 주고 재시도 키를 남긴다', async () => {
     const user = userEvent.setup();
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => {
       throw new ApiError('INVALID_RESPONSE', '주문 접수 응답을 확인할 수 없습니다.', {
         serverCode: 'ORDER_ACCEPTED_UNVERIFIED',
       });
     });
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
@@ -1336,13 +1277,13 @@ describe('PaymentPageView 주문 접수 처리', () => {
 
   it('네트워크 실패 뒤 화면을 다시 열어도 접수 여부를 답하기 전까지 새 주문을 보내지 않는다', async () => {
     const user = userEvent.setup();
-    const createOrder = vi
-      .fn<(input: CreateOrderInput) => Promise<OrderReceipt>>()
+    const createFromCheckout = vi
+      .fn<(input: CheckoutOrderInput) => Promise<OrderReceipt>>()
       .mockRejectedValueOnce(new ApiError('NETWORK', '서버에 연결할 수 없습니다.'))
       .mockResolvedValueOnce(receipt);
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     const firstView = renderPaymentPage();
@@ -1361,7 +1302,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '접수 여부를 확인할 주문이 있습니다. 주문 내역에서 먼저 확인해 주세요',
     );
-    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(createFromCheckout).toHaveBeenCalledTimes(1);
     expect(apiMocks.routerPush).not.toHaveBeenCalled();
   });
 
@@ -1373,12 +1314,12 @@ describe('PaymentPageView 주문 접수 처리', () => {
     '%s는 계약 확인 전까지 미확인으로 둔다. 접수 확인 안내와 2분 가드를 남기고, 재클릭해도 새 주문을 보내지 않는다',
     async (_label, status) => {
       const user = userEvent.setup();
-      const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+      const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => {
         throw new ApiError('HTTP', '입력값이 올바르지 않습니다.', { status });
       });
       configureApi({
         productResponses: new Map([[productWithOption.id, productWithOption]]),
-        createOrder,
+        createFromCheckout,
       });
       saveDirectPaymentIntent();
       renderPaymentPage();
@@ -1388,47 +1329,47 @@ describe('PaymentPageView 주문 접수 처리', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(acceptanceCheckMessage);
       expectUnknownRecordWithoutHash();
 
-      await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+      await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
       expect(
         await screen.findByText(
           '접수 여부를 확인할 주문이 있습니다. 주문 내역에서 먼저 확인해 주세요',
         ),
       ).toBeInTheDocument();
-      expect(createOrder).toHaveBeenCalledTimes(1);
+      expect(createFromCheckout).toHaveBeenCalledTimes(1);
     },
   );
 
   it('클라이언트 사전 검증 실패(VALIDATION, 요청 전)는 확정 거절로 보고 재시도 키를 지운다', async () => {
     const user = userEvent.setup();
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => receipt);
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     vi.mocked(getShopApi).mockRejectedValueOnce(
       new ApiError('VALIDATION', '입력값을 확인해 주세요.'),
     );
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(generalFailureMessage);
-    expect(createOrder).not.toHaveBeenCalled();
+    expect(createFromCheckout).not.toHaveBeenCalled();
     expect(readMemberRecord(orderRetryStorageKey(member.id))).toBeUndefined();
   });
 
   it('500 실패는 주문이 없다고 확정할 수 없어 확인 필요 기록을 남긴다', async () => {
     const user = userEvent.setup();
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => {
       throw new ApiError('HTTP', '일시적 오류', { status: 500 });
     });
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
@@ -1444,10 +1385,10 @@ describe('PaymentPageView 주문 접수 처리', () => {
     apiMocks.routerPush.mockImplementationOnce(() => {
       throw new Error('navigation failed');
     });
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => receipt);
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
@@ -1457,7 +1398,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '주문이 접수되었습니다. 주문 내역에서 확인해 주세요',
     );
-    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(createFromCheckout).toHaveBeenCalledTimes(1);
     expect(readMemberRecord(acceptedOrderNoticeStorageKey(member.id))).toMatchObject({
       kind: 'accepted',
       memberId: member.id,
@@ -1468,10 +1409,10 @@ describe('PaymentPageView 주문 접수 처리', () => {
   it('접수됐지만 주문 중 세대가 바뀌면 완료 화면으로 가지 않고 주문 내역 알림만 남긴다', async () => {
     const user = userEvent.setup();
     checkoutTestOverrides.forceStaleOrderRequest = true;
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => receipt);
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
@@ -1513,10 +1454,10 @@ describe('PaymentPageView 주문 접수 처리', () => {
       }
       return originalGetItem.call(this, key);
     });
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => receipt);
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
@@ -1524,7 +1465,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
     await agreeAndPay(user);
 
     await waitFor(() => expect(apiMocks.routerPush).toHaveBeenCalledWith('/checkout/complete'));
-    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(createFromCheckout).toHaveBeenCalledTimes(1);
   });
 
   const acceptanceCheckMessage = '접수 확인이 필요합니다. 주문 내역에서 확인해 주세요';
@@ -1535,12 +1476,12 @@ describe('PaymentPageView 주문 접수 처리', () => {
 
   it('접수 확인 필요 주문이 있으면 배송지를 바꿔도 새 주문을 보내지 않고 주문 내역 확인을 먼저 안내한다', async () => {
     const user = userEvent.setup();
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => {
       throw new ApiError('HTTP', '일시적 오류', { status: 500 });
     });
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
@@ -1548,26 +1489,26 @@ describe('PaymentPageView 주문 접수 처리', () => {
     await agreeAndPay(user);
     await screen.findByRole('alert');
     await user.click(screen.getByRole('button', { name: '테스트용 배송지 변경' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(orderListCheckMessage);
     expect(screen.getByRole('link', { name: '주문 내역 보기' })).toHaveAttribute(
       'href',
       '/mypage/orders',
     );
-    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(createFromCheckout).toHaveBeenCalledTimes(1);
     expect(apiMocks.routerPush).not.toHaveBeenCalled();
   });
 
   it('접수 확인 필요 주문과 같은 내용으로 다시 시도해도 새 주문을 보내지 않는다(키 재사용 없음)', async () => {
     const user = userEvent.setup();
-    const createOrder = vi
-      .fn<(input: CreateOrderInput) => Promise<OrderReceipt>>()
+    const createFromCheckout = vi
+      .fn<(input: CheckoutOrderInput) => Promise<OrderReceipt>>()
       .mockRejectedValueOnce(new ApiError('HTTP', '일시적 오류', { status: 500 }))
       .mockResolvedValueOnce(receipt);
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
@@ -1576,12 +1517,12 @@ describe('PaymentPageView 주문 접수 처리', () => {
     await screen.findByRole('alert');
     await user.click(screen.getByRole('button', { name: '테스트용 배송지 변경' }));
     await user.click(screen.getByRole('button', { name: '테스트용 원래 배송지 복귀' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '접수 여부를 확인할 주문이 있습니다. 주문 내역에서 먼저 확인해 주세요',
     );
-    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(createFromCheckout).toHaveBeenCalledTimes(1);
     expect(apiMocks.routerPush).not.toHaveBeenCalled();
   });
 
@@ -1595,12 +1536,12 @@ describe('PaymentPageView 주문 접수 처리', () => {
     async (_label, failure) => {
       const user = userEvent.setup();
       const invalidateSpy = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
-      const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+      const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => {
         throw failure;
       });
       configureApi({
         productResponses: new Map([[productWithOption.id, productWithOption]]),
-        createOrder,
+        createFromCheckout,
       });
       saveDirectPaymentIntent();
       renderPaymentPage();
@@ -1630,13 +1571,13 @@ describe('PaymentPageView 주문 접수 처리', () => {
     '%s는 백엔드 계약 확인 전까지 미확인으로 둔다. 접수 확인 안내를 보여 주고 2분 가드를 남기며, 가드 중에는 같은 내용도 새로 보내지 않는다',
     async (_label, status) => {
       const user = userEvent.setup();
-      const createOrder = vi
-        .fn<(input: CreateOrderInput) => Promise<OrderReceipt>>()
+      const createFromCheckout = vi
+        .fn<(input: CheckoutOrderInput) => Promise<OrderReceipt>>()
         .mockRejectedValueOnce(new ApiError('HTTP', '요청에 실패했습니다.', { status }))
         .mockResolvedValueOnce(receipt);
       configureApi({
         productResponses: new Map([[productWithOption.id, productWithOption]]),
-        createOrder,
+        createFromCheckout,
       });
       saveDirectPaymentIntent();
       renderPaymentPage();
@@ -1653,7 +1594,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
       });
       expectUnknownRecordWithoutHash();
 
-      await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+      await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
       // 미확인 표식이 남아 있으면 같은 내용이라도 새 주문을 보내지 않고 목록 확인을 안내합니다.
       expect(
@@ -1661,18 +1602,18 @@ describe('PaymentPageView 주문 접수 처리', () => {
           '접수 여부를 확인할 주문이 있습니다. 주문 내역에서 먼저 확인해 주세요',
         ),
       ).toBeInTheDocument();
-      expect(createOrder).toHaveBeenCalledTimes(1);
+      expect(createFromCheckout).toHaveBeenCalledTimes(1);
     },
   );
 
   it('403 권한 실패는 접수 여부를 알 수 없으므로 접수 확인 안내와 확인 필요 표식을 남긴다', async () => {
     const user = userEvent.setup();
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => {
       throw new ApiError('HTTP', '요청에 실패했습니다.', { status: 403 });
     });
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
@@ -1689,12 +1630,12 @@ describe('PaymentPageView 주문 접수 처리', () => {
 
   it('429 요청 제한은 처리 여부를 보장할 수 없으므로 접수 확인 안내와 확인 필요 표식을 남기고 되돌리지 않는다', async () => {
     const user = userEvent.setup();
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => {
       throw new ApiError('HTTP', '요청에 실패했습니다.', { status: 429 });
     });
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
@@ -1707,23 +1648,23 @@ describe('PaymentPageView 주문 접수 처리', () => {
 
   it('요청 전 INVALID_CREDENTIALS 실패는 처리 전 실패이므로 이 시도의 진행 중 표식을 되돌린다', async () => {
     const user = userEvent.setup();
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => receipt);
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     vi.mocked(getShopApi).mockRejectedValueOnce(
       new ApiError('INVALID_CREDENTIALS', '인증 정보를 확인할 수 없습니다.', {}),
     );
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(generalFailureMessage);
-    expect(createOrder).not.toHaveBeenCalled();
+    expect(createFromCheckout).not.toHaveBeenCalled();
     expect(readMemberRecord(orderRetryStorageKey(member.id))).toBeUndefined();
   });
 
@@ -1732,8 +1673,8 @@ describe('PaymentPageView 주문 접수 처리', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     try {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-      const createOrder = vi.fn(
-        (_input: CreateOrderInput, options?: { signal?: AbortSignal }) =>
+      const createFromCheckout = vi.fn(
+        (_input: CheckoutOrderInput, _idempotencyKey: string, options?: { signal?: AbortSignal }) =>
           new Promise<OrderReceipt>((_resolve, reject) => {
             options?.signal?.addEventListener('abort', () =>
               reject(new DOMException('요청이 취소되었습니다.', 'AbortError')),
@@ -1742,20 +1683,20 @@ describe('PaymentPageView 주문 접수 처리', () => {
       );
       configureApi({
         productResponses: new Map([[productWithOption.id, productWithOption]]),
-        createOrder,
+        createFromCheckout,
       });
       saveDirectPaymentIntent();
       renderPaymentPage();
 
       await agreeAndPay(user);
-      await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(1));
       const attemptedAt = readMemberRecord(orderRetryStorageKey(member.id))?.attemptedAt;
       act(() => {
         vi.advanceTimersByTime(ORDER_REQUEST_TIMEOUT_MS);
       });
 
       expect(await screen.findByRole('alert')).toHaveTextContent(acceptanceCheckMessage);
-      expect(createOrder.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      expect(createFromCheckout.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
       // 보낸 시각(sentAt)과 시도 시각이 같으므로 답변 잠금은 보낸 뒤 2분까지입니다.
       expect(readMemberRecord(orderRetryStorageKey(member.id))).toEqual({
         memberId: member.id,
@@ -1775,7 +1716,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
   it('클라이언트 검증 거절이 확정된 뒤 잠금 호출이 실패하면 이전 시도 확인 안내를 보여 주고, 주문 중 상태를 풀며 차단 표식은 남긴다', async () => {
     const user = userEvent.setup();
     let isOrderSent = false;
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => {
       isOrderSent = true;
       throw new ApiError('VALIDATION', '입력값을 확인해 주세요.');
     });
@@ -1788,7 +1729,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
     try {
       configureApi({
         productResponses: new Map([[productWithOption.id, productWithOption]]),
-        createOrder,
+        createFromCheckout,
       });
       saveDirectPaymentIntent();
       renderPaymentPage();
@@ -1798,7 +1739,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(
         '이전 주문 시도의 확인이 필요합니다. 주문 내역에서 확인해 주세요',
       );
-      expect(screen.getByRole('button', { name: '결제하기 (1)' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: '주문 접수하기 (1)' })).toBeEnabled();
       expect(readMemberRecord(orderRetryStorageKey(member.id))).toMatchObject({ inFlight: true });
     } finally {
       Reflect.deleteProperty(window.navigator, 'locks');
@@ -1817,12 +1758,14 @@ describe('PaymentPageView 주문 접수 처리', () => {
     '%s 뒤에는 보낸 시각부터 2분 동안 답변을 막고, 2분이 지나면 답변할 수 있다',
     async (_label, makeFailure) => {
       const user = userEvent.setup();
-      const createOrder = vi.fn(async (_input: CreateOrderInput): Promise<OrderReceipt> => {
-        throw makeFailure();
-      });
+      const createFromCheckout = vi.fn(
+        async (_input: CheckoutOrderInput): Promise<OrderReceipt> => {
+          throw makeFailure();
+        },
+      );
       configureApi({
         productResponses: new Map([[productWithOption.id, productWithOption]]),
-        createOrder,
+        createFromCheckout,
       });
       saveDirectPaymentIntent();
       renderPaymentPage();
@@ -1854,7 +1797,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
   it('전송 뒤 미확인 상태에서 표식 기록 잠금이 실패하면 접수 확인 안내와 확인 필요 알림을 보여 준다', async () => {
     const user = userEvent.setup();
     let isOrderSent = false;
-    const createOrder = vi.fn(async (_input: CreateOrderInput): Promise<OrderReceipt> => {
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput): Promise<OrderReceipt> => {
       isOrderSent = true;
       throw new ApiError('HTTP', '요청에 실패했습니다.', { status: 502 });
     });
@@ -1867,7 +1810,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
     try {
       configureApi({
         productResponses: new Map([[productWithOption.id, productWithOption]]),
-        createOrder,
+        createFromCheckout,
       });
       saveDirectPaymentIntent();
       renderPaymentPage();
@@ -1889,8 +1832,8 @@ describe('PaymentPageView 주문 접수 처리', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     try {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-      const createOrder = vi.fn(
-        (_input: CreateOrderInput, options?: { signal?: AbortSignal }) =>
+      const createFromCheckout = vi.fn(
+        (_input: CheckoutOrderInput, _idempotencyKey: string, options?: { signal?: AbortSignal }) =>
           new Promise<OrderReceipt>((_resolve, reject) => {
             options?.signal?.addEventListener('abort', () =>
               reject(new DOMException('요청이 취소되었습니다.', 'AbortError')),
@@ -1899,11 +1842,11 @@ describe('PaymentPageView 주문 접수 처리', () => {
       );
       configureApi({
         productResponses: new Map([[productWithOption.id, productWithOption]]),
-        createOrder,
+        createFromCheckout,
       });
       saveDirectPaymentIntent();
       renderPaymentPage();
-      await screen.findByRole('radio', { name: '계좌 이체' });
+      await expectPaymentIntegrationNotice();
 
       // 주문 클라이언트 얻기를 테스트가 풀 때까지 막아, 시도 시각 뒤에 늦게 얻는 상황을 흉내 냅니다.
       const resolveShopApi = vi.mocked(getShopApi).getMockImplementation();
@@ -1918,7 +1861,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
       });
 
       await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-      await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+      await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
       const attemptedAt = await waitFor(() => {
         const attemptedRecord = readMemberRecord(orderRetryStorageKey(member.id));
         expect(attemptedRecord).toBeDefined();
@@ -1933,8 +1876,8 @@ describe('PaymentPageView 주문 접수 처리', () => {
       await act(async () => {
         releaseShopApi();
       });
-      await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
-      const signal = createOrder.mock.calls[0]?.[1]?.signal;
+      await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(1));
+      const signal = createFromCheckout.mock.calls[0]?.[2]?.signal;
 
       await act(async () => {
         vi.advanceTimersByTime(25_000);
@@ -1967,7 +1910,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
     const invalidateSpy = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder: vi.fn(async (_input: CreateOrderInput) => receipt),
+      createFromCheckout: vi.fn(async (_input: CheckoutOrderInput) => receipt),
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
@@ -1985,7 +1928,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
 
   it('장바구니 주문은 접수 뒤에도 cart를 자동으로 정리하지 않고 실패 시에도 줄을 남긴다', async () => {
     const user = userEvent.setup();
-    configureApi({ createOrder: vi.fn(async (_input: CreateOrderInput) => receipt) });
+    configureApi({ createFromCheckout: vi.fn(async (_input: CheckoutOrderInput) => receipt) });
     savePaymentCart(1);
     const acceptedView = renderPaymentPage();
 
@@ -2001,7 +1944,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
     window.sessionStorage.clear();
     apiMocks.routerPush.mockClear();
     configureApi({
-      createOrder: vi.fn(async (_input: CreateOrderInput) => {
+      createFromCheckout: vi.fn(async (_input: CheckoutOrderInput) => {
         throw new ApiError('HTTP', '입력값이 올바르지 않습니다.', { status: 400 });
       }),
     });
@@ -2017,7 +1960,7 @@ describe('PaymentPageView 주문 접수 처리', () => {
   it('장바구니 주문이 접수 확인 필요 상태가 되면 주문 줄을 지우지 않는다', async () => {
     const user = userEvent.setup();
     configureApi({
-      createOrder: vi.fn(async (_input: CreateOrderInput) => {
+      createFromCheckout: vi.fn(async (_input: CheckoutOrderInput) => {
         throw new ApiError('HTTP', '일시적 오류', { status: 500 });
       }),
     });
@@ -2033,16 +1976,18 @@ describe('PaymentPageView 주문 접수 처리', () => {
 
   it('요청을 보내기 직전에 남긴 확인 필요 기록은 응답 전에 화면을 닫아도 같은 회원의 다른 주문을 막는다', async () => {
     const user = userEvent.setup();
-    const createOrder = vi.fn((_input: CreateOrderInput) => new Promise<OrderReceipt>(() => {}));
+    const createFromCheckout = vi.fn(
+      (_input: CheckoutOrderInput) => new Promise<OrderReceipt>(() => {}),
+    );
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     const firstView = renderPaymentPage();
 
     await agreeAndPay(user);
-    await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(1));
     expect(readMemberRecord(orderRetryStorageKey(member.id))).toMatchObject({
       state: 'unknown',
       inFlight: true,
@@ -2050,12 +1995,12 @@ describe('PaymentPageView 주문 접수 처리', () => {
     firstView.unmount();
 
     renderPaymentPage();
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('button', { name: '테스트용 배송지 변경' }));
     await agreeAndPay(user);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(orderListCheckMessage);
-    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(createFromCheckout).toHaveBeenCalledTimes(1);
   });
 
   it('해시를 구하지 못한 환경에서는 접수 확인 필요 주문 뒤의 모든 새 주문을 막고 원문을 저장하지 않는다', async () => {
@@ -2063,12 +2008,12 @@ describe('PaymentPageView 주문 접수 처리', () => {
     vi.spyOn(globalThis.crypto, 'subtle', 'get').mockReturnValue(
       undefined as unknown as SubtleCrypto,
     );
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => {
       throw new ApiError('HTTP', '일시적 오류', { status: 500 });
     });
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     const firstView = renderPaymentPage();
@@ -2082,31 +2027,31 @@ describe('PaymentPageView 주문 접수 처리', () => {
     firstView.unmount();
 
     renderPaymentPage();
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     await user.click(screen.getByRole('button', { name: '테스트용 배송지 변경' }));
     await agreeAndPay(user);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(orderListCheckMessage);
-    expect(createOrder).toHaveBeenCalledTimes(1);
+    expect(createFromCheckout).toHaveBeenCalledTimes(1);
   });
 
   it('주문 클라이언트를 얻지 못한 요청 전 실패는 주문을 보내지 않고 확인 필요 기록을 남기지 않는다', async () => {
     const user = userEvent.setup();
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => receipt);
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => receipt);
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
 
-    await screen.findByRole('radio', { name: '계좌 이체' });
+    await expectPaymentIntegrationNotice();
     vi.mocked(getShopApi).mockRejectedValueOnce(new Error('shop api unavailable'));
     await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
-    await user.click(screen.getByRole('button', { name: '결제하기 (1)' }));
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(generalFailureMessage);
-    expect(createOrder).not.toHaveBeenCalled();
+    expect(createFromCheckout).not.toHaveBeenCalled();
     // 진행 중 확인 표식은 되돌리고, 전송하지 않은 일반 키는 남겨도 재사용이 안전합니다.
     expect(readMemberRecord(orderRetryStorageKey(member.id))).toBeUndefined();
   });
@@ -2123,13 +2068,13 @@ describe('PaymentPageView 주문 접수 처리', () => {
     const user = userEvent.setup();
     const unknownSeenAtClientRequest: unknown[] = [];
     let unknownSeenAtOrderCreate: unknown = 'not-created';
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => {
       unknownSeenAtOrderCreate = unknownSeenAtClientRequest.at(-1);
       return receipt;
     });
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     const resolveShopApi = vi.mocked(getShopApi).getMockImplementation();
     vi.mocked(getShopApi).mockImplementation(() => {
@@ -2155,13 +2100,13 @@ describe('PaymentPageView 주문 접수 처리', () => {
   it('접수가 확정돼도 다른 탭이 남긴 다른 시도의 확인 필요 표식은 지우지 않는다', async () => {
     const user = userEvent.setup();
     const otherTabAttemptedAt = '2026-12-01T09:00:00.000Z';
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => {
       writeOtherTabUnknownAttempt(otherTabAttemptedAt);
       return receipt;
     });
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
@@ -2179,13 +2124,13 @@ describe('PaymentPageView 주문 접수 처리', () => {
   it('거절이 확정돼도 다른 탭이 남긴 다른 시도의 확인 필요 표식은 지우지 않는다', async () => {
     const user = userEvent.setup();
     const otherTabAttemptedAt = '2026-12-01T09:00:00.000Z';
-    const createOrder = vi.fn(async (_input: CreateOrderInput) => {
+    const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput) => {
       writeOtherTabUnknownAttempt(otherTabAttemptedAt);
       throw new ApiError('HTTP', '입력값이 올바르지 않습니다.', { status: 400 });
     });
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
-      createOrder,
+      createFromCheckout,
     });
     saveDirectPaymentIntent();
     renderPaymentPage();
@@ -2211,7 +2156,7 @@ describe('ShippingPageView 저장 배송지 목록', () => {
     joinedAt: '2026-03-02T09:00:00+09:00',
     pointBalance: 3200,
   };
-  const mockApiConfig: ApiConfig = {
+  const mockApiConfig: MockApiConfig = {
     mode: 'mock',
     baseUrl: '',
     mockLatencyMs: 0,

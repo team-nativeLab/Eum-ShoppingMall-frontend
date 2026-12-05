@@ -2845,7 +2845,7 @@ export function createRealApi(
         )
           return target.request(path, init);
         if (!options.withAdminAuthorization && !options.getAdminAuthorizationHeader)
-          return target.request(path, init);
+          throw new ApiError('INVALID_CREDENTIALS', '관리자 인증 연결이 필요합니다.');
         const invoke = (authorization: string) =>
           target.request(path, {
             ...init,
@@ -3243,7 +3243,7 @@ export function createRealApi(
         options,
       ): Promise<AdminProductDetailResponse> => {
         validateAdminProductWriteInput(input, true);
-        const response = await requestAuthenticated('/api/v1/admin/products', {
+        const response = await client.request('/api/v1/admin/products', {
           method: 'POST',
           json: input,
           signal: options?.signal,
@@ -3259,7 +3259,7 @@ export function createRealApi(
       ): Promise<AdminProductDetailResponse> => {
         validateAdminProductWriteInput(input, false);
         return mapAdminProductDetail(
-          await requestAuthenticated(`/api/v1/admin/products/${encodeProductId(productId)}`, {
+          await client.request(`/api/v1/admin/products/${encodeProductId(productId)}`, {
             method: 'PATCH',
             json: input,
             signal: options?.signal,
@@ -3324,7 +3324,7 @@ export function createRealApi(
       },
       saveAdmin: notImplemented('products.saveAdmin'),
       deleteAdmin: async (productId, options): Promise<void> => {
-        await requestAuthenticated(`/api/v1/admin/products/${encodeProductId(productId)}`, {
+        await client.request(`/api/v1/admin/products/${encodeProductId(productId)}`, {
           method: 'DELETE',
           signal: options?.signal,
           requireEnvelope: true,

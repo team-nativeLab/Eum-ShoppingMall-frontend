@@ -19,7 +19,6 @@ import { useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useMemberSession } from '@/features/auth/member-session';
-import { getWebApiConfig } from '@/lib/api-config';
 import { getShopApi } from '@/lib/shop-api';
 import { SupportQueryError, SupportShell } from './support-shell';
 
@@ -40,7 +39,7 @@ const PAGE_SIZE = 10;
 const INQUIRY_TYPE_OPTIONS = ['배송', '주문·결제', '상품', '교환·반품', '기타'] as const;
 
 // 임시 문구: 개인정보 수집·이용 동의의 법적 본문은 아직 제공되지 않았습니다(사용자 확인 필요). 확정 본문으로 교체합니다.
-// 이 상수는 비회원 real 동의 블록(InquiryForm의 isRealMode && isGuest 분기)에서만 쓰며, 그 분기는 화면에 도달하지 않습니다.
+// 비회원 문의는 지원을 보류하므로 향후 서버 계약이 확인될 때 다시 연결합니다.
 const PRIVACY_CONSENT_TEMP_TEXT =
   '문의 답변을 위해 문의 내용과 연락 이메일(비회원)을 수집·이용하는 데 동의합니다.';
 
@@ -595,7 +594,6 @@ function InquiryForm({
   optionIds: string[];
   quantities: string[];
 }) {
-  const isRealMode = getWebApiConfig().mode === 'real';
   const isGuest = memberId === undefined;
   const queryClient = useQueryClient();
   const [title, setTitle] = useState('');
@@ -610,9 +608,7 @@ function InquiryForm({
   // 접수 여부를 확인하지 못한 뒤에는 중복 접수를 막으려고 다시 제출하지 않습니다(같은 화면 상태 동안).
   const [isSubmitLocked, setIsSubmitLocked] = useState(false);
   // 같은 탭 세션에서 이미 잠겼는지 마운트 시 확인합니다(새로고침 후에도 재제출 차단). 회원 real 접수에만 적용합니다.
-  const [isLockedFromStorage] = useState(
-    () => isRealMode && !isGuest && hasStoredUnconfirmedLock(),
-  );
+  const [isLockedFromStorage] = useState(() => !isGuest && hasStoredUnconfirmedLock());
   const [submittedInquiryId, setSubmittedInquiryId] = useState<string | null>(null);
   // 연속 클릭과 같은 틱 재진입은 state 갱신 전에 들어올 수 있어 ref로 막습니다.
   const submitGuardRef = useRef(false);
@@ -698,7 +694,7 @@ function InquiryForm({
       return;
     }
     // 비회원 real 접수는 개인정보 동의 문구가 확정될 때까지 제출 단계에서도 막습니다(InquiryPage 게이트와 함께 이중 방어).
-    if (isRealMode && isGuest) {
+    if (isGuest) {
       setSubmitError('비회원 문의는 아직 지원하지 않습니다. 회원으로 로그인해 주세요.');
       return;
     }
@@ -718,24 +714,19 @@ function InquiryForm({
       : trimmedTitle;
     const submittedBody = `${context}${trimmedBody}`;
 
-    if (isRealMode) {
-      const errors = validateRealInquiry({
-        inquiryType,
-        title: trimmedTitle,
-        body: trimmedBody,
-        combinedTitleLength: submittedTitle.length,
-        combinedBodyLength: submittedBody.length,
-        contactEmail,
-        isGuest,
-        isPrivacyAgreed,
-      });
-      setFieldErrors(errors);
-      if (Object.keys(errors).length > 0) {
-        setSubmitError('입력 내용을 확인해 주세요.');
-        return;
-      }
-    } else if (submittedBody.length > 5000) {
-      setSubmitError('상품 정보와 문의 내용을 합쳐 5,000자 이내로 입력해 주세요.');
+    const errors = validateRealInquiry({
+      inquiryType,
+      title: trimmedTitle,
+      body: trimmedBody,
+      combinedTitleLength: submittedTitle.length,
+      combinedBodyLength: submittedBody.length,
+      contactEmail,
+      isGuest,
+      isPrivacyAgreed,
+    });
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      setSubmitError('입력 내용을 확인해 주세요.');
       return;
     }
 
@@ -747,21 +738,14 @@ function InquiryForm({
       const submitted = await (
         await getShopApi()
       ).inquiries.submit(
-        isRealMode
-          ? buildRealInquirySubmitInput({
-              memberId,
-              title: submittedTitle,
-              body: submittedBody,
-              inquiryType,
-              contactEmail,
-              isPrivacyAgreed,
-            })
-          : {
-              ...(memberId === undefined ? {} : { memberId }),
-              // 목 모드는 기존처럼 제목을 200자에서 잘라 저장합니다.
-              title: submittedTitle.slice(0, 200),
-              body: submittedBody,
-            },
+        buildRealInquirySubmitInput({
+          memberId,
+          title: submittedTitle,
+          body: submittedBody,
+          inquiryType,
+          contactEmail,
+          isPrivacyAgreed,
+        }),
       );
       setSubmittedInquiryId(submitted.id);
       setFeedback(
@@ -769,8 +753,7 @@ function InquiryForm({
           ? '문의가 접수되었습니다.'
           : '문의가 접수되었습니다. 마이페이지에서 접수 내역을 확인할 수 있습니다.',
       );
-      // 목 모드의 화면 동작은 이전과 같도록 real 모드에서만 목록을 무효화합니다.
-      if (isRealMode && memberId !== undefined) {
+      if (memberId !== undefined) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.inquiries.byMember(memberId) });
       }
     } catch (error) {
@@ -778,7 +761,7 @@ function InquiryForm({
         // 접수 여부를 알 수 없으므로 재제출을 막습니다. ref는 같은 틱 재진입을, state는 화면 갱신을 맡습니다.
         submitLockRef.current = true;
         setIsSubmitLocked(true);
-        if (isRealMode && !isGuest) storeUnconfirmedLock();
+        if (!isGuest) storeUnconfirmedLock();
         setSubmitError(UNCONFIRMED_LOCK_MESSAGE);
         return;
       }
@@ -786,13 +769,7 @@ function InquiryForm({
         setFieldErrors(toInquiryFieldErrors(error.fieldErrors));
       }
       // 실패해도 입력값은 그대로 둡니다. 실 모드 문구는 고정 문구만 씁니다.
-      setSubmitError(
-        isRealMode
-          ? toRealSubmitFailureMessage(error)
-          : error instanceof Error
-            ? error.message
-            : '문의 접수에 실패했습니다. 다시 시도해 주세요.',
-      );
+      setSubmitError(toRealSubmitFailureMessage(error));
     } finally {
       submitGuardRef.current = false;
       setIsSubmitting(false);
@@ -842,7 +819,7 @@ function InquiryForm({
 
   // 비회원 real 폼은 개인정보 동의 문구가 확정될 때까지 화면에 도달하지 않습니다(InquiryPage 게이트).
   // 아래 비회원 전용 입력(이메일·동의)은 확정 후 다시 쓰기 위해 남겨 둡니다.
-  if (isRealMode && isGuest) {
+  if (isGuest) {
     return (
       <section
         aria-labelledby="inquiry-form-heading"
@@ -863,8 +840,7 @@ function InquiryForm({
       <form
         aria-labelledby="inquiry-form-heading"
         className="space-y-20 rounded-12 border border-line p-16 sm:p-24"
-        // real 모드는 브라우저 기본 검증 대신 필드별 문구로 같은 기준을 보여 줍니다(mock 모드 동작 유지).
-        noValidate={isRealMode}
+        noValidate
         onSubmit={(event) => void handleSubmit(event)}
       >
         <div className="flex items-end justify-between gap-12">
@@ -918,21 +894,19 @@ function InquiryForm({
             ) : null}
           </div>
         ) : null}
-        {isRealMode ? (
-          <SelectField
-            label="문의 유형"
-            showRequiredIndicator
-            required
-            options={INQUIRY_TYPE_OPTIONS.map((option) => ({ value: option, label: option }))}
-            placeholder="문의 유형을 선택해 주세요"
-            value={inquiryType}
-            onChange={(event) => {
-              setInquiryType(event.currentTarget.value);
-              setFieldErrors((current) => withoutFieldError(current, 'inquiryType'));
-            }}
-            errorMessage={fieldErrors.inquiryType}
-          />
-        ) : null}
+        <SelectField
+          label="문의 유형"
+          showRequiredIndicator
+          required
+          options={INQUIRY_TYPE_OPTIONS.map((option) => ({ value: option, label: option }))}
+          placeholder="문의 유형을 선택해 주세요"
+          value={inquiryType}
+          onChange={(event) => {
+            setInquiryType(event.currentTarget.value);
+            setFieldErrors((current) => withoutFieldError(current, 'inquiryType'));
+          }}
+          errorMessage={fieldErrors.inquiryType}
+        />
         <TextField
           label="제목"
           showRequiredIndicator
@@ -942,7 +916,7 @@ function InquiryForm({
             setTitle(event.currentTarget.value);
             setFieldErrors((current) => withoutFieldError(current, 'title'));
           }}
-          maxLength={isRealMode ? 200 : 160}
+          maxLength={200}
           required
           aria-required="true"
           errorMessage={fieldErrors.title}
@@ -986,7 +960,7 @@ function InquiryForm({
             </p>
           ) : null}
         </div>
-        {isRealMode && isGuest ? (
+        {isGuest ? (
           // 비회원 real 폼은 화면에서 도달하지 않습니다(InquiryPage 게이트). 확정 전까지 코드 경로만 남겨 둡니다.
           <TextField
             label="답변 받을 이메일"
@@ -1006,7 +980,7 @@ function InquiryForm({
           />
         ) : null}
         {/* 회원 real 접수에는 동의 체크를 두지 않습니다. 확정 문구 이후에 선택 동의를 설계합니다. */}
-        {isRealMode && isGuest ? (
+        {isGuest ? (
           <div className="space-y-8">
             <Checkbox
               checked={isPrivacyAgreed}
@@ -1031,11 +1005,7 @@ function InquiryForm({
           </div>
         ) : null}
         <p className="text-caption text-text-3">
-          {isRealMode
-            ? isGuest
-              ? '비회원 문의는 로그인 없이 접수되며, 접수 내역은 마이페이지에서 확인할 수 없습니다.'
-              : '접수한 문의는 마이페이지 문의 내역에서 확인할 수 있습니다.'
-            : 'Mock 문의는 현재 브라우저에 저장되며 같은 origin의 Preview Admin에서 확인할 수 있습니다. 만료되지 않으며 브라우저 사이트 데이터를 삭제하면 정리됩니다. 실제 개인정보 대신 테스트 내용만 입력해 주세요.'}
+          접수한 문의는 마이페이지 문의 내역에서 확인할 수 있습니다.
         </p>
         {submitError ? (
           <p role="alert" className="rounded-8 bg-surface p-12 text-body-s text-danger">
@@ -1150,7 +1120,6 @@ function MemberInquiryHistory({ memberId }: { memberId: string }) {
 /** 고객 문의 작성 폼과 회원 문의 내역을 렌더링합니다. real 모드에서는 비회원도 문의를 접수할 수 있습니다. */
 export function InquiryPage() {
   const { member, status: memberStatus, refreshMember } = useMemberSession();
-  const isRealMode = getWebApiConfig().mode === 'real';
   const searchParams = useSearchParams();
   const productIdParams = searchParams.getAll('productId');
   const optionIdParams = searchParams.getAll('optionId');
@@ -1184,9 +1153,7 @@ export function InquiryPage() {
       ) : null}
       {memberStatus === 'ready' && !member ? (
         <p role="status" className="mb-16 text-body-s text-text-3">
-          {isRealMode
-            ? '비회원 문의는 준비 중입니다. 회원으로 로그인한 뒤 문의해 주세요. '
-            : '문의 등록과 내역 확인은 회원 로그인 후 이용할 수 있습니다. '}
+          비회원 문의는 준비 중입니다. 회원으로 로그인한 뒤 문의해 주세요.
           <Link
             href={`/login?redirect=${encodeURIComponent(inquiryPath)}`}
             className="underline focus-ring"

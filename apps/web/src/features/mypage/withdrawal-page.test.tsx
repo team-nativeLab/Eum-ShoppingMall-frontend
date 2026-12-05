@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { acceptedOrderNoticeStorageKey } from '@/features/checkout/accepted-order-notice';
@@ -27,7 +27,7 @@ beforeEach(() => {
   routerMock.replace.mockReset();
 });
 
-describe('회원 탈퇴 데모 화면', () => {
+describe('회원 탈퇴 화면', () => {
   it('세션이 없으면 신청 폼 대신 로그인 경로를 안내합니다', () => {
     sessionMock.member = null;
     render(<WithdrawalPage />);
@@ -40,27 +40,22 @@ describe('회원 탈퇴 데모 화면', () => {
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
   });
 
-  it('데모 확인 시 세션 정리를 요청하고 실제 삭제 없이 로그인으로 이동합니다', async () => {
+  it('탈퇴 API 미지원 상태에서는 사유만 확인하고 세션을 유지합니다', async () => {
     const user = userEvent.setup();
     render(<WithdrawalPage />);
 
     await user.click(screen.getByRole('radio', { name: '서비스 이용이 불편함' }));
     await user.click(screen.getByRole('button', { name: '다음' }));
-    await user.click(screen.getByRole('button', { name: '데모 탈퇴 흐름 확인' }));
     expect(
-      within(screen.getByRole('dialog')).getByText(
-        /실제 회원 탈퇴나 계정 삭제는 진행되지 않습니다/,
-      ),
+      screen.getByText(/계정 탈퇴 기능은 현재 서버에서 제공하지 않습니다/),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '확인' }));
-
-    await waitFor(() => {
-      expect(sessionMock.clearMember).toHaveBeenCalledOnce();
-      expect(routerMock.replace).toHaveBeenCalledWith('/login');
-    });
+    expect(screen.getByRole('button', { name: '탈퇴 기능 준비 중' })).toBeDisabled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(sessionMock.clearMember).not.toHaveBeenCalled();
+    expect(routerMock.replace).not.toHaveBeenCalled();
   });
 
-  it('데모 탈퇴 확인 뒤에도 이 회원의 미확인 주문 표식과 주문 알림은 지우지 않는다', async () => {
+  it('탈퇴 API 미지원 상태에서 주문 표식과 주문 알림을 유지합니다', async () => {
     const user = userEvent.setup();
     const attemptedAt = '2026-12-01T10:00:00.000Z';
     const unknownRecord = { memberId: 'member-a', state: 'unknown', attemptedAt, inFlight: false };
@@ -78,16 +73,15 @@ describe('회원 탈퇴 데모 화면', () => {
 
     await user.click(screen.getByRole('radio', { name: '서비스 이용이 불편함' }));
     await user.click(screen.getByRole('button', { name: '다음' }));
-    await user.click(screen.getByRole('button', { name: '데모 탈퇴 흐름 확인' }));
-    await user.click(screen.getByRole('button', { name: '확인' }));
-
-    await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/login'));
+    expect(screen.getByRole('button', { name: '탈퇴 기능 준비 중' })).toBeDisabled();
     expect(
       JSON.parse(window.localStorage.getItem(orderRetryStorageKey('member-a')) ?? 'null'),
     ).toEqual(unknownRecord);
     expect(
       JSON.parse(window.localStorage.getItem(acceptedOrderNoticeStorageKey('member-a')) ?? 'null'),
     ).toMatchObject({ kind: 'accepted', orderNo: 'EUM-A-1' });
+    expect(sessionMock.clearMember).not.toHaveBeenCalled();
+    expect(routerMock.replace).not.toHaveBeenCalled();
   });
 
   it('회원 조회 실패에서는 다시 시도를 제공합니다', () => {

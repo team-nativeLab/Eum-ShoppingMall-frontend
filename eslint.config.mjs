@@ -52,6 +52,20 @@ const restrictMockImports = {
   ],
 };
 
+const restrictTestingMockImports = {
+  'no-restricted-imports': [
+    'error',
+    {
+      patterns: [
+        {
+          group: ['@eum/api/testing', '@eum/api/testing/*'],
+          message: 'Mock adapter는 앱 테스트에서만 @eum/api/testing/* 경로로 가져올 수 있습니다.',
+        },
+      ],
+    },
+  ],
+};
+
 export default [
   {
     ignores: [
@@ -102,6 +116,14 @@ export default [
   {
     files: ['apps/admin/**/*.{ts,tsx}', 'packages/ui/**/*.{ts,tsx}'],
     rules: restrictMockImports,
+  },
+  {
+    files: [
+      'apps/web/src/**/*.{js,jsx,mjs,ts,tsx,mts,cts}',
+      'apps/admin/src/**/*.{js,jsx,mjs,ts,tsx,mts,cts}',
+    ],
+    ignores: ['**/*.test.*', '**/*.spec.*', '**/__tests__/**'],
+    rules: restrictTestingMockImports,
   },
 
   // 공통 규칙

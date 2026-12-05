@@ -161,7 +161,7 @@ describe('저장 값과 시도 기록', () => {
     expect(start('member-a', HASH_A, 'key-2')).toBeNull();
   });
 
-  it('회원마다 키가 다르고, API 모드(mock·real)마다 키가 다르다', () => {
+  it('회원마다 키가 다르고 API mode does not create a separate storage namespace', () => {
     apiMode.mode = 'mock';
     const mockKeyA = orderRetryStorageKey('member-a');
     const mockKeyB = orderRetryStorageKey('member-b');
@@ -170,7 +170,7 @@ describe('저장 값과 시도 기록', () => {
     apiMode.mode = 'mock';
 
     expect(mockKeyA).not.toBe(mockKeyB);
-    expect(mockKeyA).not.toBe(realKeyA);
+    expect(mockKeyA).toBe(realKeyA);
     expect(acceptedOrderNoticeStorageKey('member-a')).not.toBe(realKeyA);
     expect(memberRecordStorageKey('eum.x', 'member-a')).toContain('member-a');
   });

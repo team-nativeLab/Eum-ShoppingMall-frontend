@@ -3,12 +3,8 @@ import { createRealUnifiedAuth } from './unified-auth';
 import type { ApiConfig } from './config';
 
 const config: ApiConfig = {
-  mode: 'real',
   baseUrl: 'https://api.example.test',
-  mockLatencyMs: 0,
-  mockScenario: 'normal',
   isProduction: false,
-  isMockAllowedInProduction: false,
 };
 const envelope = (data: unknown) =>
   new Response(JSON.stringify({ success: true, code: 'SUCCESS', message: 'OK', data }));

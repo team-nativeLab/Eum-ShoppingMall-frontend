@@ -119,7 +119,18 @@ describe('useAddressesQuery member cache', () => {
 
 describe('useCouponsQuery member cache', () => {
   it('uses the session member key and fetches coupons for a ready member', async () => {
-    queryMocks.listCoupons.mockResolvedValue([memberCoupon]);
+    queryMocks.listCheckoutAvailable.mockResolvedValue([
+      {
+        id: 1,
+        name: memberCoupon.name,
+        discountType: 'AMOUNT',
+        discountValue: memberCoupon.discountValue,
+        maxDiscountAmount: null,
+        minOrderAmount: memberCoupon.minOrderAmount,
+        expiresAt: memberCoupon.expiresAt,
+        status: 'AVAILABLE',
+      } satisfies MemberCheckoutCoupon,
+    ]);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { result } = renderHook(() => useCouponsQuery(), {
       wrapper: createWrapper(queryClient),
@@ -127,8 +138,18 @@ describe('useCouponsQuery member cache', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(queryMocks.listCoupons).toHaveBeenCalledOnce();
-    expect(queryClient.getQueryData(queryKeys.coupons.byMember(member.id))).toEqual([memberCoupon]);
+    expect(queryMocks.listCheckoutAvailable).toHaveBeenCalledOnce();
+    expect(queryClient.getQueryData(queryKeys.coupons.byMember(member.id))).toEqual([
+      {
+        id: '1',
+        name: memberCoupon.name,
+        discountType: 'amount',
+        discountValue: memberCoupon.discountValue,
+        minOrderAmount: memberCoupon.minOrderAmount,
+        expiresAt: memberCoupon.expiresAt,
+        isUsed: false,
+      },
+    ]);
     expect(queryClient.getQueryData(queryKeys.coupons.all)).toBeUndefined();
   });
 

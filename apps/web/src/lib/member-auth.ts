@@ -13,7 +13,7 @@ async function loadMemberAuth(): Promise<MemberAuthClientWithSignup> {
       '인증 서버 주소가 설정되지 않았습니다. NEXT_PUBLIC_AUTH_API_BASE_URL을 확인해 주세요.',
     );
   }
-  return createRealMemberAuth({ ...apiConfig, mode: 'real' });
+  return createRealMemberAuth(apiConfig);
 }
 
 /**
@@ -37,7 +37,7 @@ export function getUnifiedAuth(): Promise<UnifiedAuthClient> {
         '인증 서버 주소가 설정되지 않았습니다. NEXT_PUBLIC_AUTH_API_BASE_URL을 확인해 주세요.',
       );
     }
-    return createRealUnifiedAuth({ ...apiConfig, mode: 'real' }, await getMemberAuth());
+    return createRealUnifiedAuth(apiConfig, await getMemberAuth());
   })().catch((loadError: unknown) => {
     unifiedAuthPromise = null;
     throw loadError;

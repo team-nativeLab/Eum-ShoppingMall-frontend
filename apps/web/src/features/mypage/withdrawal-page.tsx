@@ -1,12 +1,10 @@
 'use client';
 
 import { Button } from '@eum/ui/components/Button';
-import { Modal } from '@eum/ui/components/Modal';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { PageContainer } from '@/components/page-container';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
 import { useMemberSession } from '@/features/auth/member-session';
 import { MyPageShell } from './mypage-shell';
 
@@ -18,12 +16,10 @@ const WITHDRAWAL_REASONS = [
 ] as const;
 
 export function WithdrawalPage() {
-  const router = useRouter();
-  const { member, status: memberStatus, refreshMember, clearMember } = useMemberSession();
+  const { member, status: memberStatus, refreshMember } = useMemberSession();
   const [reason, setReason] = useState<(typeof WITHDRAWAL_REASONS)[number] | ''>('');
   const [detail, setDetail] = useState('');
   const [step, setStep] = useState<1 | 2>(1);
-  const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [error, setError] = useState('');
 
   function handleReasonSubmit(event: FormEvent<HTMLFormElement>) {
@@ -34,21 +30,6 @@ export function WithdrawalPage() {
     }
     setError('');
     setStep(2);
-  }
-
-  async function completeDemo() {
-    setIsConfirmOpen(false);
-    setReason('');
-    setDetail('');
-    // 데모에서는 주문 기록을 지우지 않습니다. 접수 여부 확인 표식(미확인 주문)과 주문 알림은 실제 계정 삭제가 확정된 뒤에만
-    // purgeOrderRecordsForMember로 지웁니다. 데모 로그아웃은 로그인 세션만 끊으므로 표식이 그대로 남습니다.
-    try {
-      await clearMember();
-    } catch {
-      // 세션 컨텍스트는 실패 시에도 회원 상태·캐시를 정리하므로 데모 로그아웃을 계속합니다.
-    } finally {
-      router.replace('/login');
-    }
   }
 
   return (
@@ -91,13 +72,13 @@ export function WithdrawalPage() {
               <p className="text-caption text-text-3">회원 정보</p>
               <h1 className="mt-8 text-h1">회원 탈퇴</h1>
               <p className="mt-8 text-body-s text-text-2">
-                현재는 화면 흐름 확인을 위한 목 데모입니다.
+                계정 탈퇴 기능은 현재 서버에서 제공하지 않습니다.
               </p>
             </header>
           ) : null}
           <NoticeInline tone="warning" className="mb-20">
-            실제 회원 탈퇴나 계정 삭제는 진행되지 않습니다. 데모 완료 시 목 로그인 세션만
-            종료합니다. 입력한 사유는 저장하지 않습니다.
+            이 화면에서는 탈퇴 신청이나 계정 삭제가 진행되지 않습니다. 필요한 경우 고객센터로 문의해
+            주세요.
           </NoticeInline>
           {step === 1 ? (
             <form onSubmit={handleReasonSubmit} className="space-y-20">
@@ -160,8 +141,7 @@ export function WithdrawalPage() {
               </h2>
               <ul className="mt-16 list-disc space-y-8 pl-20 text-body-s text-text-2">
                 <li>실제 서비스에서는 보유 혜택과 주문 진행 상태를 확인해야 합니다.</li>
-                <li>회원 계정과 데이터는 삭제되지 않고, 데모 완료 시 목 세션만 종료합니다.</li>
-                <li>아래 확인 버튼은 목 세션을 종료한 뒤 로그인 화면으로 이동합니다.</li>
+                <li>계정 삭제 여부는 고객센터에 문의해 주세요.</li>
               </ul>
               <div className="mt-20 rounded-8 bg-surface p-16 text-body-s">
                 <span className="text-text-3">선택 사유</span>
@@ -174,29 +154,12 @@ export function WithdrawalPage() {
                 <Button variant="secondary" size="l" onClick={() => setStep(1)}>
                   이전
                 </Button>
-                <Button size="l" variant="danger" onClick={() => setIsConfirmOpen(true)}>
-                  데모 탈퇴 흐름 확인
+                <Button size="l" variant="danger" disabled>
+                  탈퇴 기능 준비 중
                 </Button>
               </div>
             </section>
           ) : null}
-          <Modal
-            isOpen={isConfirmOpen}
-            onClose={() => setIsConfirmOpen(false)}
-            tone="danger"
-            title="데모 흐름을 완료할까요?"
-            description="실제 회원 탈퇴나 계정 삭제는 진행되지 않습니다. 목 세션을 종료하고 로그인 화면으로 이동합니다."
-            actions={
-              <>
-                <Button variant="secondary" onClick={() => setIsConfirmOpen(false)}>
-                  취소
-                </Button>
-                <Button variant="danger" onClick={() => void completeDemo()}>
-                  확인
-                </Button>
-              </>
-            }
-          />
         </PageContainer>
       ) : null}
     </MyPageShell>

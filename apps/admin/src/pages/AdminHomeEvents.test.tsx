@@ -103,17 +103,20 @@ describe('홈 편성 및 이벤트 운영', () => {
     deleteEvent.mockClear();
   });
 
-  it('홈 배너와 추천 상품 편성을 저장한다', async () => {
+  it('서버 홈 배너를 저장하고 추천 상품 API 미지원을 안내한다', async () => {
     const user = userEvent.setup();
     renderAdmin('/home-content');
     await user.clear(await screen.findByLabelText('상단 문구'));
     await user.type(screen.getByLabelText('상단 문구'), 'NEW HERO');
-    await user.click(screen.getByRole('checkbox', { name: /안전모/ }));
+    expect(
+      screen.getByText(/추천 상품 목록 API가 연결되지 않아 추천 상품은 선택할 수 없습니다/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: /안전모/ })).not.toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
     await waitFor(() =>
       expect(saveAdminContent).toHaveBeenCalledWith(
         expect.objectContaining({
-          featuredProductIds: ['prd-test'],
+          featuredProductIds: [],
           heroSlides: [expect.objectContaining({ eyebrow: 'NEW HERO' })],
         }),
       ),
@@ -232,15 +235,17 @@ describe('홈 편성 및 이벤트 운영', () => {
     expect(screen.queryByRole('button', { name: '서버 값 다시 불러오기' })).not.toBeInTheDocument();
   });
 
-  it('real mode에서 미지원 추천 상품 선택을 막고 서버 상품 ID를 전체 저장에 보존한다', async () => {
+  it('추천 상품 선택 API가 없을 때 서버 상품 ID를 보존하고 저장한다', async () => {
     const user = userEvent.setup();
     vi.stubEnv('VITE_API_MODE', 'real');
     home.featuredProductIds = ['42', '87'];
     renderAdmin('/home-content');
 
-    const search = await screen.findByRole('searchbox', { name: '상품 검색' });
-    expect(search).toBeDisabled();
-    expect(screen.getByText(/추천 상품 목록 API는 아직 연결되지 않았습니다/)).toBeInTheDocument();
+    await screen.findByRole('navigation', { name: '홈 편성 섹션 바로가기' });
+    expect(
+      screen.getByText(/추천 상품 목록 API가 연결되지 않아 추천 상품은 선택할 수 없습니다/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('searchbox', { name: '상품 검색' })).not.toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
 
     await waitFor(() =>

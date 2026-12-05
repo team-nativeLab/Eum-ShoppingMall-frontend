@@ -41,32 +41,37 @@ vi.mock('@/lib/auth-api-config', () => ({
   }),
 }));
 
-describe('계정 복구 데모 화면', () => {
+describe('회원 계정 복구', () => {
   beforeEach(() => {
-    authModeMock.mode = 'mock';
+    authModeMock.mode = 'real';
     vi.clearAllMocks();
     vi.mocked(getMemberAuth).mockResolvedValue(recoveryAuthMock as never);
     window.localStorage.clear();
   });
 
-  it('이메일 찾기는 입력값을 지우고 계정 존재 여부나 주소를 공개하지 않습니다', async () => {
+  it('이메일 찾기는 회원 API를 호출하고 계정 존재 여부나 주소를 공개하지 않습니다', async () => {
+    recoveryAuthMock.findEmail.mockResolvedValue(undefined);
     const user = userEvent.setup();
     render(<AccountRecoveryPage mode="email" />);
 
-    // 이메일 찾기는 이름만 받습니다. 휴대폰 입력란은 없습니다.
-    expect(screen.queryByRole('textbox', { name: '휴대폰 번호' })).not.toBeInTheDocument();
     await user.type(screen.getByRole('textbox', { name: '이름' }), '홍길동');
+    await user.type(screen.getByRole('textbox', { name: '휴대폰 번호' }), '010-1234-5678');
     await user.click(screen.getByRole('button', { name: '이메일 찾기' }));
 
     expect(await screen.findByText('요청 내용을 확인했습니다.')).toBeInTheDocument();
     expect(
       screen.getByText(/계정 존재 여부나 이메일 주소를 안내하지 않습니다/),
     ).toBeInTheDocument();
+    expect(recoveryAuthMock.findEmail).toHaveBeenCalledWith({
+      name: '홍길동',
+      phone: '010-1234-5678',
+    });
+    expect(screen.queryByRole('textbox', { name: '휴대폰 번호' })).not.toBeInTheDocument();
     expect(screen.queryByText('홍길동')).not.toBeInTheDocument();
     expect(window.localStorage.length).toBe(0);
   });
 
-  it('데모 이메일 찾기도 이름이 없으면 제출하지 않고 오류와 포커스를 제공합니다', async () => {
+  it('이메일 찾기는 필수 입력이 없으면 제출하지 않고 오류와 포커스를 제공합니다', async () => {
     const user = userEvent.setup();
     render(<AccountRecoveryPage mode="email" />);
 
@@ -143,33 +148,42 @@ describe('계정 복구 데모 화면', () => {
     },
   );
 
-  it('비밀번호 재설정 화면은 완료 후 입력값을 비우고 실제 변경이 없음을 표시합니다', async () => {
+  it('비밀번호 재설정은 서버 인증번호 확인 후 세션을 정리하고 완료 상태를 표시합니다', async () => {
+    recoveryAuthMock.requestPasswordReset.mockResolvedValue(undefined);
+    recoveryAuthMock.confirmPasswordReset.mockResolvedValue(undefined);
     const user = userEvent.setup();
     render(<AccountRecoveryPage mode="password" />);
 
-    await user.type(screen.getByRole('textbox', { name: '이름' }), '홍길동');
     await user.type(screen.getByRole('textbox', { name: '이메일' }), 'person@example.com');
-    await user.click(screen.getByRole('button', { name: '비밀번호 찾기' }));
-    await user.click(screen.getByRole('button', { name: '데모 재설정 화면 보기' }));
+    await user.click(screen.getByRole('button', { name: '인증번호 받기' }));
+    await user.click(await screen.findByRole('button', { name: '인증번호 입력' }));
+    await user.type(screen.getByRole('textbox', { name: '인증번호' }), 'A1b2C3');
     const passwordField = screen.getByLabelText('새 비밀번호');
     const confirmationField = screen.getByLabelText('새 비밀번호 확인');
     await user.type(passwordField, 'password123');
     await user.type(confirmationField, 'password123');
-    await user.click(screen.getByRole('button', { name: '데모 완료' }));
+    await user.click(screen.getByRole('button', { name: '비밀번호 재설정' }));
 
-    expect(await screen.findByText('데모 흐름이 완료되었습니다.')).toBeInTheDocument();
-    expect(
-      screen.getByText('실제 비밀번호는 변경되지 않았습니다. 기존 계정 정보를 계속 사용해 주세요.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('비밀번호를 재설정했습니다.')).toBeInTheDocument();
+    expect(recoveryAuthMock.requestPasswordReset).toHaveBeenCalledWith({
+      email: 'person@example.com',
+    });
+    expect(recoveryAuthMock.confirmPasswordReset).toHaveBeenCalledWith({
+      email: 'person@example.com',
+      code: 'A1b2C3',
+      newPassword: 'password123',
+    });
+    expect(setMemberMock).toHaveBeenCalledWith(null);
     expect(screen.queryByLabelText('새 비밀번호')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('새 비밀번호 확인')).not.toBeInTheDocument();
-    expect(window.localStorage.length).toBe(0);
   });
 
   it('빠른 중복 제출에도 결과는 같은 일반 응답으로 끝납니다', async () => {
+    recoveryAuthMock.findEmail.mockResolvedValue(undefined);
     const user = userEvent.setup();
     render(<AccountRecoveryPage mode="email" />);
     await user.type(screen.getByRole('textbox', { name: '이름' }), '이름');
+    await user.type(screen.getByRole('textbox', { name: '휴대폰 번호' }), '010-1234-5678');
     const form = screen.getByRole('button', { name: '이메일 찾기' }).closest('form');
     expect(form).not.toBeNull();
     fireEvent.submit(form!);
@@ -201,8 +215,7 @@ describe('계정 복구 데모 화면', () => {
     const user = userEvent.setup();
     render(<AccountRecoveryPage mode="password" />);
 
-    await user.type(screen.getByRole('textbox', { name: '이름' }), '홍길동');
-    await user.click(screen.getByRole('button', { name: '비밀번호 찾기' }));
+    await user.click(screen.getByRole('button', { name: '인증번호 받기' }));
 
     const emailField = screen.getByRole('textbox', { name: '이메일' });
     expect(emailField).toHaveAttribute('type', 'email');

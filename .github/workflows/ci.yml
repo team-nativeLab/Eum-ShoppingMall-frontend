@@ -25,11 +25,8 @@ jobs:
     timeout-minutes: 20
     env:
       NEXT_TELEMETRY_DISABLED: '1'
-      # 실제 API가 없는 단계라 목 모드 검증 빌드임을 명시합니다(배포 빌드가 아님).
-      NEXT_PUBLIC_API_MODE: mock
-      NEXT_PUBLIC_ALLOW_MOCK_IN_PRODUCTION: 'true'
-      VITE_API_MODE: mock
-      VITE_ALLOW_MOCK_IN_PRODUCTION: 'true'
+      NEXT_PUBLIC_API_BASE_URL: https://eum.https.gsmsv.site
+      VITE_API_BASE_URL: https://eum.https.gsmsv.site
     steps:
       # 공식 액션은 태그 대신 커밋 SHA로 고정합니다(태그 이동 공격 방지). 주석은 해당 SHA의 릴리스 태그입니다.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,7 +77,7 @@ jobs:
       NEXT_TELEMETRY_DISABLED: '1'
       NEXT_PUBLIC_API_MODE: real
       # real 모드 운영 빌드는 https 주소만 허용합니다(next.config.ts). 실제로 요청하지 않는 검증용 주소입니다.
-      NEXT_PUBLIC_API_BASE_URL: https://api.example.com
+      NEXT_PUBLIC_API_BASE_URL: https://eum.https.gsmsv.site
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

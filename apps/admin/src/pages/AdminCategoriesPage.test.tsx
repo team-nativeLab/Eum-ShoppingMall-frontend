@@ -169,11 +169,12 @@ describe('AdminCategoriesPage 순서 조작', () => {
     expect(slugInput).toHaveAttribute('autocomplete', 'off');
   });
 
-  it('mock mode 빈 목록에는 기존 API 미연결 안내를 유지한다', async () => {
+  it('빈 목록에서 지원되는 실제 카테고리 생성 흐름을 제공한다', async () => {
     categories = [];
     renderCategoriesPage();
 
-    expect(await screen.findByText(/카테고리 생성 API가 연결되면/)).toBeInTheDocument();
+    expect(await screen.findByText(/서버 API에 등록된 카테고리가 없습니다/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '1차 카테고리 추가' })).toBeEnabled();
   });
 
   it('같은 부모의 형제만 저장하고 성공 후 표시 순서를 갱신한다', async () => {
@@ -193,8 +194,10 @@ describe('AdminCategoriesPage 순서 조작', () => {
 
     await user.click(screen.getByRole('button', { name: '두 번째 하위 순서 위로 이동' }));
 
-    expect(await screen.findByText('목 API에 카테고리 순서를 저장했습니다.')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('목 API에 카테고리 순서를 저장했습니다.');
+    expect(await screen.findByText('서버 API에 카테고리 순서를 저장했습니다.')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '서버 API에 카테고리 순서를 저장했습니다.',
+    );
     expect(screen.getByRole('status')).toHaveClass('text-success');
     expect(screen.queryByText('카테고리 순서를 저장하고 있습니다.')).not.toBeInTheDocument();
     expect(save).toHaveBeenCalledTimes(2);
@@ -285,7 +288,7 @@ describe('AdminCategoriesPage 순서 조작', () => {
 
     expect(save).toHaveBeenCalledTimes(2);
     expect(await screen.findByRole('status')).toHaveTextContent(
-      '목 API에 카테고리 순서를 저장했지만 최신 목록을 불러오지 못했습니다. 다시 조회해 주세요.',
+      '서버 API에 카테고리 순서를 저장했지만 최신 목록을 불러오지 못했습니다. 다시 조회해 주세요.',
     );
     expect(
       within(screen.getByRole('region', { name: '카테고리 목록' })).getByRole('button', {
@@ -350,7 +353,9 @@ describe('AdminCategoriesPage 순서 조작', () => {
     const categoryDescriptionInput = screen.getByRole('textbox', { name: /부제/ });
     const visibilityCheckbox = screen.getByRole('checkbox');
     const sortOrderInput = screen.getByRole('spinbutton');
-    const filtersInput = screen.getByRole('textbox', { name: /필터 속성/ });
+    expect(
+      screen.getByText('서버 API 계약에 필터 속성 관리가 없어 편집할 수 없습니다.'),
+    ).toBeInTheDocument();
     const deleteButton = screen.getByRole('button', { name: '삭제' });
     const saveButton = screen.getByRole('button', { name: '저장' });
 
@@ -360,7 +365,6 @@ describe('AdminCategoriesPage 순서 조작', () => {
       categoryDescriptionInput,
       visibilityCheckbox,
       sortOrderInput,
-      filtersInput,
       deleteButton,
       saveButton,
       screen.getByRole('button', { name: '하위 카테고리 추가' }),
@@ -384,7 +388,7 @@ describe('AdminCategoriesPage 순서 조작', () => {
 
     if (!releaseFirstSave) throw new Error('첫 번째 저장 대기 핸들러가 없습니다.');
     releaseFirstSave();
-    expect(await screen.findByText('목 API에 카테고리 순서를 저장했습니다.')).toBeInTheDocument();
+    expect(await screen.findByText('서버 API에 카테고리 순서를 저장했습니다.')).toBeInTheDocument();
     expect(screen.queryByText('카테고리 순서를 저장하고 있습니다.')).not.toBeInTheDocument();
     expect(adminList).toHaveBeenCalledTimes(2);
     for (const control of [
@@ -393,7 +397,6 @@ describe('AdminCategoriesPage 순서 조작', () => {
       categoryDescriptionInput,
       visibilityCheckbox,
       sortOrderInput,
-      filtersInput,
       deleteButton,
       saveButton,
       screen.getByRole('button', { name: '하위 카테고리 추가' }),

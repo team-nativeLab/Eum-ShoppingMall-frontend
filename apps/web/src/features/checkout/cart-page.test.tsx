@@ -8,12 +8,6 @@ import { useEffect, useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemberSessionProvider } from '@/features/auth/member-session';
 import { CartProvider } from '@/features/cart/cart-context';
-import {
-  CART_STORAGE_KEY,
-  parseStoredCart,
-  serializeCart,
-  writePendingOrderedCartCleanup,
-} from '@/features/cart/cart-storage';
 import { getShopApi } from '@/lib/shop-api';
 import { CheckoutProvider, useCheckout } from './checkout-context';
 import { CartPageView } from './cart-page';
@@ -128,20 +122,45 @@ function saveCart(
     stockStatus?: Product['stockStatus'];
   }>,
 ) {
-  for (const { id, price, priceVisible, stockStatus } of products) {
-    productCatalog.set(id, buildProduct(id, price, { priceVisible, stockStatus }));
-  }
-  window.localStorage.setItem(
-    CART_STORAGE_KEY,
-    serializeCart(
-      products.map(({ id, quantity = 1 }) => ({
+  apiMocks.mode = 'real';
+  apiMocks.getCurrentUser.mockResolvedValue({
+    id: 'member-cart-fixture',
+    email: 'member@example.test',
+    name: '장바구니 테스트 회원',
+  });
+  const items = products.map(
+    ({ id, price, quantity = 1, priceVisible = true, stockStatus }, index) => {
+      productCatalog.set(id, buildProduct(id, price, { priceVisible, stockStatus }));
+      const orderable = stockStatus !== 'soldOut' && priceVisible;
+      return {
+        skuId: index + 100,
         productId: id,
+        productName: `상품 ${id}`,
+        optionName: '',
+        imageUrl: null,
+        priceVisible,
+        price: priceVisible ? price : null,
         quantity,
-        optionId: null,
-        optionLabel: null,
-      })),
-    ),
+        amount: orderable ? price * quantity : null,
+        selected: true,
+        status: !priceVisible ? 'PRICE_HIDDEN' : orderable ? 'ORDERABLE' : 'SOLD_OUT',
+      };
+    },
   );
+  apiMocks.getCart.mockImplementation(async () => ({
+    items,
+    orderableCount: items.filter((item) => item.status === 'ORDERABLE').length,
+    itemAmount: items.reduce((sum, item) => sum + (item.amount ?? 0), 0),
+    shippingFee: items.some((item) => item.status === 'ORDERABLE') ? 3000 : 0,
+    paymentAmount:
+      items.reduce((sum, item) => sum + (item.amount ?? 0), 0) +
+      (items.some((item) => item.status === 'ORDERABLE') ? 3000 : 0),
+    totalAmount: items.reduce((sum, item) => sum + (item.amount ?? 0), 0),
+  }));
+  apiMocks.updateCart.mockImplementation(async (skuId: number, changes: { selected?: boolean }) => {
+    const item = items.find((cartItem) => cartItem.skuId === skuId);
+    if (item && typeof changes.selected === 'boolean') item.selected = changes.selected;
+  });
 }
 
 function PendingOrderProbe() {
@@ -501,12 +520,8 @@ describe('CartPageView free shipping progress', () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /₩18,000 주문하기/ })).toBeEnabled();
-    const thresholdIsDisabled =
-      'freeShippingThreshold' in options && options.freeShippingThreshold === null;
-    const shippingFee = thresholdIsDisabled ? '₩3,000' : '₩0';
-    const paymentTotal = thresholdIsDisabled ? '₩21,000' : '₩18,000';
-    expect(screen.getByText('배송비').parentElement).toHaveTextContent(shippingFee);
-    expect(screen.getByText('결제예정금액').parentElement).toHaveTextContent(paymentTotal);
+    expect(screen.getByText('배송비').parentElement).toHaveTextContent('₩3,000');
+    expect(screen.getByText('결제예정금액').parentElement).toHaveTextContent('₩21,000');
     expect(screen.queryByText(/NaN/)).not.toBeInTheDocument();
   });
 
@@ -532,7 +547,8 @@ describe('CartPageView free shipping progress', () => {
     await waitForCartItems(1);
     expect(await screen.findByRole('alert')).toHaveTextContent('배송 정보를 확인할 수 없습니다');
     expect(screen.getByRole('button', { name: /주문하기/ })).toBeDisabled();
-    expect(screen.getByText('배송비').parentElement).toHaveTextContent('확인 필요');
+    // 배송비는 cart.get 서버 금액이며, 옵션 오류가 서버 합계를 바꾸지 않습니다.
+    expect(screen.getByText('배송비').parentElement).toHaveTextContent('₩3,000');
   });
 
   it('retries a damaged options response before enabling checkout', async () => {
@@ -652,27 +668,57 @@ describe('CartPageView free shipping progress', () => {
     expect(getShippingProgress()).toHaveAttribute('aria-valuenow', '100');
   });
 
-  it('does not show a shipping banner while cart products are being restored', async () => {
+  it('does not show a shipping banner while the server cart is loading', async () => {
     saveCart([{ id: 'loading-cart', price: 18_000 }]);
-    let resolveProduct: (product: Product) => void = () => undefined;
-    const pendingProduct = new Promise<Product>((resolve) => {
-      resolveProduct = resolve;
-    });
-    configureApi(buildOptions(), () => pendingProduct);
+    let resolveCart: (cart: {
+      items: Array<Record<string, unknown>>;
+      orderableCount: number;
+      itemAmount: number;
+      shippingFee: number;
+      paymentAmount: number;
+      totalAmount: number;
+    }) => void = () => undefined;
+    apiMocks.getCart.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCart = resolve;
+        }),
+    );
+    configureApi(buildOptions());
     const { container } = renderCartPage();
 
     await waitFor(() => expect(container.querySelector('[aria-busy="true"]')).not.toBeNull());
     expect(screen.queryByRole('region', { name: '무료 배송 혜택' })).not.toBeInTheDocument();
+    await waitFor(() => expect(apiMocks.getCart).toHaveBeenCalled());
 
-    resolveProduct(buildProduct('loading-cart', 18_000));
+    resolveCart({
+      items: [
+        {
+          skuId: 100,
+          productId: 'loading-cart',
+          productName: '상품 loading-cart',
+          optionName: '',
+          imageUrl: null,
+          priceVisible: true,
+          price: 18_000,
+          quantity: 1,
+          amount: 18_000,
+          selected: true,
+          status: 'ORDERABLE',
+        },
+      ],
+      orderableCount: 1,
+      itemAmount: 18_000,
+      shippingFee: 3000,
+      paymentAmount: 21_000,
+      totalAmount: 18_000,
+    });
     await waitForCartItems(1);
   });
 
   it('does not show a shipping banner when cart restoration fails', async () => {
     saveCart([{ id: 'failed-cart', price: 18_000 }]);
-    configureApi(buildOptions(), async () => {
-      throw new Error('상품을 복원하지 못했습니다.');
-    });
+    apiMocks.getCart.mockRejectedValue(new Error('장바구니를 불러오지 못했습니다.'));
     renderCartPage();
 
     await screen.findByText('장바구니를 불러오지 못했습니다');
@@ -712,55 +758,5 @@ describe('CartPageView free shipping progress', () => {
     expect(checkoutButton).toBeEnabled();
     expect(removeButton).toBeEnabled();
     expect(increaseButton).toBeEnabled();
-  });
-
-  it('shows order-cleanup recovery separately and keeps checkout blocked until it succeeds', async () => {
-    const user = userEvent.setup();
-    saveCart([{ id: 'cleanup-recovery', price: 18_000, quantity: 2 }]);
-    expect(
-      writePendingOrderedCartCleanup([
-        { productId: 'cleanup-recovery', optionId: null, quantity: 1 },
-      ]),
-    ).toBe(true);
-    const originalSetItem = Storage.prototype.setItem;
-    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
-      this: Storage,
-      key: string,
-      value: string,
-    ) {
-      if (this === window.localStorage && key === CART_STORAGE_KEY) {
-        throw new DOMException('quota', 'QuotaExceededError');
-      }
-      originalSetItem.call(this, key, value);
-    });
-    renderCartPage();
-
-    await waitFor(() =>
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        /주문은 완료됐지만 주문한 수량을 장바구니에서 정리하지 못했습니다/,
-      ),
-    );
-    expect(screen.queryByText('장바구니를 불러오지 못했습니다')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /주문하기/ })).toBeDisabled();
-
-    setItemSpy.mockImplementation(function (this: Storage, key: string, value: string) {
-      originalSetItem.call(this, key, value);
-    });
-    await user.click(screen.getByRole('button', { name: '주문 후 장바구니 정리 다시 시도' }));
-
-    await waitFor(() =>
-      expect(
-        screen.queryByText(/주문은 완료됐지만 주문한 수량을 장바구니에서 정리하지 못했습니다/),
-      ).not.toBeInTheDocument(),
-    );
-    expect(screen.getByRole('button', { name: /주문하기/ })).toBeEnabled();
-    expect(parseStoredCart(window.localStorage.getItem(CART_STORAGE_KEY))).toEqual([
-      {
-        productId: 'cleanup-recovery',
-        quantity: 1,
-        optionId: null,
-        optionLabel: null,
-      },
-    ]);
   });
 });

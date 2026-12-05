@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 describe('Kakao OAuth transaction', () => {
-  it('rejects mock mode and missing provider settings', async () => {
+  it('requires provider settings and the exact provider callback URL', async () => {
     vi.stubGlobal('window', { location: { origin: 'https://shop.example.test' } });
     await expect(
       startKakaoOAuth({
@@ -24,7 +24,7 @@ describe('Kakao OAuth transaction', () => {
         clientId: 'public-key',
         redirectUri: 'https://shop.example.test/',
       }),
-    ).rejects.toThrow('목 데모');
+    ).rejects.toThrow('callback 주소 설정');
     await expect(
       startKakaoOAuth({ mode: 'real', redirectUri: 'https://shop.example.test/' }),
     ).rejects.toThrow('설정이 완료되지 않았습니다');

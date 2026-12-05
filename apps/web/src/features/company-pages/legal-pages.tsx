@@ -9,7 +9,6 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { AdminLegalDocument, ShippingPolicy } from '@eum/api/types';
 import { getShopApi } from '@/lib/shop-api';
-import { getWebApiConfig } from '@/lib/api-config';
 
 type LegalDocument = 'terms' | 'privacy' | 'guide' | 'shipping';
 type PolicyDocument = Extract<LegalDocument, 'terms' | 'privacy'>;
@@ -689,7 +688,6 @@ function PrivacyContactCard() {
 
 function GuideOrShippingPage({ document }: { document: GuideDocument }) {
   const content = GUIDE_DOCUMENTS[document];
-  const isRealMode = getWebApiConfig().mode === 'real';
   const publicDocumentQuery = useQuery({
     queryKey: ['legal-document', document],
     queryFn: async ({ signal }) =>
@@ -702,9 +700,9 @@ function GuideOrShippingPage({ document }: { document: GuideDocument }) {
       if (!api.shippingPolicy) throw new Error('배송비 정책 API를 사용할 수 없습니다.');
       return api.shippingPolicy.get({ signal });
     },
-    enabled: document === 'shipping' && isRealMode,
+    enabled: document === 'shipping',
   });
-  if (publicDocumentQuery.data && document === 'shipping' && isRealMode) {
+  if (publicDocumentQuery.data && document === 'shipping') {
     return (
       <>
         <PublishedLegalDocument document={publicDocumentQuery.data} />
@@ -713,6 +711,7 @@ function GuideOrShippingPage({ document }: { document: GuideDocument }) {
             policy={shippingPolicyQuery.data}
             failed={shippingPolicyQuery.isError}
           />
+          <ShippingSupportActions />
         </PageContainer>
       </>
     );
@@ -720,12 +719,13 @@ function GuideOrShippingPage({ document }: { document: GuideDocument }) {
   if (publicDocumentQuery.data)
     return <PublishedLegalDocument document={publicDocumentQuery.data} />;
 
-  if (document === 'shipping' && isRealMode) {
+  if (document === 'shipping') {
     const policy = shippingPolicyQuery.data;
     return (
       <PageContainer className="px-16 pt-24 pb-64 sm:px-20 lg:pt-40 lg:pb-80">
         <h1 className="text-h1 lg:text-web-h2">배송 안내</h1>
         <ShippingPolicySummary policy={policy} failed={shippingPolicyQuery.isError} />
+        <ShippingSupportActions />
       </PageContainer>
     );
   }
@@ -745,8 +745,8 @@ function GuideOrShippingPage({ document }: { document: GuideDocument }) {
         <p className="text-caption text-text-3">고객지원</p>
         <h1 className="mt-8 text-h1 lg:text-web-h2">{content.title}</h1>
       </header>
-      {document === 'guide' ? <GuideSteps /> : null}
-      {document !== 'shipping' ? <GuideTabs active="guide" /> : null}
+      <GuideSteps />
+      <GuideTabs active="guide" />
       <div className="grid gap-24 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-48">
         <nav aria-label="문서 목차" className="lg:sticky lg:top-96 lg:h-fit">
           <label htmlFor="document-toc" className="sr-only">
@@ -800,23 +800,26 @@ function GuideOrShippingPage({ document }: { document: GuideDocument }) {
           ))}
         </div>
       </div>
-      {document === 'shipping' ? (
-        <div className="mt-32 flex flex-wrap gap-8">
-          <Link
-            href="/mypage/claims/new"
-            className="inline-flex min-h-48 items-center rounded-8 bg-text-1 px-16 text-label-m text-inverse focus-ring"
-          >
-            교환·반품 신청
-          </Link>
-          <Link
-            href="/support/inquiry"
-            className="inline-flex min-h-48 items-center rounded-8 border border-line-strong px-16 text-label-m focus-ring"
-          >
-            1:1 문의
-          </Link>
-        </div>
-      ) : null}
     </PageContainer>
+  );
+}
+
+function ShippingSupportActions() {
+  return (
+    <div className="mt-32 flex flex-wrap gap-8">
+      <Link
+        href="/mypage/claims/new"
+        className="inline-flex min-h-48 items-center rounded-8 bg-text-1 px-16 text-label-m text-inverse focus-ring"
+      >
+        교환·반품 신청
+      </Link>
+      <Link
+        href="/support/inquiry"
+        className="inline-flex min-h-48 items-center rounded-8 border border-line-strong px-16 text-label-m focus-ring"
+      >
+        1:1 문의
+      </Link>
+    </div>
   );
 }
 

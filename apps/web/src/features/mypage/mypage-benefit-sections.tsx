@@ -11,17 +11,10 @@ import { cx } from '@eum/ui/lib/cx';
 import { ChevronDown, TicketPercent } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { getWebApiConfig } from '@/lib/api-config';
 import { getShopApi } from '@/lib/shop-api';
 import { formatMyPageDate, formatMyPagePrice } from './mypage-data';
-import {
-  dateInputValue,
-  isCouponExpired,
-  shouldShowPresentationRows,
-  subtractMonthsClamped,
-} from './mypage-utils';
+import { dateInputValue, isCouponExpired, subtractMonthsClamped } from './mypage-utils';
 import { NoticeResult, TabBar, type LocalNotice } from './mypage-ui';
-import { COUPON_LAYOUT_SAMPLES, POINT_LAYOUT_SAMPLES } from './mypage-presentation-fixtures';
 
 type PointTab = 'all' | 'earned' | 'spent' | 'expired';
 type CouponTab = 'available' | 'used' | 'paused';
@@ -62,7 +55,6 @@ export function CouponsView({
   const [couponFeedback, setCouponFeedback] = useState<LocalNotice>(null);
   const queryClient = useQueryClient();
   const today = dateInputValue(new Date());
-  const isPresentationMode = shouldShowPresentationRows(getWebApiConfig().mode);
   const available = coupons.filter(
     (coupon) =>
       coupon.status !== 'paused' &&
@@ -271,27 +263,6 @@ export function CouponsView({
               ) : null}
             </li>
           ))}
-          {isPresentationMode && tab === 'available'
-            ? COUPON_LAYOUT_SAMPLES.map((coupon) => (
-                <li
-                  key={coupon.key}
-                  className="relative flex min-h-128 overflow-hidden rounded-12 border border-line"
-                >
-                  <div className="min-w-0 flex-1 px-16 py-16 lg:px-24">
-                    <p className="text-web-price-xl">{coupon.discount}</p>
-                    <p className="mt-4 text-label-m">{coupon.name}</p>
-                    <p className="mt-8 text-caption text-text-2">
-                      {coupon.minimum} 이상 구매 시 적용
-                    </p>
-                    <p className="mt-4 text-caption text-text-3">{coupon.date}까지</p>
-                  </div>
-                  <div className="flex w-88 shrink-0 flex-col items-center justify-center gap-8 border-l border-dashed border-line bg-surface text-center text-caption text-text-2">
-                    <TicketPercent size={20} aria-hidden="true" />
-                    <span>{coupon.scope}</span>
-                  </div>
-                </li>
-              ))
-            : null}
         </ul>
       )}
     </div>
@@ -314,7 +285,6 @@ export function PointsView({
   const [tab, setTab] = useState<PointTab>('all');
   const [periodMonths, setPeriodMonths] = useState(3);
   const [currentPage, setCurrentPage] = useState(1);
-  const isPresentationMode = shouldShowPresentationRows(getWebApiConfig().mode);
   const threshold = subtractMonthsClamped(new Date(), periodMonths);
   const expiringAmount = points
     .filter(
@@ -337,14 +307,7 @@ export function PointsView({
     return matchesTab && new Date(point.occurredAt) >= threshold;
   });
   const rows = filtered.slice((currentPage - 1) * 8, currentPage * 8);
-  const pointLayoutRows =
-    isPresentationMode && periodMonths === 3
-      ? POINT_LAYOUT_SAMPLES.filter((point) => tab === 'all' || point.bucket === tab)
-      : [];
-  const displayRows = [
-    ...rows.map((point) => ({ kind: 'point' as const, point })),
-    ...pointLayoutRows.map((point) => ({ kind: 'layout' as const, point })),
-  ].slice(0, 8);
+  const displayRows = rows.slice(0, 8);
   const loadMorePoints = async () => {
     if (!pointsPage || isLoadingMore || points.length >= pointsPage.totalCount) return;
     setIsLoadingMore(true);
@@ -423,43 +386,28 @@ export function PointsView({
             <span className="text-right">유효기간</span>
           </div>
           <ul className="divide-y divide-line">
-            {displayRows.map((row) =>
-              row.kind === 'point' ? (
-                <li
-                  key={row.point.id}
-                  className="grid gap-8 py-14 text-body-s lg:grid-cols-[120px_minmax(140px,1fr)_minmax(140px,1fr)_110px_120px] lg:items-center lg:px-12"
+            {displayRows.map((point) => (
+              <li
+                key={point.id}
+                className="grid gap-8 py-14 text-body-s lg:grid-cols-[120px_minmax(140px,1fr)_minmax(140px,1fr)_110px_120px] lg:items-center lg:px-12"
+              >
+                <time className="text-text-2">{formatMyPageDate(point.occurredAt)}</time>
+                <span>{point.description}</span>
+                <span className="text-caption text-text-3">—</span>
+                <span
+                  className={cx(
+                    'font-medium tabular-nums lg:text-right',
+                    point.amount < 0 ? 'text-text-1' : 'text-success',
+                  )}
                 >
-                  <time className="text-text-2">{formatMyPageDate(row.point.occurredAt)}</time>
-                  <span>{row.point.description}</span>
-                  <span className="text-caption text-text-3">—</span>
-                  <span
-                    className={cx(
-                      'font-medium tabular-nums lg:text-right',
-                      row.point.amount < 0 ? 'text-text-1' : 'text-success',
-                    )}
-                  >
-                    {row.point.amount > 0 ? '+' : ''}
-                    {formatMyPagePrice(row.point.amount)}
-                  </span>
-                  <span className="text-caption text-text-3 lg:text-right">
-                    {row.point.expiresAt ? formatMyPageDate(row.point.expiresAt) : '—'}
-                  </span>
-                </li>
-              ) : (
-                <li
-                  key={row.point.key}
-                  className="grid gap-8 py-14 text-body-s lg:grid-cols-[120px_minmax(140px,1fr)_minmax(140px,1fr)_110px_120px] lg:items-center lg:px-12"
-                >
-                  <time className="text-text-2">0000.00.00</time>
-                  <span>{row.point.description}</span>
-                  <span className="text-caption text-text-3">{row.point.order}</span>
-                  <span className="font-medium tabular-nums lg:text-right">{row.point.amount}</span>
-                  <span className="text-caption text-text-3 lg:text-right">
-                    {row.point.expires}
-                  </span>
-                </li>
-              ),
-            )}
+                  {point.amount > 0 ? '+' : ''}
+                  {formatMyPagePrice(point.amount)}
+                </span>
+                <span className="text-caption text-text-3 lg:text-right">
+                  {point.expiresAt ? formatMyPageDate(point.expiresAt) : '—'}
+                </span>
+              </li>
+            ))}
           </ul>
           <Pagination
             currentPage={currentPage}

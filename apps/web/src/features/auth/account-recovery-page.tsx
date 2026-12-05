@@ -6,7 +6,6 @@ import { TextField } from '@eum/ui/components/TextField';
 import { ApiError } from '@eum/api/errors';
 import { sanitizeRedirectPath } from '@eum/api/redirect';
 import { PageContainer } from '@/components/page-container';
-import { getWebAuthApiConfig } from '@/lib/auth-api-config';
 import { getMemberAuth } from '@/lib/member-auth';
 import { useMemberSession } from './member-session';
 import Link from 'next/link';
@@ -49,7 +48,6 @@ export function AccountRecoveryPage({
   const submitLock = useRef(false);
   const requestRevision = useRef(0);
   const { setMember } = useMemberSession();
-  const isRealAuthMode = getWebAuthApiConfig().mode === 'real';
   const title = mode === 'email' ? '이메일 찾기' : '비밀번호 찾기';
   const redirectPath = sanitizeRedirectPath(rawRedirect, '/');
   const loginHref = rawRedirect ? `/login?redirect=${encodeURIComponent(redirectPath)}` : '/login';
@@ -70,7 +68,7 @@ export function AccountRecoveryPage({
     const isValidPhone =
       /^01[016789]\d{7,8}$/.test(phoneDigits) &&
       (/^01[016789]-\d{3,4}-\d{4}$/.test(phone) || /^01[016789]\d{7,8}$/.test(phone));
-    const nextPhoneError = isRealAuthMode && !isValidPhone ? '휴대폰 번호를 확인해 주세요.' : '';
+    const nextPhoneError = !isValidPhone ? '휴대폰 번호를 확인해 주세요.' : '';
     setEmailError(nextNameError);
     setPhoneError(nextPhoneError);
     setRequestError('');
@@ -80,58 +78,26 @@ export function AccountRecoveryPage({
       );
       return;
     }
-    if (isRealAuthMode) {
-      submitLock.current = true;
-      setIsSubmitting(true);
-      const activeRequest = ++requestRevision.current;
-      try {
-        const auth = await getMemberAuth();
-        if (!auth.findEmail) throw new Error('이메일 찾기 API를 사용할 수 없습니다.');
-        await auth.findEmail({ name, phone });
-        if (activeRequest !== requestRevision.current) return;
-        setName('');
-        setPhone('');
-        setStage('result');
-      } catch (error: unknown) {
-        if (activeRequest !== requestRevision.current) return;
-        setRequestError(recoveryErrorMessage(error));
-      } finally {
-        if (activeRequest === requestRevision.current) {
-          submitLock.current = false;
-          setIsSubmitting(false);
-        }
-      }
-      return;
-    }
     submitLock.current = true;
     setIsSubmitting(true);
-    setName('');
-    setStage('result');
-  }
-
-  function handleMockRecovery(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!email.trim()) {
-      setEmailError('이메일을 입력해 주세요.');
-      window.requestAnimationFrame(() => document.getElementById('recovery-email')?.focus());
-      return;
+    const activeRequest = ++requestRevision.current;
+    try {
+      const auth = await getMemberAuth();
+      if (!auth.findEmail) throw new Error('이메일 찾기 API를 사용할 수 없습니다.');
+      await auth.findEmail({ name, phone });
+      if (activeRequest !== requestRevision.current) return;
+      setName('');
+      setPhone('');
+      setStage('result');
+    } catch (error: unknown) {
+      if (activeRequest !== requestRevision.current) return;
+      setRequestError(recoveryErrorMessage(error));
+    } finally {
+      if (activeRequest === requestRevision.current) {
+        submitLock.current = false;
+        setIsSubmitting(false);
+      }
     }
-    setName('');
-    setEmail('');
-    setStage('result');
-  }
-
-  function handleMockReset(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const nextPasswordError = newPassword.length >= 8 ? '' : '비밀번호를 8자 이상 입력해 주세요.';
-    const nextConfirmationError =
-      confirmation === newPassword ? '' : '비밀번호 확인 내용이 일치하지 않습니다.';
-    setPasswordError(nextPasswordError);
-    setConfirmationError(nextConfirmationError);
-    if (nextPasswordError || nextConfirmationError) return;
-    setNewPassword('');
-    setConfirmation('');
-    setStage('complete');
   }
 
   async function handleSendCode(event: FormEvent<HTMLFormElement>) {
@@ -223,26 +189,13 @@ export function AccountRecoveryPage({
           <h1 className="mt-8 text-h1">
             {stage === 'reset' ? '비밀번호 재설정' : stage === 'complete' ? '요청 완료' : title}
           </h1>
-          <p className="mt-8 text-body-s text-text-2">
-            {isRealAuthMode
-              ? '회원 계정 복구를 안전하게 진행합니다.'
-              : '계정 복구 화면은 데모 흐름으로 제공됩니다.'}
-          </p>
+          <p className="mt-8 text-body-s text-text-2">회원 계정 복구를 안전하게 진행합니다.</p>
         </header>
-        <NoticeInline tone={isRealAuthMode ? 'info' : 'warning'} className="mb-20">
+        <NoticeInline tone="info" className="mb-20">
           {mode === 'email'
-            ? isRealAuthMode
-              ? '요청 결과와 관계없이 계정 존재 여부나 이메일 주소를 공개하지 않습니다.'
-              : '이메일 찾기는 보안 확인 방식이 준비될 때까지 제공되지 않습니다.'
-            : isRealAuthMode
-              ? '요청 결과와 관계없이 등록 여부를 공개하지 않습니다. 인증번호가 오지 않으면 이메일 주소와 스팸함을 확인해 주세요.'
-              : '실제 회원 조회나 비밀번호 변경은 진행되지 않습니다. 입력한 정보는 화면 안에서만 사용합니다.'}
+            ? '요청 결과와 관계없이 계정 존재 여부나 이메일 주소를 공개하지 않습니다.'
+            : '요청 결과와 관계없이 등록 여부를 공개하지 않습니다. 인증번호가 오지 않으면 이메일 주소와 스팸함을 확인해 주세요.'}
         </NoticeInline>
-        {mode === 'password' && !isRealAuthMode ? (
-          <p className="mb-16 text-body-s text-text-2">
-            데모 비밀번호 재설정은 현재 지원되지 않습니다.
-          </p>
-        ) : null}
         {mode === 'email' && stage === 'form' ? (
           <form className="space-y-16" onSubmit={handleEmailLookup} noValidate>
             <TextField
@@ -257,22 +210,20 @@ export function AccountRecoveryPage({
               errorMessage={emailError || undefined}
               required
             />
-            {isRealAuthMode ? (
-              <TextField
-                id="recovery-phone"
-                label="휴대폰 번호"
-                type="tel"
-                value={phone}
-                onChange={(event) => {
-                  setPhone(event.target.value);
-                  setPhoneError('');
-                  setRequestError('');
-                }}
-                autoComplete="tel"
-                errorMessage={phoneError || undefined}
-                required
-              />
-            ) : null}
+            <TextField
+              id="recovery-phone"
+              label="휴대폰 번호"
+              type="tel"
+              value={phone}
+              onChange={(event) => {
+                setPhone(event.target.value);
+                setPhoneError('');
+                setRequestError('');
+              }}
+              autoComplete="tel"
+              errorMessage={phoneError || undefined}
+              required
+            />
             {requestError ? (
               <p role="alert" className="text-body-s text-danger">
                 {requestError}
@@ -283,7 +234,7 @@ export function AccountRecoveryPage({
             </Button>
           </form>
         ) : null}
-        {mode === 'password' && stage === 'form' && isRealAuthMode ? (
+        {mode === 'password' && stage === 'form' ? (
           <form className="space-y-16" onSubmit={handleSendCode} noValidate>
             <TextField
               id="recovery-email"
@@ -309,34 +260,6 @@ export function AccountRecoveryPage({
             </Button>
           </form>
         ) : null}
-        {mode === 'password' && stage === 'form' && !isRealAuthMode ? (
-          <form className="space-y-16" onSubmit={handleMockRecovery} noValidate>
-            <TextField
-              id="recovery-name"
-              label="이름"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              autoComplete="name"
-              required
-            />
-            <TextField
-              id="recovery-email"
-              label="이메일"
-              type="email"
-              value={email}
-              onChange={(event) => {
-                setEmail(event.target.value);
-                setEmailError('');
-              }}
-              autoComplete="email"
-              errorMessage={emailError || undefined}
-              required
-            />
-            <Button type="submit" size="l" isFullWidth>
-              비밀번호 찾기
-            </Button>
-          </form>
-        ) : null}
         {stage === 'result' ? (
           <section
             className="rounded-12 border border-line p-24 text-center"
@@ -352,32 +275,26 @@ export function AccountRecoveryPage({
             </p>
             {mode === 'password' ? (
               <>
-                {isRealAuthMode ? (
-                  <>
-                    <Button className="mt-20" variant="secondary" onClick={() => setStage('reset')}>
-                      인증번호 입력
-                    </Button>
-                    <Button
-                      className="mt-20 ml-8"
-                      variant="ghost"
-                      onClick={() => {
-                        setStage('form');
-                        clearEmail();
-                      }}
-                    >
-                      다른 이메일 사용
-                    </Button>
-                  </>
-                ) : (
+                <>
                   <Button className="mt-20" variant="secondary" onClick={() => setStage('reset')}>
-                    데모 재설정 화면 보기
+                    인증번호 입력
                   </Button>
-                )}
+                  <Button
+                    className="mt-20 ml-8"
+                    variant="ghost"
+                    onClick={() => {
+                      setStage('form');
+                      clearEmail();
+                    }}
+                  >
+                    다른 이메일 사용
+                  </Button>
+                </>
               </>
             ) : null}
           </section>
         ) : null}
-        {stage === 'reset' && isRealAuthMode ? (
+        {stage === 'reset' ? (
           <form className="space-y-16" onSubmit={handleConfirmReset} noValidate>
             <TextField
               id="recovery-email-readonly"
@@ -439,52 +356,16 @@ export function AccountRecoveryPage({
             </Button>
           </form>
         ) : null}
-        {stage === 'reset' && !isRealAuthMode ? (
-          <form className="space-y-16" onSubmit={handleMockReset} noValidate>
-            <TextField
-              id="recovery-new-password"
-              label="새 비밀번호"
-              type="password"
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(event) => {
-                setNewPassword(event.target.value);
-                setPasswordError('');
-              }}
-              helperText="8자 이상 입력해 주세요. 실제 비밀번호에는 반영되지 않습니다."
-              errorMessage={passwordError || undefined}
-              required
-            />
-            <TextField
-              id="recovery-password-confirmation"
-              label="새 비밀번호 확인"
-              type="password"
-              autoComplete="new-password"
-              value={confirmation}
-              onChange={(event) => {
-                setConfirmation(event.target.value);
-                setConfirmationError('');
-              }}
-              errorMessage={confirmationError || undefined}
-              required
-            />
-            <Button type="submit" size="l" isFullWidth>
-              데모 완료
-            </Button>
-          </form>
-        ) : null}
         {stage === 'complete' ? (
           <section
             className="rounded-12 border border-line p-24 text-center"
             aria-labelledby="recovery-complete-heading"
           >
             <h2 id="recovery-complete-heading" className="text-h3">
-              {isRealAuthMode ? '비밀번호를 재설정했습니다.' : '데모 흐름이 완료되었습니다.'}
+              비밀번호를 재설정했습니다.
             </h2>
             <p className="mt-12 text-body-s text-text-2">
-              {isRealAuthMode
-                ? '보안을 위해 기존 세션은 종료되었습니다. 새 비밀번호로 다시 로그인해 주세요.'
-                : '실제 비밀번호는 변경되지 않았습니다. 기존 계정 정보를 계속 사용해 주세요.'}
+              보안을 위해 기존 세션은 종료되었습니다. 새 비밀번호로 다시 로그인해 주세요.
             </p>
           </section>
         ) : null}

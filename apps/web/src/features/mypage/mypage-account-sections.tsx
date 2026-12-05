@@ -7,19 +7,14 @@ import { EmptyState } from '@eum/ui/components/EmptyState';
 import { Modal } from '@eum/ui/components/Modal';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { TextField } from '@eum/ui/components/TextField';
-import { ChevronDown, LockKeyhole, MapPin, X } from 'lucide-react';
+import { LockKeyhole, MapPin, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { getWebApiConfig } from '@/lib/api-config';
 import { getShopApi } from '@/lib/shop-api';
 import { type MyPageData } from './mypage-data';
-import { profileEditGrant } from './mypage-profile-edit-grant';
-import { shouldShowPresentationRows } from './mypage-utils';
 import { DividerTitle, NoticeResult, type LocalNotice } from './mypage-ui';
 import { PasswordChangeDemoModal } from './password-change-demo-modal';
-import { ADDRESS_LAYOUT_SAMPLE_KEYS, ADDRESS_LAYOUT_SAMPLE } from './mypage-presentation-fixtures';
 import { getMemberAuth } from '@/lib/member-auth';
-import { getWebAuthApiConfig } from '@/lib/auth-api-config';
 import { SocialAccountsSection } from './social-accounts-section';
 
 export function ProfileView({
@@ -30,14 +25,10 @@ export function ProfileView({
   editable?: boolean;
 }) {
   const router = useRouter();
-  const [password, setPassword] = useState('');
-  const [reauthError, setReauthError] = useState('');
   const [name, setName] = useState(member.name);
   const [marketingAgreed, setMarketingAgreed] = useState(member.marketingAgreed ?? false);
   const [isConsentSaving, setIsConsentSaving] = useState(false);
   const [isProfileSaving, setIsProfileSaving] = useState(false);
-  const isRealMode = getWebApiConfig().mode === 'real';
-  const isRealAuthMode = getWebAuthApiConfig().mode === 'real';
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [notice, setNotice] = useState<LocalNotice>(null);
   if (!editable)
@@ -47,57 +38,19 @@ export function ProfileView({
           <div className="mx-auto flex size-48 items-center justify-center rounded-capsule bg-surface">
             <LockKeyhole size={24} aria-hidden="true" />
           </div>
-          <h2 className="mt-12 text-center text-h3">비밀번호를 다시 입력해 주세요</h2>
+          <h2 className="mt-12 text-center text-h3">프로필 수정 기능 준비 중</h2>
           <p className="mt-8 text-center text-body-s text-text-2">
-            데모 화면 확인 단계입니다. 실제 본인 확인은 진행되지 않습니다.
+            프로필 수정을 위한 서버 본인 확인 기능이 아직 연결되지 않았습니다.
           </p>
-          <form
-            className="mt-24 space-y-16"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!password.trim()) {
-                setReauthError('비밀번호를 입력해 주세요.');
-                return;
-              }
-              setPassword('');
-              setReauthError('');
-              profileEditGrant.current = true;
-              router.push('/mypage/profile/edit');
-            }}
-          >
-            <TextField label="이메일" type="email" value={member.email} disabled />
-            <TextField
-              label="비밀번호"
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              autoComplete="current-password"
-            />
-            <Button type="submit" isFullWidth>
-              확인
-            </Button>
-            {reauthError ? (
-              <p role="status" className="text-body-s text-text-2">
-                {reauthError}
-              </p>
-            ) : null}
-          </form>
-          {!reauthError ? (
-            <p className="mt-16 text-center text-caption text-text-3">
-              이 화면에서는 실제 계정 인증을 하지 않습니다.
-            </p>
-          ) : null}
+          <Button className="mt-24" isFullWidth disabled>
+            프로필 수정
+          </Button>
         </div>
         <SocialAccountsSection key={member.id} memberId={member.id} />
       </div>
     );
   return (
     <div className="space-y-24">
-      {!isRealMode ? (
-        <p className="rounded-8 bg-info-tint p-12 text-body-s text-info">
-          데모 화면입니다. 입력한 변경 내용은 현재 화면에만 반영되며 서버에는 저장되지 않습니다.
-        </p>
-      ) : null}
       <section>
         <DividerTitle>기본 정보</DividerTitle>
         <ProfileRow label="이메일">
@@ -133,14 +86,6 @@ export function ProfileView({
             disabled={isConsentSaving}
             onChange={async (event) => {
               const agreed = event.target.checked;
-              if (getWebApiConfig().mode !== 'real') {
-                setMarketingAgreed(agreed);
-                setNotice({
-                  tone: 'info',
-                  message: '변경 내용은 현재 화면에만 반영되며 서버에는 저장되지 않습니다.',
-                });
-                return;
-              }
               if (agreed === marketingAgreed) return;
               setIsConsentSaving(true);
               try {
@@ -179,13 +124,6 @@ export function ProfileView({
           disabled={isProfileSaving}
           onClick={() =>
             void (async () => {
-              if (!isRealMode) {
-                setNotice({
-                  tone: 'info',
-                  message: '변경 내용은 현재 화면에만 반영되며 서버에는 저장되지 않습니다.',
-                });
-                return;
-              }
               setIsProfileSaving(true);
               try {
                 const updateProfile = (await getShopApi()).members.updateCurrentProfile;
@@ -215,7 +153,6 @@ export function ProfileView({
       <PasswordChangeDemoModal
         isOpen={isPasswordModalOpen}
         onClose={() => setIsPasswordModalOpen(false)}
-        isRealMode={isRealAuthMode}
       />
     </div>
   );
@@ -272,8 +209,6 @@ export function AddressesView({
   const [pendingDelete, setPendingDelete] = useState<LocalAddress | null>(null);
   const [notice, setNotice] = useState<LocalNotice>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const isPresentationMode = shouldShowPresentationRows(getWebApiConfig().mode);
-  const isRealMode = getWebApiConfig().mode === 'real';
   const openNew = useCallback(() => {
     if (addresses.length >= 7) {
       setNotice({ tone: 'warning', message: '배송지는 최대 7개까지 등록할 수 있습니다.' });
@@ -312,87 +247,51 @@ export function AddressesView({
       address2: form.address2.trim(),
       isDefault: form.isDefault || addresses.length === 0,
     };
-    if (isRealMode) {
-      setIsSaving(true);
-      try {
-        const addressApi = (await getShopApi()).addresses;
-        const savedAddress = editingAddressId
-          ? await addressApi.update?.(editingAddressId, addressInput)
-          : await addressApi.create?.(addressInput);
-        if (!savedAddress) throw new Error('배송지 API를 사용할 수 없습니다.');
-        const saved: LocalAddress = { ...savedAddress, deliveryNote: '' };
-        setAddresses((previous) => {
-          const normalized = saved.isDefault
-            ? previous.map((address) => ({ ...address, isDefault: false }))
-            : previous;
-          return editingAddressId
-            ? normalized.map((address) => (address.id === editingAddressId ? saved : address))
-            : [...normalized, saved];
-        });
-        setNotice({ tone: 'info', message: '배송지 정보를 서버에 저장했습니다.' });
-        setIsModalOpen(false);
-      } catch {
-        setNotice({
-          tone: 'warning',
-          message: '배송지 정보를 저장하지 못했습니다. 다시 시도해 주세요.',
-        });
-      } finally {
-        setIsSaving(false);
-      }
-      return;
+    setIsSaving(true);
+    try {
+      const addressApi = (await getShopApi()).addresses;
+      const savedAddress = editingAddressId
+        ? await addressApi.update?.(editingAddressId, addressInput)
+        : await addressApi.create?.(addressInput);
+      if (!savedAddress) throw new Error('배송지 API를 사용할 수 없습니다.');
+      const saved: LocalAddress = { ...savedAddress, deliveryNote: '' };
+      setAddresses((previous) => {
+        const normalized = saved.isDefault
+          ? previous.map((address) => ({ ...address, isDefault: false }))
+          : previous;
+        return editingAddressId
+          ? normalized.map((address) => (address.id === editingAddressId ? saved : address))
+          : [...normalized, saved];
+      });
+      setNotice({ tone: 'info', message: '배송지 정보를 서버에 저장했습니다.' });
+      setIsModalOpen(false);
+    } catch {
+      setNotice({
+        tone: 'warning',
+        message: '배송지 정보를 저장하지 못했습니다. 다시 시도해 주세요.',
+      });
+    } finally {
+      setIsSaving(false);
     }
-    setAddresses((previous) => {
-      const normalized = form.isDefault
-        ? previous.map((address) => ({ ...address, isDefault: false }))
-        : previous;
-      const next: LocalAddress = {
-        id: editingAddressId ?? `local-${Date.now()}`,
-        label: form.label.trim(),
-        recipientName: form.recipientName.trim(),
-        phone: form.phone.trim(),
-        postalCode: form.postalCode.trim(),
-        address1: form.address1.trim(),
-        address2: form.address2.trim(),
-        deliveryNote: form.deliveryNote,
-        isDefault: form.isDefault || normalized.length === 0,
-      };
-      return editingAddressId
-        ? normalized.map((address) => (address.id === editingAddressId ? next : address))
-        : [...normalized, next];
-    });
-    setNotice({
-      tone: 'info',
-      message: '배송지 변경은 현재 화면에만 반영되며 서버에는 저장되지 않습니다.',
-    });
-    setIsModalOpen(false);
   };
   const remove = async () => {
     if (!pendingDelete || pendingDelete.isDefault) return;
-    if (isRealMode) {
-      setIsSaving(true);
-      try {
-        const deleteAddress = (await getShopApi()).addresses.delete;
-        if (!deleteAddress) throw new Error('배송지 삭제 API를 사용할 수 없습니다.');
-        await deleteAddress(pendingDelete.id);
-        setAddresses((previous) => previous.filter((address) => address.id !== pendingDelete.id));
-        setPendingDelete(null);
-        setNotice({ tone: 'info', message: '배송지를 서버에서 삭제했습니다.' });
-      } catch {
-        setNotice({
-          tone: 'warning',
-          message: '배송지를 삭제하지 못했습니다. 다시 시도해 주세요.',
-        });
-      } finally {
-        setIsSaving(false);
-      }
-      return;
+    setIsSaving(true);
+    try {
+      const deleteAddress = (await getShopApi()).addresses.delete;
+      if (!deleteAddress) throw new Error('배송지 삭제 API를 사용할 수 없습니다.');
+      await deleteAddress(pendingDelete.id);
+      setAddresses((previous) => previous.filter((address) => address.id !== pendingDelete.id));
+      setPendingDelete(null);
+      setNotice({ tone: 'info', message: '배송지를 서버에서 삭제했습니다.' });
+    } catch {
+      setNotice({
+        tone: 'warning',
+        message: '배송지를 삭제하지 못했습니다. 다시 시도해 주세요.',
+      });
+    } finally {
+      setIsSaving(false);
     }
-    setAddresses((previous) => previous.filter((address) => address.id !== pendingDelete.id));
-    setPendingDelete(null);
-    setNotice({
-      tone: 'info',
-      message: '배송지 삭제는 현재 화면에만 반영되며 서버에는 저장되지 않습니다.',
-    });
   };
   const updateForm = (key: keyof AddressFormState, value: string | boolean) =>
     setForm((previous) => ({ ...previous, [key]: value }));
@@ -403,12 +302,6 @@ export function AddressesView({
     form.postalCode.trim() &&
     form.address1.trim(),
   );
-  const addressRows = [
-    ...addresses.map((address) => ({ kind: 'address' as const, address })),
-    ...(isPresentationMode
-      ? ADDRESS_LAYOUT_SAMPLE_KEYS.map((key) => ({ kind: 'sample' as const, key }))
-      : []),
-  ];
   return (
     <div>
       {!addresses.length ? (
@@ -427,64 +320,42 @@ export function AddressesView({
             <span className="text-center">관리</span>
           </div>
           <ul className="divide-y divide-line">
-            {addressRows.map((row) =>
-              row.kind === 'address' ? (
-                <li
-                  key={row.address.id}
-                  className="grid gap-10 py-16 lg:grid-cols-[minmax(120px,0.8fr)_minmax(120px,0.8fr)_minmax(220px,2fr)_minmax(120px,1fr)_112px] lg:items-center lg:px-16"
-                >
-                  <div className="flex flex-wrap items-center gap-8">
-                    <span className="text-label-m">{row.address.label}</span>
-                    {row.address.isDefault ? <Badge tone="dark">기본 배송지</Badge> : null}
-                  </div>
-                  <p className="text-body-s">{row.address.recipientName}</p>
-                  <p className="text-body-s">
-                    {row.address.postalCode} {row.address.address1} {row.address.address2}
-                  </p>
-                  <p className="text-body-s">{row.address.phone}</p>
-                  <div className="flex flex-wrap gap-8 lg:justify-center">
-                    <Button size="s" variant="secondary" onClick={() => openEdit(row.address)}>
-                      수정
-                    </Button>
-                    {!row.address.isDefault ? (
-                      <Button
-                        size="s"
-                        variant="secondary"
-                        disabled={isSaving}
-                        onClick={() => setPendingDelete(row.address)}
-                      >
-                        삭제
-                      </Button>
-                    ) : null}
-                  </div>
-                </li>
-              ) : (
-                <li
-                  key={row.key}
-                  className="grid gap-10 py-16 text-text-2 lg:grid-cols-[minmax(120px,0.8fr)_minmax(120px,0.8fr)_minmax(220px,2fr)_minmax(120px,1fr)_112px] lg:items-center lg:px-16"
-                >
-                  <span className="text-label-m">{ADDRESS_LAYOUT_SAMPLE.label}</span>
-                  <p className="text-body-s">{ADDRESS_LAYOUT_SAMPLE.recipientName}</p>
-                  <p className="text-body-s">{ADDRESS_LAYOUT_SAMPLE.postalAddress}</p>
-                  <p className="text-body-s">{ADDRESS_LAYOUT_SAMPLE.phone}</p>
-                  <div className="flex flex-wrap gap-8 lg:justify-center">
-                    <Button size="s" variant="secondary" disabled>
-                      수정
-                    </Button>
-                    <Button size="s" variant="secondary" disabled>
+            {addresses.map((address) => (
+              <li
+                key={address.id}
+                className="grid gap-10 py-16 lg:grid-cols-[minmax(120px,0.8fr)_minmax(120px,0.8fr)_minmax(220px,2fr)_minmax(120px,1fr)_112px] lg:items-center lg:px-16"
+              >
+                <div className="flex flex-wrap items-center gap-8">
+                  <span className="text-label-m">{address.label}</span>
+                  {address.isDefault ? <Badge tone="dark">기본 배송지</Badge> : null}
+                </div>
+                <p className="text-body-s">{address.recipientName}</p>
+                <p className="text-body-s">
+                  {address.postalCode} {address.address1} {address.address2}
+                </p>
+                <p className="text-body-s">{address.phone}</p>
+                <div className="flex flex-wrap gap-8 lg:justify-center">
+                  <Button size="s" variant="secondary" onClick={() => openEdit(address)}>
+                    수정
+                  </Button>
+                  {!address.isDefault ? (
+                    <Button
+                      size="s"
+                      variant="secondary"
+                      disabled={isSaving}
+                      onClick={() => setPendingDelete(address)}
+                    >
                       삭제
                     </Button>
-                  </div>
-                </li>
-              ),
-            )}
+                  ) : null}
+                </div>
+              </li>
+            ))}
           </ul>
         </>
       )}
       <p className="mt-12 text-caption text-text-3">
-        {isRealMode
-          ? '배송 요청사항은 서버 주소록 필드에 없어 저장하지 않습니다. 기본 배송지는 삭제할 수 없습니다.'
-          : '배송지와 요청사항 변경은 현재 화면에만 임시 보관됩니다. 배송지는 최대 7개까지 등록할 수 있으며, 기본 배송지는 삭제할 수 없습니다.'}
+        배송 요청사항은 서버 주소록 필드에 없어 저장하지 않습니다. 기본 배송지는 삭제할 수 없습니다.
       </p>
       {addresses.length >= 7 ? (
         <NoticeInline className="mt-8" tone="warning">
@@ -571,27 +442,6 @@ export function AddressesView({
             onChange={(event) => updateForm('address2', event.target.value)}
             className="sm:col-span-2"
           />
-          {!isRealMode ? (
-            <label className="rounded-8 focus-within:ring-1 focus-within:ring-text-1 sm:col-span-2">
-              <span className="mb-8 block text-label-m">배송 요청사항</span>
-              <div className="relative w-full">
-                <select
-                  value={form.deliveryNote}
-                  onChange={(event) => updateForm('deliveryNote', event.target.value)}
-                  className="h-48 w-full appearance-none rounded-8 border border-line-strong bg-bg pr-40 pl-14 text-body-m focus-ring"
-                >
-                  <option value="">선택해 주세요</option>
-                  <option value="배송 전 연락 바랍니다">배송 전 연락 바랍니다</option>
-                  <option value="문 앞에 놓아 주세요">문 앞에 놓아 주세요</option>
-                </select>
-                <ChevronDown
-                  size={20}
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 right-14 -translate-y-1/2 text-text-1"
-                />
-              </div>
-            </label>
-          ) : null}
           <Checkbox
             checked={form.isDefault}
             onChange={(event) => updateForm('isDefault', event.target.checked)}

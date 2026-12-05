@@ -326,11 +326,17 @@ describe('BuyerOrdersView', () => {
 
   it('취소 확인에서 주문 번호를 보여 주고 확인할 때 취소 API를 한 번 호출합니다', async () => {
     const cancelBuyerOrder = vi.fn().mockResolvedValue({ status: 'CANCELED', cancellable: false });
-    mocks.getShopApi.mockResolvedValue({ orders: { cancelBuyerOrder } });
+    const getBuyerDetail = vi.fn().mockResolvedValue({
+      orderNo: firstOrder.orderNo,
+      refundAccountRequired: false,
+    });
+    mocks.getShopApi.mockResolvedValue({ orders: { getBuyerDetail, cancelBuyerOrder } });
     render(<BuyerOrdersView orderPage={firstPage} />);
 
     fireEvent.click(screen.getByRole('button', { name: '주문 취소' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent(firstOrder.orderNo);
+    await waitFor(() => expect(getBuyerDetail).toHaveBeenCalledWith(firstOrder.orderNo));
+    await waitFor(() => expect(screen.getByRole('button', { name: '취소 요청' })).toBeEnabled());
     expect(cancelBuyerOrder).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '취소 요청' }));
     await waitFor(() => expect(cancelBuyerOrder).toHaveBeenCalledTimes(1));

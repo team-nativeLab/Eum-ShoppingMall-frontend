@@ -1,8 +1,7 @@
 'use client';
 
-import { calculateCartTotals, resolveCartOption } from '@eum/api/cart';
 import { formatKrw } from '@eum/api/price';
-import type { Address, CartItem, CheckoutOptions } from '@eum/api/types';
+import type { Address, CheckoutOptions } from '@eum/api/types';
 import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { TextField } from '@eum/ui/components/TextField';
@@ -13,15 +12,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCart } from '@/features/cart/cart-context';
 import { useMemberSession } from '@/features/auth/member-session';
 import { useCheckout } from './checkout-context';
-import { getWebApiConfig } from '@/lib/api-config';
 import {
   CheckoutOrderSummary,
   CheckoutPageShell,
   CheckoutPageTitle,
   CheckoutSection,
-  MockOnlyNotice,
+  CheckoutNotice,
 } from './checkout-common';
-import { calculateShippingFee, resolveCheckoutOptions } from './checkout-utils';
+import { resolveCheckoutOptions } from './checkout-utils';
 import {
   useAddressesQuery,
   useCheckoutOptionsQuery,
@@ -47,7 +45,7 @@ const EMPTY_SHIPPING_FIELDS: ShippingFields = {
   address2: '',
 };
 
-/** W-06 배송지: 기존 mock 주소 선택 또는 메모리 임시 입력 후 다음 단계로 전달합니다. */
+/** W-06 배송지: 서버 주소를 선택하거나 주문용 배송 정보를 입력합니다. */
 export function ShippingPageView() {
   const router = useRouter();
   const {
@@ -64,14 +62,12 @@ export function ShippingPageView() {
   const checkout = useCheckout();
   const isCheckoutOwnerReady =
     checkout.isSelectionReady && checkout.checkoutOwnerMemberId === (member?.id ?? null);
-  const isRealMode = getWebApiConfig().mode === 'real';
   const isOrderRequestPending = checkout.isOrderPending || isCartOperationPending;
   const addressesQuery = useAddressesQuery();
   const optionsQuery = useCheckoutOptionsQuery();
   const resolvedOptions = optionsQuery.isError ? null : resolveCheckoutOptions(optionsQuery.data);
   const options = resolvedOptions?.options;
   const hasOptionsError = optionsQuery.isError || (optionsQuery.isSuccess && !resolvedOptions);
-  const amountsStatus = hasOptionsError ? 'error' : options ? 'ready' : 'loading';
   const isDirectCheckout = checkout.selectionSource === 'direct';
   const directItemsQuery = useDirectCheckoutItems(
     checkout.directLines,
@@ -91,7 +87,7 @@ export function ShippingPageView() {
   useEffect(() => {
     if (memberStatus === 'loading') return;
     const nextMemberId = member?.id ?? null;
-    if (previousFormMemberId.current !== nextMemberId || (isRealMode && !member)) {
+    if (previousFormMemberId.current !== nextMemberId || !member) {
       previousFormMemberId.current = nextMemberId;
       setFormMemberId(nextMemberId);
       setSelectedAddress(null);
@@ -101,11 +97,11 @@ export function ShippingPageView() {
       setAddressMode('saved');
       setIsChoosingAddress(false);
     }
-  }, [isRealMode, member, memberStatus]);
+  }, [member, memberStatus]);
 
   const memberAddresses = useMemo(() => {
     if (!member || !addressesQuery.data) return [];
-    // 배송지 목록은 서버(목 API) 응답을 그대로 씁니다. 회원 휴대폰 번호로 거르지 않습니다.
+    // 저장된 배송지는 서버 응답 그대로 사용하며, 회원 휴대폰 번호로 거르지 않습니다.
     return addressesQuery.data;
   }, [addressesQuery.data, member]);
   const defaultAddress =
@@ -131,15 +127,15 @@ export function ShippingPageView() {
   const previewZipCode = /^\d{5}$/.test(postalCodeForPreview) ? postalCodeForPreview : null;
   const shippingPreview = useOrderPreviewQuery(
     { items: serverItems ?? [], zipCode: previewZipCode },
-    isRealMode && checkout.checkoutStarted && Boolean(serverItems?.length),
+    memberStatus === 'ready' &&
+      Boolean(member) &&
+      isCheckoutOwnerReady &&
+      checkout.checkoutStarted &&
+      Boolean(serverItems?.length),
   );
   const remoteAreaQuery = useRemoteAreaQuery(
     postalCodeForPreview,
-    isRealMode &&
-      checkout.checkoutStarted &&
-      memberStatus === 'ready' &&
-      Boolean(member) &&
-      isCheckoutOwnerReady,
+    memberStatus === 'ready' && Boolean(member) && checkout.checkoutStarted && isCheckoutOwnerReady,
   );
 
   const handleContinue = () => {
@@ -165,9 +161,9 @@ export function ShippingPageView() {
   if (!isDirectCheckout && restoreError && !orderCleanupError && checkout.isSelectionReady) {
     return (
       <CheckoutPageShell>
-        <MockOnlyNotice>
+        <CheckoutNotice>
           장바구니 상품을 복원하지 못했습니다. 장바구니로 돌아가 다시 확인해 주세요.
-        </MockOnlyNotice>
+        </CheckoutNotice>
         <div className="mt-24 flex flex-wrap gap-8">
           <Button variant="secondary" disabled={isOrderRequestPending} onClick={retryRestore}>
             장바구니 복원 다시 시도
@@ -205,47 +201,11 @@ export function ShippingPageView() {
     return (
       <CheckoutPageShell>
         <CheckoutPageTitle>주문/결제</CheckoutPageTitle>
-        <MockOnlyNotice>
+        <CheckoutNotice>
           {memberStatus === 'error'
             ? '회원 세션을 확인하지 못했습니다. 회원 정보와 배송지를 보호하기 위해 입력 영역을 숨겼습니다.'
-            : '비회원도 주문서 화면을 확인할 수 있습니다. 배송지 입력과 주문은 로그인 후 이용할 수 있습니다.'}
-        </MockOnlyNotice>
-        <div className="mt-24 grid items-start gap-24 lg:grid-cols-[minmax(0,1fr)_416px]">
-          <div className="flex min-w-0 flex-col gap-24">
-            <CheckoutSection title={`주문 상품 (${orderItems.length})`} className="p-32">
-              <p className="text-body-s text-text-2">
-                {orderItems.length > 0
-                  ? `선택한 주문 가능 상품 ${orderItems.length}개`
-                  : '주문할 상품을 선택하면 이곳에 표시됩니다.'}
-              </p>
-            </CheckoutSection>
-            <CheckoutSection title="주문자 정보" className="p-32">
-              <p className="text-body-s text-text-2">회원 정보는 로그인 후 확인할 수 있습니다.</p>
-            </CheckoutSection>
-            <CheckoutSection title="배송지" className="p-32">
-              <p className="text-body-s text-text-2">
-                저장 배송지와 주소 입력은 로그인 후 이용할 수 있습니다.
-              </p>
-            </CheckoutSection>
-            <CheckoutSection title="배송 방법" className="p-32">
-              <p className="text-body-s text-text-2">
-                {options?.shippingMethods.map((method) => method.label).join(', ') ||
-                  '배송 방법을 확인할 수 없습니다.'}
-              </p>
-            </CheckoutSection>
-          </div>
-          <CheckoutOrderSummary
-            cartItems={checkoutItems}
-            selectedCartItemIds={selectedIds}
-            options={options ?? EMPTY_OPTIONS}
-            showPointsRow={false}
-            amountsStatus={amountsStatus}
-            buttonLabel="결제 단계로"
-            buttonDisabled
-            onSubmit={() => undefined}
-            caption="로그인 후 배송지와 주문 정보를 입력할 수 있습니다."
-          />
-        </div>
+            : '배송지 정보와 주문 진행은 로그인 후 이용할 수 있습니다.'}
+        </CheckoutNotice>
         <div className="mt-24 flex flex-wrap gap-8">
           {memberStatus === 'error' ? (
             <Button variant="secondary" onClick={() => void refreshMember()}>
@@ -333,40 +293,22 @@ export function ShippingPageView() {
     );
   }
 
-  const productTotal = isRealMode
-    ? (shippingPreview.data?.itemAmount ?? null)
-    : calculateCartTotals(checkoutItems, new Set(selectedIds)).productTotal;
-  const shippingFee = isRealMode
-    ? (shippingPreview.data?.shippingFee ?? null)
-    : options
-      ? calculateShippingFee(productTotal ?? 0, options)
-      : 0;
-  const shippingFeeLabel = isRealMode
-    ? shippingPreview.isError
-      ? '운임 확인 필요'
-      : shippingPreview.data
-        ? shippingPreview.data.shippingFee === 0
-          ? '무료'
-          : formatKrw(shippingPreview.data.shippingFee)
-        : '운임 확인 중'
-    : options
-      ? shippingFee === 0
+  const shippingFeeLabel = shippingPreview.isError
+    ? '운임 확인 필요'
+    : shippingPreview.data
+      ? shippingPreview.data.shippingFee === 0
         ? '무료'
-        : formatKrw(shippingFee ?? 0)
-      : hasOptionsError
-        ? '운임 확인 필요'
-        : '운임 확인 중';
+        : formatKrw(shippingPreview.data.shippingFee)
+      : '운임 확인 중';
   const updateField = (field: keyof ShippingFields, value: string) =>
     setFields((current) => ({ ...current, [field]: value }));
 
   return (
     <CheckoutPageShell>
       <CheckoutPageTitle>주문/결제</CheckoutPageTitle>
-      <MockOnlyNotice>
-        {isRealMode
-          ? '배송지는 주문 생성을 위해 서버로 전송됩니다. 결제 연동은 아직 사용할 수 없습니다.'
-          : '배송지와 주문은 이 화면의 데모 입력으로만 처리됩니다. 실제 주문이나 결제는 진행되지 않습니다.'}
-      </MockOnlyNotice>
+      <CheckoutNotice>
+        배송지는 주문 생성을 위해 서버로 전송됩니다. 결제 연동은 아직 사용할 수 없습니다.
+      </CheckoutNotice>
       {isOrderRequestPending ? (
         <p role="status" className="mt-16 text-body-s text-text-2">
           주문 요청 처리 중입니다. 요청 결과를 기다리는 동안 배송지를 변경하거나 다음 단계로 이동할
@@ -408,16 +350,12 @@ export function ShippingPageView() {
                     </p>
                   </div>
                   <strong className="shrink-0 text-label-m">
-                    {isRealMode
-                      ? isDirectCheckout
-                        ? '확인 필요'
-                        : formatOptionalAmount(
-                            serverCart?.items.find(
-                              (serverItem) => `server-cart-${serverItem.skuId}` === item.id,
-                            )?.amount ?? null,
-                          )
-                      : formatKrw(
-                          ((item.product.price ?? 0) + resolvePriceDelta(item)) * item.quantity,
+                    {isDirectCheckout
+                      ? '확인 필요'
+                      : formatOptionalAmount(
+                          serverCart?.items.find(
+                            (serverItem) => `server-cart-${serverItem.skuId}` === item.id,
+                          )?.amount ?? null,
                         )}
                   </strong>
                 </li>
@@ -643,13 +581,13 @@ export function ShippingPageView() {
                 </label>
               ))}
             </fieldset>
-            {isRealMode && remoteAreaQuery.data && remoteAreaQuery.data.area !== 'NONE' ? (
+            {remoteAreaQuery.data && remoteAreaQuery.data.area !== 'NONE' ? (
               <p className="mt-12 text-caption text-text-2">
                 도서·산간 추가 배송비 {formatKrw(remoteAreaQuery.data.extraFee)}가 배송비에
                 포함됩니다.
               </p>
             ) : null}
-            {isRealMode && remoteAreaQuery.isError ? (
+            {remoteAreaQuery.isError ? (
               <div className="mt-12 flex flex-wrap items-center gap-8">
                 <NoticeInline tone="danger" role="alert">
                   배송 지역을 확인하지 못했습니다.
@@ -672,21 +610,16 @@ export function ShippingPageView() {
           options={options ?? EMPTY_OPTIONS}
           showPointsRow={false}
           amountsStatus={
-            isRealMode
-              ? shippingPreview.isError
-                ? 'error'
-                : shippingPreview.data
-                  ? 'ready'
-                  : 'loading'
-              : amountsStatus
+            shippingPreview.isError ? 'error' : shippingPreview.data ? 'ready' : 'loading'
           }
-          serverPreview={isRealMode ? shippingPreview.data : undefined}
+          serverPreview={shippingPreview.data}
           buttonLabel="결제 단계로"
           buttonDisabled={
             isOrderRequestPending ||
             !options ||
-            (isRealMode &&
-              (!shippingPreview.data || shippingPreview.isFetching || shippingPreview.isError)) ||
+            !shippingPreview.data ||
+            shippingPreview.isFetching ||
+            shippingPreview.isError ||
             selectedIds.length === 0 ||
             (addressMode === 'saved' && !selectedShipping)
           }
@@ -696,11 +629,6 @@ export function ShippingPageView() {
       </div>
     </CheckoutPageShell>
   );
-}
-
-function resolvePriceDelta(item: CartItem) {
-  const option = resolveCartOption(item.product, item.optionId);
-  return option.isAvailable ? option.priceDelta : 0;
 }
 
 function formatOptionalAmount(amount: number | null): string {
