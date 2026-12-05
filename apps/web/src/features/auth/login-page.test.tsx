@@ -4,13 +4,15 @@ import userEvent from '@testing-library/user-event';
 import { ApiError } from '@eum/api/errors';
 import type { Member } from '@eum/api/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getMemberAuth, getUnifiedAuth } from '@/lib/member-auth';
+import { getMemberAuth } from '@/lib/member-auth';
 import { LoginPageView } from './login-page';
 import { MemberSessionProvider, useMemberSession } from './member-session';
 
 const authMock = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   isEmailAvailable: vi.fn(),
+  sendSignupEmailCode: vi.fn(),
+  confirmSignupEmailCode: vi.fn(),
   login: vi.fn(),
   logout: vi.fn(),
   signup: vi.fn(),
@@ -19,10 +21,10 @@ const authMock = vi.hoisted(() => ({
 }));
 
 const routerMock = vi.hoisted(() => ({ replace: vi.fn() }));
-const apiModeMock = vi.hoisted(() => ({ mode: 'mock' as 'mock' | 'real' }));
+const apiModeMock = vi.hoisted(() => ({ mode: 'real' as 'mock' | 'real' }));
 const oauthMock = vi.hoisted(() => ({ start: vi.fn(), consume: vi.fn() }));
 
-vi.mock('@/lib/member-auth', () => ({ getMemberAuth: vi.fn(), getUnifiedAuth: vi.fn() }));
+vi.mock('@/lib/member-auth', () => ({ getMemberAuth: vi.fn() }));
 vi.mock('./kakao-oauth', () => ({
   startSocialOAuth: oauthMock.start,
   consumeKakaoOAuthTransaction: oauthMock.consume,
@@ -68,10 +70,17 @@ function MemberSessionProbe() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  apiModeMock.mode = 'mock';
+  apiModeMock.mode = 'real';
   authMock.getCurrentUser.mockResolvedValue(null);
-  authMock.login.mockResolvedValue({ role: 'member', user: member });
+  authMock.login.mockResolvedValue(member);
   authMock.logout.mockResolvedValue(undefined);
+  authMock.sendSignupEmailCode.mockResolvedValue({
+    expiresAt: new Date(Date.now() + 180_000).toISOString(),
+  });
+  authMock.confirmSignupEmailCode.mockResolvedValue({
+    verificationToken: 'test-verification-token',
+    expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+  });
   oauthMock.start.mockResolvedValue(
     'https://accounts.example.test/authorize?state=valid-social-state-token',
   );
@@ -83,7 +92,6 @@ beforeEach(() => {
     returnPath: '/mypage',
     createdAt: Date.now(),
   }));
-  vi.mocked(getUnifiedAuth).mockResolvedValue(authMock as never);
   vi.mocked(getMemberAuth).mockResolvedValue(authMock as never);
 });
 
@@ -221,28 +229,6 @@ describe('W-09 login form validation', () => {
     expect(routerMock.replace).toHaveBeenCalledWith('/orders');
   });
 
-  it.each([false, true])(
-    'keeps a member session after mock login with remember checked=%s',
-    async (rememberLogin) => {
-      const user = userEvent.setup();
-      renderLoginPage('/mypage');
-
-      await user.type(screen.getByRole('textbox', { name: '이메일' }), 'member@example.com');
-      await user.type(screen.getByLabelText('비밀번호'), 'password');
-      const rememberCheckbox = screen.getByRole('checkbox', { name: '로그인 상태 유지' });
-      if (rememberLogin) await user.click(rememberCheckbox);
-      await user.click(screen.getByRole('button', { name: '로그인' }));
-
-      await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/mypage'));
-      expect(authMock.logout).not.toHaveBeenCalled();
-      expect(
-        screen.getByText(
-          '목 데모 로그인은 로그아웃할 때까지 유지됩니다. 로그인 상태 유지는 목 모드에 적용되지 않습니다.',
-        ),
-      ).toBeInTheDocument();
-    },
-  );
-
   it('returns a direct member login to home with the shared member session ready', async () => {
     const user = userEvent.setup();
     renderLoginPage(undefined, true);
@@ -256,43 +242,6 @@ describe('W-09 login form validation', () => {
     expect(screen.getByTestId('member-session')).toHaveTextContent('테스트 회원');
   });
 
-  it('shows the mock session guidance only in mock mode', () => {
-    const mockView = renderLoginPage();
-
-    expect(screen.getByText(/목 데모 로그인은 로그아웃할 때까지 유지됩니다/)).toBeInTheDocument();
-    expect(
-      screen.getByText('목 로그인은 화면 흐름 확인용이며 실제 인증은 처리되지 않습니다.'),
-    ).toBeInTheDocument();
-
-    mockView.unmount();
-    apiModeMock.mode = 'real';
-    renderLoginPage();
-    expect(
-      screen.queryByText(/목 데모 로그인은 로그아웃할 때까지 유지됩니다/),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText('목 로그인은 화면 흐름 확인용이며 실제 인증은 처리되지 않습니다.'),
-    ).not.toBeInTheDocument();
-  });
-
-  it('blocks social OAuth in mock mode and keeps Google disabled', () => {
-    renderLoginPage();
-
-    const googleButton = screen.getByRole('button', { name: 'Google로 로그인' });
-    const kakaoButton = screen.getByRole('button', { name: '카카오로 로그인' });
-    expect(googleButton).toBeDisabled();
-    expect(googleButton).toHaveClass('border-[#747775]', 'bg-white', 'text-[#1f1f1f]');
-    expect(googleButton.querySelector('img')).toHaveAttribute(
-      'src',
-      '/oauth/google-signin-icon.svg',
-    );
-    expect(kakaoButton).toBeDisabled();
-    expect(kakaoButton).toHaveClass('rounded-[12px]', 'bg-[#FEE500]');
-    expect(kakaoButton.querySelector('img')).toHaveAttribute('src', '/oauth/kakao-login.svg');
-    expect(screen.getByText('목 데모에서는 외부 로그인을 사용할 수 없습니다.')).toBeInTheDocument();
-    expect(authMock.socialLogin).not.toHaveBeenCalled();
-  });
-
   it('keeps Kakao and Google disabled when provider configuration is missing', () => {
     apiModeMock.mode = 'real';
     renderLoginPage();
@@ -300,6 +249,50 @@ describe('W-09 login form validation', () => {
     expect(screen.getByRole('button', { name: 'Google로 로그인' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '카카오로 로그인' })).toBeDisabled();
     expect(authMock.socialLogin).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    'sends buyer login through member auth with remember=%s',
+    async (remember) => {
+      const user = userEvent.setup();
+      renderLoginPage('/orders');
+      await user.type(screen.getByRole('textbox', { name: '이메일' }), 'member@example.com');
+      await user.type(screen.getByLabelText('비밀번호'), 'password123');
+      const rememberBox = screen.getByRole('checkbox', { name: '로그인 상태 유지' });
+      if (remember) await user.click(rememberBox);
+      await user.click(screen.getByRole('button', { name: '로그인' }));
+
+      await waitFor(() =>
+        expect(authMock.login).toHaveBeenCalledWith(
+          { email: 'member@example.com', password: 'password123' },
+          { remember },
+        ),
+      );
+      expect(routerMock.replace).toHaveBeenCalledWith('/orders');
+      expect(screen.queryByText(/목 데모 로그인/)).not.toBeInTheDocument();
+    },
+  );
+
+  it('does not route a buyer session into the admin area after login', async () => {
+    const user = userEvent.setup();
+    renderLoginPage('/admin');
+    await user.type(screen.getByRole('textbox', { name: '이메일' }), 'member@example.com');
+    await user.type(screen.getByLabelText('비밀번호'), 'password123');
+    await user.click(screen.getByRole('button', { name: '로그인' }));
+
+    await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/'));
+    expect(authMock.login).toHaveBeenCalledOnce();
+  });
+
+  it('allows OAuth when provider security is ready even if shop APIs use mock mode', () => {
+    apiModeMock.mode = 'mock';
+    vi.stubEnv('NEXT_PUBLIC_KAKAO_OAUTH_ENABLED', 'true');
+    vi.stubEnv('NEXT_PUBLIC_KAKAO_REST_API_KEY', 'public-kakao-key');
+    vi.stubEnv('NEXT_PUBLIC_OAUTH_CALLBACK_SECURITY_READY', 'true');
+    renderLoginPage();
+
+    expect(screen.getByRole('button', { name: '카카오로 로그인' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Google로 로그인' })).toBeDisabled();
   });
 
   it('rejects a blocked social login popup before starting OAuth', async () => {
@@ -660,19 +653,6 @@ describe('W-09 login form validation', () => {
     expect(screen.getByRole('button', { name: '카카오로 로그인' })).toBeEnabled();
   });
 
-  it('preserves an admin mock session when remember login is unchecked', async () => {
-    const user = userEvent.setup();
-    authMock.login.mockResolvedValue({ role: 'admin', user: null });
-    renderLoginPage();
-
-    await user.type(screen.getByRole('textbox', { name: '이메일' }), 'admin@example.com');
-    await user.type(screen.getByLabelText('비밀번호'), 'password');
-    await user.click(screen.getByRole('button', { name: '로그인' }));
-
-    await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/admin'));
-    expect(authMock.logout).not.toHaveBeenCalled();
-  });
-
   it('preserves a safe redirect while opening account recovery', () => {
     renderLoginPage('/mypage/claims/clm-001');
 
@@ -708,13 +688,19 @@ type LoginTestUser = ReturnType<typeof userEvent.setup>;
 
 /** 가입 1단계를 통과해 2단계 제목이 보일 때까지 진행합니다. 이메일을 주면 먼저 입력하고, 생략하면 남은 값을 그대로 씁니다. */
 async function passSignupEmailStep(user: LoginTestUser, emailValue?: string) {
+  if (screen.queryByText('이메일 인증이 완료되었습니다.')) {
+    await user.click(screen.getByRole('button', { name: '다음' }));
+    await screen.findByRole('heading', { level: 2, name: '비밀번호와 이름 입력' });
+    return;
+  }
   if (emailValue !== undefined) {
     await user.type(screen.getByRole('textbox', { name: '이메일' }), emailValue);
   }
   await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
-  await screen.findByText('사용 가능한 이메일입니다.', { selector: '[role="status"]' });
-  const issuedMessage = await screen.findByText(/목 이메일 인증번호 \d{6}/);
-  const issuedCode = issuedMessage.textContent?.match(/목 이메일 인증번호 (\d{6})/)?.[1] ?? '';
+  await screen.findByText('인증번호를 보냈습니다. 메일에서 6자리 인증번호를 확인해 주세요.', {
+    selector: '[role="status"]',
+  });
+  const issuedCode = 'aB3dE9';
   await user.type(screen.getByRole('textbox', { name: '이메일 인증번호' }), issuedCode);
   await user.click(screen.getByRole('button', { name: '인증 확인' }));
   await user.click(screen.getByRole('button', { name: '다음' }));

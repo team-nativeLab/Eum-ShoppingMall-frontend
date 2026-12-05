@@ -1,38 +1,17 @@
-import {
-  createRealMemberAuth,
-  getBrowserStore,
-  type MemberAuthClientWithSignup,
-} from '@eum/api/auth';
+import { createRealMemberAuth, type MemberAuthClientWithSignup } from '@eum/api/auth';
 import { getWebAuthApiConfig } from './auth-api-config';
-import { createRealUnifiedAuth, type UnifiedAuthClient } from '@eum/api/unified-auth';
 
 let memberAuthPromise: Promise<MemberAuthClientWithSignup> | null = null;
-let unifiedAuthPromise: Promise<UnifiedAuthClient> | null = null;
 
-/** 인증 모드와 전역 모드의 build-time fallback을 같은 trim 규칙으로 판정합니다. */
-export function isRealAuthModeAtBuildTime(
-  authMode: string | undefined,
-  apiMode: string | undefined,
-): boolean {
-  const normalizedAuthMode = authMode?.trim();
-  const normalizedApiMode = apiMode?.trim();
-  return (normalizedAuthMode || normalizedApiMode) === 'real';
-}
-
-// 설정에 맞는 일반 회원 인증 구현을 만드는 함수. real 빌드에서는 목 인증 chunk가 빠집니다.
+// Web 회원 인증은 쇼핑 API 모드와 무관하게 항상 실서버 adapter를 사용합니다.
 async function loadMemberAuth(): Promise<MemberAuthClientWithSignup> {
   const apiConfig = getWebAuthApiConfig();
-  if (
-    !isRealAuthModeAtBuildTime(
-      process.env.NEXT_PUBLIC_AUTH_MODE,
-      process.env.NEXT_PUBLIC_API_MODE,
-    ) &&
-    apiConfig.mode === 'mock'
-  ) {
-    const { createMemberMockAuth } = await import('@eum/api/mock-auth');
-    return createMemberMockAuth(apiConfig, getBrowserStore());
+  if (!apiConfig.baseUrl.trim()) {
+    throw new Error(
+      '인증 서버 주소가 설정되지 않았습니다. NEXT_PUBLIC_AUTH_API_BASE_URL을 확인해 주세요.',
+    );
   }
-  return createRealMemberAuth(apiConfig);
+  return createRealMemberAuth({ ...apiConfig, mode: 'real' });
 }
 
 /**
@@ -45,25 +24,4 @@ export function getMemberAuth(): Promise<MemberAuthClientWithSignup> {
     throw loadError;
   });
   return memberAuthPromise;
-}
-
-export function getUnifiedAuth(): Promise<UnifiedAuthClient> {
-  unifiedAuthPromise ??= (async () => {
-    const apiConfig = getWebAuthApiConfig();
-    if (
-      !isRealAuthModeAtBuildTime(
-        process.env.NEXT_PUBLIC_AUTH_MODE,
-        process.env.NEXT_PUBLIC_API_MODE,
-      ) &&
-      apiConfig.mode === 'mock'
-    ) {
-      const { createMockUnifiedAuth } = await import('@eum/api/unified-auth');
-      return createMockUnifiedAuth(apiConfig, getBrowserStore());
-    }
-    return createRealUnifiedAuth(apiConfig);
-  })().catch((loadError: unknown) => {
-    unifiedAuthPromise = null;
-    throw loadError;
-  });
-  return unifiedAuthPromise;
 }

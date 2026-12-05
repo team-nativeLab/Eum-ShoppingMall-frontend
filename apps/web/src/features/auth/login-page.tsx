@@ -13,9 +13,8 @@ import { ApiError } from '@eum/api/errors';
 import { SignupForm } from './signup-form';
 import { useSignupDraft } from './signup-draft';
 import { AuthFrame } from './auth-frame';
-import { getWebAuthApiConfig } from '@/lib/auth-api-config';
 import { useMemberSession } from './member-session';
-import { getMemberAuth, getUnifiedAuth } from '@/lib/member-auth';
+import { getMemberAuth } from '@/lib/member-auth';
 import { startSocialOAuth, consumeKakaoOAuthTransaction } from './kakao-oauth';
 import { SocialSignupForm } from './social-signup-form';
 
@@ -43,6 +42,12 @@ function isSocialCallbackMessage(value: unknown): value is SocialCallbackMessage
 }
 
 function getLoginFailureMessage(loginFailure: unknown): string {
+  if (
+    loginFailure instanceof Error &&
+    loginFailure.message.includes('NEXT_PUBLIC_AUTH_API_BASE_URL')
+  ) {
+    return loginFailure.message;
+  }
   if (!(loginFailure instanceof ApiError))
     return '로그인하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.';
 
@@ -62,7 +67,7 @@ function getLoginFailureMessage(loginFailure: unknown): string {
       return '이메일 또는 비밀번호가 올바르지 않습니다.';
     default:
       if (loginFailure.code === 'NOT_IMPLEMENTED')
-        return '실제 로그인 API는 아직 연결되지 않았습니다. 목 데모 모드에서 확인해 주세요.';
+        return '로그인 서비스를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.';
       if (loginFailure.code === 'INVALID_CREDENTIALS')
         return '이메일을 확인하거나 회원가입을 진행해 주세요.';
       return '로그인하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.';
@@ -194,17 +199,12 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
     flushSync(() => leaveSignupMode());
     loginTabRef.current?.focus();
   };
-  const isMockMode = getWebAuthApiConfig().mode === 'mock';
   const redirectPath = sanitizeRedirectPath(rawRedirect, '/');
   const recoveryRedirectQuery = `?redirect=${encodeURIComponent(redirectPath)}`;
 
   const handleSocialLogin = async (provider: 'google' | 'kakao') => {
     const providerName = provider === 'google' ? 'Google' : '카카오';
     setSocialError('');
-    if (isMockMode) {
-      setSocialError('목 데모에서는 외부 로그인을 사용할 수 없습니다.');
-      return;
-    }
     const enabled =
       provider === 'kakao'
         ? process.env.NEXT_PUBLIC_KAKAO_OAUTH_ENABLED === 'true'
@@ -462,20 +462,10 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
 
     setIsSubmitting(true);
     try {
-      if (isMockMode) {
-        const auth = await getUnifiedAuth();
-        const loginResult = await auth.login({ email, password });
-        if (loginResult.role === 'admin') {
-          router.replace(redirectPath.startsWith('/admin') ? redirectPath : '/admin');
-          return;
-        }
-        setMember(loginResult.user);
-      } else {
-        const member = await (
-          await getMemberAuth()
-        ).login({ email, password }, { remember: rememberLogin });
-        setMember(member);
-      }
+      const member = await (
+        await getMemberAuth()
+      ).login({ email, password }, { remember: rememberLogin });
+      setMember(member);
       router.replace(redirectPath.startsWith('/admin') ? '/' : redirectPath);
     } catch (loginFailure: unknown) {
       setError(getLoginFailureMessage(loginFailure));
@@ -573,12 +563,6 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
                 >
                   로그인 상태 유지
                 </Checkbox>
-                {isMockMode ? (
-                  <p className="text-caption text-text-3">
-                    목 데모 로그인은 로그아웃할 때까지 유지됩니다. 로그인 상태 유지는 목 모드에
-                    적용되지 않습니다.
-                  </p>
-                ) : null}
               </div>
             </div>
             {error ? (
@@ -643,7 +627,6 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
                 type="button"
                 className="bg-white flex h-56 w-full items-center justify-center gap-12 rounded-8 border border-[#747775] px-20 text-label-l text-[#1f1f1f] focus-ring transition-colors hover:enabled:bg-surface disabled:cursor-not-allowed disabled:opacity-70"
                 disabled={
-                  isMockMode ||
                   process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED !== 'true' ||
                   !process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() ||
                   process.env.NEXT_PUBLIC_OAUTH_CALLBACK_SECURITY_READY !== 'true' ||
@@ -667,7 +650,6 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
                 type="button"
                 className="flex h-56 w-full items-center justify-center rounded-[12px] bg-[#FEE500] px-20 text-label-l text-[#000000d9] focus-ring transition-colors hover:enabled:brightness-95 disabled:cursor-not-allowed disabled:opacity-70"
                 disabled={
-                  isMockMode ||
                   process.env.NEXT_PUBLIC_KAKAO_OAUTH_ENABLED !== 'true' ||
                   !process.env.NEXT_PUBLIC_KAKAO_REST_API_KEY?.trim() ||
                   process.env.NEXT_PUBLIC_OAUTH_CALLBACK_SECURITY_READY !== 'true' ||
@@ -698,16 +680,10 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
               </p>
             ) : null}
             <p id="social-login-note" className="text-caption text-text-3">
-              {isMockMode
-                ? '목 데모에서는 외부 로그인을 사용할 수 없습니다.'
-                : 'OAuth provider 키, callback 보안 헤더, 서버 PKCE·redirect 설정이 확인된 뒤 이용할 수 있습니다.'}
+              OAuth provider 키, callback 보안 헤더, 서버 PKCE·redirect 설정이 확인된 뒤 이용할 수
+              있습니다.
             </p>
           </div>
-          {isMockMode ? (
-            <p className="text-caption text-text-3">
-              목 로그인은 화면 흐름 확인용이며 실제 인증은 처리되지 않습니다.
-            </p>
-          ) : null}
         </div>
       )}
     </AuthFrame>

@@ -25,13 +25,13 @@ npm workspaces 모노레포로 구성되며, 두 앱이 디자인 토큰·공통
 - **Web** (`apps/web`): 구매자용 쇼핑몰. 데스크톱(1440) 디자인과, 모바일 디자인이 있는 일부 화면(메인, 상품 상세)의 모바일웹(390) 디자인을 함께 대응합니다. 스타일은 모바일 우선으로 작성합니다([디자인 토큰](#디자인-토큰) 참고).
 - **Admin** (`apps/admin`): 상품·카테고리·주문·회원·고객지원 문의와 홈 배송·서비스 혜택을 관리하는 관리자 SPA. 데스크톱만 대응합니다.
 
-Web의 `real` 모드는 일부 구매자 조회와 회원 로그인을 실제 서버에 연결합니다. 현재 홈 조회(`home.getContent`, `GET /api/v1/home`; 화면 사용 필드 `heroSlides`, `promoBanners`, `serviceBenefits`, `featuredProducts`), 노출 중인 팝업 조회(`popups.list`, `GET /api/v1/popups`), 상품 목록·검색·자동완성·카테고리·브랜드 목록·필터 집계·추천 상품·상품 상세·관련 상품과 추천 검색어(`search.recommendedKeywords`, `GET /api/v1/search/recommended-keywords`)를 지원합니다. 회원 로그인은 `POST /api/v1/auth/login`, 현재 회원 조회는 `GET /api/v1/me`, Access token 갱신과 로그아웃은 HttpOnly refresh cookie를 사용하는 API에 연결되어 있습니다. 실제 관리자 인증은 아직 미구현이며, 그 밖의 연결되지 않은 API는 `NOT_IMPLEMENTED` 오류를 반환합니다. `mock` 모드에서는 화면과 로그인에 목 API·목 인증을 사용합니다. 상품명·가격·이름·전화번호처럼 서버에서 와야 할 값을 화면 코드에 하드코딩하지 않습니다.
+Web의 구매자 쇼핑 API는 `real` 모드에서 일부 조회를 실제 서버에 연결합니다. 현재 홈 조회(`home.getContent`, `GET /api/v1/home`; 화면 사용 필드 `heroSlides`, `promoBanners`, `serviceBenefits`, `featuredProducts`), 노출 중인 팝업 조회(`popups.list`, `GET /api/v1/popups`), 상품 목록·검색·자동완성·카테고리·브랜드 목록·필터 집계·추천 상품·상품 상세·관련 상품과 추천 검색어(`search.recommendedKeywords`, `GET /api/v1/search/recommended-keywords`)를 지원합니다. 쇼핑 API가 `mock` 모드여도 Web 구매자 로그인·회원가입은 항상 실인증 API를 사용합니다. 로그인(`POST /api/v1/auth/login`), 이메일 인증번호 발송·확인(`POST /api/v1/auth/email-verifications`, `/api/v1/auth/email-verifications/confirm`), 인증 token을 포함한 가입(`POST /api/v1/auth/signup`), 현재 회원 조회(`GET /api/v1/me`), Access token 갱신과 로그아웃은 HttpOnly refresh cookie를 사용하는 API에 연결되어 있습니다. Vercel Production에서는 `NEXT_PUBLIC_AUTH_MODE=real`과 HTTPS origin인 `NEXT_PUBLIC_AUTH_API_BASE_URL`을 반드시 지정해야 하며, 전역 `NEXT_PUBLIC_API_MODE`나 `NEXT_PUBLIC_API_BASE_URL`을 인증 설정의 fallback으로 사용하지 않습니다. Local과 Preview에서는 인증 전용 값이 비어 있으면 인증 모드가 `NEXT_PUBLIC_API_MODE`를, API origin이 `NEXT_PUBLIC_API_BASE_URL`을 fallback으로 사용합니다. OAuth UI와 PKCE callback 흐름은 구현되어 있지만 실제 provider 사용에는 provider 키, redirect 등록, callback 보안 readiness 설정이 필요합니다. 실제 관리자 인증은 아직 미구현이며, 그 밖의 연결되지 않은 API는 `NOT_IMPLEMENTED` 오류를 반환합니다. 상품명·가격·이름·전화번호처럼 서버에서 와야 할 값을 화면 코드에 하드코딩하지 않습니다.
 
 Admin의 `real` 모드는 대시보드 집계(`dashboard.getAdminSummary`, `GET /api/v1/admin/dashboard`), 홈 편성(`home.getAdminContent`, `GET /api/v1/admin/home`; `home.saveAdminContent`, `PUT /api/v1/admin/home`), 고객지원의 1:1 문의·상품 문의·리뷰·FAQ·공지 Swagger API를 지원합니다. 조회 기간은 `TODAY`(오늘), `WEEK`(최근 7일), `MONTH`(최근 30일)이며, 결제 완료 주문 수·매출·신규 회원 수·현재 대기 문의 수를 표시합니다. 대기 문의 수는 조회 기간과 무관한 현재 값입니다. API 응답의 대기 견적 수는 제거된 견적 흐름에 따라 화면에 표시하지 않습니다. Admin 인증·token wiring·권한 연결은 아직 미구현이므로 보호 API의 실제 화면 사용과 E2E는 검증되지 않았습니다. 홈 추천 상품 편집은 상품 목록 API 연결 전까지 real mode에서 사용할 수 없으며, 기존 서버 추천 상품 ID는 전체 저장 payload에 보존됩니다. 그 밖의 연결되지 않은 API는 `NOT_IMPLEMENTED` 오류를 반환합니다.
 
 Admin real mode는 기존 고객지원 API와 함께 주문·회원 목록 및 상세 조회와 회원 상태 변경 계약을 지원합니다. 회원 상태 변경은 현재 회원 상세를 먼저 조회하며, `WITHDRAWN` 상태이거나 상세 상태를 확인할 수 없으면 PATCH하지 않습니다. 클라이언트의 사전 조회만으로 조회와 변경 사이의 상태 경쟁을 막을 수 없으므로, 서버도 상태 변경 시점에 회원 상태를 원자적으로 검증해야 합니다. 주문 상태 변경·송장 등록은 상태 전이 규칙 확인 전까지, 주문 취소는 취소 허용 상태 계약 확인 전까지 연결되지 않았습니다. 보호된 API를 실제로 사용하려면 Admin 인증과 token wiring이 먼저 연결되어야 하며, 실제 Admin OTP/MFA 인증은 별도 범위입니다.
 
-`mock` 모드에서는 화면과 로그인에 목 API·목 인증을 사용합니다. 상품명·가격·이름·전화번호처럼 서버에서 와야 할 값을 화면 코드에 하드코딩하지 않습니다.
+각 앱의 쇼핑 API가 `mock` 모드이면 Web과 Admin의 쇼핑 데이터에 목 API를 사용합니다. Admin 인증도 `VITE_API_MODE=mock`일 때 개발용 목 인증을 사용하지만, Web 구매자 로그인·회원가입은 쇼핑 API가 `mock`이어도 항상 실인증 API를 사용합니다. 상품명·가격·이름·전화번호처럼 서버에서 와야 할 값을 화면 코드에 하드코딩하지 않습니다.
 
 ## 기술 스택
 | 영역 | 사용 기술 |
@@ -172,11 +172,13 @@ Eum-ShoppingMall-frontend/
 | 용도 | Web (`apps/web`) | Admin (`apps/admin`) | 값 |
 |---|---|---|---|
 | API 모드 | `NEXT_PUBLIC_API_MODE` | `VITE_API_MODE` | `mock` 또는 `real` |
-| 실제 API 주소 | `NEXT_PUBLIC_API_BASE_URL` | `VITE_API_BASE_URL` | `real` 모드에서 필수 |
+| 실제 API 주소 | `NEXT_PUBLIC_API_BASE_URL` | `VITE_API_BASE_URL` | 쇼핑 API `real` 모드에서 필수 |
+| Web 구매자 인증 모드 | `NEXT_PUBLIC_AUTH_MODE` | — | Vercel Production에서 `real` 필수; Local/Preview는 미설정 시 `NEXT_PUBLIC_API_MODE` fallback |
+| Web 구매자 인증 API 주소 | `NEXT_PUBLIC_AUTH_API_BASE_URL` | — | Vercel Production에서 HTTPS origin 필수; Local/Preview는 미설정 시 `NEXT_PUBLIC_API_BASE_URL` fallback |
 | 목 응답 시나리오 | `NEXT_PUBLIC_MOCK_SCENARIO` | `VITE_MOCK_SCENARIO` | `normal`(기본), `empty`, `error` |
 | 쇼핑몰 보기 링크 | — | `VITE_WEB_BASE_URL` | Admin TopBar "쇼핑몰 보기" 링크 주소. 비우면 링크를 숨김 |
 
-모든 변수는 `.env.example`에 문서화되어 있습니다(`ALLOW_MOCK_IN_PRODUCTION`은 주석 처리된 예시). `MOCK_SCENARIO`를 `empty`/`error`로 바꾸면 빈 상태·에러 화면을 재현할 수 있습니다.
+앱별 기본 API 변수는 `.env.example`에 문서화되어 있습니다(`ALLOW_MOCK_IN_PRODUCTION`은 주석 처리된 예시). 구매자 인증 전용 API origin 설정은 [인증](#인증)을 참고하세요. `MOCK_SCENARIO`를 `empty`/`error`로 바꾸면 빈 상태·에러 화면을 재현할 수 있습니다.
 
 ### 모드 결정 규칙 (`packages/api/src/config.ts`)
 - 앱 진입점(`apps/*/src/lib/api-config.ts`)과 빌드 설정(`apps/web/next.config.ts`, `apps/admin/vite.config.ts`)이 같은 `resolveApiConfig()`로 검증합니다.
@@ -211,7 +213,7 @@ Eum-ShoppingMall-frontend/
   - `real`인데 `*_API_BASE_URL`이 없거나 공백일 때
 - 단, Web은 커밋된 `apps/web/.env.production`이 로컬에서 모드가 비어 있으면 검증용 목 빌드가 됩니다([배포(Vercel Preview 목 데모)](#배포vercel-preview-목-데모)). 셸·CI·Vercel에서 지정한 환경변수가 이 파일보다 우선합니다.
 - 검사 시점: Web은 `next build`(`next typegen` 제외), Admin은 `vite build`면 `--mode`와 무관하게(예: `--mode staging`) 항상 검사합니다. Admin의 운영 여부는 `NODE_ENV`(없으면 `production`) 기준입니다.
-- 각 앱의 `src/lib/shop-api.ts`·인증 로더는 빌드 때 치환되는 모드 상수로 분기하므로, `real`로 빌드하면 목 구현·목 데이터·목 인증 chunk가 산출물에서 제외됩니다.
+- 각 앱의 `src/lib/shop-api.ts`는 빌드 때 치환되는 모드 상수로 mock/real 쇼핑 API를 선택하고, Admin 인증 로더(`apps/admin/src/lib/admin-auth.ts`)도 설정 모드에 따라 목/real adapter를 선택합니다. Web 구매자 인증 로더(`apps/web/src/lib/member-auth.ts`)는 항상 `createRealMemberAuth`를 사용하며 mock 인증 모듈을 불러오지 않습니다. `real` 빌드에서는 목 쇼핑 API와 Admin mock-auth 동적 import가 산출물에서 제외됩니다.
 - `real` API는 부분 구현입니다. 구매자 홈·팝업·상품 목록·검색·상세와 회원 로그인을 지원하며, Admin 대시보드·홈 편성 및 고객지원의 1:1 문의·상품 문의·리뷰·FAQ·공지 Swagger API를 연결했습니다. 미구현 API를 호출하는 화면은 `NOT_IMPLEMENTED` 오류를 보여 줍니다. Admin 인증·token wiring·권한 연결은 미구현이고 보호 API의 실제 화면 사용 및 E2E 검증도 미완료입니다. real mode 홈 추천 상품 선택은 상품 목록 API가 연결될 때까지 비활성화되며 서버 추천 상품 ID는 저장 시 보존됩니다. 실제 배포 대상·배포 환경은 확인 필요입니다.
 
 ### 목 데이터 접근 제한
@@ -232,17 +234,19 @@ Admin의 배송·서비스 혜택 항목은 제목·설명·순서·노출 여�
 - mock mode의 히어로·프로모션·추천 상품은 기존 메모리 mock 동작을 유지합니다. real mode의 히어로·프로모션·서비스 혜택·추천 상품 ID는 Admin 홈 API에 저장합니다. 추천 상품 선택 UI는 real mode에서 상품 목록 API 미연결 상태로 비활성화되며, Admin 인증 연결 전 실제 보호 API E2E는 완료되지 않았습니다.
 
 ### 인증
-인증은 API 모드에 따라 목 또는 real 클라이언트를 사용합니다. `@eum/api/auth`는 회원·관리자 인증 타입을 정의합니다. Web real 회원 인증은 `createRealMemberAuth`를 사용하고, Admin real 인증은 아직 `NOT_IMPLEMENTED` 스텁입니다. 각 앱의 로더(`apps/web/src/lib/member-auth.ts`, `apps/admin/src/lib/admin-auth.ts`)는 `mock` 모드에서 `@eum/api/mock-auth`를 동적 import하므로 real 모드 번들에 목 인증을 포함하지 않습니다.
+`@eum/api/auth`는 회원·관리자 인증 타입을 정의합니다. Web 구매자 인증은 쇼핑 API 모드와 관계없이 항상 `createRealMemberAuth`를 사용하며, `NEXT_PUBLIC_AUTH_API_BASE_URL`을 사용합니다. Vercel Production에서는 `NEXT_PUBLIC_AUTH_MODE=real`과 HTTPS origin인 전용 인증 API 주소가 필수이며, 전역 `NEXT_PUBLIC_API_MODE`나 `NEXT_PUBLIC_API_BASE_URL`로 fallback하지 않습니다. Local과 Preview에서는 인증 전용 모드가 비어 있으면 `NEXT_PUBLIC_API_MODE`를, 전용 API 주소가 비어 있으면 `NEXT_PUBLIC_API_BASE_URL`을 fallback으로 사용합니다. 이 fallback에도 사용할 API origin이 없으면 인증 요청은 설정 오류로 종료됩니다. 구매자 인증은 `@eum/api/mock-auth`로 fallback하지 않습니다. Admin 인증은 회원 인증과 분리되어 있으며, Admin real 인증은 아직 연결되지 않았습니다.
 
 - 회원 로그인은 이메일·비밀번호를 `POST /api/v1/auth/login`에 보내고, 응답의 Access token은 인증 클라이언트 인스턴스 메모리에만 둡니다. 인증 후 `GET /api/v1/me`로 회원 정보를 확인하고, 권한 없는 응답이면 refresh cookie로 Access token을 갱신한 뒤 다시 조회합니다. 로그아웃은 서버 API를 호출하고 메모리 토큰과 갱신 선호도를 지웁니다.
+- 회원가입은 서버에 이메일 인증번호를 요청하고 입력한 코드를 확인한 뒤, 서버가 발급한 인증 token을 `POST /api/v1/auth/signup`에 보냅니다. 가입 성공 뒤에는 회원 세션을 확인합니다. 이메일 중복 여부는 가입 요청의 서버 응답으로 안내하며, 화면에서 가짜 중복 조회나 인증번호를 만들지 않습니다.
+- Google·Kakao OAuth는 provider authorization code, redirect URI, PKCE verifier를 서버 API에 전달합니다. 브라우저 transaction은 state·verifier를 묶고 state를 한 번만 소비합니다. Provider 활성화 플래그와 `NEXT_PUBLIC_OAUTH_CALLBACK_SECURITY_READY`가 모두 준비되어야 사용할 수 있습니다. Provider 콘솔·서버 redirect allowlist·PKCE·cookie/CORS 운영 준비는 [`docs/OAUTH_OPERATIONS_CHECKLIST.md`](docs/OAUTH_OPERATIONS_CHECKLIST.md)를 따르며, 준비 확인 전에는 provider를 활성화하지 않습니다.
 - `로그인 상태 유지` 선호도는 토큰이 아닌 `remember`/`session` 문자열로 브라우저 저장소에 기록되어 refresh 요청 여부를 정하며 API body에는 전송하지 않습니다. 체크를 해제해도 서버 HttpOnly refresh cookie가 바로 지워지지 않을 수 있습니다. `sessionStorage`는 브라우저 세션 복원 기능에 따라 복원될 수 있으므로 현재 세션에서만 refresh된다는 보장은 없습니다. 서버 refresh cookie의 만료 기간과 이 선호도의 관계는 공개 API 계약에 정의되어 있지 않습니다.
 - 브라우저가 Web Locks를 지원하면 로그인·refresh·로그아웃의 cookie 변경 요청을 탭 사이에서 직렬화합니다. 미지원 환경의 fallback은 같은 인증 클라이언트 인스턴스 안에서만 직렬화하므로, 별도 탭 사이의 동시 refresh 경합은 남습니다.
-- real mode의 `GET /api/v1/me` 응답에는 `joinedAt`과 `pointBalance`가 없으므로 값을 합성하지 않습니다. 회원가입일과 포인트 표시·사용은 real mode에서 제공하지 않으며, mock 모드의 기존 동작은 유지합니다.
+- Web 구매자 인증의 `GET /api/v1/me` 응답에는 `joinedAt`과 `pointBalance`가 없으므로 값을 합성하지 않습니다. 회원가입일과 포인트 표시·사용은 현재 Web 실회원 인증에서 제공하지 않습니다. 쇼핑 API를 `mock` 모드로 두어도 회원 인증은 실 API를 사용합니다.
 - 실제 브라우저 연동에는 CORS 403 및 빈 응답 이력이 있어 성공 여부가 확인되지 않았습니다. 공용 API 설정 검증(`packages/api/src/config.ts`)은 URL scheme을 제한하지 않습니다. 다만 Web production real 빌드는 `apps/web/next.config.ts`에서 HTTPS API 주소를 요구하고, Admin은 Vercel Production real 빌드에서 `apps/admin/vite.config.ts`가 HTTPS를 요구합니다. 다른 빌드·개발 환경의 URL scheme은 각 환경 설정을 확인해야 합니다. 배포 전 쿠키 요청을 허용할 정확한 출처, refresh cookie의 `HttpOnly`·`Secure`·`SameSite` 속성, CSRF/Origin 방어를 확인해야 하며 CORS만으로 CSRF가 방지되지는 않습니다.
 - 로그인 UI는 `LOGIN_LOCKED`, `ACCOUNT_SUSPENDED` 등 서버 코드를 별도 안내로 연결합니다. 해당 코드가 자격 증명 검증 전 반환되는지 서버 계약에서 확인해야 계정 상태 노출 여부를 판단할 수 있습니다.
 - 관리자 인증은 회원 인증과 분리되어 있습니다. 현재 Web Swagger는 일반 Web 로그인에서 관리자 계정을 거부한다고 명시하고 있으며, Admin real 인증은 연결되지 않았습니다. 관리자 인증 방식은 서버 API 계약 갱신 후 확인해야 합니다.
 
-- `@eum/api/mock-auth`는 개발·검증용 스텁입니다. 비밀번호를 검증·저장하지 않고 토큰도 만들지 않으며, 어떤 목 계정으로 로그인했는지(userId)만 저장합니다. 운영 빌드에서 허용 플래그 없이 만들면 `ApiConfigError`로 거부됩니다.
+- `@eum/api/mock-auth`는 개발·검증용 스텁으로 남아 있으며 Admin 등 mock 인증 사용처에서만 사용합니다. 비밀번호를 검증·저장하지 않고 토큰도 만들지 않으며, 어떤 목 계정으로 로그인했는지(userId)만 저장합니다. Web 구매자 로그인·회원가입은 이를 사용하지 않습니다. 운영 빌드에서 허용 플래그 없이 mock adapter를 만들면 `ApiConfigError`로 거부됩니다.
 - 목 모드의 관리자 계정 분기는 개발 검증 전용입니다. 실제 역할 판정과 세션 인가는 서버가 담당하며, 화면 가드는 권한 경계가 아닙니다.
 - **화면의 로그인 확인·라우트 가드는 UX를 위한 것이며, 실제 인가는 서버가 한다는 전제입니다.** 실제 연동은 HttpOnly 쿠키 세션을 전제로 하며, 토큰을 `localStorage`처럼 스크립트가 읽는 저장소에 두지 않습니다.
 - 로그인 후 `?redirect=` 값은 `sanitizeRedirectPath()`로 같은 사이트 안의 경로만 허용합니다.
@@ -289,7 +293,7 @@ Admin의 배송·서비스 혜택 항목은 제목·설명·순서·노출 여�
   - 상품 가격·카테고리 순서·배송·서비스 혜택을 제외한 일반 운영 콘텐츠의 mock 변경은 메모리 인스턴스에서 동작하며 실제 서버 저장은 구현되지 않았습니다. 배송·서비스 혜택 저장은 위 Preview mock 저장 안내를 따르고, 1:1 문의는 위 [문의 저장 안내](#11-문의-mock-저장)를 따릅니다. 실제 금액이 API 응답에서 `null`이면 임의의 가격을 만들지 않고 `실제 금액 미제공`으로 표시합니다.
 - **장바구니** (`cart.ts`): 금액 미표시 상품과 품절 상품은 **'주문할 수 없는 상품'** 그룹으로 분리되고 합계에서 빠집니다. 수량은 1~999로 제한합니다(상한은 임시 값).
 - **회원**: Web 회원가입은 개인회원만 지원합니다. 회원·주문 기능은 로그인이 필요하며, 실제 역할 판정과 권한 검사는 서버가 담당합니다.
-- **통합 로그인**: 이메일 로그인 결과의 역할에 따라 관리자는 `/admin`, 일반 회원은 쇼핑몰로 이동합니다. Web 회원가입은 개인회원으로 고정되어 있습니다.
+- **구매자 로그인**: Web 이메일 로그인은 구매자 인증 API를 사용하고 쇼핑몰 내부 경로로 이동합니다. 관리자 로그인은 별도이며, Web 구매자 인증 결과로 `/admin`에 진입하지 않습니다. Web 회원가입은 개인회원으로 고정되어 있습니다.
 - **회사 정보와 세금계산서**: Web의 공개 회사·사업자 정보와 세금계산서 발행 안내는 유지됩니다. 이는 사업자 회원가입을 제공한다는 뜻은 아닙니다.
 - **상품 분류**: 베스트와 오늘의 상품은 상품 등록에서 각각 선택합니다. 브랜드몰은 상품에 선택된 브랜드를 기준으로 자동 구성됩니다.
 - **맞춤 제작·납품 서비스**: Web과 API 기본 mock에서 전용 서비스 진입과 `custom-order` 카테고리를 제거했습니다. 홈 API mock의 `CUSTOM SOLUTION` 홍보는 일반 안전 솔루션 소개이며, 맞춤 제작·납품 서비스 안내가 아닙니다. 해당 배너는 일반 상품 카테고리로 연결됩니다.
@@ -310,11 +314,11 @@ Vercel Preview에서 Web과 Admin을 한 도메인으로 검증합니다. Previe
 | Production API 환경변수 | 실 API: 앱별 `*_API_MODE=real`, HTTPS `*_API_BASE_URL`; 테스트용 mock: 앱별 `*_API_MODE=mock`, `*_ALLOW_MOCK_IN_PRODUCTION=true` |
 
 - Preview에서는 Web과 Admin이 mock 데이터를 사용합니다. 실제 고객 데이터를 Preview에 넣지 마세요. 1:1 문의와 배송·서비스 혜택 mock은 same-origin 브라우저 `localStorage`에 저장되므로 테스트 데이터만 사용하고, 정리할 때는 브라우저의 해당 사이트 데이터를 삭제하세요.
-- Production에서 실 API를 쓰면 실제 HTTPS 주소가 필요합니다. 현재 테스트 단계에서만 앱별 `*_API_MODE=mock`과 `*_ALLOW_MOCK_IN_PRODUCTION=true`를 함께 설정해 mock 배포를 허용합니다. 문의를 제외한 mock 데이터는 테스트용 초기 데이터이며 실제 서버 영속 저장·실제 인증이 없습니다. 문의 mock은 브라우저에 자동 만료 없이 저장되고 실제 API 제출은 미구현입니다. 실제 사용자 운영에는 사용하지 마세요. opt-in이 없으면 빌드가 실패합니다.
+- Production에서 실 API를 쓰면 실제 HTTPS 주소가 필요합니다. 현재 테스트 단계에서만 앱별 `*_API_MODE=mock`과 `*_ALLOW_MOCK_IN_PRODUCTION=true`를 함께 설정해 mock 쇼핑 데이터 배포를 허용합니다. Web 구매자 인증은 이 모드에서도 실 API를 사용하므로 인증 API origin 설정이 필요하며, 주소가 없으면 인증은 설정 오류로 종료됩니다. 문의를 제외한 mock 데이터는 테스트용 초기 데이터이며 실제 서버 영속 저장이 없습니다. 문의 mock은 브라우저에 자동 만료 없이 저장되고 실제 API 제출은 미구현입니다. 실제 사용자 운영에는 사용하지 마세요. opt-in이 없으면 빌드가 실패합니다.
 - Production opt-in은 Vercel 환경변수에서 제거할 때까지 유지되므로, 실제 서비스 전에 mock 변수를 제거하고 실 API 설정으로 전환해야 합니다.
 - 로컬에서 API 모드를 지정하지 않으면 검증용 mock 빌드를 사용합니다. Vercel Production에는 이 기본값을 적용하지 않습니다.
-- Admin real 인증·상품 저장과 장바구니·주문·결제 등 아직 연결되지 않은 API는 `NOT_IMPLEMENTED` 상태입니다. Admin 홈 편성·대시보드·고객지원(1:1 문의·상품 문의·리뷰·FAQ·공지)과 Web 회원 로그인·구매자 홈·팝업·상품 조회(목록·검색·상세 등)는 real API에 연결되어 있습니다. Admin 인증·token wiring·권한 연결과 보호 API E2E는 미완료입니다. 주문 완료 이메일/팩스 전송 및 발주처 직배송 처리는 서버 구현이 필요합니다.
-- Web과 Admin의 mock 인증은 비밀번호를 검증하지 않고 실제 세션을 발급하지 않습니다. 목 관리자 분기는 화면 시연 기능일 뿐 권한 경계가 아닙니다.
+- Admin real 인증·상품 저장과 장바구니·주문·결제 등 아직 연결되지 않은 API는 `NOT_IMPLEMENTED` 상태입니다. Admin 홈 편성·대시보드·고객지원(1:1 문의·상품 문의·리뷰·FAQ·공지)과 Web 회원 로그인·이메일 회원가입·구매자 홈·팝업·상품 조회(목록·검색·상세 등)는 real API에 연결되어 있습니다. OAuth 코드 경로도 구현되어 있으나 provider별 설정·서버 allowlist 및 callback 보안 readiness는 별도 확인이 필요합니다. Admin 인증·token wiring·권한 연결과 보호 API E2E는 미완료입니다. 주문 완료 이메일/팩스 전송 및 발주처 직배송 처리는 서버 구현이 필요합니다.
+- Admin 등 mock 인증 사용처는 비밀번호를 검증하지 않고 실제 세션을 발급하지 않습니다. Web 구매자 인증은 mock으로 fallback하지 않으며, 목 관리자 분기는 화면 시연 기능일 뿐 권한 경계가 아닙니다.
 - Vercel Preview의 SSO 보호는 Preview 접근만 보호하며 앱 인증·인가를 대체하지 않습니다. 실제 운영 권한 검사는 서버가 담당해야 합니다.
 
 ## 테스트와 CI

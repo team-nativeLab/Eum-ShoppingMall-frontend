@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { ApiConfigError } from '@eum/api/config';
-import { isRealAuthModeAtBuildTime } from './member-auth';
 import { assertBuildWebAuthApiConfig, resolveWebAuthApiConfig } from './auth-api-config';
 
 const baseEnv = {
@@ -90,9 +89,57 @@ describe('resolveWebAuthApiConfig', () => {
         apiBaseUrl: 'https://api.test',
       }).mode,
     ).toBe('mock');
-    expect(isRealAuthModeAtBuildTime(' mock ', 'real')).toBe(false);
-    expect(isRealAuthModeAtBuildTime('  ', ' real ')).toBe(true);
-    expect(isRealAuthModeAtBuildTime(undefined, 'mock')).toBe(false);
+  });
+
+  it('인증 모드가 mock이어도 설정된 인증 API 주소는 HTTPS origin이어야 합니다', () => {
+    expect(() =>
+      resolveWebAuthApiConfig({
+        ...baseEnv,
+        authMode: 'mock',
+        authBaseUrl: 'http://auth.example.test',
+      }),
+    ).toThrow(/HTTPS/);
+  });
+
+  it('전역 mock fallback이어도 real 구매자 인증이 쓸 HTTP API 주소를 거부합니다', () => {
+    expect(() =>
+      resolveWebAuthApiConfig({
+        ...baseEnv,
+        apiMode: 'mock',
+        apiBaseUrl: 'http://auth.example.test',
+        apiAllowMockInProduction: 'true',
+        isProduction: true,
+      }),
+    ).toThrow(/HTTPS/);
+  });
+
+  it('Vercel Production runtime은 구매자 인증의 mock fallback을 거부합니다', () => {
+    expect(() =>
+      resolveWebAuthApiConfig(
+        {
+          ...baseEnv,
+          apiMode: 'mock',
+          apiBaseUrl: 'https://api.example.test',
+          apiAllowMockInProduction: 'true',
+          isProduction: true,
+        },
+        true,
+      ),
+    ).toThrow(/NEXT_PUBLIC_AUTH_MODE=real/);
+  });
+
+  it('Vercel Production runtime은 인증 전용 origin 누락을 거부합니다', () => {
+    expect(() =>
+      resolveWebAuthApiConfig(
+        {
+          ...baseEnv,
+          authMode: 'real',
+          apiBaseUrl: 'https://api.example.test',
+          isProduction: true,
+        },
+        true,
+      ),
+    ).toThrow(/NEXT_PUBLIC_AUTH_API_BASE_URL/);
   });
 });
 
@@ -148,6 +195,47 @@ describe('assertBuildWebAuthApiConfig', () => {
     ).toMatchObject({ mode: 'real' });
   });
 
+  it('Vercel Production은 전역 real fallback 대신 인증 전용 real 모드를 요구합니다', () => {
+    expect(() =>
+      assertBuildWebAuthApiConfig(
+        { ...baseEnv, apiMode: 'real', apiBaseUrl: 'https://api.example.test' },
+        true,
+      ),
+    ).toThrow(/NEXT_PUBLIC_AUTH_MODE=real/);
+  });
+
+  it('Vercel Production은 API_BASE_URL fallback 대신 인증 전용 origin을 요구합니다', () => {
+    expect(() =>
+      assertBuildWebAuthApiConfig(
+        { ...baseEnv, authMode: 'real', apiBaseUrl: 'https://api.example.test' },
+        true,
+      ),
+    ).toThrow(/NEXT_PUBLIC_AUTH_API_BASE_URL/);
+  });
+
+  it('Vercel Production의 인증 전용 real mode는 HTTPS origin을 요구합니다', () => {
+    expect(() =>
+      assertBuildWebAuthApiConfig(
+        { ...baseEnv, authMode: 'real', authBaseUrl: 'http://auth.example.test' },
+        true,
+      ),
+    ).toThrow(/HTTPS/);
+  });
+
+  it('Preview build에서는 기존 전역 mock fallback을 허용합니다', () => {
+    expect(
+      assertBuildWebAuthApiConfig(
+        {
+          ...baseEnv,
+          apiMode: 'mock',
+          apiAllowMockInProduction: 'true',
+          isProduction: true,
+        },
+        false,
+      ),
+    ).toMatchObject({ mode: 'mock' });
+  });
+
   it('real 인증 주소 누락과 인증 mock 허용 오류에 인증 변수명을 표시합니다', () => {
     expect(() =>
       assertBuildWebAuthApiConfig({ ...realAuthBuildEnv, authBaseUrl: undefined }, false),
@@ -155,5 +243,30 @@ describe('assertBuildWebAuthApiConfig', () => {
     expect(() =>
       assertBuildWebAuthApiConfig({ ...baseEnv, authMode: 'mock', isProduction: true }, false),
     ).toThrow(/NEXT_PUBLIC_AUTH_ALLOW_MOCK_IN_PRODUCTION/);
+  });
+
+  it.each([
+    {
+      label: '인증 전용 mock 허용',
+      env: {
+        ...baseEnv,
+        authMode: 'mock',
+        authBaseUrl: 'http://auth.example.test',
+        authAllowMockInProduction: 'true',
+        isProduction: true,
+      },
+    },
+    {
+      label: '전역 mock 허용 fallback',
+      env: {
+        ...baseEnv,
+        apiMode: 'mock',
+        apiBaseUrl: 'http://auth.example.test',
+        apiAllowMockInProduction: 'true',
+        isProduction: true,
+      },
+    },
+  ])('build에서도 $label 조합의 구매자 인증 mock을 거부합니다', ({ env }) => {
+    expect(() => assertBuildWebAuthApiConfig(env, true)).toThrow(/NEXT_PUBLIC_AUTH_MODE=real/);
   });
 });

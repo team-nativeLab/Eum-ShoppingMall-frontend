@@ -27,26 +27,38 @@ export function getEffectiveWebAuthApiMode(
 }
 
 /** 인증 전용 API 설정을 만들며, 인증 모드가 없으면 Web 전체 API 모드를 이어받습니다. */
-export function resolveWebAuthApiConfig(rawEnv: RawWebAuthApiEnv): ApiConfig {
+export function resolveWebAuthApiConfig(
+  rawEnv: RawWebAuthApiEnv,
+  isVercelProduction = false,
+): ApiConfig {
+  assertProductionBuyerAuthConfig(rawEnv, isVercelProduction);
   const explicitAuthMode = (rawEnv.authMode ?? '').trim() !== '';
   const authMode = getEffectiveWebAuthApiMode(rawEnv.authMode, rawEnv.apiMode);
   const allowMockInProduction = explicitAuthMode
     ? rawEnv.authAllowMockInProduction
     : rawEnv.apiAllowMockInProduction;
 
-  return resolveApiConfig({
+  const authApiConfig = resolveApiConfig({
     mode: authMode,
     baseUrl: rawEnv.authBaseUrl?.trim() || rawEnv.apiBaseUrl,
     mockScenario: rawEnv.mockScenario,
     allowMockInProduction,
     isProduction: rawEnv.isProduction,
   });
+
+  // Buyer authentication always uses the real adapter, even when the shared
+  // shop API mode resolves to mock. Validate any configured auth origin here.
+  if (authApiConfig.baseUrl.trim()) {
+    assertRealAuthApiBaseUrl(authApiConfig.baseUrl, false);
+  }
+  return authApiConfig;
 }
 
 export function assertBuildWebAuthApiConfig(
   rawEnv: RawWebAuthApiEnv,
   isVercelProductionBuild: boolean,
 ): ApiConfig {
+  assertProductionBuyerAuthConfig(rawEnv, isVercelProductionBuild);
   const explicitAuthMode = (rawEnv.authMode ?? '').trim() !== '';
   const effectiveAuthMode = getEffectiveWebAuthApiMode(rawEnv.authMode, rawEnv.apiMode);
   const authBaseUrl = rawEnv.authBaseUrl?.trim() || rawEnv.apiBaseUrl;
@@ -71,10 +83,32 @@ export function assertBuildWebAuthApiConfig(
     throw new ApiConfigError(authConfigMessage);
   }
 
-  if (authApiConfig.mode === 'real') {
+  if (authApiConfig.baseUrl.trim()) {
     assertRealAuthApiBaseUrl(authApiConfig.baseUrl, isVercelProductionBuild);
   }
   return authApiConfig;
+}
+
+function assertProductionBuyerAuthConfig(
+  rawEnv: RawWebAuthApiEnv,
+  isVercelProduction: boolean,
+): void {
+  if (!isVercelProduction) return;
+
+  if ((rawEnv.authMode ?? '').trim().toLowerCase() !== 'real') {
+    throw new ApiConfigError(
+      'Vercel Production 구매자 인증에는 NEXT_PUBLIC_AUTH_MODE=real 설정이 필요합니다.',
+    );
+  }
+
+  const authBaseUrl = rawEnv.authBaseUrl?.trim() ?? '';
+  if (!authBaseUrl) {
+    throw new ApiConfigError(
+      'Vercel Production 구매자 인증에는 NEXT_PUBLIC_AUTH_API_BASE_URL 설정이 필요합니다.',
+    );
+  }
+
+  assertRealAuthApiBaseUrl(authBaseUrl, true);
 }
 
 export function assertRealAuthApiBaseUrl(
@@ -129,15 +163,18 @@ export function assertRealAuthApiBaseUrl(
 
 /** Web 로그인·회원가입·OAuth의 API 설정을 반환합니다. */
 export function getWebAuthApiConfig(): ApiConfig {
-  cachedAuthApiConfig ??= resolveWebAuthApiConfig({
-    authMode: process.env.NEXT_PUBLIC_AUTH_MODE,
-    authBaseUrl: process.env.NEXT_PUBLIC_AUTH_API_BASE_URL,
-    authAllowMockInProduction: process.env.NEXT_PUBLIC_AUTH_ALLOW_MOCK_IN_PRODUCTION,
-    apiMode: process.env.NEXT_PUBLIC_API_MODE,
-    apiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL,
-    apiAllowMockInProduction: process.env.NEXT_PUBLIC_ALLOW_MOCK_IN_PRODUCTION,
-    mockScenario: process.env.NEXT_PUBLIC_MOCK_SCENARIO,
-    isProduction: process.env.NODE_ENV === 'production',
-  });
+  cachedAuthApiConfig ??= resolveWebAuthApiConfig(
+    {
+      authMode: process.env.NEXT_PUBLIC_AUTH_MODE,
+      authBaseUrl: process.env.NEXT_PUBLIC_AUTH_API_BASE_URL,
+      authAllowMockInProduction: process.env.NEXT_PUBLIC_AUTH_ALLOW_MOCK_IN_PRODUCTION,
+      apiMode: process.env.NEXT_PUBLIC_API_MODE,
+      apiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL,
+      apiAllowMockInProduction: process.env.NEXT_PUBLIC_ALLOW_MOCK_IN_PRODUCTION,
+      mockScenario: process.env.NEXT_PUBLIC_MOCK_SCENARIO,
+      isProduction: process.env.NODE_ENV === 'production',
+    },
+    process.env.VERCEL_ENV === 'production',
+  );
   return cachedAuthApiConfig;
 }
