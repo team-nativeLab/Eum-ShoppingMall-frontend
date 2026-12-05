@@ -43,6 +43,7 @@ export interface CheckoutState {
 }
 
 interface CheckoutContextValue extends CheckoutState {
+  checkoutOwnerMemberId: string | null;
   isSelectionReady: boolean;
   checkoutGeneration: number;
   isOrderPending: boolean;
@@ -101,6 +102,7 @@ function storeCheckoutSelection(selection: CheckoutSelectionSnapshot): void {
 export function CheckoutProvider({ children }: { children: ReactNode }) {
   const { member, status: memberStatus } = useMemberSession();
   const [state, setState] = useState<CheckoutState>(EMPTY_CHECKOUT_STATE);
+  const [checkoutOwnerMemberId, setCheckoutOwnerMemberId] = useState<string | null>(null);
   const [isSelectionReady, setIsSelectionReady] = useState(false);
   const [checkoutGeneration, setCheckoutGeneration] = useState(0);
   const [activeOrderRequestId, setActiveOrderRequestId] = useState<number | null>(null);
@@ -123,6 +125,7 @@ export function CheckoutProvider({ children }: { children: ReactNode }) {
     let isMounted = true;
     if (memberStatus === 'loading') return;
     void Promise.resolve().then(() => {
+      if (!isMounted) return;
       const memberId = member?.id ?? null;
       const previousMemberId = resolvedMemberIdRef.current;
       if (memberStatus === 'error' && memberId === null) {
@@ -137,6 +140,7 @@ export function CheckoutProvider({ children }: { children: ReactNode }) {
         setActiveOrderRequestId(null);
         commitState(EMPTY_CHECKOUT_STATE, true);
         resolvedMemberIdRef.current = null;
+        setCheckoutOwnerMemberId(null);
         setIsSelectionReady(true);
         return;
       }
@@ -152,6 +156,7 @@ export function CheckoutProvider({ children }: { children: ReactNode }) {
         setActiveOrderRequestId(null);
         commitState(EMPTY_CHECKOUT_STATE, true);
         resolvedMemberIdRef.current = memberId;
+        setCheckoutOwnerMemberId(memberId);
         setIsSelectionReady(true);
         return;
       }
@@ -159,6 +164,7 @@ export function CheckoutProvider({ children }: { children: ReactNode }) {
         resolvedMemberIdRef.current = memberId;
       }
       resolvedMemberIdRef.current = memberId;
+      setCheckoutOwnerMemberId(memberId);
       let storedSelection: string | null;
       try {
         storedSelection = window.sessionStorage.getItem(CHECKOUT_SELECTION_STORAGE_KEY);
@@ -200,6 +206,7 @@ export function CheckoutProvider({ children }: { children: ReactNode }) {
   const value = useMemo<CheckoutContextValue>(
     () => ({
       ...state,
+      checkoutOwnerMemberId,
       isSelectionReady,
       checkoutGeneration,
       isOrderPending: activeOrderRequestId !== null,
@@ -399,7 +406,14 @@ export function CheckoutProvider({ children }: { children: ReactNode }) {
         return true;
       },
     }),
-    [activeOrderRequestId, checkoutGeneration, commitState, isSelectionReady, state],
+    [
+      activeOrderRequestId,
+      checkoutGeneration,
+      checkoutOwnerMemberId,
+      commitState,
+      isSelectionReady,
+      state,
+    ],
   );
 
   return <CheckoutContext value={value}>{children}</CheckoutContext>;

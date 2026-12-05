@@ -86,7 +86,7 @@ export function PaymentPageView() {
     retryRestore,
     serverCart,
   } = useCart();
-  const { member, status: memberStatus } = useMemberSession();
+  const { member, status: memberStatus, refreshMember } = useMemberSession();
   const checkout = useCheckout();
   const optionsQuery = useCheckoutOptionsQuery();
   const couponsQuery = useCouponsQuery();
@@ -123,6 +123,7 @@ export function PaymentPageView() {
     privacy: false,
     payment: false,
   });
+  const [paymentFormMemberId, setPaymentFormMemberId] = useState<string | null>(member?.id ?? null);
   const [orderError, setOrderError] = useState<OrderError | null>(null);
   // 접수 안내는 완료 처리로 세대가 바뀌어도 남아야 하므로 세대 없이 다음 주문 시도 전까지 유지합니다.
   const [orderNotice, setOrderNotice] = useState<string | null>(null);
@@ -138,21 +139,34 @@ export function PaymentPageView() {
     if (previousMemberIdRef.current !== nextMemberId) {
       activeOrderControllerRef.current?.abort();
       previousMemberIdRef.current = nextMemberId;
+      setPaymentFormMemberId(nextMemberId);
+      setCouponId(null);
+      setPointsInput('0');
+      setAcceptedTerms({ order: false, privacy: false, payment: false });
+      setOrderError(null);
     }
   }, [member?.id, memberStatus]);
 
   const availableCoupons = couponsQuery.data?.filter((coupon) => !coupon.isUsed) ?? [];
   const selectedCoupon = availableCoupons.find((coupon) => coupon.id === couponId);
   const requestedPoints = Math.max(0, Number(pointsInput) || 0);
+  const isCheckoutMemberDataReady =
+    Boolean(member) &&
+    memberStatus === 'ready' &&
+    checkout.checkoutOwnerMemberId === member?.id &&
+    paymentFormMemberId === member?.id;
   const previewQuery = useOrderPreviewQuery(
     {
       items: serverItems ?? [],
-      zipCode: checkout.shippingAddress?.postalCode ?? null,
-      memberCouponId: isRealMode && couponId && /^\d+$/.test(couponId) ? Number(couponId) : null,
-      pointsToUse: isRealMode ? requestedPoints : 0,
+      zipCode: isCheckoutMemberDataReady ? (checkout.shippingAddress?.postalCode ?? null) : null,
+      memberCouponId:
+        isCheckoutMemberDataReady && isRealMode && couponId && /^\d+$/.test(couponId)
+          ? Number(couponId)
+          : null,
+      pointsToUse: isCheckoutMemberDataReady && isRealMode ? requestedPoints : 0,
     },
     isRealMode &&
-      Boolean(member) &&
+      isCheckoutMemberDataReady &&
       Boolean(checkout.shippingAddress) &&
       Boolean(serverItems?.length),
   );
@@ -483,14 +497,46 @@ export function PaymentPageView() {
   if (memberStatus === 'error') {
     return (
       <CheckoutPageShell>
+        <CheckoutPageTitle>주문/결제</CheckoutPageTitle>
         <MockOnlyNotice>
-          회원 세션을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.
+          회원 세션을 확인하지 못했습니다. 회원 정보와 배송지를 보호하기 위해 입력 영역을
+          숨겼습니다.
         </MockOnlyNotice>
+        <div className="mt-24 flex flex-col gap-20">
+          <CheckoutSection title={`주문 상품 (${selectedItems.length})`}>
+            <p className="text-body-s text-text-2">
+              {selectedItems.length > 0
+                ? `선택한 주문 가능 상품 ${selectedItems.length}개`
+                : '주문할 상품을 선택하면 이곳에 표시됩니다.'}
+            </p>
+          </CheckoutSection>
+          <CheckoutSection title="배송지">
+            <p className="text-body-s text-text-2">배송지 정보는 로그인 후 확인할 수 있습니다.</p>
+          </CheckoutSection>
+          <CheckoutSection title="할인">
+            <p className="text-body-s text-text-2">쿠폰과 적립금은 로그인 후 확인할 수 있습니다.</p>
+          </CheckoutSection>
+          <CheckoutSection title="결제 수단">
+            <p className="text-body-s text-text-2">주문 접수는 로그인 후 이용할 수 있습니다.</p>
+          </CheckoutSection>
+        </div>
+        <div className="mt-24 flex flex-wrap items-center gap-8">
+          <Button variant="secondary" onClick={() => void refreshMember()}>
+            회원 정보 다시 확인
+          </Button>
+          <Link
+            href="/login?redirect=%2Fcheckout%2Fpayment"
+            className={buttonClassName({ size: 'm' })}
+          >
+            로그인
+          </Link>
+        </div>
       </CheckoutPageShell>
     );
   }
   if (
     memberStatus === 'loading' ||
+    (Boolean(member) && !isCheckoutMemberDataReady) ||
     !checkout.isSelectionReady ||
     (!isDirectCheckout && !hasRestored) ||
     (isDirectCheckout &&
@@ -564,15 +610,52 @@ export function PaymentPageView() {
   if (!member) {
     return (
       <CheckoutPageShell>
+        <CheckoutPageTitle>주문/결제</CheckoutPageTitle>
         <MockOnlyNotice>
-          로그인이 필요합니다. 로그인 화면으로 이동한 뒤 다시 시도해 주세요.
+          비회원도 결제 화면 구성을 확인할 수 있습니다. 쿠폰·적립금·주문자 정보와 주문 접수는 로그인
+          후 이용할 수 있습니다.
         </MockOnlyNotice>
-        <Link
-          href="/login?redirect=%2Fcheckout%2Fpayment"
-          className={buttonClassName({ size: 'm' }) + ' mt-20'}
-        >
-          로그인
-        </Link>
+        <div className="mt-24 grid items-start gap-24 lg:grid-cols-[minmax(0,1fr)_416px]">
+          <div className="flex min-w-0 flex-col gap-20">
+            <CheckoutSection title={`주문 상품 (${selectedItems.length})`}>
+              <p className="text-body-s text-text-2">
+                {selectedItems.length > 0
+                  ? `선택한 주문 가능 상품 ${selectedItems.length}개`
+                  : '주문할 상품을 선택하면 이곳에 표시됩니다.'}
+              </p>
+            </CheckoutSection>
+            <CheckoutSection title="배송지">
+              <p className="text-body-s text-text-2">배송지 정보는 로그인 후 확인할 수 있습니다.</p>
+            </CheckoutSection>
+            <CheckoutSection title="할인">
+              <p className="text-body-s text-text-2">
+                쿠폰과 적립금은 로그인 후 확인할 수 있습니다.
+              </p>
+            </CheckoutSection>
+            <CheckoutSection title="결제 수단">
+              <p className="text-body-s text-text-2">주문 접수는 로그인 후 이용할 수 있습니다.</p>
+            </CheckoutSection>
+          </div>
+          <CheckoutOrderSummary
+            cartItems={checkoutItems}
+            selectedCartItemIds={selectedIds}
+            options={options}
+            showPointsRow={false}
+            amountsStatus={isRealMode ? 'loading' : 'ready'}
+            buttonLabel="주문 접수하기"
+            buttonDisabled
+            onSubmit={() => undefined}
+            caption="로그인 후 배송지와 주문 정보를 확인하고 접수할 수 있습니다."
+          />
+        </div>
+        <div className="mt-24 flex flex-wrap items-center gap-8">
+          <Link
+            href="/login?redirect=%2Fcheckout%2Fpayment"
+            className={buttonClassName({ size: 'm' })}
+          >
+            로그인
+          </Link>
+        </div>
       </CheckoutPageShell>
     );
   }

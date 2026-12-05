@@ -44,6 +44,13 @@ const HOME_ERROR_COPY: Record<string, string> = {
   temporary: '홈 콘텐츠를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
 };
 
+const EMPTY_HOME_CONTENT: HomeContent = {
+  heroSlides: [],
+  promoBanners: [],
+  serviceBenefits: [],
+  featuredProducts: [],
+};
+
 function InternalDestination({
   href,
   className,
@@ -88,18 +95,21 @@ export function HomeView() {
           </PageContainer>
         </div>
       ) : homeQuery.isError ? (
-        <PageContainer className="py-64">
-          <NoticeInline tone="danger" role="alert">
-            {HOME_ERROR_COPY[getApiFailureKind(homeQuery.error)]}{' '}
-            <button
-              type="button"
-              onClick={() => void homeQuery.refetch()}
-              className="rounded-4 underline focus-ring"
-            >
-              다시 시도
-            </button>
-          </NoticeInline>
-        </PageContainer>
+        <>
+          <PageContainer className="pt-24 lg:pt-32">
+            <NoticeInline tone="danger" role="alert">
+              {HOME_ERROR_COPY[getApiFailureKind(homeQuery.error)]}{' '}
+              <button
+                type="button"
+                onClick={() => void homeQuery.refetch()}
+                className="rounded-4 underline focus-ring"
+              >
+                다시 시도
+              </button>
+            </NoticeInline>
+          </PageContainer>
+          <HomeContentView content={EMPTY_HOME_CONTENT} />
+        </>
       ) : (
         <HomeContentView content={homeQuery.data} />
       )}

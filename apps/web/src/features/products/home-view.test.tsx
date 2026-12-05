@@ -172,6 +172,8 @@ describe('HomeView section layout and responsive promo copy spacing', () => {
 
     render(<HomeView />, { wrapper: createWrapper() });
     const retryButton = await screen.findByRole('button', { name: '다시 시도' });
+    expect(screen.getByText('홈 배너가 등록되면 이곳에 표시됩니다.')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '베스트' })).toBeInTheDocument();
     await userEvent.click(retryButton);
 
     await screen.findByRole('region', { name: '베스트' });
