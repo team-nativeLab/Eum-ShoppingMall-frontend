@@ -17,7 +17,7 @@ import type { ShopApi } from '@eum/api/shop-api';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemberSessionProvider, useMemberSession } from '@/features/auth/member-session';
 import { CartProvider, useCart } from '@/features/cart/cart-context';
@@ -48,6 +48,7 @@ import {
 } from './order-idempotency-storage';
 import { PaymentPageView } from './payment-page';
 import { ShippingPageView } from './shipping-page';
+import { useRemoteAreaQuery } from './use-checkout-queries';
 
 const apiMocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
@@ -317,6 +318,24 @@ function CheckoutStateObserver() {
   );
 }
 
+function RemoteAreaQueryLogoutHarness() {
+  const { setMember } = useMemberSession();
+  const [isEnabled, setIsEnabled] = useState(false);
+  useRemoteAreaQuery('12345', isEnabled);
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        setMember(null);
+        setIsEnabled(true);
+      }}
+    >
+      로그아웃 후 원격지역 조회 활성화
+    </button>
+  );
+}
+
 function renderPaymentPage(includeShippingPage = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -402,6 +421,31 @@ afterEach(() => {
 });
 
 describe('PaymentPageView', () => {
+  it('비회원에게 결제 UI 구조와 로그인 안내를 보여 주고 이전 회원 배송정보는 숨깁니다', async () => {
+    savePaymentCart();
+    apiMocks.getCurrentUser.mockResolvedValue(null);
+    renderPaymentPage(true);
+
+    expect(
+      await screen.findByText(/비회원도 결제 화면 구성을 확인할 수 있습니다/),
+    ).toBeInTheDocument();
+    expect(screen.getByText('배송지 정보는 로그인 후 확인할 수 있습니다.')).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole('link', { name: '로그인' })
+        .some(
+          (loginLink) => loginLink.getAttribute('href') === '/login?redirect=%2Fcheckout%2Fpayment',
+        ),
+    ).toBe(true);
+    expect(screen.queryByText(member.name)).not.toBeInTheDocument();
+    expect(screen.queryByText('테스트 주소')).not.toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole('button', { name: /주문 접수하기/ })
+        .every((button) => button.hasAttribute('disabled')),
+    ).toBe(true);
+  });
+
   it('real preview가 실패하면 요약 금액을 로컬 계산으로 대신하지 않고 주문을 막습니다', async () => {
     apiMocks.apiMode = 'real';
     saveServerPaymentCart();
@@ -422,6 +466,18 @@ describe('PaymentPageView', () => {
     const user = userEvent.setup();
     apiMocks.apiMode = 'real';
     saveServerPaymentCart();
+    const memberBAddress: Address = {
+      ...shippingAddress,
+      id: 'member-b-address',
+      recipientName: '회원 B',
+      phone: '01000000000',
+      address1: '회원 B 주소',
+    };
+    const listAddresses = vi
+      .fn<() => Promise<Address[]>>()
+      .mockResolvedValueOnce([shippingAddress])
+      .mockResolvedValue([memberBAddress]);
+    configureApi({ listAddresses });
     apiMocks.getCurrentUser
       .mockResolvedValueOnce(member)
       .mockResolvedValueOnce({ ...member, id: 'member-b', name: '회원 B' });
@@ -435,7 +491,36 @@ describe('PaymentPageView', () => {
 
     await user.click(screen.getByRole('button', { name: '테스트용 회원 세션 갱신' }));
 
-    await waitFor(() => expect(screen.queryByText('회원 A 이름')).not.toBeInTheDocument());
+    await waitFor(() => {
+      expect(screen.queryByText('회원 A 이름')).not.toBeInTheDocument();
+      expect(screen.queryByText('테스트 주소')).not.toBeInTheDocument();
+      expect(screen.queryByText(member.phone)).not.toBeInTheDocument();
+    });
+  });
+
+  it('로그아웃 직후 이전 우편번호를 포함한 shipping-policy 요청을 보내지 않습니다', async () => {
+    const user = userEvent.setup();
+    const getRemoteArea = vi.fn(async () => ({ zipCode: '12345', area: 'NONE', extraFee: 0 }));
+    vi.mocked(getShopApi).mockResolvedValue({
+      shippingPolicy: { getRemoteArea },
+    } as unknown as ShopApi);
+    apiMocks.getCurrentUser.mockResolvedValue(member);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemberSessionProvider>
+          <RemoteAreaQueryLogoutHarness />
+        </MemberSessionProvider>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole('button', { name: '로그아웃 후 원격지역 조회 활성화' });
+    await user.click(screen.getByRole('button', { name: '로그아웃 후 원격지역 조회 활성화' }));
+
+    expect(getRemoteArea).not.toHaveBeenCalled();
   });
 
   it('real 모드에서 비활성 쿠폰 조회의 pending 상태가 결제 화면을 막지 않습니다', async () => {
@@ -618,7 +703,7 @@ describe('PaymentPageView', () => {
     renderPaymentPage();
 
     expect(
-      await screen.findByText('회원 세션을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.'),
+      await screen.findByText(/회원 세션을 확인하지 못했습니다.*입력 영역을 숨겼습니다/),
     ).toBeInTheDocument();
     expect(document.querySelector('[aria-busy="true"]')).toBeNull();
   });

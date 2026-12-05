@@ -7,6 +7,7 @@ import { CircleCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { getWebApiConfig } from '@/lib/api-config';
+import { useMemberSession } from '@/features/auth/member-session';
 import { CheckoutPageShell, MockOnlyNotice } from './checkout-common';
 import { useCheckout } from './checkout-context';
 
@@ -30,6 +31,7 @@ function formatPaymentDeadline(value: string): string {
  */
 export function CompletionPageView() {
   const checkout = useCheckout();
+  const { member, status: memberStatus } = useMemberSession();
   const router = useRouter();
   const receipt = checkout.receipt;
   const isRealMode = getWebApiConfig().mode === 'real';
@@ -38,6 +40,33 @@ export function CompletionPageView() {
     checkout.resetCheckout();
     router.push('/search');
   };
+
+  if (memberStatus === 'loading') {
+    return (
+      <CheckoutPageShell>
+        <div
+          aria-busy="true"
+          className="rounded-16 mx-auto h-320 max-w-640 animate-pulse bg-surface"
+        />
+      </CheckoutPageShell>
+    );
+  }
+
+  if (memberStatus !== 'ready' || !member || checkout.checkoutOwnerMemberId !== member.id) {
+    return (
+      <CheckoutPageShell>
+        <section className="rounded-16 mx-auto max-w-640 border border-line p-24 text-center sm:p-40">
+          <h1 className="text-h1">주문 결과를 확인할 수 없습니다</h1>
+          <p className="mt-12 text-body-m text-text-2">
+            현재 로그인한 계정의 주문 완료 정보가 아니거나 회원 세션을 확인하지 못했습니다.
+          </p>
+          <Link href="/mypage/orders" className={buttonClassName({ size: 'm' }) + ' mt-24'}>
+            주문 내역에서 확인
+          </Link>
+        </section>
+      </CheckoutPageShell>
+    );
+  }
 
   if (!receipt) {
     return (

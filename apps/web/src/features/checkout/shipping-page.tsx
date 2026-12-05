@@ -60,8 +60,10 @@ export function ShippingPageView() {
     retryRestore,
     serverCart,
   } = useCart();
-  const { member, status: memberStatus } = useMemberSession();
+  const { member, status: memberStatus, refreshMember } = useMemberSession();
   const checkout = useCheckout();
+  const isCheckoutOwnerReady =
+    checkout.isSelectionReady && checkout.checkoutOwnerMemberId === (member?.id ?? null);
   const isRealMode = getWebApiConfig().mode === 'real';
   const isOrderRequestPending = checkout.isOrderPending || isCartOperationPending;
   const addressesQuery = useAddressesQuery();
@@ -121,7 +123,11 @@ export function ShippingPageView() {
   const orderItems = checkoutItems.filter((item) => selectedIds.includes(item.id));
   const serverItems = buildServerCheckoutItems(orderItems);
   const postalCodeForPreview =
-    addressMode === 'saved' ? (selectedShipping?.postalCode ?? '') : fields.postalCode;
+    member && memberStatus === 'ready' && isCheckoutOwnerReady
+      ? addressMode === 'saved'
+        ? (selectedShipping?.postalCode ?? '')
+        : fields.postalCode
+      : '';
   const previewZipCode = /^\d{5}$/.test(postalCodeForPreview) ? postalCodeForPreview : null;
   const shippingPreview = useOrderPreviewQuery(
     { items: serverItems ?? [], zipCode: previewZipCode },
@@ -129,18 +135,12 @@ export function ShippingPageView() {
   );
   const remoteAreaQuery = useRemoteAreaQuery(
     postalCodeForPreview,
-    isRealMode && checkout.checkoutStarted,
-  );
-
-  useEffect(() => {
-    if (
+    isRealMode &&
+      checkout.checkoutStarted &&
       memberStatus === 'ready' &&
-      checkout.isSelectionReady &&
-      (isDirectCheckout || hasRestored) &&
-      !member
-    )
-      router.replace('/login?redirect=%2Fcheckout%2Fshipping');
-  }, [checkout.isSelectionReady, hasRestored, isDirectCheckout, member, memberStatus, router]);
+      Boolean(member) &&
+      isCheckoutOwnerReady,
+  );
 
   const handleContinue = () => {
     if (!options || isOrderRequestPending) return;
@@ -187,8 +187,9 @@ export function ShippingPageView() {
   }
   if (
     memberStatus === 'loading' ||
-    (isRealMode && formMemberId !== (member?.id ?? null)) ||
     !checkout.isSelectionReady ||
+    !isCheckoutOwnerReady ||
+    formMemberId !== (member?.id ?? null) ||
     (!isDirectCheckout && !hasRestored) ||
     (isDirectCheckout &&
       checkout.directLines.length > 0 &&
@@ -200,20 +201,64 @@ export function ShippingPageView() {
       </CheckoutPageShell>
     );
   }
-  if (memberStatus === 'error') {
+  if (memberStatus === 'error' || !member) {
     return (
       <CheckoutPageShell>
+        <CheckoutPageTitle>주문/결제</CheckoutPageTitle>
         <MockOnlyNotice>
-          회원 세션을 확인하지 못했습니다. 목 인증이 준비되지 않았거나 실제 인증 API가 아직 연결되지
-          않았습니다.
+          {memberStatus === 'error'
+            ? '회원 세션을 확인하지 못했습니다. 회원 정보와 배송지를 보호하기 위해 입력 영역을 숨겼습니다.'
+            : '비회원도 주문서 화면을 확인할 수 있습니다. 배송지 입력과 주문은 로그인 후 이용할 수 있습니다.'}
         </MockOnlyNotice>
-      </CheckoutPageShell>
-    );
-  }
-  if (!member) {
-    return (
-      <CheckoutPageShell>
-        <MockOnlyNotice>로그인 화면으로 이동합니다. 로그인 후 주문서로 돌아옵니다.</MockOnlyNotice>
+        <div className="mt-24 grid items-start gap-24 lg:grid-cols-[minmax(0,1fr)_416px]">
+          <div className="flex min-w-0 flex-col gap-24">
+            <CheckoutSection title={`주문 상품 (${orderItems.length})`} className="p-32">
+              <p className="text-body-s text-text-2">
+                {orderItems.length > 0
+                  ? `선택한 주문 가능 상품 ${orderItems.length}개`
+                  : '주문할 상품을 선택하면 이곳에 표시됩니다.'}
+              </p>
+            </CheckoutSection>
+            <CheckoutSection title="주문자 정보" className="p-32">
+              <p className="text-body-s text-text-2">회원 정보는 로그인 후 확인할 수 있습니다.</p>
+            </CheckoutSection>
+            <CheckoutSection title="배송지" className="p-32">
+              <p className="text-body-s text-text-2">
+                저장 배송지와 주소 입력은 로그인 후 이용할 수 있습니다.
+              </p>
+            </CheckoutSection>
+            <CheckoutSection title="배송 방법" className="p-32">
+              <p className="text-body-s text-text-2">
+                {options?.shippingMethods.map((method) => method.label).join(', ') ||
+                  '배송 방법을 확인할 수 없습니다.'}
+              </p>
+            </CheckoutSection>
+          </div>
+          <CheckoutOrderSummary
+            cartItems={checkoutItems}
+            selectedCartItemIds={selectedIds}
+            options={options ?? EMPTY_OPTIONS}
+            showPointsRow={false}
+            amountsStatus={amountsStatus}
+            buttonLabel="결제 단계로"
+            buttonDisabled
+            onSubmit={() => undefined}
+            caption="로그인 후 배송지와 주문 정보를 입력할 수 있습니다."
+          />
+        </div>
+        <div className="mt-24 flex flex-wrap gap-8">
+          {memberStatus === 'error' ? (
+            <Button variant="secondary" onClick={() => void refreshMember()}>
+              회원 정보 다시 확인
+            </Button>
+          ) : null}
+          <Link
+            href="/login?redirect=%2Fcheckout%2Fshipping"
+            className={buttonClassName({ size: 'm' })}
+          >
+            로그인
+          </Link>
+        </div>
       </CheckoutPageShell>
     );
   }

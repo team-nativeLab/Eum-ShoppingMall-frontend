@@ -57,7 +57,9 @@ function SupportContactCard({ activePath }: { activePath: (typeof SUPPORT_TABS)[
         </div>
       ) : companyInfo ? (
         <ContactDetails companyInfo={companyInfo} />
-      ) : null}
+      ) : (
+        <p className="text-body-s text-text-3">등록된 고객센터 정보가 없습니다.</p>
+      )}
       <div className="mt-24 border-t border-line pt-20">
         <Link
           href={contactLink.href}

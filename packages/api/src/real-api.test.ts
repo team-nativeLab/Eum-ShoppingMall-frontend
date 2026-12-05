@@ -1486,6 +1486,41 @@ describe('real ShopApi stubs', () => {
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(abortController.signal);
   });
 
+  it('preserves string IDs from the public home content contract', async () => {
+    stubApiResponse({
+      heroSlides: [
+        {
+          id: 'mock-hero-1',
+          eyebrow: '안내',
+          title: ['홈 배너'],
+          imageUrl: '/hero.png',
+          destination: '/',
+          ctaLabel: '둘러보기',
+        },
+      ],
+      promoBanners: [
+        {
+          id: 'mock-promo-1',
+          title: ['프로모션'],
+          imageUrl: '/promo.png',
+          tone: 'light',
+          destination: '/',
+        },
+      ],
+      serviceBenefits: [{ id: 'mock-benefit-1', title: '배송' }],
+      featuredProducts: [],
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.home.getContent()).resolves.toMatchObject({
+      heroSlides: [{ id: 'mock-hero-1' }],
+      promoBanners: [{ id: 'mock-promo-1' }],
+      serviceBenefits: [{ id: 'mock-benefit-1' }],
+    });
+  });
+
   it('requires a success/data envelope for home and rejects raw, missing, and malformed envelopes', async () => {
     const fetchMock = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', fetchMock);
