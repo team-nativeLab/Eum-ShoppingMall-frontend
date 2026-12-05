@@ -21,6 +21,19 @@ const EMPTY_LEGAL: AdminLegalDocument = {
   body: '',
   isPublished: false,
 };
+const EMPTY_COMPANY: CompanyInfo = {
+  companyName: '',
+  representative: '',
+  businessRegistrationNumber: '',
+  mailOrderSalesNumber: '',
+  address: '',
+  email: '',
+  quoteEmail: null,
+  privacyOfficer: '',
+  customerCenterPhone: '',
+  customerCenterTel: null,
+  customerCenterHours: '',
+};
 
 /** 회사 정보와 Web 공개 문서를 관리합니다. */
 export function AdminCompanyPoliciesPage() {
@@ -46,7 +59,7 @@ export function AdminCompanyPoliciesPage() {
     queryFn: async ({ signal }) => (await getShopApi()).legalDocuments.adminList({ signal }),
   });
 
-  const companyValue = company ?? companyQuery.data;
+  const companyValue = company ?? companyQuery.data ?? EMPTY_COMPANY;
   const savedLegal = legalQuery.data?.find((item) => item.id === documentId);
   const option = DOCUMENT_OPTIONS.find((item) => item.id === documentId);
   const legal =
@@ -56,7 +69,7 @@ export function AdminCompanyPoliciesPage() {
   const updateLegal = (value: AdminLegalDocument) => setLegalDraft({ documentId, value });
   const isLegalLocked = legal.locked === true;
 
-  if (companyQuery.isPending || legalQuery.isPending || !companyValue)
+  if (companyQuery.isPending || legalQuery.isPending)
     return <AdminLoading label="회사·정책 정보를 불러오고 있습니다." />;
   if (companyQuery.isError || legalQuery.isError)
     return (
@@ -108,7 +121,8 @@ export function AdminCompanyPoliciesPage() {
     }
     setMessage('');
     try {
-      await (await getShopApi()).legalDocuments.saveAdmin(legal);
+      const savedLegal = await (await getShopApi()).legalDocuments.saveAdmin(legal);
+      setLegalDraft({ documentId, value: savedLegal });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin', 'legal-documents'] }),
         queryClient.invalidateQueries({ queryKey: ['legal-document', documentId] }),
@@ -119,6 +133,14 @@ export function AdminCompanyPoliciesPage() {
           : '정책 문서를 목 API에 저장했습니다. 공개 상태면 Web 문서 페이지가 같은 mock API 인스턴스에서 다시 조회합니다.',
       );
     } catch (error) {
+      if (
+        error instanceof Error &&
+        'serverCode' in error &&
+        error.serverCode === 'LEGAL_DOCUMENT_LOCKED'
+      ) {
+        setMessage('시행 중이거나 공개된 정책 문서는 잠겨 있어 수정할 수 없습니다.');
+        return;
+      }
       setMessage(getAdminMutationErrorMessage(error, '정책 문서', '저장'));
     }
   };
@@ -221,7 +243,7 @@ export function AdminCompanyPoliciesPage() {
                 disabled={isLegalLocked}
                 onChange={(event) => updateLegal({ ...legal, title: event.target.value })}
                 required
-                maxLength={120}
+                maxLength={200}
                 className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
               />
             </label>
@@ -232,7 +254,7 @@ export function AdminCompanyPoliciesPage() {
                 disabled={isLegalLocked}
                 onChange={(event) => updateLegal({ ...legal, version: event.target.value })}
                 required
-                maxLength={40}
+                maxLength={30}
                 placeholder="예: 1.0"
                 className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
               />
@@ -256,7 +278,7 @@ export function AdminCompanyPoliciesPage() {
               disabled={isLegalLocked}
               onChange={(event) => updateLegal({ ...legal, body: event.target.value })}
               required
-              maxLength={50000}
+              maxLength={100000}
               className="min-h-240 rounded-8 border border-line-control p-12 text-body-s"
             />
           </label>

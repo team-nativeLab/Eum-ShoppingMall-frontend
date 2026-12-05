@@ -66,6 +66,7 @@ import type {
   CreateOrderInput,
   OrderReceipt,
   ShippingPolicy,
+  AdminShippingPolicy,
   LegalDocumentId,
   Category,
   FacetCount,
@@ -2721,9 +2722,46 @@ export function createRealApi(
       request: (authorization: string) => Promise<T>,
       options?: RequestOptions,
     ) => Promise<T>;
+    getAdminAuthorizationHeader?: (options?: RequestOptions) => Promise<string | null>;
+    withAdminAuthorization?: <T>(
+      request: (authorization: string) => Promise<T>,
+      options?: RequestOptions,
+    ) => Promise<T>;
   } = {},
 ): ShopApi {
-  const client = createApiClient(config.baseUrl);
+  const rawClient = createApiClient(config.baseUrl);
+  const adminAuthBypass = [
+    '/api/v1/admin/auth/login',
+    '/api/v1/admin/auth/refresh',
+    '/api/v1/admin/auth/logout',
+    '/api/v1/admin/auth/mfa/',
+  ];
+  const client = new Proxy(rawClient, {
+    get(target, property, receiver) {
+      if (property !== 'request') return Reflect.get(target, property, receiver) as unknown;
+      return async (path: string, init: Parameters<typeof rawClient.request>[1] = {}) => {
+        if (
+          !path.startsWith('/api/v1/admin/') ||
+          adminAuthBypass.some((prefix) => path.startsWith(prefix))
+        )
+          return target.request(path, init);
+        if (!options.withAdminAuthorization && !options.getAdminAuthorizationHeader)
+          return target.request(path, init);
+        const invoke = (authorization: string) =>
+          target.request(path, {
+            ...init,
+            headers: { ...new Headers(init.headers), Authorization: authorization },
+            credentials: 'omit',
+          });
+        if (options.withAdminAuthorization)
+          return options.withAdminAuthorization(invoke, { signal: init.signal });
+        const authorization = await options.getAdminAuthorizationHeader?.({ signal: init.signal });
+        if (!authorization)
+          throw new ApiError('INVALID_CREDENTIALS', '관리자 로그인이 필요합니다.');
+        return invoke(authorization);
+      };
+    },
+  });
   const get = (path: string, signal?: AbortSignal, requireEnvelope = false) =>
     client.request(path, { signal, requireEnvelope });
   const requestWithAuthorization = async <T>(
@@ -2858,7 +2896,10 @@ export function createRealApi(
     dashboard: {
       getAdminSummary: async (period, options): Promise<AdminDashboardSummary> => {
         const query = new URLSearchParams({ period });
-        const response = await get(`/api/v1/admin/dashboard?${query}`, options?.signal, true);
+        const response = await client.request(`/api/v1/admin/dashboard?${query}`, {
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
         return mapAdminDashboardSummary(response, period);
       },
     },
@@ -3307,6 +3348,60 @@ export function createRealApi(
           updatedAt,
         };
       },
+      adminGet: async (requestOptions): Promise<AdminShippingPolicy> => {
+        const value = asRecord(
+          await get('/api/v1/admin/shipping-policy', requestOptions?.signal, true),
+          '배송 정책',
+        );
+        const updatedAt = asNullableString(value.updatedAt, '정책 변경 시각');
+        return {
+          shippingFee: asNonNegativeSafeInteger(value.shippingFee, '기본 배송비'),
+          freeShippingThreshold: asNullableNumber(value.freeShippingThreshold, '무료배송 기준'),
+          remoteAreaFeeEnabled: asBoolean(value.remoteAreaFeeEnabled, '지역 추가 배송비 설정'),
+          jejuExtraFee: asNonNegativeSafeInteger(value.jejuExtraFee, '제주 추가 배송비'),
+          islandExtraFee: asNonNegativeSafeInteger(value.islandExtraFee, '도서산간 추가 배송비'),
+          islandZipRanges: asString(value.islandZipRanges, '도서산간 우편번호'),
+          returnShippingFee: asNonNegativeSafeInteger(value.returnShippingFee, '반품 배송비'),
+          exchangeShippingFee: asNonNegativeSafeInteger(value.exchangeShippingFee, '교환 배송비'),
+          combineReturnShipping: asBoolean(value.combineReturnShipping, '반품 합산 설정'),
+          updatedAt,
+        };
+      },
+      saveAdmin: async (input, requestOptions): Promise<AdminShippingPolicy> => {
+        const body = {
+          shippingFee: input.shippingFee,
+          freeShippingThreshold: input.freeShippingThreshold,
+          remoteAreaFeeEnabled: input.remoteAreaFeeEnabled,
+          jejuExtraFee: input.jejuExtraFee,
+          islandExtraFee: input.islandExtraFee,
+          islandZipRanges: input.islandZipRanges,
+          returnShippingFee: input.returnShippingFee,
+          exchangeShippingFee: input.exchangeShippingFee,
+          combineReturnShipping: input.combineReturnShipping,
+        };
+        const value = asRecord(
+          await client.request('/api/v1/admin/shipping-policy', {
+            method: 'PUT',
+            json: body,
+            signal: requestOptions?.signal,
+            requireEnvelope: true,
+          }),
+          '배송 정책',
+        );
+        const updatedAt = asNullableString(value.updatedAt, '정책 변경 시각');
+        return {
+          ...body,
+          shippingFee: asNonNegativeSafeInteger(value.shippingFee, '기본 배송비'),
+          freeShippingThreshold: asNullableNumber(value.freeShippingThreshold, '무료배송 기준'),
+          remoteAreaFeeEnabled: asBoolean(value.remoteAreaFeeEnabled, '지역 추가 배송비 설정'),
+          jejuExtraFee: asNonNegativeSafeInteger(value.jejuExtraFee, '제주 추가 배송비'),
+          islandExtraFee: asNonNegativeSafeInteger(value.islandExtraFee, '도서산간 추가 배송비'),
+          returnShippingFee: asNonNegativeSafeInteger(value.returnShippingFee, '반품 배송비'),
+          exchangeShippingFee: asNonNegativeSafeInteger(value.exchangeShippingFee, '교환 배송비'),
+          combineReturnShipping: asBoolean(value.combineReturnShipping, '반품 합산 설정'),
+          updatedAt,
+        };
+      },
     },
     settings: {
       getAdmin: notImplemented('settings.getAdmin'),
@@ -3401,10 +3496,12 @@ export function createRealApi(
     company: {
       getInfo: async (options) =>
         mapCompanyInfo(await get('/api/v1/company', options?.signal, true)),
-      getAdminInfo: async (options) =>
-        mapCompanyInfo(await get('/api/v1/admin/company', options?.signal, true)),
-      saveAdminInfo: async (input, options) =>
-        mapCompanyInfo(
+      getAdminInfo: async (options) => {
+        const response = await get('/api/v1/admin/company', options?.signal, true);
+        return response === null ? null : mapCompanyInfo(response);
+      },
+      saveAdminInfo: async (input, options) => {
+        return mapCompanyInfo(
           await client.request('/api/v1/admin/company', {
             method: 'PUT',
             json: {
@@ -3419,13 +3516,16 @@ export function createRealApi(
               customerCenterHours: input.customerCenterHours,
               ...(input.customerCenterTel === undefined
                 ? {}
-                : { customerCenterTel: input.customerCenterTel }),
-              ...(input.quoteEmail === undefined ? {} : { quoteEmail: input.quoteEmail }),
+                : { customerCenterTel: input.customerCenterTel?.trim() || null }),
+              ...(input.quoteEmail === undefined
+                ? {}
+                : { quoteEmail: input.quoteEmail?.trim() || null }),
             },
             signal: options?.signal,
             requireEnvelope: true,
           }),
-        ),
+        );
+      },
     },
     legalDocuments: {
       getPublished: async (documentId, options) =>

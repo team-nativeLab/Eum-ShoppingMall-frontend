@@ -518,6 +518,19 @@ export interface AdminLegalDocument {
   locked?: boolean;
 }
 
+export interface AdminShippingPolicy {
+  shippingFee: number;
+  freeShippingThreshold: number | null;
+  remoteAreaFeeEnabled: boolean;
+  jejuExtraFee: number;
+  islandExtraFee: number;
+  islandZipRanges: string;
+  returnShippingFee: number;
+  exchangeShippingFee: number;
+  combineReturnShipping: boolean;
+  updatedAt: string | null;
+}
+
 /** 장바구니 항목 */
 export interface CartItem {
   id: string;
@@ -1132,7 +1145,7 @@ export interface BuyerSessionMember {
 }
 
 /** 관리자 권한 */
-export type AdminRole = 'owner' | 'manager';
+export type AdminRole = 'owner' | 'manager' | 'ADMIN' | 'SUPER_ADMIN';
 
 /** 관리자 계정(일반 회원과 분리) */
 export interface AdminUser {
@@ -1141,6 +1154,7 @@ export interface AdminUser {
   email?: string;
   name: string;
   role: AdminRole;
+  status?: string;
 }
 
 /** 공지사항 */
