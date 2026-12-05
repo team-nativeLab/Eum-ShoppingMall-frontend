@@ -1,7 +1,7 @@
 import type { CheckoutOptions, Product, ProductDetailItem } from '@eum/api/types';
 import type { ShopApi } from '@eum/api/shop-api';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
@@ -18,11 +18,18 @@ import { getShopApi } from '@/lib/shop-api';
 import { CheckoutProvider, useCheckout } from './checkout-context';
 import { CartPageView } from './cart-page';
 
-const apiMocks = vi.hoisted(() => ({ getShopApi: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({
+  getShopApi: vi.fn(),
+  getCurrentUser: vi.fn(),
+  getCart: vi.fn(),
+  updateCart: vi.fn(),
+  mode: 'mock',
+}));
 
 vi.mock('@/lib/shop-api', () => ({ getShopApi: apiMocks.getShopApi }));
+vi.mock('@/lib/api-config', () => ({ getWebApiConfig: () => ({ mode: apiMocks.mode }) }));
 vi.mock('@/lib/member-auth', () => ({
-  getMemberAuth: async () => ({ getCurrentUser: async () => null }),
+  getMemberAuth: async () => ({ getCurrentUser: apiMocks.getCurrentUser }),
 }));
 vi.mock('next/link', () => ({
   default: ({
@@ -102,6 +109,7 @@ function configureApi(
   const getOptions = typeof options === 'function' ? options : async () => options;
   const shopApi = {
     checkout: { getOptions },
+    cart: { get: apiMocks.getCart, update: apiMocks.updateCart },
     products: {
       getDetailById: (productId: string): Promise<ProductDetailItem> => getProduct(productId),
     },
@@ -200,6 +208,17 @@ beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
   productCatalog.clear();
+  apiMocks.mode = 'mock';
+  apiMocks.getCurrentUser.mockResolvedValue(null);
+  apiMocks.getCart.mockResolvedValue({
+    items: [],
+    orderableCount: 0,
+    itemAmount: 0,
+    shippingFee: 0,
+    paymentAmount: 0,
+    totalAmount: 0,
+  });
+  apiMocks.updateCart.mockResolvedValue(undefined);
   configureApi();
 });
 
@@ -209,6 +228,196 @@ afterEach(() => {
 });
 
 describe('CartPageView free shipping progress', () => {
+  it('reconciles a member marker only when GET shows the expected quantity', async () => {
+    apiMocks.mode = 'real';
+    apiMocks.getCurrentUser.mockResolvedValue({
+      id: 'member-a',
+      email: 'member@example.test',
+      name: '회원 A',
+    });
+    const marker = [{ skuId: 123, baselineQuantity: 1, expectedQuantity: 2 }];
+    window.localStorage.setItem('eum.cart.unknown-add-skus.v1:member-a', JSON.stringify(marker));
+    window.localStorage.setItem('eum.cart.unknown-add-skus.v1:member-b', JSON.stringify(marker));
+    apiMocks.getCart.mockResolvedValue({
+      items: [
+        {
+          skuId: 123,
+          productId: 1,
+          productName: '서버 상품',
+          optionName: '',
+          imageUrl: null,
+          priceVisible: true,
+          price: 10_000,
+          quantity: 2,
+          amount: 20_000,
+          selected: true,
+          status: 'ORDERABLE',
+        },
+      ],
+      orderableCount: 1,
+      itemAmount: 20_000,
+      shippingFee: 0,
+      paymentAmount: 20_000,
+      totalAmount: 20_000,
+    });
+
+    renderCartPage();
+
+    await waitFor(() =>
+      expect(window.localStorage.getItem('eum.cart.unknown-add-skus.v1:member-a')).toBeNull(),
+    );
+    expect(window.localStorage.getItem('eum.cart.unknown-add-skus.v1:member-b')).toBe(
+      JSON.stringify(marker),
+    );
+    expect(apiMocks.getCart).toHaveBeenCalled();
+  });
+
+  it('keeps an unknown-add marker when a successful GET does not show the expected quantity', async () => {
+    apiMocks.mode = 'real';
+    apiMocks.getCurrentUser.mockResolvedValue({
+      id: 'member-a',
+      email: 'member@example.test',
+      name: '회원 A',
+    });
+    const marker = [{ skuId: 123, baselineQuantity: 1, expectedQuantity: 2 }];
+    window.localStorage.setItem('eum.cart.unknown-add-skus.v1:member-a', JSON.stringify(marker));
+
+    renderCartPage();
+
+    await waitFor(() => expect(apiMocks.getCart).toHaveBeenCalled());
+    expect(window.localStorage.getItem('eum.cart.unknown-add-skus.v1:member-a')).toBe(
+      JSON.stringify(marker),
+    );
+  });
+
+  it('disables selection controls while saving and adopts the confirmed server selection', async () => {
+    const user = userEvent.setup();
+    apiMocks.mode = 'real';
+    apiMocks.getCurrentUser.mockResolvedValue({
+      id: 'member-a',
+      email: 'member@example.test',
+      name: '회원 A',
+    });
+    let serverSelected = true;
+    apiMocks.getCart.mockImplementation(async () => ({
+      items: [
+        {
+          skuId: 123,
+          productId: 1,
+          productName: '서버 상품',
+          optionName: '',
+          imageUrl: null,
+          priceVisible: true,
+          price: 10_000,
+          quantity: 1,
+          amount: 10_000,
+          selected: serverSelected,
+          status: 'ORDERABLE',
+        },
+      ],
+      orderableCount: 1,
+      itemAmount: serverSelected ? 10_000 : 0,
+      shippingFee: serverSelected ? 3000 : 0,
+      paymentAmount: serverSelected ? 13_000 : 0,
+      totalAmount: serverSelected ? 13_000 : 0,
+    }));
+    let resolvePatch: (() => void) | undefined;
+    apiMocks.updateCart.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvePatch = () => {
+            serverSelected = false;
+            resolve();
+          };
+        }),
+    );
+    renderCartPage();
+
+    const checkbox = await screen.findByRole('checkbox', { name: '서버 상품 선택' });
+    await user.click(checkbox);
+    expect(apiMocks.updateCart).toHaveBeenCalledTimes(1);
+    expect(checkbox).toBeDisabled();
+    expect(screen.getByText(/선택 상태를 서버와 확인하고 있습니다/)).toBeInTheDocument();
+
+    await act(async () => resolvePatch?.());
+
+    await waitFor(() => expect(checkbox).not.toBeDisabled());
+    expect(checkbox).not.toBeChecked();
+    expect(apiMocks.updateCart).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for all selection patches and keeps retry available until a cart GET succeeds', async () => {
+    const user = userEvent.setup();
+    apiMocks.mode = 'real';
+    apiMocks.getCurrentUser.mockResolvedValue({
+      id: 'member-selection-retry',
+      email: 'member@example.test',
+      name: '회원',
+    });
+    const cart = {
+      items: [123, 456].map((skuId) => ({
+        skuId,
+        productId: skuId,
+        productName: `서버 상품 ${skuId}`,
+        optionName: '',
+        imageUrl: null,
+        priceVisible: true,
+        price: 1000,
+        quantity: 1,
+        amount: 1000,
+        selected: true,
+        status: 'ORDERABLE' as const,
+      })),
+      orderableCount: 2,
+      itemAmount: 2000,
+      shippingFee: 3000,
+      paymentAmount: 5000,
+      totalAmount: 5000,
+    };
+    productCatalog.set('123', buildProduct('123', 1000));
+    productCatalog.set('456', buildProduct('456', 1000));
+    let patchesSettled = false;
+    let refreshAttempts = 0;
+    apiMocks.getCart.mockImplementation(async () => {
+      if (patchesSettled) {
+        refreshAttempts += 1;
+        if (refreshAttempts < 3) throw new Error('cart refresh failed');
+      }
+      return cart;
+    });
+    let resolveSecondPatch: (() => void) | undefined;
+    apiMocks.updateCart.mockImplementation((skuId: number) => {
+      if (skuId === 123) return Promise.reject(new Error('patch failed'));
+      return new Promise<void>((resolve) => {
+        resolveSecondPatch = () => {
+          patchesSettled = true;
+          resolve();
+        };
+      });
+    });
+    renderCartPage();
+
+    await screen.findByRole('checkbox', { name: '서버 상품 123 선택' });
+    await user.click(screen.getByRole('checkbox', { name: /전체 선택/ }));
+    await waitFor(() => expect(apiMocks.updateCart).toHaveBeenCalledTimes(2));
+    expect(apiMocks.getCart).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolveSecondPatch?.());
+    await screen.findByRole('button', { name: '선택 상태 다시 불러오기' });
+    expect(apiMocks.getCart).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getByRole('button', { name: '선택 상태 다시 불러오기' }));
+    await waitFor(() => expect(apiMocks.getCart).toHaveBeenCalledTimes(3));
+    expect(screen.getByRole('button', { name: '선택 상태 다시 불러오기' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '선택 상태 다시 불러오기' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: '선택 상태 다시 불러오기' }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
   it('routes only price-hidden cart products to the customer inquiry form', async () => {
     saveCart([{ id: 'private-price', price: 18_000, priceVisible: false }]);
     renderCartPage();

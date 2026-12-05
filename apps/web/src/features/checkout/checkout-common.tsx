@@ -1,7 +1,7 @@
 'use client';
 
 import { formatKrw } from '@eum/api/price';
-import type { CartItem, CheckoutOptions, Coupon } from '@eum/api/types';
+import type { CartItem, CheckoutOptions, Coupon, OrderPreview } from '@eum/api/types';
 import { Button } from '@eum/ui/components/Button';
 import { Icon } from '@eum/ui/components/Icon';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
@@ -13,6 +13,7 @@ import { PageContainer } from '@/components/page-container';
 import { useCartActions, useCartStatus } from '@/features/cart/cart-context';
 import { calculateCheckoutAmounts, getCouponDiscount } from './checkout-utils';
 import { useCheckout } from './checkout-context';
+import { getWebApiConfig } from '@/lib/api-config';
 
 export function CheckoutPageTitle({ children }: { children: ReactNode }) {
   const { isOrderPending: isCheckoutPending } = useCheckout();
@@ -70,6 +71,7 @@ export function CheckoutOrderSummary({
   selectedCartItemIds,
   options,
   coupon,
+  serverPreview,
   pointsToUse = 0,
   showPointsRow = true,
   amountsStatus = 'ready',
@@ -83,6 +85,7 @@ export function CheckoutOrderSummary({
   selectedCartItemIds: readonly string[];
   options: CheckoutOptions;
   coupon?: Coupon;
+  serverPreview?: OrderPreview;
   pointsToUse?: number;
   showPointsRow?: boolean;
   amountsStatus?: 'ready' | 'loading' | 'error';
@@ -92,26 +95,53 @@ export function CheckoutOrderSummary({
   onSubmit?: () => void;
   caption: string;
 }) {
-  const amounts = calculateCheckoutAmounts({
+  const localAmounts = calculateCheckoutAmounts({
     cartItems,
     selectedCartItemIds,
     options,
     coupon,
     pointsToUse,
   });
+  const isRealMode = getWebApiConfig().mode === 'real';
+  const hasAuthoritativeAmounts = !isRealMode || Boolean(serverPreview);
+  const amounts = serverPreview
+    ? {
+        productTotal: serverPreview.itemAmount,
+        discountTotal: serverPreview.discountAmount,
+        pointsUsed: serverPreview.pointsUsed,
+        shippingFee: serverPreview.shippingFee,
+        paymentTotal: serverPreview.totalAmount,
+      }
+    : localAmounts;
   const selectedCount = cartItems.filter((item) => selectedCartItemIds.includes(item.id)).length;
-  const couponDiscount = coupon ? getCouponDiscount(coupon, amounts.productTotal) : 0;
+  const couponDiscount =
+    serverPreview?.discountAmount ??
+    (isRealMode ? null : coupon ? getCouponDiscount(coupon, amounts.productTotal) : 0);
   const unresolvedAmountLabel = amountsStatus === 'loading' ? '확인 중' : '확인 필요';
   return (
     <aside className="h-fit rounded-12 border border-line bg-bg-subtle p-24 lg:sticky lg:top-96">
       <h2 className="text-h3">결제 금액</h2>
       <dl className="mt-20 flex flex-col gap-12">
-        <MoneyRow label="상품금액" amount={amounts.productTotal} />
-        <MoneyRow label="할인" amount={-couponDiscount} />
-        {showPointsRow ? <MoneyRow label="적립금" amount={-amounts.pointsUsed} /> : null}
+        <MoneyRow
+          label="상품금액"
+          amount={hasAuthoritativeAmounts ? amounts.productTotal : null}
+          unavailableLabel={unresolvedAmountLabel}
+        />
+        <MoneyRow
+          label="할인"
+          amount={hasAuthoritativeAmounts && couponDiscount !== null ? -couponDiscount : null}
+          unavailableLabel={unresolvedAmountLabel}
+        />
+        {showPointsRow ? (
+          <MoneyRow
+            label="적립금"
+            amount={hasAuthoritativeAmounts ? -amounts.pointsUsed : null}
+            unavailableLabel={unresolvedAmountLabel}
+          />
+        ) : null}
         <MoneyRow
           label="배송비"
-          amount={amountsStatus === 'ready' ? amounts.shippingFee : null}
+          amount={amountsStatus === 'ready' && hasAuthoritativeAmounts ? amounts.shippingFee : null}
           unavailableLabel={unresolvedAmountLabel}
         />
       </dl>
@@ -121,7 +151,9 @@ export function CheckoutOrderSummary({
           {buttonLabel.includes('결제') ? '최종 결제금액' : '결제예정금액'}
         </span>
         <strong className="text-price-l">
-          {amountsStatus === 'ready' ? formatKrw(amounts.paymentTotal) : unresolvedAmountLabel}
+          {amountsStatus === 'ready' && hasAuthoritativeAmounts
+            ? formatKrw(amounts.paymentTotal)
+            : unresolvedAmountLabel}
         </strong>
       </div>
       <Button

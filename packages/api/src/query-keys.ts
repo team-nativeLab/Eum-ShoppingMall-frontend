@@ -32,6 +32,7 @@ export const queryKeys = {
   },
   search: { recommendedKeywords: ['search', 'recommended-keywords'] as const },
   checkout: { options: ['checkout', 'options'] as const },
+  cart: { byMember: (memberId: string) => ['cart', 'member', memberId] as const },
   addresses: {
     all: ['addresses'] as const,
     byMember: (memberId: string) => ['addresses', memberId] as const,

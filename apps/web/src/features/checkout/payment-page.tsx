@@ -14,7 +14,7 @@ import { cx } from '@eum/ui/lib/cx';
 import { ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCart } from '@/features/cart/cart-context';
 import { useMemberSession } from '@/features/auth/member-session';
@@ -34,8 +34,12 @@ import {
   resolveAvailablePaymentMethod,
   resolveCheckoutOptions,
 } from './checkout-utils';
-import { buildCheckoutOrderLines } from './direct-checkout-items';
-import { useCheckoutOptionsQuery, useCouponsQuery } from './use-checkout-queries';
+import { buildCheckoutOrderLines, buildServerCheckoutItems } from './direct-checkout-items';
+import {
+  useCheckoutOptionsQuery,
+  useCouponsQuery,
+  useOrderPreviewQuery,
+} from './use-checkout-queries';
 import { useDirectCheckoutItems } from './use-direct-checkout-items';
 import { writeOrderNotice } from './accepted-order-notice';
 import { runWithOrderRecordLock } from './member-record-storage';
@@ -80,7 +84,7 @@ export function PaymentPageView() {
     orderCleanupError,
     isOrderPending: isCartOperationPending,
     retryRestore,
-    consumeOrderedCartItems,
+    serverCart,
   } = useCart();
   const { member, status: memberStatus } = useMemberSession();
   const checkout = useCheckout();
@@ -106,6 +110,7 @@ export function PaymentPageView() {
     ? directItems
     : cartItems.filter((item) => selectedIds.includes(item.id));
   const checkoutItems = isDirectCheckout ? directItems : cartItems;
+  const serverItems = buildServerCheckoutItems(selectedItems);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(checkout.paymentMethod);
   const [couponId, setCouponId] = useState<string | null>(checkout.couponId);
   const [pointsInput, setPointsInput] = useState(
@@ -122,17 +127,46 @@ export function PaymentPageView() {
   // 접수 안내는 완료 처리로 세대가 바뀌어도 남아야 하므로 세대 없이 다음 주문 시도 전까지 유지합니다.
   const [orderNotice, setOrderNotice] = useState<string | null>(null);
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
+  const activeOrderControllerRef = useRef<AbortController | null>(null);
+  const previousMemberIdRef = useRef<string | null>(member?.id ?? null);
   const isOrdering = checkout.isOrderPending || isCartOperationPending;
   const error = orderError?.generation === checkout.checkoutGeneration ? orderError.message : '';
 
+  useEffect(() => {
+    if (memberStatus === 'loading') return;
+    const nextMemberId = member?.id ?? null;
+    if (previousMemberIdRef.current !== nextMemberId) {
+      activeOrderControllerRef.current?.abort();
+      previousMemberIdRef.current = nextMemberId;
+    }
+  }, [member?.id, memberStatus]);
+
   const availableCoupons = couponsQuery.data?.filter((coupon) => !coupon.isUsed) ?? [];
   const selectedCoupon = availableCoupons.find((coupon) => coupon.id === couponId);
-  const productTotal = calculateCartTotals(checkoutItems, new Set(selectedIds)).productTotal;
-  const pointsBalance = member?.pointBalance;
+  const requestedPoints = Math.max(0, Number(pointsInput) || 0);
+  const previewQuery = useOrderPreviewQuery(
+    {
+      items: serverItems ?? [],
+      zipCode: checkout.shippingAddress?.postalCode ?? null,
+      memberCouponId: isRealMode && couponId && /^\d+$/.test(couponId) ? Number(couponId) : null,
+      pointsToUse: isRealMode ? requestedPoints : 0,
+    },
+    isRealMode &&
+      Boolean(member) &&
+      Boolean(checkout.shippingAddress) &&
+      Boolean(serverItems?.length),
+  );
+  const currentPreview = previewQuery.isFetching ? undefined : previewQuery.data;
+  const productTotal = isRealMode
+    ? (currentPreview?.itemAmount ?? 0)
+    : calculateCartTotals(checkoutItems, new Set(selectedIds)).productTotal;
+  const pointsBalance = isRealMode ? currentPreview?.pointBalance : member?.pointBalance;
   const hasPointBalance = typeof pointsBalance === 'number';
-  const pointsToUse = hasPointBalance
-    ? Math.min(Math.max(0, Number(pointsInput) || 0), pointsBalance)
-    : 0;
+  const pointsToUse = isRealMode
+    ? (currentPreview?.pointsUsed ?? requestedPoints)
+    : hasPointBalance
+      ? Math.min(requestedPoints, pointsBalance)
+      : 0;
   const areTermsAccepted = REQUIRED_TERMS.every((term) => acceptedTerms[term]);
   const selectedPaymentMethod = options
     ? resolveAvailablePaymentMethod(paymentMethod, options.paymentMethods)
@@ -148,28 +182,27 @@ export function PaymentPageView() {
       !member ||
       !checkout.shippingAddress ||
       !options ||
-      !selectedPaymentMethod ||
+      (!isRealMode && !selectedPaymentMethod) ||
+      (isRealMode && (!currentPreview || previewQuery.isError || couponsQuery.isError)) ||
       selectedIds.length === 0 ||
       !areTermsAccepted ||
       isOrdering
     )
       return;
-    const orderedCartLines =
-      checkout.selectionSource === 'cart'
-        ? selectedItems.map(({ productId, optionId, quantity }) => ({
-            productId,
-            optionId,
-            quantity,
-          }))
-        : [];
     const requestId = checkout.beginOrderRequest(checkout.checkoutGeneration);
     if (requestId === null) return;
     setOrderError(null);
     setOrderNotice(null);
-    const couponDiscount = selectedCoupon ? getCouponDiscount(selectedCoupon, productTotal) : 0;
-    const safePoints = Math.min(pointsToUse, Math.max(0, productTotal - couponDiscount));
+    const couponDiscount = isRealMode
+      ? (currentPreview?.discountAmount ?? 0)
+      : selectedCoupon
+        ? getCouponDiscount(selectedCoupon, productTotal)
+        : 0;
+    const safePoints = isRealMode
+      ? (currentPreview?.pointsUsed ?? 0)
+      : Math.min(pointsToUse, Math.max(0, productTotal - couponDiscount));
     const expectedGeneration = checkout.setPayment(
-      selectedPaymentMethod,
+      selectedPaymentMethod ?? 'creditCard',
       couponId,
       safePoints,
       requestId,
@@ -179,9 +212,32 @@ export function PaymentPageView() {
     let isOrderRequestSent = false;
     // 타임아웃은 이 컨트롤러로 요청을 끊습니다. 끊긴 요청은 접수 여부를 모르므로 전송 후 미확인으로 남깁니다.
     const orderRequestController = new AbortController();
+    activeOrderControllerRef.current = orderRequestController;
     let orderTimeoutId: ReturnType<typeof setTimeout> | undefined;
     let createdReceipt: OrderReceipt;
     let acceptedAttempt: StartedOrderAttempt;
+    const serverOrderInput = {
+      items: serverItems ?? [],
+      delivery: {
+        recipient: checkout.shippingAddress.recipientName,
+        recipientPhone: checkout.shippingAddress.phone,
+        zipCode: checkout.shippingAddress.postalCode,
+        address: checkout.shippingAddress.address1,
+        ...(checkout.shippingAddress.address2
+          ? { addressDetail: checkout.shippingAddress.address2 }
+          : {}),
+        ...(resolveDeliveryRequestLabel(options.deliveryRequests, checkout.deliveryRequest)
+          ? {
+              deliveryRequest: resolveDeliveryRequestLabel(
+                options.deliveryRequests,
+                checkout.deliveryRequest,
+              ),
+            }
+          : {}),
+      },
+      memberCouponId: isRealMode && couponId && /^\d+$/.test(couponId) ? Number(couponId) : null,
+      pointsToUse: safePoints,
+    };
     try {
       const orderInput = {
         lines: buildCheckoutOrderLines(selectedItems),
@@ -190,12 +246,14 @@ export function PaymentPageView() {
           options.deliveryRequests,
           checkout.deliveryRequest,
         ),
-        paymentMethod: selectedPaymentMethod,
+        paymentMethod: selectedPaymentMethod ?? 'creditCard',
         couponId,
         pointsToUse: safePoints,
       };
       // 서버로 가는 값이 같으면 결제 수단만 바꾼 재시도도 같은 키를 씁니다.
-      const fingerprint = buildOrderRequestFingerprint(orderInput);
+      const fingerprint = isRealMode
+        ? (JSON.stringify(serverOrderInput) ?? '')
+        : buildOrderRequestFingerprint(orderInput);
       const fingerprintHash = await hashOrderFingerprint(fingerprint);
       // 판정과 진행 중 표식 기록은 같은 잠금 안에서 동기적으로 합니다. 두 번째 제출이 판정과 기록 사이에 끼어들 수 없습니다.
       const startedAttempt = await runWithOrderRecordLock(() => {
@@ -230,13 +288,35 @@ export function PaymentPageView() {
       }
       isOrderRequestSent = true;
       acceptedAttempt = startedAttempt;
-      createdReceipt = await api.orders.create(
-        {
-          ...orderInput,
-          idempotencyKey: startedAttempt.key,
-        },
-        { signal: orderRequestController.signal },
-      );
+      if (isRealMode) {
+        if (!serverItems?.length)
+          throw new ApiError('VALIDATION', '주문 상품 옵션을 확인해 주세요.');
+        createdReceipt = await api.orders.createFromCheckout(serverOrderInput, startedAttempt.key, {
+          signal: orderRequestController.signal,
+        });
+        try {
+          const detail = api.orders.getBuyerDetail
+            ? await api.orders.getBuyerDetail(createdReceipt.orderNumber, {
+                signal: orderRequestController.signal,
+              })
+            : null;
+          if (detail && detail.totalAmount === createdReceipt.paymentTotal) {
+            createdReceipt = {
+              ...createdReceipt,
+              productTotal: detail.itemAmount,
+              discountTotal: detail.discountAmount,
+              shippingFee: detail.shippingFee,
+            };
+          }
+        } catch {
+          // 주문 접수는 201 응답이 기준입니다. 상세 조회 실패 시에는 서버가 준 주문 금액만 사용합니다.
+        }
+      } else {
+        createdReceipt = await api.orders.create(
+          { ...orderInput, idempotencyKey: startedAttempt.key },
+          { signal: orderRequestController.signal },
+        );
+      }
       clearTimeout(orderTimeoutId);
     } catch (orderFailure: unknown) {
       clearTimeout(orderTimeoutId);
@@ -305,19 +385,15 @@ export function PaymentPageView() {
       } finally {
         // 잠금 호출이 실패해도 주문 중 상태가 남지 않도록 항상 풉니다. finishOrderRequest는 이 요청일 때만 상태를 바꿉니다.
         checkout.finishOrderRequest(requestId);
+        if (activeOrderControllerRef.current === orderRequestController) {
+          activeOrderControllerRef.current = null;
+        }
       }
       return;
     }
 
     // 여기부터는 주문이 접수된 뒤입니다(201). 이후 처리가 실패해도 주문 실패로 표시하지 않습니다.
-    let isCartLinesConsumed = false;
-    const consumeOrderedCartLinesOnce = () => {
-      if (isCartLinesConsumed || orderedCartLines.length === 0) return;
-      isCartLinesConsumed = true;
-      consumeOrderedCartItems(orderedCartLines);
-    };
     const reportAcceptedOrder = () => {
-      consumeOrderedCartLinesOnce();
       const orderedAttempt = acceptedAttempt;
       void runWithOrderRecordLock(() => {
         clearOwnOrderAttempt(member.id, {
@@ -350,7 +426,7 @@ export function PaymentPageView() {
       const didCompleteCheckout = checkout.completeCheckout(
         {
           ...createdReceipt,
-          paymentMethod: selectedPaymentMethod,
+          paymentMethod: selectedPaymentMethod ?? 'creditCard',
           paymentMethodLabel: paymentLabel,
           shippingAddress: checkout.shippingAddress,
         },
@@ -361,7 +437,6 @@ export function PaymentPageView() {
         reportAcceptedOrder();
         return;
       }
-      consumeOrderedCartLinesOnce();
       router.push('/checkout/complete');
       // 완료 화면으로 넘긴 뒤에만 이 시도의 재시도 기록을 지웁니다. 다른 시도의 표식은 건드리지 않습니다.
       const completedAttempt = acceptedAttempt;
@@ -375,6 +450,9 @@ export function PaymentPageView() {
       reportAcceptedOrder();
     } finally {
       checkout.finishOrderRequest(requestId);
+      if (activeOrderControllerRef.current === orderRequestController) {
+        activeOrderControllerRef.current = null;
+      }
     }
   };
 
@@ -570,15 +648,22 @@ export function PaymentPageView() {
     );
   }
 
-  const couponDiscount = selectedCoupon ? getCouponDiscount(selectedCoupon, productTotal) : 0;
-  const canUsePoints = Math.max(0, productTotal - couponDiscount);
+  const couponDiscount = isRealMode
+    ? (currentPreview?.discountAmount ?? 0)
+    : selectedCoupon
+      ? getCouponDiscount(selectedCoupon, productTotal)
+      : 0;
+  const canUsePoints = isRealMode
+    ? (currentPreview?.maxUsablePoints ?? 0)
+    : Math.max(0, productTotal - couponDiscount);
 
   return (
     <CheckoutPageShell>
       <CheckoutPageTitle>주문/결제</CheckoutPageTitle>
       <MockOnlyNotice>
-        결제 수단은 화면 확인용 선택입니다. 카드 정보는 받지 않으며 실제 주문이나 결제는 처리되지
-        않습니다.
+        {isRealMode
+          ? '주문을 접수하면 결제는 아직 진행되지 않습니다. 결제 연동은 추후 제공됩니다.'
+          : '결제 수단은 화면 확인용 선택입니다. 카드 정보는 받지 않으며 실제 주문이나 결제는 처리되지 않습니다.'}
       </MockOnlyNotice>
       <div className="mt-24 grid items-start gap-24 lg:grid-cols-[minmax(0,1fr)_416px]">
         <div className="flex min-w-0 flex-col gap-20">
@@ -596,9 +681,17 @@ export function PaymentPageView() {
                         {item.product.name} · {item.quantity}개
                       </span>
                       <span>
-                        {formatKrw(
-                          ((item.product.price ?? 0) + getOptionDelta(item)) * item.quantity,
-                        )}
+                        {isRealMode
+                          ? isDirectCheckout
+                            ? '확인 필요'
+                            : formatOptionalAmount(
+                                serverCart?.items.find(
+                                  (serverItem) => `server-cart-${serverItem.skuId}` === item.id,
+                                )?.amount ?? null,
+                              )
+                          : formatKrw(
+                              ((item.product.price ?? 0) + getOptionDelta(item)) * item.quantity,
+                            )}
                       </span>
                     </li>
                   ))}
@@ -643,154 +736,185 @@ export function PaymentPageView() {
               </p>
             ) : null}
           </CheckoutSection>
-          {isRealMode ? (
-            <CheckoutSection title="혜택">
-              <NoticeInline tone="info">
-                쿠폰과 적립금은 현재 서버에서 지원하지 않아 사용할 수 없습니다.
-              </NoticeInline>
-            </CheckoutSection>
-          ) : (
-            <CheckoutSection title="할인">
-              <label className="flex flex-col gap-8 text-label-m">
-                쿠폰
-                <div className="relative">
-                  <select
-                    disabled={isOrdering}
-                    value={couponId ?? ''}
-                    onChange={(event) => setCouponId(event.target.value || null)}
-                    className="h-48 w-full appearance-none rounded-8 border border-line-strong bg-bg pr-40 pl-14 text-body-m focus-ring"
-                  >
-                    <option value="">사용 가능한 쿠폰을 선택해 주세요</option>
-                    {availableCoupons.map((coupon) => (
-                      <option
-                        key={coupon.id}
-                        value={coupon.id}
-                        disabled={productTotal < coupon.minOrderAmount}
-                      >
-                        {coupon.name} ·{' '}
-                        {productTotal >= coupon.minOrderAmount
-                          ? '사용 가능'
-                          : `${formatKrw(coupon.minOrderAmount)} 이상`}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    size={20}
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-1/2 right-14 -translate-y-1/2 text-text-1"
-                  />
-                </div>
-              </label>
-              {selectedCoupon ? (
-                <p className="mt-8 text-caption text-success">
-                  {formatKrw(couponDiscount)} 할인이 적용됩니다.
-                </p>
-              ) : null}
-              <div className="mt-16 grid gap-8 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-                <TextField
-                  label="적립금"
-                  type="number"
-                  disabled={isOrdering || !hasPointBalance}
-                  inputMode="numeric"
-                  min={0}
-                  max={Math.min(pointsBalance ?? 0, canUsePoints)}
-                  value={pointsInput}
-                  onChange={(event) => setPointsInput(event.target.value.replace(/\D/g, ''))}
-                  helperText={
-                    hasPointBalance
-                      ? `보유 적립금 ${formatKrw(pointsBalance)}`
-                      : '적립금 정보가 제공되지 않아 사용할 수 없습니다.'
-                  }
-                />
+          <CheckoutSection title="할인">
+            {couponsQuery.isError ? (
+              <div className="mb-12 flex flex-wrap items-center gap-8">
+                <NoticeInline tone="danger" role="alert">
+                  사용 가능한 쿠폰을 불러오지 못했습니다.
+                </NoticeInline>
                 <Button
                   variant="secondary"
                   size="s"
-                  className="mb-24"
-                  disabled={isOrdering || !hasPointBalance}
-                  onClick={() => setPointsInput(String(Math.min(pointsBalance ?? 0, canUsePoints)))}
+                  onClick={() =>
+                    void queryClient.invalidateQueries({
+                      queryKey: queryKeys.coupons.byMember(member?.id ?? 'anonymous'),
+                    })
+                  }
+                  disabled={isOrdering}
                 >
-                  전액 사용
+                  다시 시도
                 </Button>
               </div>
-            </CheckoutSection>
-          )}
-          <CheckoutSection title="결제 수단">
-            <fieldset>
-              <legend className="sr-only">결제 수단 선택</legend>
-              <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 md:grid-cols-3">
-                {options.paymentMethods.map((method) => (
-                  <label
-                    key={method.id}
-                    className="flex min-h-52 cursor-pointer items-center gap-10 rounded-8 border border-line px-16 py-12 focus-within:ring-2 focus-within:ring-text-1 has-[:checked]:border-text-1 has-[:checked]:bg-bg-subtle"
-                  >
-                    <Radio
-                      name="payment-method"
-                      value={method.id}
-                      disabled={isOrdering}
-                      checked={selectedPaymentMethod === method.id}
-                      onChange={() => setPaymentMethod(method.id)}
-                    />
-                    <span className="text-label-m">{method.label}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <p className="mt-12 text-caption text-text-2">
-              카드·계좌 정보는 받지 않으며 결제 수단 선택만 확인합니다.
-            </p>
-          </CheckoutSection>
-          <CheckoutSection title="현금영수증">
-            <fieldset>
-              <legend className="sr-only">현금영수증 발급 여부</legend>
-              <div className="flex flex-wrap gap-x-20 gap-y-12">
-                <Radio
-                  name="receipt-type"
-                  value="cash"
-                  disabled={isOrdering}
-                  checked={receiptType === 'cash'}
-                  onChange={() => setReceiptType('cash')}
-                >
-                  소득공제용
-                </Radio>
-                <Radio
-                  name="receipt-type"
-                  value="tax"
-                  disabled={isOrdering}
-                  checked={receiptType === 'tax'}
-                  onChange={() => setReceiptType('tax')}
-                >
-                  지출증빙용
-                </Radio>
-                <Radio
-                  name="receipt-type"
-                  value="none"
-                  disabled={isOrdering}
-                  checked={receiptType === 'none'}
-                  onChange={() => setReceiptType('none')}
-                >
-                  신청 안 함
-                </Radio>
-              </div>
-            </fieldset>
-            {receiptType === 'tax' ? (
-              <TextField
-                className="mt-16 max-w-360"
-                label="사업자등록번호"
-                type="tel"
-                disabled={isOrdering}
-                inputMode="numeric"
-                autoComplete="off"
-                value={businessNumber}
-                onChange={(event) => setBusinessNumber(event.target.value)}
-                helperText="입력 값은 저장하지 않으며 목 화면에서만 사용합니다."
-              />
             ) : null}
-            {receiptType === 'cash' ? (
-              <p className="mt-16 text-caption text-text-2">
-                소득공제용은 결제 후 고객센터에서 발급 방법을 안내해 드립니다.
+            <label className="flex flex-col gap-8 text-label-m">
+              쿠폰
+              <div className="relative">
+                <select
+                  disabled={isOrdering}
+                  value={couponId ?? ''}
+                  onChange={(event) => setCouponId(event.target.value || null)}
+                  className="h-48 w-full appearance-none rounded-8 border border-line-strong bg-bg pr-40 pl-14 text-body-m focus-ring"
+                >
+                  <option value="">사용 가능한 쿠폰을 선택해 주세요</option>
+                  {availableCoupons.map((coupon) => (
+                    <option
+                      key={coupon.id}
+                      value={coupon.id}
+                      disabled={productTotal < coupon.minOrderAmount}
+                    >
+                      {coupon.name} ·{' '}
+                      {productTotal >= coupon.minOrderAmount
+                        ? '사용 가능'
+                        : `${formatKrw(coupon.minOrderAmount)} 이상`}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  size={20}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-14 -translate-y-1/2 text-text-1"
+                />
+              </div>
+            </label>
+            {selectedCoupon ? (
+              <p className="mt-8 text-caption text-success">
+                {formatKrw(couponDiscount)} 할인이 적용됩니다.
               </p>
             ) : null}
+            <div className="mt-16 grid gap-8 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+              <TextField
+                label="적립금"
+                type="number"
+                disabled={isOrdering || !hasPointBalance}
+                inputMode="numeric"
+                min={0}
+                max={
+                  isRealMode
+                    ? (currentPreview?.maxUsablePoints ?? 0)
+                    : Math.min(pointsBalance ?? 0, canUsePoints)
+                }
+                value={pointsInput}
+                onChange={(event) => setPointsInput(event.target.value.replace(/\D/g, ''))}
+                helperText={
+                  hasPointBalance
+                    ? `보유 적립금 ${formatKrw(pointsBalance)}`
+                    : '적립금 정보가 제공되지 않아 사용할 수 없습니다.'
+                }
+              />
+              <Button
+                variant="secondary"
+                size="s"
+                className="mb-24"
+                disabled={isOrdering || !hasPointBalance}
+                onClick={() =>
+                  setPointsInput(
+                    String(
+                      isRealMode
+                        ? (currentPreview?.maxUsablePoints ?? 0)
+                        : Math.min(pointsBalance ?? 0, canUsePoints),
+                    ),
+                  )
+                }
+              >
+                전액 사용
+              </Button>
+            </div>
           </CheckoutSection>
+          {isRealMode ? (
+            <NoticeInline tone="info">
+              결제 수단 선택과 승인은 결제 연동 후 진행할 수 있습니다.
+            </NoticeInline>
+          ) : (
+            <CheckoutSection title="결제 수단">
+              <fieldset>
+                <legend className="sr-only">결제 수단 선택</legend>
+                <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 md:grid-cols-3">
+                  {options.paymentMethods.map((method) => (
+                    <label
+                      key={method.id}
+                      className="flex min-h-52 cursor-pointer items-center gap-10 rounded-8 border border-line px-16 py-12 focus-within:ring-2 focus-within:ring-text-1 has-[:checked]:border-text-1 has-[:checked]:bg-bg-subtle"
+                    >
+                      <Radio
+                        name="payment-method"
+                        value={method.id}
+                        disabled={isOrdering}
+                        checked={selectedPaymentMethod === method.id}
+                        onChange={() => setPaymentMethod(method.id)}
+                      />
+                      <span className="text-label-m">{method.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <p className="mt-12 text-caption text-text-2">
+                카드·계좌 정보는 받지 않으며 결제 수단 선택만 확인합니다.
+              </p>
+            </CheckoutSection>
+          )}
+          {!isRealMode ? (
+            <CheckoutSection title="현금영수증">
+              <fieldset>
+                <legend className="sr-only">현금영수증 발급 여부</legend>
+                <div className="flex flex-wrap gap-x-20 gap-y-12">
+                  <Radio
+                    name="receipt-type"
+                    value="cash"
+                    disabled={isOrdering}
+                    checked={receiptType === 'cash'}
+                    onChange={() => setReceiptType('cash')}
+                  >
+                    소득공제용
+                  </Radio>
+                  <Radio
+                    name="receipt-type"
+                    value="tax"
+                    disabled={isOrdering}
+                    checked={receiptType === 'tax'}
+                    onChange={() => setReceiptType('tax')}
+                  >
+                    지출증빙용
+                  </Radio>
+                  <Radio
+                    name="receipt-type"
+                    value="none"
+                    disabled={isOrdering}
+                    checked={receiptType === 'none'}
+                    onChange={() => setReceiptType('none')}
+                  >
+                    신청 안 함
+                  </Radio>
+                </div>
+              </fieldset>
+              {receiptType === 'tax' ? (
+                <TextField
+                  className="mt-16 max-w-360"
+                  label="사업자등록번호"
+                  type="tel"
+                  disabled={isOrdering}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={businessNumber}
+                  onChange={(event) => setBusinessNumber(event.target.value)}
+                  helperText="입력 값은 저장하지 않으며 목 화면에서만 사용합니다."
+                />
+              ) : null}
+              {receiptType === 'cash' ? (
+                <p className="mt-16 text-caption text-text-2">
+                  소득공제용은 결제 후 고객센터에서 발급 방법을 안내해 드립니다.
+                </p>
+              ) : null}
+            </CheckoutSection>
+          ) : null}
           <CheckoutSection
             title="주문 동의"
             aside={
@@ -833,11 +957,13 @@ export function PaymentPageView() {
                 disabled={isOrdering}
                 onChange={(event) => toggleTerm('payment', event.target.checked)}
               >
-                결제 진행에 동의합니다. (필수)
+                {isRealMode ? '주문 접수에 동의합니다. (필수)' : '결제 진행에 동의합니다. (필수)'}
               </Checkbox>
             </div>
             <p className="mt-16 text-caption text-text-3">
-              이 데모에서는 약관 선택 상태만 확인하며 실제 주문이나 결제는 처리되지 않습니다.
+              {isRealMode
+                ? '주문이 접수되면 결제 전 상태로 저장됩니다.'
+                : '이 데모에서는 약관 선택 상태만 확인하며 실제 주문이나 결제는 처리되지 않습니다.'}
             </p>
             <Modal
               isOpen={isPrivacyModalOpen}
@@ -865,7 +991,9 @@ export function PaymentPageView() {
                   보유 기간: 관련 법령에 따른 보관 기간 또는 처리 목적 달성 시까지
                 </p>
                 <p className="mt-12">
-                  이 화면은 목 데모이며 실제 주문과 개인정보 처리는 발생하지 않습니다.
+                  {isRealMode
+                    ? '실제 주문 접수 시 개인정보를 처리합니다. 자세한 내용은 개인정보처리방침을 확인해 주세요.'
+                    : '이 화면은 목 데모이며 실제 주문과 개인정보 처리는 발생하지 않습니다.'}
                 </p>
               </div>
             </Modal>
@@ -875,6 +1003,21 @@ export function PaymentPageView() {
               {error}
             </p>
           ) : null}
+          {isRealMode && previewQuery.isError ? (
+            <div className="flex flex-wrap items-center gap-8">
+              <NoticeInline tone="danger" role="alert">
+                주문 금액을 확인하지 못했습니다.
+              </NoticeInline>
+              <Button
+                variant="secondary"
+                size="s"
+                disabled={previewQuery.isFetching}
+                onClick={() => void previewQuery.refetch()}
+              >
+                다시 확인
+              </Button>
+            </div>
+          ) : null}
           {orderNotice ? <OrderNoticeLine message={orderNotice} /> : null}
         </div>
         <CheckoutOrderSummary
@@ -882,20 +1025,34 @@ export function PaymentPageView() {
           selectedCartItemIds={selectedIds}
           options={options}
           coupon={selectedCoupon}
+          serverPreview={isRealMode ? currentPreview : undefined}
+          amountsStatus={
+            isRealMode
+              ? previewQuery.isError
+                ? 'error'
+                : currentPreview
+                  ? 'ready'
+                  : 'loading'
+              : 'ready'
+          }
           pointsToUse={pointsToUse}
-          buttonLabel="결제하기"
+          buttonLabel={isRealMode ? '주문 접수하기' : '결제하기'}
           buttonDisabled={
-            isRealMode ||
+            (isRealMode &&
+              (!currentPreview ||
+                previewQuery.isFetching ||
+                previewQuery.isError ||
+                couponsQuery.isError)) ||
             !areTermsAccepted ||
             pointsToUse > (pointsBalance ?? 0) ||
             isOrdering ||
-            !selectedPaymentMethod
+            (!isRealMode && !selectedPaymentMethod)
           }
           isPending={checkout.isOrderPending}
           onSubmit={() => void handleOrder()}
           caption={
             isRealMode
-              ? '실제 주문·결제는 결제 연동 전까지 사용할 수 없습니다.'
+              ? '주문 접수 후 결제는 추후 연동됩니다.'
               : '결제 버튼을 눌러도 실제 주문·결제는 처리되지 않습니다.'
           }
         />
@@ -907,6 +1064,10 @@ export function PaymentPageView() {
 function getOptionDelta(item: CartItem): number {
   const resolvedOption = resolveCartOption(item.product, item.optionId);
   return resolvedOption.isAvailable ? resolvedOption.priceDelta : 0;
+}
+
+function formatOptionalAmount(amount: number | null): string {
+  return amount === null ? '확인 필요' : formatKrw(amount);
 }
 
 /** 배송 요청 옵션 id는 서버로 보내지 않고 문구로 바꿉니다. 목록에 없으면 직접 입력한 글을 그대로 씁니다. */

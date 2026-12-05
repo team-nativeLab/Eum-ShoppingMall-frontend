@@ -1,13 +1,21 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useRef } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CheckoutProvider, useCheckout } from './checkout-context';
 import { CART_STORAGE_KEY } from '@/features/cart/cart-storage';
 import {
   CHECKOUT_SELECTION_STORAGE_KEY,
   parseCheckoutSelection,
 } from './checkout-selection-storage';
+
+const sessionMocks = vi.hoisted(() => ({ memberId: null as string | null, status: 'ready' }));
+vi.mock('@/features/auth/member-session', () => ({
+  useMemberSession: () => ({
+    member: sessionMocks.memberId ? { id: sessionMocks.memberId } : null,
+    status: sessionMocks.status,
+  }),
+}));
 
 function CheckoutSelectionProbe() {
   const checkout = useCheckout();
@@ -48,6 +56,26 @@ function CheckoutSelectionProbe() {
           orderPending: checkout.isOrderPending,
         })}
       </output>
+      <button
+        type="button"
+        onClick={() =>
+          checkout.setShipping(
+            {
+              id: 'private-address',
+              label: '집',
+              recipientName: '민감 수령인',
+              phone: '01012345678',
+              postalCode: '12345',
+              address1: '개인 배송 주소',
+              address2: '상세 주소',
+              isDefault: true,
+            },
+            '문 앞',
+          )
+        }
+      >
+        배송지 지정
+      </button>
       <button
         type="button"
         onClick={() =>
@@ -138,6 +166,8 @@ function renderCheckout() {
 
 describe('CheckoutProvider direct selection', () => {
   beforeEach(() => {
+    sessionMocks.memberId = null;
+    sessionMocks.status = 'ready';
     window.sessionStorage.clear();
     window.localStorage.setItem(CART_STORAGE_KEY, 'cart-snapshot');
     window.sessionStorage.setItem(
@@ -149,6 +179,47 @@ describe('CheckoutProvider direct selection', () => {
         checkoutStarted: true,
       }),
     );
+  });
+
+  it('회원이 바뀌면 이전 회원 배송지와 선택 상태를 초기화합니다', async () => {
+    const user = userEvent.setup();
+    const view = renderCheckout();
+    await waitFor(() => expect(screen.getByTestId('selection')).toHaveTextContent('"ready":true'));
+    await user.click(screen.getByRole('button', { name: '배송지 지정' }));
+    expect(screen.getByTestId('selection')).toHaveTextContent('개인 배송 주소');
+
+    sessionMocks.memberId = 'different-member';
+    view.rerender(
+      <CheckoutProvider>
+        <CheckoutSelectionProbe />
+      </CheckoutProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('selection')).toHaveTextContent('"shippingAddress":null');
+      expect(screen.getByTestId('selection')).toHaveTextContent('"cartItemIds":[]');
+    });
+    expect(window.sessionStorage.getItem(CHECKOUT_SELECTION_STORAGE_KEY)).toBeNull();
+  });
+
+  it('세션 갱신 실패로 회원이 사라지면 배송지와 주문 상태를 지웁니다', async () => {
+    const user = userEvent.setup();
+    const view = renderCheckout();
+    await waitFor(() => expect(screen.getByTestId('selection')).toHaveTextContent('"ready":true'));
+    await user.click(screen.getByRole('button', { name: '배송지 지정' }));
+    expect(screen.getByTestId('selection')).toHaveTextContent('개인 배송 주소');
+
+    sessionMocks.status = 'error';
+    view.rerender(
+      <CheckoutProvider>
+        <CheckoutSelectionProbe />
+      </CheckoutProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('selection')).toHaveTextContent('"shippingAddress":null'),
+    );
+    expect(window.sessionStorage.getItem(CHECKOUT_SELECTION_STORAGE_KEY)).toBeNull();
   });
 
   it('preserves the prior cart selection through direct checkout and restores it after success', async () => {

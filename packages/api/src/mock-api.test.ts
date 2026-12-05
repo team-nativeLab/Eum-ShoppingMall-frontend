@@ -46,6 +46,22 @@ function countBuyerVisibleMockProducts(brandName?: string): number {
 }
 
 describe('목 API 시나리오', () => {
+  it('서버 장바구니 계약의 mock 응답과 배송 우편번호 검증을 제공합니다', async () => {
+    const api = createMockApi(testConfig);
+    await expect(api.cart?.get()).resolves.toMatchObject({
+      items: [],
+      totalAmount: expect.any(Number),
+    });
+    await expect(api.shippingPolicy?.getRemoteArea('12345')).resolves.toEqual({
+      zipCode: '12345',
+      area: 'NONE',
+      extraFee: 0,
+    });
+    await expect(api.shippingPolicy?.getRemoteArea('1234')).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+  });
+
   it('Admin claim wire DTO는 Swagger 필수·nullable·상태 계약을 보존합니다', () => {
     expectTypeOf<AdminClaimResponse['returnAddress']>().toEqualTypeOf<
       AdminClaimResponseReturnAddress | null | undefined

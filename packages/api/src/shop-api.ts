@@ -46,6 +46,14 @@ import type {
   AdminShippingPolicy,
   CheckoutOptions,
   ShippingPolicy,
+  ServerCart,
+  CartItemInput,
+  CartItemUpdateInput,
+  OrderPreviewInput,
+  OrderPreview,
+  ServerOrderCreateInput,
+  RemoteAreaPolicy,
+  MemberCheckoutCoupon,
   CreateOrderInput,
   Faq,
   HomeContent,
@@ -420,9 +428,23 @@ export interface ShopApi {
   /** 검색 결과가 없을 때 보여 줄 추천 검색어 */
   search: { recommendedKeywords(options?: RequestOptions): Promise<string[]> };
   /** 주문서의 mock 배송·결제 선택지. real API 미연결 상태에서는 NOT_IMPLEMENTED입니다. */
-  checkout: { getOptions(options?: RequestOptions): Promise<CheckoutOptions> };
+  checkout: {
+    getOptions(options?: RequestOptions): Promise<CheckoutOptions>;
+    preview(input: OrderPreviewInput, options?: RequestOptions): Promise<OrderPreview>;
+  };
+  cart: {
+    get(options?: RequestOptions): Promise<ServerCart>;
+    add(input: CartItemInput, options?: RequestOptions): Promise<ServerCart>;
+    update(
+      skuId: number,
+      input: CartItemUpdateInput,
+      options?: RequestOptions,
+    ): Promise<ServerCart>;
+    delete(skuId: number, options?: RequestOptions): Promise<ServerCart>;
+  };
   shippingPolicy?: {
     get(options?: RequestOptions): Promise<ShippingPolicy>;
+    getRemoteArea(zipCode: string, options?: RequestOptions): Promise<RemoteAreaPolicy>;
     adminGet?(options?: RequestOptions): Promise<AdminShippingPolicy>;
     saveAdmin?(
       input: Omit<AdminShippingPolicy, 'updatedAt'>,
@@ -493,6 +515,11 @@ export interface ShopApi {
     ): Promise<boolean>;
     getById(orderId: string, options?: RequestOptions): Promise<Order>;
     create(input: CreateOrderInput, options?: RequestOptions): Promise<OrderReceipt>;
+    createFromCheckout(
+      input: ServerOrderCreateInput,
+      idempotencyKey: string,
+      options?: RequestOptions,
+    ): Promise<OrderReceipt>;
   };
   adminOrders: {
     list(
@@ -539,6 +566,7 @@ export interface ShopApi {
   coupons: {
     /** Coupons currently eligible for checkout. */
     list(options?: RequestOptions): Promise<Coupon[]>;
+    listCheckoutAvailable(options?: RequestOptions): Promise<MemberCheckoutCoupon[]>;
     historyList(options?: RequestOptions): Promise<Coupon[]>;
     availableList(options?: RequestOptions): Promise<CouponOffer[]>;
     acquire(couponId: string, options?: RequestOptions): Promise<Coupon>;

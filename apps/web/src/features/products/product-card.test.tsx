@@ -9,6 +9,9 @@ const cardMocks = vi.hoisted(() => ({
   isOrderPending: false,
   toggleWishlist: vi.fn(),
   routerPush: vi.fn(),
+  apiMode: 'mock',
+  member: null as null | { id: string },
+  memberStatus: 'ready',
 }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: cardMocks.routerPush }) }));
@@ -20,6 +23,10 @@ vi.mock('@/features/cart/cart-context', () => ({
     isOrderPending: cardMocks.isOrderPending,
   }),
 }));
+vi.mock('@/features/auth/member-session', () => ({
+  useMemberSession: () => ({ member: cardMocks.member, status: cardMocks.memberStatus }),
+}));
+vi.mock('@/lib/api-config', () => ({ getWebApiConfig: () => ({ mode: cardMocks.apiMode }) }));
 vi.mock('./local-collections-context', () => ({
   useLocalCollections: () => ({ wishlistIds: [], toggleWishlist: cardMocks.toggleWishlist }),
 }));
@@ -82,8 +89,11 @@ function createProductSummary(overrides: Partial<ProductSummary> = {}): ProductS
 describe('ProductCard', () => {
   beforeEach(() => {
     cardMocks.addToCart.mockReset();
-    cardMocks.addToCart.mockReturnValue(true);
+    cardMocks.addToCart.mockResolvedValue({ status: 'added' });
     cardMocks.isOrderPending = false;
+    cardMocks.apiMode = 'mock';
+    cardMocks.member = null;
+    cardMocks.memberStatus = 'ready';
   });
 
   it('renders catalog summaries without showing cart controls or using full Product data', () => {
@@ -175,6 +185,46 @@ describe('ProductCard', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       '테스트 안전화을(를) 장바구니에 담았습니다.',
     );
+  });
+
+  it('does not announce success when the asynchronous cart add fails', async () => {
+    const user = userEvent.setup();
+    cardMocks.addToCart.mockResolvedValue({ status: 'rejected' });
+    render(<ProductCard product={createProduct()} />);
+
+    await user.click(screen.getByRole('button', { name: '테스트 안전화 장바구니 담기' }));
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '장바구니에 추가하지 못했습니다. 다시 시도해 주세요.',
+    );
+    expect(screen.getByRole('status')).not.toHaveTextContent('장바구니에 담았습니다.');
+  });
+
+  it('sends anonymous real cart actions to the member login flow without calling the API', async () => {
+    const user = userEvent.setup();
+    cardMocks.apiMode = 'real';
+    cardMocks.member = null;
+    render(<ProductCard product={createProduct()} />);
+
+    await user.click(screen.getByRole('button', { name: '테스트 안전화 장바구니 담기' }));
+
+    expect(cardMocks.routerPush).toHaveBeenCalledWith(
+      '/login?redirect=%2Fproducts%2Fprd-card-test',
+    );
+    expect(cardMocks.addToCart).not.toHaveBeenCalled();
+  });
+
+  it('does not recommend retry when a real add outcome is unknown', async () => {
+    const user = userEvent.setup();
+    cardMocks.addToCart.mockResolvedValue({ status: 'unknown' });
+    render(<ProductCard product={createProduct()} />);
+
+    await user.click(screen.getByRole('button', { name: '테스트 안전화 장바구니 담기' }));
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '장바구니 반영 여부를 확인하지 못했습니다. 장바구니에서 확인해 주세요.',
+    );
+    expect(screen.getByRole('status')).not.toHaveTextContent('다시 시도');
   });
 
   it('navigates home carousel required-option cart actions to the product detail page', async () => {

@@ -213,7 +213,7 @@ describe('useDirectCheckoutItems', () => {
     expect(result.current.data).toMatchObject({ isValid: true });
   });
 
-  it('maps real flat SKU data to the single checkout option model', async () => {
+  it('rejects a real SKU with unresolved option labels instead of inventing a selection mapping', async () => {
     apiMocks.getDetailById.mockResolvedValue(apiProductDetail);
     const { result } = renderHook(
       () =>
@@ -232,26 +232,7 @@ describe('useDirectCheckoutItems', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(result.current.data).toMatchObject({
-      isValid: true,
-      items: [
-        {
-          product: {
-            id: 'product-a',
-            options: [
-              {
-                label: '옵션',
-                choices: [
-                  { id: 'sku-large', label: '대형', priceDelta: 2000 },
-                  { id: 'sku-small', label: '소형', priceDelta: 0 },
-                ],
-              },
-            ],
-          },
-          optionLabel: '옵션: 대형',
-        },
-      ],
-    });
+    expect(result.current.data).toEqual({ isValid: false, reason: 'productUnavailable' });
   });
 
   it('uses a single real SKU automatically without requiring an option ID', async () => {
@@ -276,7 +257,7 @@ describe('useDirectCheckoutItems', () => {
         {
           product: {
             options: [],
-            skus: [{ optionLabels: [], priceDelta: 2000, isAvailable: true }],
+            skus: [{ optionLabels: [], priceDelta: 0, isAvailable: true }],
           },
           optionId: null,
         },

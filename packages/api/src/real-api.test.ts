@@ -787,7 +787,7 @@ describe('real ShopApi stubs', () => {
       addressDetail: '1층',
       isDefault: true,
     };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const method = init?.method;
       const data =
         method === 'DELETE' ? null : { ...savedAddress, label: method === 'PUT' ? '회사' : '집' };
@@ -925,6 +925,121 @@ describe('real ShopApi stubs', () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/shipping-policy');
     expect(fetchMock.mock.calls[0]?.[1]?.credentials).toBe('omit');
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('authorization')).toBeNull();
+  });
+
+  it('maps authenticated cart, server preview and available member coupons', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const path = String(input);
+      const data = path.includes('/cart')
+        ? {
+            items: [
+              {
+                skuId: 15,
+                productId: 8,
+                productName: '상품',
+                optionName: '기본',
+                imageUrl: null,
+                priceVisible: true,
+                price: 1200,
+                quantity: 2,
+                amount: 2400,
+                selected: true,
+                status: 'ORDERABLE',
+              },
+            ],
+            orderableCount: 1,
+            itemAmount: 2400,
+            shippingFee: 3000,
+            paymentAmount: 5400,
+            totalAmount: 5400,
+          }
+        : path.includes('/coupons')
+          ? [
+              {
+                id: 12,
+                name: '회원 쿠폰',
+                discountType: 'AMOUNT',
+                discountValue: 500,
+                maxDiscountAmount: null,
+                minOrderAmount: 1000,
+                expiresAt: '2027-01-01T00:00:00Z',
+                status: 'AVAILABLE',
+              },
+            ]
+          : {
+              itemAmount: 2400,
+              discountAmount: 0,
+              shippingFee: 3000,
+              remoteAreaFee: 0,
+              pointsUsed: 0,
+              totalAmount: 5400,
+              pointBalance: 0,
+              maxUsablePoints: 2400,
+            };
+      return new Response(JSON.stringify({ success: true, data }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer member-access' },
+    );
+    await expect(api.cart?.get()).resolves.toMatchObject({
+      totalAmount: 5400,
+      items: [{ skuId: 15 }],
+    });
+    await expect(
+      api.checkout.preview?.({ items: [{ skuId: 15, quantity: 2 }], pointsToUse: 0 }),
+    ).resolves.toMatchObject({ totalAmount: 5400 });
+    await expect(api.coupons.listCheckoutAvailable?.()).resolves.toMatchObject([
+      { id: 12, status: 'AVAILABLE' },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('authorization')).toBe(
+      'Bearer member-access',
+    );
+  });
+
+  it('uses member auth for cart mutations and maps remote-area enums', async () => {
+    const cart = {
+      items: [],
+      orderableCount: 0,
+      itemAmount: 0,
+      shippingFee: 0,
+      paymentAmount: 0,
+      totalAmount: 0,
+    };
+    const fetchMock = stubApiResponse(cart);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer member-access' },
+    );
+    await api.cart?.add({ skuId: 15, quantity: 1 });
+    await api.cart?.update(15, { selected: false });
+    await api.cart?.delete(15);
+    expect(fetchMock.mock.calls.map((call) => new URL(String(call[0])).pathname)).toEqual([
+      '/api/v1/cart/items',
+      '/api/v1/cart/items/15',
+      '/api/v1/cart/items/15',
+    ]);
+    expect(fetchMock.mock.calls.map((call) => call[1]?.method)).toEqual([
+      'POST',
+      'PATCH',
+      'DELETE',
+    ]);
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('authorization')).toBe(
+      'Bearer member-access',
+    );
+    const remoteFetch = stubApiResponse({ zipCode: '12345', area: 'JEJU', extraFee: 5000 });
+    const remoteApi = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer member-access' },
+    );
+    await expect(remoteApi.shippingPolicy?.getRemoteArea('12345')).resolves.toEqual({
+      zipCode: '12345',
+      area: 'JEJU',
+      extraFee: 5000,
+    });
+    expect(String(remoteFetch.mock.calls[0]?.[0])).toContain('zipCode=12345');
   });
 
   it('maps buyer FAQs, notices, address lists, and published legal documents', async () => {
