@@ -717,10 +717,21 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
       const currentRevision = sessionRevision;
       accessToken = token;
       refreshPreference = writeRefreshPreference(options.remember === true);
-      const member = await getCurrentUser();
-      if (currentRevision !== sessionRevision || member === null)
-        throw new ApiError('INVALID_RESPONSE', '로그인한 회원 정보를 확인할 수 없습니다.');
-      return member;
+      try {
+        const member = await getCurrentUser();
+        if (currentRevision !== sessionRevision || member === null)
+          throw new ApiError('INVALID_RESPONSE', '로그인한 회원 정보를 확인할 수 없습니다.');
+        return member;
+      } catch (loginFailure: unknown) {
+        if (currentRevision === sessionRevision) {
+          try {
+            await realMemberAuth.logout();
+          } catch {
+            // Preserve the profile failure; logout clears local state even when the server rejects it.
+          }
+        }
+        throw loginFailure;
+      }
     },
     login(input, options = {}) {
       sessionRevision += 1;
@@ -884,6 +895,7 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
     logout() {
       return (async () => {
         sessionRevision += 1;
+        const logoutRevision = sessionRevision;
         // 서버는 Authorization으로 받은 Access 토큰도 바로 폐기하므로, 비우기 전에 값을 캡처합니다.
         const logoutAuthorization = accessToken === null ? undefined : `Bearer ${accessToken}`;
         accessToken = null;
@@ -910,9 +922,11 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
             }
           });
         } finally {
-          accessToken = null;
-          refreshPreference = 'none';
-          clearRefreshPreference();
+          if (logoutRevision === sessionRevision) {
+            accessToken = null;
+            refreshPreference = 'none';
+            clearRefreshPreference();
+          }
         }
       })();
     },

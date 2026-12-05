@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { ApiError } from '@eum/api/errors';
 import type { Member } from '@eum/api/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getMemberAuth } from '@/lib/member-auth';
+import { getMemberAuth, getUnifiedAuth } from '@/lib/member-auth';
 import { LoginPageView } from './login-page';
 import { MemberSessionProvider, useMemberSession } from './member-session';
 
@@ -19,12 +19,20 @@ const authMock = vi.hoisted(() => ({
   socialLogin: vi.fn(),
   socialSignup: vi.fn(),
 }));
+const unifiedAuthMock = vi.hoisted(() => ({
+  login: vi.fn(),
+  setupMfa: vi.fn(),
+  verifyMfa: vi.fn(),
+}));
 
 const routerMock = vi.hoisted(() => ({ replace: vi.fn() }));
 const apiModeMock = vi.hoisted(() => ({ mode: 'real' as 'mock' | 'real' }));
 const oauthMock = vi.hoisted(() => ({ start: vi.fn(), consume: vi.fn() }));
 
-vi.mock('@/lib/member-auth', () => ({ getMemberAuth: vi.fn() }));
+vi.mock('@/lib/member-auth', () => ({
+  getMemberAuth: vi.fn(),
+  getUnifiedAuth: vi.fn(),
+}));
 vi.mock('./kakao-oauth', () => ({
   startSocialOAuth: oauthMock.start,
   consumeKakaoOAuthTransaction: oauthMock.consume,
@@ -81,6 +89,12 @@ beforeEach(() => {
     verificationToken: 'test-verification-token',
     expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
   });
+  unifiedAuthMock.login.mockResolvedValue({ role: 'member', user: member });
+  unifiedAuthMock.setupMfa.mockResolvedValue({
+    secret: 'test-secret',
+    otpauthUri: 'otpauth://totp/admin?secret=test-secret',
+  });
+  unifiedAuthMock.verifyMfa.mockResolvedValue(undefined);
   oauthMock.start.mockResolvedValue(
     'https://accounts.example.test/authorize?state=valid-social-state-token',
   );
@@ -93,6 +107,7 @@ beforeEach(() => {
     createdAt: Date.now(),
   }));
   vi.mocked(getMemberAuth).mockResolvedValue(authMock as never);
+  vi.mocked(getUnifiedAuth).mockResolvedValue(unifiedAuthMock as never);
 });
 
 afterEach(() => {
@@ -217,7 +232,7 @@ describe('W-09 login form validation', () => {
     await user.click(screen.getByRole('button', { name: '로그인' }));
 
     await waitFor(() =>
-      expect(authMock.login).toHaveBeenCalledWith(
+      expect(unifiedAuthMock.login).toHaveBeenCalledWith(
         {
           email: 'member@example.com',
           password: unchangedPassword,
@@ -263,7 +278,7 @@ describe('W-09 login form validation', () => {
       await user.click(screen.getByRole('button', { name: '로그인' }));
 
       await waitFor(() =>
-        expect(authMock.login).toHaveBeenCalledWith(
+        expect(unifiedAuthMock.login).toHaveBeenCalledWith(
           { email: 'member@example.com', password: 'password123' },
           { remember },
         ),
@@ -281,7 +296,39 @@ describe('W-09 login form validation', () => {
     await user.click(screen.getByRole('button', { name: '로그인' }));
 
     await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/'));
-    expect(authMock.login).toHaveBeenCalledOnce();
+    expect(unifiedAuthMock.login).toHaveBeenCalledOnce();
+  });
+
+  it('routes an admin response to the admin area without creating a buyer session', async () => {
+    unifiedAuthMock.login.mockResolvedValueOnce({ role: 'admin' });
+    const user = userEvent.setup();
+    renderLoginPage('/orders', true);
+    await user.type(screen.getByRole('textbox', { name: '이메일' }), 'admin@example.com');
+    await user.type(screen.getByLabelText('비밀번호'), 'password123');
+    await user.click(screen.getByRole('button', { name: '로그인' }));
+
+    await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/admin'));
+    expect(screen.getByTestId('member-session')).toHaveTextContent('로그아웃');
+  });
+
+  it('routes an admin MFA response through verification before entering admin', async () => {
+    unifiedAuthMock.login.mockResolvedValueOnce({
+      role: 'admin-mfa',
+      mfaToken: 'one-time-admin-mfa-token',
+      setupRequired: false,
+    });
+    const user = userEvent.setup();
+    renderLoginPage('/admin/settings');
+    await user.type(screen.getByRole('textbox', { name: '이메일' }), 'admin@example.com');
+    await user.type(screen.getByLabelText('비밀번호'), 'password123');
+    await user.click(screen.getByRole('button', { name: '로그인' }));
+    await user.type(await screen.findByLabelText('인증 코드'), '123456');
+    await user.click(screen.getByRole('button', { name: '인증하고 계속' }));
+
+    await waitFor(() =>
+      expect(unifiedAuthMock.verifyMfa).toHaveBeenCalledWith('one-time-admin-mfa-token', '123456'),
+    );
+    expect(routerMock.replace).toHaveBeenLastCalledWith('/admin/settings');
   });
 
   it('allows OAuth when provider security is ready even if shop APIs use mock mode', () => {
