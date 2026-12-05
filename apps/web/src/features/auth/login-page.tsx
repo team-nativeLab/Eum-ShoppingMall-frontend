@@ -14,7 +14,7 @@ import { SignupForm } from './signup-form';
 import { useSignupDraft } from './signup-draft';
 import { AuthFrame } from './auth-frame';
 import { useMemberSession } from './member-session';
-import { getMemberAuth } from '@/lib/member-auth';
+import { getMemberAuth, getUnifiedAuth } from '@/lib/member-auth';
 import { startSocialOAuth, consumeKakaoOAuthTransaction } from './kakao-oauth';
 import { SocialSignupForm } from './social-signup-form';
 
@@ -146,6 +146,14 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
   const [isSignup, setIsSignup] = useState(false);
   const [socialError, setSocialError] = useState('');
   const [sessionCleanupError, setSessionCleanupError] = useState('');
+  const [adminMfa, setAdminMfa] = useState<{
+    token: string;
+    setupRequired: boolean;
+    secret?: string;
+    uri?: string;
+  } | null>(null);
+  const [adminOtp, setAdminOtp] = useState('');
+  const [adminQr, setAdminQr] = useState<{ uri: string; data: string } | null>(null);
   const [isSocialSubmitting, setIsSocialSubmitting] = useState(false);
   const [socialSignup, setSocialSignup] = useState<{
     signupToken: string;
@@ -202,6 +210,23 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
   const redirectPath = sanitizeRedirectPath(rawRedirect, '/');
   const recoveryRedirectQuery = `?redirect=${encodeURIComponent(redirectPath)}`;
 
+  useEffect(() => {
+    const uri = adminMfa?.uri;
+    if (!uri) return;
+    let active = true;
+    void import('qrcode')
+      .then(({ default: QRCode }) => QRCode.toDataURL(uri, { margin: 1, width: 192 }))
+      .then((value) => {
+        if (active) setAdminQr({ uri, data: value });
+      })
+      .catch(() => {
+        if (active) setAdminQr(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [adminMfa?.uri]);
+
   const handleSocialLogin = async (provider: 'google' | 'kakao') => {
     const providerName = provider === 'google' ? 'Google' : '카카오';
     setSocialError('');
@@ -213,6 +238,10 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
       provider === 'kakao'
         ? process.env.NEXT_PUBLIC_KAKAO_REST_API_KEY
         : process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+    if (process.env.NEXT_PUBLIC_OAUTH_CALLBACK_SECURITY_READY !== 'true') {
+      setSocialError('소셜 로그인 보안 설정이 완료되지 않았습니다. 잠시 후 다시 시도해 주세요.');
+      return;
+    }
     let callbackOrigin = window.location.origin;
     const configuredRedirect = process.env.NEXT_PUBLIC_OAUTH_REDIRECT_URI;
     if (configuredRedirect) {
@@ -462,13 +491,56 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
 
     setIsSubmitting(true);
     try {
-      const member = await (
-        await getMemberAuth()
-      ).login({ email, password }, { remember: rememberLogin });
-      setMember(member);
+      const auth = await getUnifiedAuth();
+      const loginResult = await auth.login({ email, password }, { remember: rememberLogin });
+      if (loginResult.role === 'admin') {
+        router.replace(redirectPath.startsWith('/admin') ? redirectPath : '/admin');
+        return;
+      }
+      if (loginResult.role === 'admin-mfa') {
+        if (loginResult.setupRequired && !auth.setupMfa) {
+          throw new Error('관리자 2단계 인증 설정을 시작할 수 없습니다. 다시 시도해 주세요.');
+        }
+        const setup = loginResult.setupRequired
+          ? await auth.setupMfa?.(loginResult.mfaToken)
+          : null;
+        setAdminQr(null);
+        setAdminMfa({
+          token: loginResult.mfaToken,
+          setupRequired: loginResult.setupRequired,
+          ...(setup ? { secret: setup.secret, uri: setup.otpauthUri } : {}),
+        });
+        setPassword('');
+        return;
+      }
+      setMember(loginResult.user);
       router.replace(redirectPath.startsWith('/admin') ? '/' : redirectPath);
     } catch (loginFailure: unknown) {
       setError(getLoginFailureMessage(loginFailure));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const submitAdminOtp = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!adminMfa || !/^\d{6}$/.test(adminOtp)) {
+      setError('인증 앱의 6자리 코드를 입력해 주세요.');
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const auth = await getUnifiedAuth();
+      if (!auth.verifyMfa) {
+        throw new Error('관리자 2단계 인증을 확인할 수 없습니다. 다시 시도해 주세요.');
+      }
+      await auth.verifyMfa(adminMfa.token, adminOtp);
+      setAdminQr(null);
+      setAdminMfa(null);
+      setAdminOtp('');
+      router.replace(redirectPath.startsWith('/admin') ? redirectPath : '/admin');
+    } catch (failure: unknown) {
+      setError(getLoginFailureMessage(failure));
     } finally {
       setIsSubmitting(false);
     }
@@ -518,6 +590,63 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
           rawRedirect={rawRedirect}
           onBackToLogin={handleBackToLogin}
         />
+      ) : adminMfa ? (
+        <form onSubmit={(event) => void submitAdminOtp(event)} className="flex flex-col gap-16">
+          <h2 className="text-h3">관리자 2단계 인증</h2>
+          {adminMfa.setupRequired ? (
+            <>
+              <p className="text-body-s text-text-2">
+                인증 앱으로 QR 코드를 스캔한 뒤 6자리 코드를 입력해 등록을 완료해 주세요.
+              </p>
+              {adminQr && adminQr.uri === adminMfa.uri ? (
+                <Image
+                  src={adminQr.data}
+                  width={192}
+                  height={192}
+                  alt="인증 앱 등록 QR 코드"
+                  className="mx-auto"
+                  unoptimized
+                />
+              ) : (
+                <p role="status">QR 코드를 준비하고 있습니다.</p>
+              )}
+              {adminMfa.secret ? (
+                <p className="text-caption break-all">
+                  수동 등록 키: <code>{adminMfa.secret}</code>
+                </p>
+              ) : null}
+            </>
+          ) : null}
+          <TextField
+            label="인증 코드"
+            name="admin-otp"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            value={adminOtp}
+            onChange={(event) => setAdminOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
+            required
+          />
+          {error ? (
+            <p role="alert" className="rounded-8 bg-danger-tint p-12 text-body-s text-danger">
+              {error}
+            </p>
+          ) : null}
+          <Button type="submit" size="l" isFullWidth disabled={isSubmitting}>
+            {isSubmitting ? '확인 중…' : '인증하고 계속'}
+          </Button>
+          <button
+            type="button"
+            className="text-body-s underline"
+            onClick={() => {
+              setAdminQr(null);
+              setAdminMfa(null);
+              setAdminOtp('');
+              setError('');
+            }}
+          >
+            로그인으로 돌아가기
+          </button>
+        </form>
       ) : (
         <div className="flex flex-col gap-32">
           <form

@@ -66,6 +66,216 @@ function deferred<T>() {
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe('createRealAdminAuth 관리자 세션', () => {
+  it('관리자 refresh 쿠키로 access token을 받고 /admin/me로 서버 역할과 상태를 복원한다', async () => {
+    const fetcher = vi.fn<typeof fetch>(async (input, _init) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/admin/auth/refresh'))
+        return envelope({ accessToken: 'admin-access', expiresIn: 900 });
+      if (url.endsWith('/api/v1/admin/me'))
+        return envelope({
+          id: 21,
+          email: 'admin@example.test',
+          name: 'Admin',
+          role: 'SUPER_ADMIN',
+          status: 'ACTIVE',
+        });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealAdminAuth(config);
+    await expect(auth.getCurrentUser()).resolves.toMatchObject({
+      id: '21',
+      email: 'admin@example.test',
+      role: 'SUPER_ADMIN',
+      status: 'ACTIVE',
+    });
+    expect(fetcher.mock.calls[0]?.[1]?.credentials).toBe('include');
+    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get('authorization')).toBe(
+      'Bearer admin-access',
+    );
+    expect(fetcher.mock.calls[1]?.[1]?.credentials).toBe('omit');
+  });
+
+  it('동시에 시작된 관리자 요청은 refresh 회전을 한 번만 요청하고 결과 토큰을 공유한다', async () => {
+    const pendingRefresh = deferred<Response>();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/admin/auth/refresh')) return pendingRefresh.promise;
+      if (url.endsWith('/api/v1/admin/me'))
+        return envelope({
+          id: 8,
+          email: 'admin@example.test',
+          name: 'Admin',
+          role: 'ADMIN',
+          status: 'ACTIVE',
+        });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealAdminAuth(config);
+
+    const currentUser = auth.getCurrentUser();
+    const authorizationHeader = auth.getAuthorizationHeader?.();
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    pendingRefresh.resolve(envelope({ accessToken: 'rotated-admin-token', expiresIn: 600 }));
+
+    await expect(currentUser).resolves.toMatchObject({ role: 'ADMIN', status: 'ACTIVE' });
+    await expect(authorizationHeader).resolves.toBe('Bearer rotated-admin-token');
+    expect(
+      fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/auth/refresh')),
+    ).toHaveLength(1);
+    expect(fetcher.mock.calls[0]?.[1]?.credentials).toBe('include');
+  });
+
+  it('취소된 current-user 대기는 공유 refresh 회전을 중단하지 않는다', async () => {
+    const pendingRefresh = deferred<Response>();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/admin/auth/refresh')) return pendingRefresh.promise;
+      if (url.endsWith('/api/v1/admin/me'))
+        return envelope({
+          id: 9,
+          email: 'admin@example.test',
+          name: 'Admin',
+          role: 'ADMIN',
+          status: 'ACTIVE',
+        });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealAdminAuth(config);
+    const controller = new AbortController();
+    const cancelledLookup = auth.getCurrentUser({ signal: controller.signal });
+    const activeLookup = auth.getCurrentUser();
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+
+    controller.abort();
+    await expect(cancelledLookup).rejects.toMatchObject({ name: 'AbortError' });
+    pendingRefresh.resolve(envelope({ accessToken: 'shared-admin-token', expiresIn: 600 }));
+    await expect(activeLookup).resolves.toMatchObject({ id: '9' });
+    expect(
+      fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/auth/refresh')),
+    ).toHaveLength(1);
+  });
+
+  it('logout는 대기 중 refresh보다 뒤에서 실행되고 늦은 refresh token을 메모리에 남기지 않는다', async () => {
+    const pendingRefresh = deferred<Response>();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/admin/auth/refresh')) return pendingRefresh.promise;
+      if (url.endsWith('/api/v1/admin/auth/logout')) return envelope(null);
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealAdminAuth(config);
+    const currentUser = auth.getCurrentUser();
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+
+    const logout = auth.logout();
+    pendingRefresh.resolve(envelope({ accessToken: 'late-admin-token', expiresIn: 600 }));
+    await expect(currentUser).resolves.toBeNull();
+    await expect(logout).resolves.toBeUndefined();
+    await expect(auth.getCurrentUser()).resolves.toBeNull();
+
+    const requestPaths = fetcher.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(requestPaths).toEqual(['/api/v1/admin/auth/refresh', '/api/v1/admin/auth/logout']);
+    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).has('authorization')).toBe(false);
+    expect(fetcher.mock.calls[1]?.[1]?.credentials).toBe('include');
+  });
+
+  it.each(['SUSPENDED', 'WITHDRAWN'] as const)(
+    '%s 관리자는 현재 세션으로 인정하지 않는다',
+    async (status) => {
+      const fetcher = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/admin/auth/refresh'))
+          return envelope({ accessToken: 'inactive-admin-token', expiresIn: 600 });
+        if (url.endsWith('/api/v1/admin/me'))
+          return envelope({
+            id: 10,
+            email: 'admin@example.test',
+            name: 'Admin',
+            role: 'ADMIN',
+            status,
+          });
+        throw new Error(`Unexpected request: ${url}`);
+      });
+      vi.stubGlobal('fetch', fetcher);
+      const auth = createRealAdminAuth(config);
+
+      await expect(auth.getCurrentUser()).resolves.toBeNull();
+      await expect(auth.getAuthorizationHeader?.()).resolves.toBeNull();
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('Admin me TOKEN_EXPIRED 후 refresh를 회전하고 한 번만 재시도한다', async () => {
+    let refreshCalls = 0;
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/admin/auth/refresh')) {
+        refreshCalls += 1;
+        const accessToken = refreshCalls === 1 ? 'first-admin-token' : 'rotated-admin-token';
+        return envelope({ accessToken, expiresIn: 600 });
+      }
+      if (url.endsWith('/api/v1/admin/me')) {
+        const authorization = new Headers(init?.headers).get('authorization');
+        if (authorization === 'Bearer first-admin-token') return serverError(401, 'TOKEN_EXPIRED');
+        return envelope({
+          id: 11,
+          email: 'admin@example.test',
+          name: 'Admin',
+          role: 'SUPER_ADMIN',
+          status: 'ACTIVE',
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    await expect(createRealAdminAuth(config).getCurrentUser()).resolves.toMatchObject({
+      id: '11',
+      role: 'SUPER_ADMIN',
+      status: 'ACTIVE',
+    });
+    const refreshRequests = fetcher.mock.calls.filter(([input]) =>
+      String(input).endsWith('/admin/auth/refresh'),
+    );
+    const meRequests = fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/me'));
+    expect(refreshRequests).toHaveLength(2);
+    expect(meRequests).toHaveLength(2);
+    expect(new Headers(meRequests[0]?.[1]?.headers).get('authorization')).toBe(
+      'Bearer first-admin-token',
+    );
+    expect(new Headers(meRequests[1]?.[1]?.headers).get('authorization')).toBe(
+      'Bearer rotated-admin-token',
+    );
+    expect(refreshRequests.every(([, init]) => init?.credentials === 'include')).toBe(true);
+  });
+
+  it('Admin me 재시도도 만료되면 추가 refresh 없이 세션을 차단한다', async () => {
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/admin/auth/refresh'))
+        return envelope({ accessToken: 'admin-token', expiresIn: 600 });
+      if (url.endsWith('/api/v1/admin/me')) return serverError(401, 'TOKEN_EXPIRED');
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealAdminAuth(config);
+
+    await expect(auth.getCurrentUser()).resolves.toBeNull();
+    await expect(auth.getCurrentUser()).resolves.toBeNull();
+    expect(
+      fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/auth/refresh')),
+    ).toHaveLength(2);
+    expect(
+      fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/me')),
+    ).toHaveLength(2);
+  });
+});
+
 const signupInput: MemberSignupInput = {
   email: ' New@Example.test ',
   password: 'secret123',
@@ -568,6 +778,38 @@ describe('createRealMemberAuth 회원가입과 이메일 인증', () => {
     // 빈 JSON 객체를 application/json으로 보냅니다.
     expect(init?.body).toBe('{}');
     expect(new Headers(init?.headers).get('content-type')).toBe('application/json');
+  });
+
+  it('관리자 로그아웃은 현재 bearer를 보내고 서버 실패여도 로컬 세션을 비웁니다', async () => {
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/admin/auth/refresh'))
+        return envelope({ accessToken: 'logout-admin-token', expiresIn: 600 });
+      if (url.endsWith('/api/v1/admin/me'))
+        return envelope({
+          id: 12,
+          email: 'admin@example.test',
+          name: 'Admin',
+          role: 'ADMIN',
+          status: 'ACTIVE',
+        });
+      if (url.endsWith('/api/v1/admin/auth/logout')) return serverError(500, 'INTERNAL_ERROR');
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealAdminAuth(config);
+    await expect(auth.getCurrentUser()).resolves.toMatchObject({ id: '12' });
+
+    await expect(auth.logout()).rejects.toMatchObject({ serverCode: 'INTERNAL_ERROR' });
+    await expect(auth.getCurrentUser()).resolves.toBeNull();
+    const logoutCall = fetcher.mock.calls.find(([input]) =>
+      String(input).endsWith('/admin/auth/logout'),
+    );
+    expect(new Headers(logoutCall?.[1]?.headers).get('authorization')).toBe(
+      'Bearer logout-admin-token',
+    );
+    expect(logoutCall?.[1]?.credentials).toBe('include');
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
   it('관리자 로그아웃은 2xx 빈 본문(204)을 성공으로 봅니다', async () => {
