@@ -266,6 +266,21 @@ describe('W-09 login form validation', () => {
     expect(authMock.socialLogin).not.toHaveBeenCalled();
   });
 
+  it('centers the Kakao label and uses a 32px icon', () => {
+    renderLoginPage();
+
+    const kakaoButton = screen.getByRole('button', { name: '카카오로 로그인' });
+    const kakaoIcon = kakaoButton.querySelector('svg');
+    const kakaoLabel = kakaoButton.querySelector('span span');
+    const kakaoContent = kakaoButton.querySelector('span');
+
+    expect(kakaoIcon).toHaveAttribute('width', '32');
+    expect(kakaoIcon).toHaveAttribute('height', '32');
+    expect(kakaoIcon).toHaveClass('absolute', 'left-0');
+    expect(kakaoLabel).toHaveClass('w-full', 'text-center');
+    expect(kakaoContent).toHaveClass('relative', 'w-[224px]', 'justify-center');
+  });
+
   it.each([false, true])(
     'sends buyer login through member auth with remember=%s',
     async (remember) => {
