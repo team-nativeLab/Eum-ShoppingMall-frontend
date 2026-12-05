@@ -13,7 +13,6 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { getWebAuthApiConfig } from '@/lib/auth-api-config';
 import { getMemberAuth } from '@/lib/member-auth';
 import { consumeKakaoOAuthTransaction, startSocialOAuth } from '@/features/auth/kakao-oauth';
 import { DividerTitle } from './mypage-ui';
@@ -93,7 +92,7 @@ function SocialAccountsSectionContent({ memberId }: { memberId: string }) {
   );
   const selected = selection?.memberId === memberId ? selection.account : null;
   const actionError = actionFailure?.memberId === memberId ? actionFailure.message : '';
-  const realMode = getWebAuthApiConfig().mode === 'real';
+  const realMode = true;
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -107,7 +106,6 @@ function SocialAccountsSectionContent({ memberId }: { memberId: string }) {
 
   async function linkSocialAccount(provider: SocialAuthProvider) {
     if (linkAttemptLockRef.current) return;
-    if (getWebAuthApiConfig().mode !== 'real') return;
     const providerName = provider === 'google' ? 'Google' : '카카오';
     const enabled =
       process.env.NEXT_PUBLIC_OAUTH_CALLBACK_SECURITY_READY === 'true' &&
@@ -217,7 +215,6 @@ function SocialAccountsSectionContent({ memberId }: { memberId: string }) {
           }
         }
         void startSocialOAuth({
-          mode: 'real',
           provider,
           clientId,
           redirectUri: `${redirectOrigin}/auth/callback/${provider}`,

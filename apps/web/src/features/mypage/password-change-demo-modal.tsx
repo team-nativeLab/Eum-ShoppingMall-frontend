@@ -10,11 +10,9 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 export function PasswordChangeDemoModal({
   isOpen,
   onClose,
-  isRealMode,
 }: {
   isOpen: boolean;
   onClose: () => void;
-  isRealMode: boolean;
 }) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -53,55 +51,43 @@ export function PasswordChangeDemoModal({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitLock.current) return;
-    const nextNewPasswordError = isRealMode
-      ? /^[\x21-\x7e]{8,64}$/.test(newPassword)
-        ? ''
-        : '새 비밀번호는 공백 없이 영문·숫자·기호로 8~64자 입력해 주세요.'
-      : newPassword.length < 8
-        ? '새 비밀번호는 8자 이상 입력해 주세요.'
-        : '';
+    const nextNewPasswordError = /^[\x21-\x7e]{8,64}$/.test(newPassword)
+      ? ''
+      : '새 비밀번호는 공백 없이 영문·숫자·기호로 8~64자 입력해 주세요.';
     const nextConfirmationError =
       newPassword !== confirmation ? '새 비밀번호와 확인 내용이 일치하지 않습니다.' : '';
-    const nextCurrentPasswordError =
-      isRealMode && currentPassword.length === 0 ? '현재 비밀번호를 입력해 주세요.' : '';
+    const nextCurrentPasswordError = currentPassword.length === 0 ? '현재 비밀번호를 입력해 주세요.' : '';
     setNewPasswordError(nextNewPasswordError);
     setCurrentPasswordError(nextCurrentPasswordError);
     setConfirmationError(nextConfirmationError);
     setRequestError('');
     if (nextNewPasswordError || nextConfirmationError || nextCurrentPasswordError) return;
 
-    if (isRealMode) {
-      submitLock.current = true;
-      setIsSubmitting(true);
-      const activeRequest = ++requestRevision.current;
-      try {
-        const auth = await getMemberAuth();
-        if (!auth.changePassword) throw new Error('비밀번호 변경 API를 사용할 수 없습니다.');
-        await auth.changePassword({ currentPassword, newPassword });
-        if (activeRequest !== requestRevision.current) return;
-        setCurrentPassword('');
-        setNewPassword('');
-        setConfirmation('');
-        setMessage('비밀번호를 변경했습니다.');
-      } catch (error: unknown) {
-        if (activeRequest !== requestRevision.current) return;
-        setRequestError(
-          error instanceof ApiError && error.serverCode === 'CAPTCHA_REQUIRED'
-            ? '추가 자동화 방지 확인이 필요합니다. 현재 화면에서는 확인을 진행할 수 없습니다.'
-            : '비밀번호를 변경하지 못했습니다. 현재 비밀번호와 새 비밀번호를 확인해 주세요.',
-        );
-      } finally {
-        if (activeRequest === requestRevision.current) {
-          submitLock.current = false;
-          setIsSubmitting(false);
-        }
+    submitLock.current = true;
+    setIsSubmitting(true);
+    const activeRequest = ++requestRevision.current;
+    try {
+      const auth = await getMemberAuth();
+      if (!auth.changePassword) throw new Error('비밀번호 변경 API를 사용할 수 없습니다.');
+      await auth.changePassword({ currentPassword, newPassword });
+      if (activeRequest !== requestRevision.current) return;
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmation('');
+      setMessage('비밀번호를 변경했습니다.');
+    } catch (error: unknown) {
+      if (activeRequest !== requestRevision.current) return;
+      setRequestError(
+        error instanceof ApiError && error.serverCode === 'CAPTCHA_REQUIRED'
+          ? '추가 자동화 방지 확인이 필요합니다. 현재 화면에서는 확인을 진행할 수 없습니다.'
+          : '비밀번호를 변경하지 못했습니다. 현재 비밀번호와 새 비밀번호를 확인해 주세요.',
+      );
+    } finally {
+      if (activeRequest === requestRevision.current) {
+        submitLock.current = false;
+        setIsSubmitting(false);
       }
-      return;
     }
-
-    setNewPassword('');
-    setConfirmation('');
-    setMessage('데모 입력을 확인했습니다. 실제 인증이나 비밀번호 변경은 진행되지 않았습니다.');
   }
 
   return (
@@ -109,17 +95,13 @@ export function PasswordChangeDemoModal({
       isOpen={isOpen}
       onClose={closeModal}
       title="비밀번호 변경"
-      description={
-        isRealMode
-          ? '현재 비밀번호를 확인한 뒤 새 비밀번호로 변경합니다.'
-          : '데모 화면입니다. 입력한 비밀번호는 저장하지 않으며 실제 변경은 진행되지 않습니다.'
-      }
+      description="현재 비밀번호를 확인한 뒤 새 비밀번호로 변경합니다."
       actions={
         message ? (
           <Button onClick={closeModal}>확인</Button>
         ) : (
           <Button type="submit" form="password-change-demo-form" disabled={isSubmitting}>
-            {isSubmitting ? '변경 중…' : isRealMode ? '비밀번호 변경' : '데모 확인'}
+            {isSubmitting ? '변경 중…' : '비밀번호 변경'}
           </Button>
         )
       }
@@ -130,8 +112,7 @@ export function PasswordChangeDemoModal({
         </p>
       ) : (
         <form id="password-change-demo-form" onSubmit={handleSubmit} className="mt-20 space-y-12">
-          {isRealMode ? (
-            <TextField
+          <TextField
               label="현재 비밀번호"
               type="password"
               autoComplete="current-password"
@@ -144,7 +125,6 @@ export function PasswordChangeDemoModal({
               errorMessage={currentPasswordError || undefined}
               required
             />
-          ) : null}
           <TextField
             label="새 비밀번호"
             type="password"
@@ -157,11 +137,7 @@ export function PasswordChangeDemoModal({
             }}
             errorMessage={newPasswordError || undefined}
             helperText={
-              !newPasswordError
-                ? isRealMode
-                  ? '공백 없이 영문·숫자·기호로 8~64자 입력해 주세요.'
-                  : '8자 이상 입력해 주세요.'
-                : undefined
+              !newPasswordError ? '공백 없이 영문·숫자·기호로 8~64자 입력해 주세요.' : undefined
             }
             required
           />

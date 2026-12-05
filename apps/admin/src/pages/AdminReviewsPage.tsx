@@ -11,13 +11,11 @@ import {
   formatAdminDateTime,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
-import { getAdminApiConfig } from '@/lib/api-config';
 import { getAdminMutationErrorMessage } from '@/lib/admin-api-message';
 
 /** 상품 리뷰 공개 여부와 공개 답변·내부 메모를 관리합니다. */
 export function AdminReviewsPage() {
   const queryClient = useQueryClient();
-  const isRealMode = getAdminApiConfig().mode === 'real';
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState('');
   const [reply, setReply] = useState<string | null>(null);
@@ -32,11 +30,6 @@ export function AdminReviewsPage() {
         { page, pageSize: 20, sort: 'id,DESC' },
         { signal },
       ),
-  });
-  const productsQuery = useQuery({
-    queryKey: ['admin', 'products', 'review-labels'],
-    queryFn: async ({ signal }) => (await getShopApi()).products.adminList({ signal }),
-    enabled: !isRealMode,
   });
   const reviews = reviewsQuery.data?.items ?? [];
   const active = reviews.find((review) => review.id === selectedId) ?? reviews[0];
@@ -62,14 +55,13 @@ export function AdminReviewsPage() {
       setVisible(null);
     }
   }, [active, selectedId]);
-  if (reviewsQuery.isPending || (!isRealMode && productsQuery.isPending))
+  if (reviewsQuery.isPending)
     return <AdminLoading label="상품 리뷰를 불러오고 있습니다." />;
-  if (reviewsQuery.isError || (!isRealMode && productsQuery.isError))
+  if (reviewsQuery.isError)
     return (
       <AdminError
         onRetry={() => {
           void reviewsQuery.refetch();
-          if (!isRealMode) void productsQuery.refetch();
         }}
       />
     );
@@ -77,9 +69,7 @@ export function AdminReviewsPage() {
   const activeMemo = memo ?? active?.adminMemo ?? '';
   const activeVisibility = visible ?? active?.isVisible ?? true;
   const productName = (review: (typeof reviews)[number]) =>
-    review.productName ??
-    productsQuery.data?.find((product) => product.id === review.productId)?.name ??
-    '상품 정보 없음';
+    review.productName ?? '상품 정보 없음';
   const save = async () => {
     if (!active || isSaving) return;
     setIsSaving(true);
@@ -100,11 +90,7 @@ export function AdminReviewsPage() {
       setReply(null);
       setMemo(null);
       setVisible(null);
-      setMessage(
-        isRealMode
-          ? '서버 API에 리뷰 공개 여부와 답변을 저장했습니다.'
-          : '리뷰 노출과 답변을 목 API에 저장했습니다. 공개 답변은 Web 리뷰 목록에 반영됩니다.',
-      );
+      setMessage('서버 API에 리뷰 공개 여부와 답변을 저장했습니다.');
     } catch (error) {
       setMessage(getAdminMutationErrorMessage(error, '리뷰', '저장'));
     } finally {
@@ -118,9 +104,7 @@ export function AdminReviewsPage() {
         description={`전체 ${(reviewsQuery.data?.totalCount ?? 0).toLocaleString('ko-KR')}건`}
       />
       <AdminNotice tone="warning" className="mb-16">
-        {isRealMode
-          ? '공개 여부는 서버의 visible 필드에 저장됩니다. 리뷰 답변과 내부 메모는 계약된 관리자 필드에 각각 저장됩니다.'
-          : '숨김 처리된 리뷰는 Web 상세와 리뷰 목록에서 제외됩니다. 공개 답변과 내부 메모는 별도로 저장됩니다.'}
+        공개 여부는 서버의 visible 필드에 저장됩니다. 리뷰 답변과 내부 메모는 계약된 관리자 필드에 각각 저장됩니다.
       </AdminNotice>
       <div className="grid items-start gap-16 xl:grid-cols-[minmax(360px,1fr)_minmax(420px,1.2fr)]">
         <div>

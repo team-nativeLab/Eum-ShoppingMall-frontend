@@ -14,7 +14,8 @@ export interface SocialOAuthTransaction {
 export type KakaoOAuthTransaction = SocialOAuthTransaction;
 
 export interface StartKakaoOAuthInput {
-  mode: 'mock' | 'real';
+  /** Legacy callers may supply this field; it never selects a mock OAuth flow. */
+  mode?: 'mock' | 'real';
   provider?: 'google' | 'kakao';
   clientId?: string;
   redirectUri?: string;
@@ -65,7 +66,6 @@ function validateRedirectUri(redirectUri: string, provider: 'google' | 'kakao'):
 export async function startSocialOAuth(input: StartKakaoOAuthInput): Promise<string> {
   const provider = input.provider ?? 'kakao';
   const providerName = provider === 'google' ? 'Google' : '카카오';
-  if (input.mode !== 'real') throw new Error('목 데모에서는 외부 로그인을 사용할 수 없습니다.');
   if (typeof window === 'undefined')
     throw new Error(`브라우저에서 ${providerName} 로그인을 시작해 주세요.`);
 

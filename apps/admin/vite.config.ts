@@ -5,8 +5,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
 
 /**
- * 운영 빌드 시점에 API 설정을 검증하는 함수. 런타임(src/lib/api-config.ts)과 같은 resolveApiConfig를 씁니다.
- * 모드 미지정, opt-in 없는 mock, real인데 baseUrl 없음이면 빌드를 실패시킵니다.
+ * 빌드 시점에 실제 API origin 설정을 검증합니다.
  * --mode staging 등 어떤 모드로 빌드하든 검사합니다. 운영 여부는 런타임 import.meta.env.PROD와 같은 기준(NODE_ENV,
  * vite build 기본값 production)으로 정합니다.
  */
@@ -16,10 +15,7 @@ function assertBuildApiConfig(viteMode: string): void {
   const readEnv = (envName: string) => process.env[envName] ?? fileEnv[envName];
   const isProduction = (process.env.NODE_ENV ?? 'production') === 'production';
   const apiConfig = assertBuildApiEnv({
-    mode: readEnv('VITE_API_MODE'),
     baseUrl: readEnv('VITE_API_BASE_URL'),
-    mockScenario: readEnv('VITE_MOCK_SCENARIO'),
-    allowMockInProduction: readEnv('VITE_ALLOW_MOCK_IN_PRODUCTION'),
     isProduction,
   });
   const isVercelBuild = process.env.VERCEL !== undefined || process.env.VERCEL_ENV !== undefined;
@@ -31,16 +27,7 @@ function assertBuildApiConfig(viteMode: string): void {
         'Vercel 빌드는 VERCEL_ENV=preview 또는 production 식별이 필요합니다.',
       );
     }
-    if (
-      isVercelProductionBuild &&
-      apiConfig.mode === 'mock' &&
-      !apiConfig.isMockAllowedInProduction
-    ) {
-      throw new ApiConfigError(
-        'Vercel Production mock 빌드에는 VITE_ALLOW_MOCK_IN_PRODUCTION=true가 필요합니다.',
-      );
-    }
-    if (isVercelProductionBuild && apiConfig.mode === 'real') {
+    if (isVercelProductionBuild) {
       const apiUrl = new URL(apiConfig.baseUrl);
       const apiHostname = apiUrl.hostname.toLowerCase().replace(/\.+$/, '');
       if (apiHostname === 'invalid' || apiHostname.endsWith('.invalid')) {
@@ -50,12 +37,12 @@ function assertBuildApiConfig(viteMode: string): void {
       }
       if (apiUrl.protocol !== 'https:') {
         throw new ApiConfigError(
-          'Vercel Production real 모드의 VITE_API_BASE_URL은 https 주소여야 합니다.',
+          'Vercel Production의 VITE_API_BASE_URL은 https 주소여야 합니다.',
         );
       }
     }
   }
-  console.info(`[api-config] admin 빌드(${viteMode}) API 모드: ${apiConfig.mode}`);
+  console.info(`[api-config] admin 빌드(${viteMode}) API origin 검증 완료`);
 }
 
 // admin SPA 설정. Tailwind v4는 Vite 플러그인으로 처리하고, "@/"는 src를 가리킵니다(tsconfig paths와 같음).

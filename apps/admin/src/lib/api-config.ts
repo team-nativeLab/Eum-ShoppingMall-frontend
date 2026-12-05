@@ -8,10 +8,7 @@ let cachedApiConfig: ApiConfig | null = null;
  */
 export function getAdminApiConfig(): ApiConfig {
   cachedApiConfig ??= resolveApiConfig({
-    mode: import.meta.env.VITE_API_MODE,
     baseUrl: import.meta.env.VITE_API_BASE_URL,
-    mockScenario: import.meta.env.VITE_MOCK_SCENARIO,
-    allowMockInProduction: import.meta.env.VITE_ALLOW_MOCK_IN_PRODUCTION,
     isProduction: import.meta.env.PROD,
   });
   return cachedApiConfig;

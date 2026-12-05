@@ -11,23 +11,20 @@ import {
   AdminEmpty,
   AdminError,
   AdminLoading,
-  AdminNotice,
   AdminPageHeader,
   AdminPanel,
   AdminSelect,
 } from '@/components/AdminUI';
-import { getAdminApiConfig } from '@/lib/api-config';
 import { getShopApi } from '@/lib/shop-api';
 
 const supplierQueryKey = queryKeys.suppliers.adminList;
-// 발주 기한 검증 범위와 기본값. 목 API 계약(정수 1~14, 기본 2)과 같은 값입니다.
+// 발주 기한 입력은 UI 검증용으로만 남아 있으며 실제 공급처 API에는 저장하지 않습니다.
 const ORDER_DEADLINE_MIN_DAYS = 1;
 const ORDER_DEADLINE_MAX_DAYS = 14;
 const DEFAULT_ORDER_DEADLINE_DAYS = 2;
 const ORDER_DEADLINE_ERROR_MESSAGE = `발주 기한은 ${ORDER_DEADLINE_MIN_DAYS}~${ORDER_DEADLINE_MAX_DAYS}일 사이의 정수(일)로 입력해 주세요.`;
 const REAL_MODE_SETTINGS_NOTICE =
-  '발주 기한과 자동 발주 설정은 목 모드에서만 쓸 수 있으며, 서버 연결 후 저장됩니다.';
-const MOCK_DATA_NOTICE = '목 데이터입니다. 자동 발송은 하지 않습니다.';
+  '발주 기한과 자동 발주 설정은 서버 API에서 지원하지 않아 저장되지 않습니다.';
 
 /** 문자열 그대로 편집하는 발주처 필드. 수신 방식·기한·자동 발주는 전용 핸들러로 바꿉니다. */
 type SupplierTextFieldKey =
@@ -99,9 +96,9 @@ function getOrderDeadlineErrorMessage(orderDeadlineDraft: string): string | unde
 /**
  * 저장 본문을 만듭니다. real 모드에서는 설정 필드를 숨기므로 본문에도 새 필드를 넣지 않습니다.
  */
-function buildSupplierInput(draft: SupplierDraft, isRealMode: boolean): SupplierInputResult {
+function buildSupplierInput(draft: SupplierDraft): SupplierInputResult {
   const { orderDeadlineDraft, autoOrderEnabled, ...supplierFields } = draft;
-  if (isRealMode) return { ok: true, input: supplierFields };
+  return { ok: true, input: supplierFields };
 
   const orderDeadlineDays = parseOrderDeadlineDays(orderDeadlineDraft);
   if (orderDeadlineDays === null) return { ok: false };
@@ -122,7 +119,6 @@ function createDraftHandlers(
 }
 
 export function AdminSuppliersPage() {
-  const isRealMode = getAdminApiConfig().mode === 'real';
   const queryClient = useQueryClient();
   const suppliersQuery = useQuery({
     queryKey: supplierQueryKey,
@@ -153,7 +149,7 @@ export function AdminSuppliersPage() {
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isCreating) return;
-    const result = buildSupplierInput(createDraft, isRealMode);
+    const result = buildSupplierInput(createDraft);
     if (!result.ok) return;
     setIsCreating(true);
     setMessage('');
@@ -171,7 +167,7 @@ export function AdminSuppliersPage() {
   const handleUpdate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!editDraft || isUpdating) return;
-    const result = buildSupplierInput(editDraft, isRealMode);
+    const result = buildSupplierInput(editDraft);
     if (!result.ok) return;
     setIsUpdating(true);
     setEditMessage('');
@@ -222,43 +218,9 @@ export function AdminSuppliersPage() {
       />
     </label>
   );
-  const renderOrderSettingsFields = (
-    draft: SupplierDraft,
-    handlers: SupplierDraftHandlers,
-    disabled: boolean,
-  ) =>
-    isRealMode ? (
-      <p className="text-caption text-text-3 md:col-span-2">{REAL_MODE_SETTINGS_NOTICE}</p>
-    ) : (
-      <>
-        <div className="grid content-start gap-4">
-          <TextField
-            label="발주 기한 일수"
-            inputMode="numeric"
-            autoComplete="off"
-            disabled={disabled}
-            value={draft.orderDeadlineDraft}
-            errorMessage={getOrderDeadlineErrorMessage(draft.orderDeadlineDraft)}
-            onChange={(event) => handlers.updateOrderDeadlineDraft(event.target.value)}
-          />
-          <p className="text-caption text-text-3">
-            발주 후 이 기간 동안 쌓인 주문을 한 번에 묶어 발주합니다.
-          </p>
-        </div>
-        <div className="grid content-start gap-4">
-          <Checkbox
-            checked={draft.autoOrderEnabled}
-            disabled={disabled}
-            onChange={(event) => handlers.updateAutoOrderEnabled(event.target.checked)}
-          >
-            자동 발주 사용
-          </Checkbox>
-          <p className="text-caption text-text-3">
-            수집 기간이 끝나면 자동 발주 대상으로 표시합니다.
-          </p>
-        </div>
-      </>
-    );
+  const renderOrderSettingsFields = () => (
+    <p className="text-caption text-text-3 md:col-span-2">{REAL_MODE_SETTINGS_NOTICE}</p>
+  );
   const renderSupplierFields = (
     draft: SupplierDraft,
     handlers: SupplierDraftHandlers,
@@ -289,7 +251,7 @@ export function AdminSuppliersPage() {
       {draft.orderChannel === 'email'
         ? field(draft, handlers, '주문 수신 이메일', 'orderEmail', 'email', true, disabled)
         : field(draft, handlers, '주문 수신 팩스 번호', 'orderFax', 'tel', true, disabled)}
-      {renderOrderSettingsFields(draft, handlers, disabled)}
+      {renderOrderSettingsFields()}
       {field(draft, handlers, '주소', 'address', 'text', false, disabled)}
       {field(draft, handlers, '메모', 'memo', 'text', false, disabled)}
     </div>
@@ -404,7 +366,6 @@ export function AdminSuppliersPage() {
         title="발주처 관리"
         description="상품 발주처와 주문 정보 수신 방식을 관리합니다."
       />
-      {isRealMode ? null : <AdminNotice tone="info">{MOCK_DATA_NOTICE}</AdminNotice>}
       {listContent}
       <Modal
         isOpen={editDraft !== null}

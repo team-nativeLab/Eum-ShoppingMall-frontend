@@ -11,10 +11,7 @@ function createConfiguredRealApi() {
   }
 
   const config = resolveApiConfig({
-    mode: 'real',
     baseUrl: apiBaseUrl,
-    mockScenario: undefined,
-    allowMockInProduction: undefined,
     isProduction: false,
   });
 

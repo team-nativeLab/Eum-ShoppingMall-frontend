@@ -36,19 +36,15 @@ import {
   type UnconfirmedOrderState,
   type UnknownOrderAnswer,
 } from '@/features/checkout/order-idempotency-storage';
-import { getWebApiConfig } from '@/lib/api-config';
 import { getShopApi } from '@/lib/shop-api';
 import { MyPageActionLink } from './mypage-shell';
 import { formatMyPageDate, formatMyPagePrice, type MyPageData } from './mypage-data';
 import {
   dateInputValue,
   getTrackingProgressIndex,
-  isCouponExpired,
-  shouldShowPresentationRows,
   subtractMonthsClamped,
 } from './mypage-utils';
 import { DateRangeFilter, DividerTitle, StatusBadge, TabBar } from './mypage-ui';
-import { ORDER_LAYOUT_SAMPLE } from './mypage-presentation-fixtures';
 
 type OrderTab = OrderStatus | 'all';
 
@@ -84,7 +80,6 @@ const ORDER_STAGE_ORDER: OrderStatus[] = [
 
 export function DashboardSummary({
   member,
-  coupons,
   wishlistCount,
   recentCount,
 }: {
@@ -93,18 +88,7 @@ export function DashboardSummary({
   wishlistCount: number;
   recentCount: number;
 }) {
-  const today = dateInputValue(new Date());
-  const isRealMode = getWebApiConfig().mode === 'real';
-  const availableCouponCount = coupons.filter(
-    (coupon) => !coupon.isUsed && !isCouponExpired(coupon, today),
-  ).length;
   const stats = [
-    ...(!isRealMode
-      ? [{ label: '쿠폰', value: availableCouponCount, href: '/mypage/coupons' }]
-      : []),
-    ...(!isRealMode && member.pointBalance !== undefined
-      ? [{ label: '적립금', value: member.pointBalance, href: '/mypage/points' }]
-      : []),
     { label: '찜', value: wishlistCount, href: '/mypage/wishlist' },
     { label: '최근 본', value: recentCount, href: '/mypage/recent' },
   ];
@@ -149,31 +133,27 @@ export function DashboardView({
 }: {
   data: MyPageData & { member: NonNullable<MyPageData['member']> };
 }) {
-  const isRealMode = getWebApiConfig().mode === 'real';
   const buyerOrderPage = data.buyerOrders;
   const buyerOrders = Array.isArray(buyerOrderPage)
     ? buyerOrderPage
     : (buyerOrderPage?.items ?? []);
   const orderProgress = ORDER_STAGE_ORDER.map((status) => ({
     status,
-    count: isRealMode
-      ? buyerOrders.filter((order) => {
+    count: buyerOrders.filter((order) => {
           if (status === 'paymentPending')
             return ['PENDING', 'PAYMENT_PROCESSING', 'WAITING_DEPOSIT'].includes(order.status);
           if (status === 'paid') return order.status === 'PAID';
           if (status === 'preparing') return order.status === 'PREPARING';
           if (status === 'shipping') return order.status === 'SHIPPED';
           return order.status === 'DELIVERED';
-        }).length
-      : data.orders.filter((order) => order.status === status).length,
+        }).length,
   }));
   return (
     <div className="space-y-24 lg:space-y-32">
       <OrderNoticeBanner />
       <section className="rounded-12 border border-line px-16 py-20 lg:px-32 lg:py-28">
         <h2 className="text-h3">주문 현황</h2>
-        {isRealMode &&
-        !Array.isArray(buyerOrderPage) &&
+        {!Array.isArray(buyerOrderPage) &&
         buyerOrderPage &&
         buyerOrderPage.totalCount > buyerOrders.length ? (
           <p className="mt-8 text-caption text-text-3">
@@ -212,8 +192,7 @@ export function DashboardView({
             전체 보기 <ArrowRight size={16} aria-hidden="true" />
           </Link>
         </div>
-        {isRealMode ? (
-          buyerOrders.length === 0 ? (
+        {buyerOrders.length === 0 ? (
             <EmptyState
               icon={ShoppingBag}
               title="주문 내역이 없습니다."
@@ -249,25 +228,7 @@ export function DashboardView({
                 </li>
               ))}
             </ul>
-          )
-        ) : data.orders.length === 0 ? (
-          <EmptyState
-            icon={ShoppingBag}
-            title="주문 내역이 없습니다."
-            description="상품을 둘러보고 필요한 안전용품을 찾아보세요."
-            action={
-              <MyPageActionLink href="/" variant="primary">
-                상품 보러 가기
-              </MyPageActionLink>
-            }
-          />
-        ) : (
-          <div className="space-y-12">
-            {data.orders.slice(0, 2).map((order) => (
-              <OrderCard key={order.id} order={order} compact />
-            ))}
-          </div>
-        )}
+          )}
       </section>
     </div>
   );
@@ -362,7 +323,7 @@ function TrackingButton({ order }: { order: Order }) {
         <div className="mt-20 rounded-12 bg-surface px-16 py-16">
           <dl className="grid gap-12 sm:grid-cols-3">
             {[
-              ['도착 예정일', '목 데이터에 미제공'],
+              ['도착 예정일', '서버에서 제공하지 않음'],
               ['택배사', order.trackingCarrier || '등록되지 않음'],
               ['송장 번호', order.trackingNumber || '등록되지 않음'],
             ].map(([label, value]) => (
@@ -373,7 +334,7 @@ function TrackingButton({ order }: { order: Order }) {
             ))}
           </dl>
           <p className="mt-12 border-t border-line pt-12 text-caption text-text-2">
-            주문번호 {order.orderNumber} · 배송 정보는 현재 목 데이터에 연결되어 있지 않습니다.
+            주문번호 {order.orderNumber} · 상세 배송 정보는 서버에서 제공하지 않습니다.
           </p>
         </div>
         <ol aria-label="배송 진행 5단계" className="mt-24 grid grid-cols-5 gap-4">
@@ -453,11 +414,6 @@ export function OrdersView({ orders }: { orders: Order[] }) {
   });
   const visibleOrders = dateFilteredOrders.filter((order) => tab === 'all' || order.status === tab);
   const pageOrders = visibleOrders.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const showLayoutSamples =
-    shouldShowPresentationRows(getWebApiConfig().mode) &&
-    appliedRange.start === dateInputValue(subtractMonthsClamped(today, 1)) &&
-    appliedRange.end === dateInputValue(today) &&
-    (tab === 'all' || tab === 'paymentPending' || tab === 'paid');
   const presetRange = (months: number) => {
     const now = new Date();
     setStartDate(dateInputValue(subtractMonthsClamped(now, months)));
@@ -507,7 +463,7 @@ export function OrdersView({ orders }: { orders: Order[] }) {
         label="주문 상태"
         counts={counts}
       />
-      {pageOrders.length === 0 && !showLayoutSamples ? (
+      {pageOrders.length === 0 ? (
         <EmptyState
           icon={ShoppingBag}
           title="주문 내역이 없습니다."
@@ -523,12 +479,6 @@ export function OrdersView({ orders }: { orders: Order[] }) {
           {pageOrders.map((order) => (
             <OrderCard key={order.id} order={order} />
           ))}
-          {showLayoutSamples && (tab === 'all' || tab === 'paymentPending') ? (
-            <OrderLayoutSampleCard status="paymentPending" />
-          ) : null}
-          {showLayoutSamples && (tab === 'all' || tab === 'paid') ? (
-            <OrderLayoutSampleCard status="paid" />
-          ) : null}
         </div>
       )}
       <Pagination
@@ -851,7 +801,7 @@ export function BuyerOrdersView({
     [],
   );
   useEffect(() => {
-    if (!selectedOrder || getWebApiConfig().mode !== 'real') return;
+    if (!selectedOrder) return;
     let active = true;
     void getShopApi()
       .then(async (api) => {
@@ -1115,7 +1065,7 @@ export function BuyerOrdersView({
                 pendingOrderNo !== null ||
                 selectedOrder === null ||
                 unconfirmedCancelOrderNo === selectedOrder.orderNo ||
-                (getWebApiConfig().mode === 'real' &&
+                (true &&
                   (cancelDetail?.orderNo !== selectedOrder.orderNo ||
                     (cancelDetail.refundAccountRequired && !refundAccountVerified)))
               }
@@ -1146,11 +1096,11 @@ export function BuyerOrdersView({
             </p>
             <p>주문 상품: {selectedOrder.orderName}</p>
             <p>이 주문을 취소 요청하시겠습니까?</p>
-            {getWebApiConfig().mode === 'real' &&
+            {true &&
             cancelDetail?.orderNo !== selectedOrder.orderNo ? (
               <p role="status">주문 취소 조건을 확인하고 있습니다.</p>
             ) : null}
-            {getWebApiConfig().mode === 'real' &&
+            {true &&
             cancelDetail?.orderNo === selectedOrder.orderNo &&
             cancelDetail.refundAccountRequired ? (
               <section
@@ -1314,42 +1264,6 @@ export function BuyerOrderDetailView({ order }: { order: BuyerOrderDetail | null
   );
 }
 
-function OrderLayoutSampleCard({ status }: { status: 'paymentPending' | 'paid' }) {
-  return (
-    <article className="rounded-12 border border-line px-16 py-16 lg:px-24 lg:py-20">
-      <div className="flex flex-wrap items-center justify-between gap-8 border-b border-line pb-12">
-        <div className="flex flex-wrap items-center gap-10">
-          <time className="text-label-m">{ORDER_LAYOUT_SAMPLE.date}</time>
-          <span className="text-caption text-text-3">
-            주문번호 {ORDER_LAYOUT_SAMPLE.orderNumber}
-          </span>
-        </div>
-        <span className="text-label-s text-text-2">주문 상세</span>
-      </div>
-      <div className="mt-16 flex flex-col gap-16 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 items-center gap-12">
-          <div aria-hidden="true" className="size-64 shrink-0 rounded-8 bg-surface" />
-          <div className="min-w-0">
-            <StatusBadge {...ORDER_STATUS_META[status]} />
-            <p className="mt-6 truncate text-label-m">{ORDER_LAYOUT_SAMPLE.productName}</p>
-            <p className="mt-4 text-caption text-text-2">
-              {ORDER_LAYOUT_SAMPLE.unitPrice} · {ORDER_LAYOUT_SAMPLE.quantity}
-            </p>
-          </div>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-8 sm:justify-end">
-          <Button size="s" variant="secondary" disabled>
-            주문 취소
-          </Button>
-          <span className="min-w-104 text-right text-price-m">
-            {ORDER_LAYOUT_SAMPLE.totalPrice}
-          </span>
-        </div>
-      </div>
-    </article>
-  );
-}
-
 export function OrderDetailView({ order }: { order?: Order }) {
   const router = useRouter();
   if (!order)
@@ -1454,7 +1368,7 @@ export function OrderDetailView({ order }: { order?: Order }) {
           <p className="text-label-m">총 결제 금액</p>
           <p className="mt-8 text-web-price-xl">{formatMyPagePrice(order.paymentTotal)}</p>
           <p className="mt-12 border-t border-line pt-12 text-body-s text-text-2">
-            결제 수단 정보는 목 데이터에서 제공하지 않습니다.
+            결제 수단 정보는 서버에서 제공하지 않습니다.
           </p>
         </div>
       </section>
@@ -1468,7 +1382,7 @@ export function OrderDetailView({ order }: { order?: Order }) {
             영수증 출력
           </Button>
           <span className="text-caption text-text-3">
-            증빙 서류는 현재 목 데이터에서 제공하지 않습니다.
+            증빙 서류는 서버에서 제공하지 않습니다.
           </span>
         </div>
       </section>

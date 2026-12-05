@@ -1,114 +1,47 @@
-import {
-  ApiConfigError,
-  assertBuildApiEnv,
-  resolveApiConfig,
-  type ApiConfig,
-} from '@eum/api/config';
+import { ApiConfigError, resolveApiConfig, type ApiConfig } from '@eum/api/config';
 
 export interface RawWebAuthApiEnv {
-  authMode: string | undefined;
   authBaseUrl: string | undefined;
-  authAllowMockInProduction: string | undefined;
-  apiMode: string | undefined;
   apiBaseUrl: string | undefined;
-  apiAllowMockInProduction: string | undefined;
-  mockScenario: string | undefined;
   isProduction: boolean;
 }
 
 let cachedAuthApiConfig: ApiConfig | null = null;
 
-export function getEffectiveWebAuthApiMode(
-  authMode: string | undefined,
-  apiMode: string | undefined,
-): string | undefined {
-  const normalizedAuthMode = authMode?.trim();
-  return normalizedAuthMode || apiMode?.trim();
-}
-
-/** 인증 전용 API 설정을 만들며, 인증 모드가 없으면 Web 전체 API 모드를 이어받습니다. */
+/** 구매자 인증은 별도 주소가 있으면 사용하고, 없으면 공용 API origin을 사용합니다. */
 export function resolveWebAuthApiConfig(
   rawEnv: RawWebAuthApiEnv,
   isVercelProduction = false,
 ): ApiConfig {
-  assertProductionBuyerAuthConfig(rawEnv, isVercelProduction);
-  const explicitAuthMode = (rawEnv.authMode ?? '').trim() !== '';
-  const authMode = getEffectiveWebAuthApiMode(rawEnv.authMode, rawEnv.apiMode);
-  const allowMockInProduction = explicitAuthMode
-    ? rawEnv.authAllowMockInProduction
-    : rawEnv.apiAllowMockInProduction;
-
-  const authApiConfig = resolveApiConfig({
-    mode: authMode,
-    baseUrl: rawEnv.authBaseUrl?.trim() || rawEnv.apiBaseUrl,
-    mockScenario: rawEnv.mockScenario,
-    allowMockInProduction,
-    isProduction: rawEnv.isProduction,
-  });
-
-  // Buyer authentication always uses the real adapter, even when the shared
-  // shop API mode resolves to mock. Validate any configured auth origin here.
-  if (authApiConfig.baseUrl.trim()) {
-    assertRealAuthApiBaseUrl(authApiConfig.baseUrl, false);
-  }
-  return authApiConfig;
+  const baseUrl = rawEnv.authBaseUrl?.trim() || rawEnv.apiBaseUrl;
+  assertProductionBuyerAuthConfig(baseUrl, isVercelProduction);
+  const config = resolveApiConfig({ baseUrl, isProduction: rawEnv.isProduction });
+  assertRealAuthApiBaseUrl(config.baseUrl, isVercelProduction);
+  return config;
 }
 
 export function assertBuildWebAuthApiConfig(
   rawEnv: RawWebAuthApiEnv,
   isVercelProductionBuild: boolean,
 ): ApiConfig {
-  assertProductionBuyerAuthConfig(rawEnv, isVercelProductionBuild);
-  const explicitAuthMode = (rawEnv.authMode ?? '').trim() !== '';
-  const effectiveAuthMode = getEffectiveWebAuthApiMode(rawEnv.authMode, rawEnv.apiMode);
-  const authBaseUrl = rawEnv.authBaseUrl?.trim() || rawEnv.apiBaseUrl;
-
-  let authApiConfig: ApiConfig;
-  try {
-    authApiConfig = assertBuildApiEnv({
-      mode: effectiveAuthMode,
-      baseUrl: authBaseUrl,
-      mockScenario: rawEnv.mockScenario,
-      allowMockInProduction: explicitAuthMode
-        ? rawEnv.authAllowMockInProduction
-        : rawEnv.apiAllowMockInProduction,
-      isProduction: true,
-    });
-  } catch (configFailure: unknown) {
-    if (!(configFailure instanceof ApiConfigError)) throw configFailure;
-    const authConfigMessage = configFailure.message
-      .replaceAll('API_MODE', 'NEXT_PUBLIC_AUTH_MODE')
-      .replaceAll('API_BASE_URL', 'NEXT_PUBLIC_AUTH_API_BASE_URL')
-      .replaceAll('ALLOW_MOCK_IN_PRODUCTION', 'NEXT_PUBLIC_AUTH_ALLOW_MOCK_IN_PRODUCTION');
-    throw new ApiConfigError(authConfigMessage);
-  }
-
-  if (authApiConfig.baseUrl.trim()) {
-    assertRealAuthApiBaseUrl(authApiConfig.baseUrl, isVercelProductionBuild);
-  }
-  return authApiConfig;
+  const baseUrl = rawEnv.authBaseUrl?.trim() || rawEnv.apiBaseUrl;
+  assertProductionBuyerAuthConfig(baseUrl, isVercelProductionBuild);
+  const config = resolveApiConfig({ baseUrl, isProduction: true });
+  assertRealAuthApiBaseUrl(config.baseUrl, isVercelProductionBuild);
+  return config;
 }
 
 function assertProductionBuyerAuthConfig(
-  rawEnv: RawWebAuthApiEnv,
+  baseUrl: string | undefined,
   isVercelProduction: boolean,
 ): void {
   if (!isVercelProduction) return;
-
-  if ((rawEnv.authMode ?? '').trim().toLowerCase() !== 'real') {
-    throw new ApiConfigError(
-      'Vercel Production 구매자 인증에는 NEXT_PUBLIC_AUTH_MODE=real 설정이 필요합니다.',
-    );
-  }
-
-  const authBaseUrl = rawEnv.authBaseUrl?.trim() ?? '';
-  if (!authBaseUrl) {
+  if (!(baseUrl ?? '').trim()) {
     throw new ApiConfigError(
       'Vercel Production 구매자 인증에는 NEXT_PUBLIC_AUTH_API_BASE_URL 설정이 필요합니다.',
     );
   }
-
-  assertRealAuthApiBaseUrl(authBaseUrl, true);
+  assertRealAuthApiBaseUrl(baseUrl ?? '', true);
 }
 
 export function assertRealAuthApiBaseUrl(
@@ -124,33 +57,11 @@ export function assertRealAuthApiBaseUrl(
       'NEXT_PUBLIC_AUTH_API_BASE_URL을 올바른 URL로 입력해 주세요. 예: https://api.example.com',
     );
   }
-
   if (parsedApiUrl.protocol !== 'https:') {
     throw new ApiConfigError(
-      '운영 real 인증 API의 NEXT_PUBLIC_AUTH_API_BASE_URL은 HTTPS여야 합니다.',
+      '구매자 인증 API의 NEXT_PUBLIC_AUTH_API_BASE_URL은 HTTPS여야 합니다.',
     );
   }
-
-  const authorityStart = normalizedApiBaseUrl.indexOf('://') + 3;
-  const authority = normalizedApiBaseUrl.slice(authorityStart).split(/[/?#]/, 1)[0] ?? '';
-  const originSuffix = normalizedApiBaseUrl.slice(authorityStart + authority.length);
-  if (
-    parsedApiUrl.username !== '' ||
-    parsedApiUrl.password !== '' ||
-    authority.includes('@') ||
-    (originSuffix !== '' && originSuffix !== '/') ||
-    normalizedApiBaseUrl.includes('\\') ||
-    parsedApiUrl.pathname !== '/' ||
-    parsedApiUrl.search !== '' ||
-    parsedApiUrl.hash !== '' ||
-    normalizedApiBaseUrl.includes('?') ||
-    normalizedApiBaseUrl.includes('#')
-  ) {
-    throw new ApiConfigError(
-      'NEXT_PUBLIC_AUTH_API_BASE_URL에는 사용자정보·경로·query·fragment 없이 origin만 입력해 주세요.',
-    );
-  }
-
   if (
     isVercelProductionBuild &&
     parsedApiUrl.hostname.toLowerCase().replace(/\.+$/, '').endsWith('.invalid')
@@ -161,17 +72,12 @@ export function assertRealAuthApiBaseUrl(
   }
 }
 
-/** Web 로그인·회원가입·OAuth의 API 설정을 반환합니다. */
+/** Web 로그인·회원가입·OAuth의 실 API 설정을 반환합니다. */
 export function getWebAuthApiConfig(): ApiConfig {
   cachedAuthApiConfig ??= resolveWebAuthApiConfig(
     {
-      authMode: process.env.NEXT_PUBLIC_AUTH_MODE,
       authBaseUrl: process.env.NEXT_PUBLIC_AUTH_API_BASE_URL,
-      authAllowMockInProduction: process.env.NEXT_PUBLIC_AUTH_ALLOW_MOCK_IN_PRODUCTION,
-      apiMode: process.env.NEXT_PUBLIC_API_MODE,
       apiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL,
-      apiAllowMockInProduction: process.env.NEXT_PUBLIC_ALLOW_MOCK_IN_PRODUCTION,
-      mockScenario: process.env.NEXT_PUBLIC_MOCK_SCENARIO,
       isProduction: process.env.NODE_ENV === 'production',
     },
     process.env.VERCEL_ENV === 'production',

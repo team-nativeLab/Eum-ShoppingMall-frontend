@@ -6,7 +6,6 @@ import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemberSession } from '@/features/auth/member-session';
-import { getWebApiConfig } from '@/lib/api-config';
 import { PageContainer } from '@/components/page-container';
 import { useEffect, useRef, type ReactNode } from 'react';
 
@@ -110,7 +109,7 @@ export function MyPageShell({
   const router = useRouter();
   const { clearMember, member, status } = useMemberSession();
   const visibleNavigation =
-    getWebApiConfig().mode === 'real'
+    true
       ? MYPAGE_NAV_GROUPS.map((group) => ({
           ...group,
           links: group.links.filter(

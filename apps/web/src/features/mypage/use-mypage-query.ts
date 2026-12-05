@@ -3,7 +3,6 @@ import { queryKeys } from '@eum/api/query-keys';
 import { useQuery } from '@tanstack/react-query';
 import type { ApiProductDetail, Product, ProductDetailItem } from '@eum/api/types';
 import { getShopApi } from '@/lib/shop-api';
-import { getWebApiConfig } from '@/lib/api-config';
 import type { MyPageData, MyPageDataScope } from './mypage-data';
 
 function mapApiProductDetailToProduct(detail: ApiProductDetail): Product {
@@ -130,8 +129,7 @@ export function useMyPageData(
       }
 
       const member = await api.members.getCurrent({ signal });
-      const isRealMode = getWebApiConfig().mode === 'real';
-      if (isRealMode && (scope === 'orders' || scope === 'dashboard')) {
+      if (scope === 'orders' || scope === 'dashboard') {
         if (!api.orders.listBuyerSummaries)
           throw new Error('실제 주문 목록 API를 사용할 수 없습니다.');
         const buyerOrders = await api.orders.listBuyerSummaries(0, { signal });
@@ -149,7 +147,7 @@ export function useMyPageData(
           loadWarnings: [],
         };
       }
-      if (isRealMode && scope === 'order-detail' && orderNo) {
+      if (scope === 'order-detail' && orderNo) {
         if (!api.orders.getBuyerDetail) throw new Error('실제 주문 상세 API를 사용할 수 없습니다.');
         const buyerOrderDetail = await api.orders.getBuyerDetail(orderNo, { signal });
         return {
@@ -168,7 +166,7 @@ export function useMyPageData(
         };
       }
 
-      if (isRealMode && scope === 'claims') {
+      if (scope === 'claims') {
         if (!api.claims.listBuyerPage) throw new Error('실제 신청 목록 API를 사용할 수 없습니다.');
         const [claimsPage, orders] = await Promise.all([
           api.claims.listBuyerPage(0, 20, { signal }),
@@ -188,7 +186,7 @@ export function useMyPageData(
           loadWarnings: [],
         };
       }
-      if (isRealMode && scope === 'claim-new') {
+      if (scope === 'claim-new') {
         if (!api.orders.listBuyerDetailsPage)
           throw new Error('실제 주문 페이지 API를 사용할 수 없습니다.');
         const [buyerOrderPage, addresses] = await Promise.all([
@@ -209,7 +207,7 @@ export function useMyPageData(
           loadWarnings: [],
         };
       }
-      if (isRealMode && scope === 'coupons') {
+      if (scope === 'coupons') {
         const [coupons, couponOffers] = await Promise.all([
           api.coupons.historyList({ signal }),
           api.coupons.availableList({ signal }),
@@ -227,7 +225,7 @@ export function useMyPageData(
           loadWarnings: [],
         };
       }
-      if (isRealMode && scope === 'points') {
+      if (scope === 'points') {
         if (!api.points.listBuyerPage)
           throw new Error('실제 적립금 페이지 API를 사용할 수 없습니다.');
         const [pointsPage, pointsBalance] = await Promise.all([
@@ -250,35 +248,15 @@ export function useMyPageData(
         };
       }
 
-      const needsOrders =
-        (!isRealMode && scope === 'dashboard') ||
-        scope === 'orders' ||
-        scope === 'order-detail' ||
-        (!isRealMode && (scope === 'claims' || scope === 'claim-new'));
-      const needsClaims = !isRealMode && scope === 'claims';
-      const needsCoupons = !isRealMode && (scope === 'dashboard' || scope === 'coupons');
-      const needsPoints = !isRealMode && scope === 'points' && member.pointBalance !== undefined;
-      const needsAddresses = scope === 'addresses' || scope === 'claim-new';
-      const [orders, claims, coupons, points, addresses] = await Promise.all([
-        needsOrders ? api.orders.listByMember(member.id, { signal }) : Promise.resolve([]),
-        needsClaims ? api.claims.listByMember(member.id, { signal }) : Promise.resolve([]),
-        needsCoupons
-          ? scope === 'coupons'
-            ? api.coupons.historyList({ signal })
-            : api.coupons.list({ signal })
-          : Promise.resolve([]),
-        needsPoints ? api.points.list({ signal }) : Promise.resolve([]),
-        needsAddresses ? api.addresses.list({ signal }) : Promise.resolve([]),
-      ]);
-      const couponOffers = scope === 'coupons' ? await api.coupons.availableList({ signal }) : [];
+      const addresses = scope === 'addresses' ? await api.addresses.list({ signal }) : [];
 
       return {
         member,
-        orders,
-        claims,
-        coupons,
-        couponOffers,
-        points,
+        orders: [],
+        claims: [],
+        coupons: [],
+        couponOffers: [],
+        points: [],
         addresses,
         products: [],
         unavailableProductIds: [],

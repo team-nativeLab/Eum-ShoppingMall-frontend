@@ -9,7 +9,6 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { AdminLegalDocument, ShippingPolicy } from '@eum/api/types';
 import { getShopApi } from '@/lib/shop-api';
-import { getWebApiConfig } from '@/lib/api-config';
 
 type LegalDocument = 'terms' | 'privacy' | 'guide' | 'shipping';
 type PolicyDocument = Extract<LegalDocument, 'terms' | 'privacy'>;
@@ -689,7 +688,6 @@ function PrivacyContactCard() {
 
 function GuideOrShippingPage({ document }: { document: GuideDocument }) {
   const content = GUIDE_DOCUMENTS[document];
-  const isRealMode = getWebApiConfig().mode === 'real';
   const publicDocumentQuery = useQuery({
     queryKey: ['legal-document', document],
     queryFn: async ({ signal }) =>
@@ -702,9 +700,9 @@ function GuideOrShippingPage({ document }: { document: GuideDocument }) {
       if (!api.shippingPolicy) throw new Error('배송비 정책 API를 사용할 수 없습니다.');
       return api.shippingPolicy.get({ signal });
     },
-    enabled: document === 'shipping' && isRealMode,
+    enabled: document === 'shipping',
   });
-  if (publicDocumentQuery.data && document === 'shipping' && isRealMode) {
+  if (publicDocumentQuery.data && document === 'shipping') {
     return (
       <>
         <PublishedLegalDocument document={publicDocumentQuery.data} />
@@ -720,7 +718,7 @@ function GuideOrShippingPage({ document }: { document: GuideDocument }) {
   if (publicDocumentQuery.data)
     return <PublishedLegalDocument document={publicDocumentQuery.data} />;
 
-  if (document === 'shipping' && isRealMode) {
+  if (document === 'shipping') {
     const policy = shippingPolicyQuery.data;
     return (
       <PageContainer className="px-16 pt-24 pb-64 sm:px-20 lg:pt-40 lg:pb-80">

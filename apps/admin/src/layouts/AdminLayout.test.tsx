@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMockUnifiedAuth } from '@eum/api/unified-auth';
+import { createMockUnifiedAuth } from '@eum/api/testing/mock-unified-auth';
 import { getBrowserStore } from '@eum/api/auth';
 import { render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';

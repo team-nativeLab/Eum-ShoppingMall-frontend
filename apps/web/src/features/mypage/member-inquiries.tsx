@@ -181,7 +181,7 @@ function InquiryListRow({ inquiry }: { inquiry: Inquiry }) {
   );
 }
 
-/** W-31 상세는 세션 회원의 mock 조회 결과에서만 찾고 본문을 텍스트 노드로 렌더링합니다. */
+/** W-31 상세는 문의 상세 API를 우선 조회하고, 미지원이면 세션 회원의 문의 목록에서 찾습니다. */
 export function MemberInquiryDetailPage({ inquiryId }: { inquiryId: string }) {
   const { member, status } = useMemberSession();
   const inquiryQuery = useQuery({

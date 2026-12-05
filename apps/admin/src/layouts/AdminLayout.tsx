@@ -42,7 +42,7 @@ export function AdminLayout() {
         <div className="mx-auto max-w-440 pt-120">
           <AdminError
             title="로그인 상태를 확인할 수 없습니다"
-            description="실제 인증 API가 연결되지 않았거나 설정을 확인할 수 없습니다. 데모 모드로 다시 시도해 주세요."
+            description="관리자 인증 API에 연결할 수 없거나 설정을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요."
             onRetry={() => void currentAdminQuery.refetch()}
           />
         </div>

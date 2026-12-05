@@ -17,7 +17,6 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useMemo, useState, type ReactNode } from 'react';
 import { PageContainer } from '@/components/page-container';
-import { getWebApiConfig } from '@/lib/api-config';
 import { getScrollBehavior, usePrefersReducedMotion } from '@/lib/use-media-query';
 import { getCategoryHref } from './category-href';
 import { buildBrandSelectionHref, getBrandFilterValues } from './product-navigation';
@@ -187,7 +186,7 @@ export function ProductListingView({
     shouldKeepPreviousData: true,
   });
   const visibleSortOptions = SORT_OPTIONS.filter((sortOption) =>
-    getWebApiConfig().mode === 'real'
+    true
       ? sortOption.value !== 'ratingDesc'
       : sortOption.value !== 'popular',
   );

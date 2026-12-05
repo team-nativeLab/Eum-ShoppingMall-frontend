@@ -11,7 +11,6 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useCartActions, useCartStatus } from '@/features/cart/cart-context';
 import { useMemberSession } from '@/features/auth/member-session';
-import { getWebApiConfig } from '@/lib/api-config';
 import { useLocalCollections } from './local-collections-context';
 import { ProductImage } from './product-image';
 import { ProductRatingStars } from './product-rating-stars';
@@ -104,7 +103,7 @@ function FullProductCard({
       router.push(productHref);
       return;
     }
-    if (getWebApiConfig().mode === 'real') {
+    {
       if (memberStatus === 'loading') return;
       if (!member) {
         router.push(`/login?redirect=${encodeURIComponent(productHref)}`);

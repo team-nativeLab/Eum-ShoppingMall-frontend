@@ -25,7 +25,6 @@ import {
   AdminSelect,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
-import { getAdminApiConfig } from '@/lib/api-config';
 
 interface CategoryTreeNode {
   category: Category;
@@ -224,8 +223,6 @@ async function loadCategories(signal: AbortSignal): Promise<Category[]> {
 
 /** Admin API를 통해 카테고리와 정렬 순서를 관리합니다. */
 export function AdminCategoriesPage() {
-  const isRealMode = getAdminApiConfig().mode === 'real';
-  const persistenceTargetLabel = isRealMode ? '서버 API' : '목 API';
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [expandedCategoryIds, setExpandedCategoryIds] = useState<ReadonlySet<string> | null>(null);
   const [categoryDrafts, setCategoryDrafts] = useState<
@@ -362,11 +359,11 @@ export function AdminCategoriesPage() {
         );
       } else if (!isRefreshSuccessful) {
         showPreviewMessage(
-          `${persistenceTargetLabel}에 카테고리 순서를 저장했지만 최신 목록을 불러오지 못했습니다. 다시 조회해 주세요.`,
+          '서버 API에 카테고리 순서를 저장했지만 최신 목록을 불러오지 못했습니다. 다시 조회해 주세요.',
           'error',
         );
       } else {
-        showPreviewMessage(`${persistenceTargetLabel}에 카테고리 순서를 저장했습니다.`, 'success');
+        showPreviewMessage('서버 API에 카테고리 순서를 저장했습니다.', 'success');
       }
     } finally {
       isReorderingCategoryRef.current = false;
@@ -442,8 +439,7 @@ export function AdminCategoriesPage() {
                 className="h-48 rounded-8 border border-line-control bg-bg px-14 text-body-s"
               />
             </label>
-            {isRealMode ? (
-              <label className="grid gap-8 text-label-m">
+            <label className="grid gap-8 text-label-m">
                 영문 slug
                 <input
                   value={newCategorySlug}
@@ -463,8 +459,7 @@ export function AdminCategoriesPage() {
                 <span id="new-category-slug-help" className="text-caption text-text-3">
                   영문 소문자와 숫자를 하이픈으로 구분해 입력해 주세요.
                 </span>
-              </label>
-            ) : null}
+            </label>
             <label className="grid gap-8 text-label-m">
               상위 카테고리
               <AdminSelect
@@ -502,21 +497,14 @@ export function AdminCategoriesPage() {
             <Button
               disabled={
                 !newCategoryName.trim() ||
-                (isRealMode &&
-                  (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(newCategorySlug) ||
-                    newCategorySlug.length > 60)) ||
+                !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(newCategorySlug) ||
+                newCategorySlug.length > 60 ||
                 isReordering ||
                 isSavingNewCategory
               }
               onClick={async () => {
                 if (reorderingCategoryId || isSavingNewCategoryRef.current) return;
-                const slug = isRealMode
-                  ? newCategorySlug
-                  : newCategoryName
-                      .trim()
-                      .toLocaleLowerCase('ko-KR')
-                      .replace(/[^\p{L}\p{N}]+/gu, '-')
-                      .replace(/^-|-$/g, '') || `category-${Date.now()}`;
+                const slug = newCategorySlug;
                 isSavingNewCategoryRef.current = true;
                 setIsSavingNewCategory(true);
                 try {
@@ -536,7 +524,7 @@ export function AdminCategoriesPage() {
                   await queryClient.invalidateQueries({ queryKey: ['products'] });
                   setSelectedCategoryId(createdCategory.id);
                   setIsCreatingCategory(false);
-                  showPreviewMessage(`${persistenceTargetLabel}에 카테고리를 저장했습니다.`);
+                  showPreviewMessage('서버 API에 카테고리를 저장했습니다.');
                 } catch (createError) {
                   showPreviewMessage(
                     createError instanceof Error
@@ -558,11 +546,7 @@ export function AdminCategoriesPage() {
       {categories.length === 0 && !isCreatingCategory ? (
         <AdminEmpty
           title="등록된 카테고리가 없습니다"
-          description={
-            isRealMode
-              ? '서버 API에 등록된 카테고리가 없습니다. 카테고리를 추가해 목록을 구성할 수 있습니다.'
-              : '카테고리 생성 API가 연결되면 이곳에 목록이 표시됩니다.'
-          }
+          description="서버 API에 등록된 카테고리가 없습니다. 카테고리를 추가해 목록을 구성할 수 있습니다."
           className="rounded-12 border border-line bg-bg"
         />
       ) : categories.length > 0 ? (
@@ -705,7 +689,7 @@ export function AdminCategoriesPage() {
                           });
                           await queryClient.invalidateQueries({ queryKey: ['categories'] });
                           showPreviewMessage(
-                            `${persistenceTargetLabel}에 카테고리 노출 상태를 저장했습니다.`,
+                            '서버 API에 카테고리 노출 상태를 저장했습니다.',
                           );
                         } catch (updateError) {
                           showPreviewMessage(
@@ -739,37 +723,12 @@ export function AdminCategoriesPage() {
                     className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
                   />
                 </label>
-                {persistenceTargetLabel === '목 API' ? (
-                  <label className="grid gap-8 text-label-m">
-                    필터 속성 (속성명:값1,값2; 구분)
-                    <input
-                      value={
-                        filterDrafts[activeCategory.id] ??
-                        activeCategory.filterAttributes
-                          ?.map((attribute) => `${attribute.name}:${attribute.values.join(',')}`)
-                          .join('; ') ??
-                        ''
-                      }
-                      disabled={isReordering}
-                      onChange={(event) => {
-                        if (reorderingCategoryId) return;
-                        setFilterDrafts((previous) => ({
-                          ...previous,
-                          [activeCategory.id]: event.target.value,
-                        }));
-                      }}
-                      className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
-                      placeholder="인증:KCs,자율안전"
-                    />
-                  </label>
-                ) : (
-                  <div className="grid gap-8 text-label-m">
-                    필터 속성
-                    <p className="min-h-40 rounded-8 border border-line bg-surface px-12 py-10 text-body-s text-text-3">
-                      서버 API 계약에 필터 속성 관리가 없어 real 모드에서는 편집할 수 없습니다.
-                    </p>
-                  </div>
-                )}
+                <div className="grid gap-8 text-label-m">
+                  필터 속성
+                  <p className="min-h-40 rounded-8 border border-line bg-surface px-12 py-10 text-body-s text-text-3">
+                    서버 API 계약에 필터 속성 관리가 없어 편집할 수 없습니다.
+                  </p>
+                </div>
               </div>
 
               <div className="mt-24 flex items-center justify-between border-t border-line pt-16">
@@ -850,7 +809,7 @@ export function AdminCategoriesPage() {
                         return next;
                       });
                       showPreviewMessage(
-                        `${persistenceTargetLabel}에 카테고리 변경 사항을 저장했습니다.`,
+                        '서버 API에 카테고리 변경 사항을 저장했습니다.',
                       );
                     } catch (saveError) {
                       showPreviewMessage(

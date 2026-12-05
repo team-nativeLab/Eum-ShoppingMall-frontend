@@ -12,7 +12,7 @@ import type {
 } from '@eum/api/types';
 import type { ApiConfig } from '@eum/api/config';
 import { ApiError } from '@eum/api/errors';
-import { createMockApi } from '@eum/api/mock-api';
+import { createMockApi } from '@eum/api/testing/mock-api';
 import type { ShopApi } from '@eum/api/shop-api';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';

@@ -9,57 +9,49 @@ import {
 import { buildMockConfig } from './test-fixtures';
 
 const baseEnv: RawApiEnv = {
-  mode: undefined,
   baseUrl: undefined,
-  mockScenario: undefined,
-  allowMockInProduction: undefined,
   isProduction: false,
 };
 
 describe('resolveApiConfig', () => {
-  it('개발에서 mode가 비어 있으면 mock입니다', () => {
-    expect(resolveApiConfig(baseEnv).mode).toBe('mock');
+  it('개발에서도 API origin을 요구합니다', () => {
+    expect(() => resolveApiConfig(baseEnv)).toThrow(ApiConfigError);
   });
 
-  it('운영에서 mode가 비어 있으면 real로 보고 baseUrl을 요구합니다', () => {
+  it('운영에서도 API origin을 요구합니다', () => {
     expect(() => resolveApiConfig({ ...baseEnv, isProduction: true })).toThrow(ApiConfigError);
   });
 
-  it('알 수 없는 mode·시나리오는 오류입니다', () => {
-    expect(() => resolveApiConfig({ ...baseEnv, mode: 'mok' })).toThrow(ApiConfigError);
-    expect(() => resolveApiConfig({ ...baseEnv, mockScenario: 'slow' })).toThrow(ApiConfigError);
-  });
-
-  it('운영에서 mock은 명시적 동의가 있어야 합니다', () => {
-    const productionMockEnv = { ...baseEnv, mode: 'mock', isProduction: true };
-    expect(() => resolveApiConfig(productionMockEnv)).toThrow(ApiConfigError);
-    const allowedConfig = resolveApiConfig({ ...productionMockEnv, allowMockInProduction: 'true' });
-    expect(allowedConfig).toMatchObject({ mode: 'mock', isMockAllowedInProduction: true });
-  });
-
-  it('real 모드는 공백이 아닌 baseUrl이 필요합니다', () => {
-    expect(() => resolveApiConfig({ ...baseEnv, mode: 'real' })).toThrow(ApiConfigError);
-    expect(() => resolveApiConfig({ ...baseEnv, mode: 'real', baseUrl: '   ' })).toThrow(
-      ApiConfigError,
-    );
+  it('유효한 API origin을 정규화해 real-only 설정으로 반환합니다', () => {
     expect(
-      resolveApiConfig({ ...baseEnv, mode: 'real', baseUrl: ' https://api.example.com ' }).baseUrl,
-    ).toBe('https://api.example.com');
+      resolveApiConfig({ ...baseEnv, baseUrl: ' https://api.example.com ' }),
+    ).toEqual({ baseUrl: 'https://api.example.com', isProduction: false });
   });
 
-  it('real 모드에서는 목 시나리오 값을 검사하지 않습니다', () => {
-    const realConfig = resolveApiConfig({
-      ...baseEnv,
-      mode: 'real',
-      baseUrl: 'https://api.example.com',
-      mockScenario: 'anything',
-    });
-    expect(realConfig.mockScenario).toBe('normal');
+  it.each([
+    'not a url',
+    'ftp://api.example.com',
+    'https://user:password@api.example.com',
+    'https://api.example.com/v1',
+    'https://api.example.com?query=1',
+    'https://api.example.com#fragment',
+    'https://api.example.com\\path',
+  ])('origin이 아닌 URL %s는 거부합니다', (baseUrl) => {
+    expect(() => resolveApiConfig({ ...baseEnv, baseUrl })).toThrow(ApiConfigError);
+  });
+
+  it('운영에서는 HTTPS origin만 허용합니다', () => {
+    expect(() =>
+      resolveApiConfig({ ...baseEnv, baseUrl: 'http://api.example.com', isProduction: true }),
+    ).toThrow(ApiConfigError);
+    expect(
+      resolveApiConfig({ ...baseEnv, baseUrl: 'https://api.example.com', isProduction: true }),
+    ).toMatchObject({ baseUrl: 'https://api.example.com', isProduction: true });
   });
 });
 
 describe('assertMockAllowed', () => {
-  it('개발 mock은 통과, 운영 mock(동의 없음)과 real은 거부합니다', () => {
+  it('개발 mock은 통과하고 운영 mock과 real 설정은 거부합니다', () => {
     expect(() => assertMockAllowed(buildMockConfig())).not.toThrow();
     expect(() => assertMockAllowed(buildMockConfig({ isProduction: true }))).toThrow(
       ApiConfigError,
@@ -69,24 +61,17 @@ describe('assertMockAllowed', () => {
 });
 
 describe('assertBuildApiEnv', () => {
-  it('운영 빌드에서 모드를 비우면 거부합니다', () => {
+  it('빌드에서도 API origin을 필수로 검증합니다', () => {
     expect(() => assertBuildApiEnv({ ...baseEnv, isProduction: true })).toThrow(ApiConfigError);
-    expect(() => assertBuildApiEnv({ ...baseEnv, mode: ' ', isProduction: true })).toThrow(
-      ApiConfigError,
-    );
-  });
-
-  it('모드를 명시하면 런타임 규칙대로 검사합니다', () => {
     expect(
       assertBuildApiEnv({
         ...baseEnv,
-        mode: 'real',
         baseUrl: 'https://api.example.com',
         isProduction: true,
-      }).mode,
-    ).toBe('real');
-    expect(() => assertBuildApiEnv({ ...baseEnv, mode: 'mock', isProduction: true })).toThrow(
-      ApiConfigError,
-    );
+      }),
+    ).toMatchObject({ baseUrl: 'https://api.example.com', isProduction: true });
+    expect(() =>
+      assertBuildApiEnv({ ...baseEnv, baseUrl: 'http://api.example.com', isProduction: true }),
+    ).toThrow(ApiConfigError);
   });
 });

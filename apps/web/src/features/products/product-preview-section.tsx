@@ -11,11 +11,10 @@ import { PackageOpen } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCartActions, useCartStatus } from '@/features/cart/cart-context';
 import { useMemberSession } from '@/features/auth/member-session';
-import { getWebApiConfig } from '@/lib/api-config';
 import { useState } from 'react';
 import { useProductsQuery } from './use-products-query';
 
-/** 목 API 연결 확인용 상품 미리보기(로딩·에러·빈·목록 상태). 2단계에서 HF/Web/ProductCard로 바꿉니다. */
+/** 서버에서 조회한 상품 미리보기와 로딩·오류·빈 상태를 표시합니다. */
 export function ProductPreviewSection() {
   const productsQuery = useProductsQuery();
 
@@ -104,7 +103,7 @@ function ProductPreviewCard({ product }: { product: Product }) {
   const isSoldOut = product.stockStatus === 'soldOut';
   const handleAdd = async () => {
     if (isAdding || isOrderPending) return;
-    if (getWebApiConfig().mode === 'real') {
+    {
       if (memberStatus === 'loading') return;
       if (!member) {
         router.push(`/login?redirect=${encodeURIComponent(`/products/${product.id}`)}`);

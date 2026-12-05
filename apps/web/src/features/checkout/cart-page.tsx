@@ -1,6 +1,6 @@
 'use client';
 
-import { calculateCartTotals, groupCartItems, resolveCartOption } from '@eum/api/cart';
+import { calculateCartTotals, groupCartItems } from '@eum/api/cart';
 import { queryKeys } from '@eum/api/query-keys';
 import { formatKrw, getPriceDisplay } from '@eum/api/price';
 import type { CartItem } from '@eum/api/types';
@@ -16,7 +16,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { getWebApiConfig } from '@/lib/api-config';
 import { getShopApi } from '@/lib/shop-api';
 import { PageContainer } from '@/components/page-container';
 import { useMemberSession } from '@/features/auth/member-session';
@@ -24,7 +23,7 @@ import { buildProductInquiryHref } from '@/features/company-pages/product-inquir
 import { reconcileUnknownCartAddMarkers, useCart } from '@/features/cart/cart-context';
 import { ProductImage } from '@/features/products/product-image';
 import { useCheckout } from './checkout-context';
-import { calculateShippingFee, resolveCheckoutOptions } from './checkout-utils';
+import { resolveCheckoutOptions } from './checkout-utils';
 import { useCheckoutOptionsQuery } from './use-checkout-queries';
 
 /** W-05, W-05h, W-05h2: 주문 가능 상품만 선택·합산하고 숨은 가격·품절을 분리합니다. */
@@ -46,7 +45,6 @@ export function CartPageView() {
     setServerCartSelection,
     retryServerCartSelection,
   } = useCart();
-  const isRealMode = getWebApiConfig().mode === 'real';
   const { member, status: memberStatus } = useMemberSession();
   const {
     beginCheckout,
@@ -59,7 +57,7 @@ export function CartPageView() {
   const isOrderPending = isCheckoutPending || isCartOperationPending;
   const isCartMutationDisabled = isOrderPending || isCartSelectionPending;
   useEffect(() => {
-    if (!isRealMode || memberStatus !== 'ready' || !member) return;
+    if (memberStatus !== 'ready' || !member) return;
     const cartKey = queryKeys.cart.byMember(member.id);
     void queryClient
       .fetchQuery({
@@ -69,7 +67,7 @@ export function CartPageView() {
       })
       .then((confirmedCart) => reconcileUnknownCartAddMarkers(member.id, confirmedCart))
       .catch(() => undefined);
-  }, [isRealMode, member, memberStatus, queryClient]);
+  }, [member, memberStatus, queryClient]);
   const optionsQuery = useCheckoutOptionsQuery();
   const resolvedOptions = optionsQuery.isError ? null : resolveCheckoutOptions(optionsQuery.data);
   const options = resolvedOptions?.options;
@@ -84,21 +82,20 @@ export function CartPageView() {
     () =>
       selectionMode === 'defaultAll'
         ? new Set(
-            isRealMode && serverCart
+            serverCart
               ? serverCart.items
                   .filter((item) => item.selected && item.status === 'ORDERABLE')
                   .map((item) => `server-cart-${item.skuId}`)
               : orderableIds,
           )
         : new Set(persistedCartItemIds.filter((id) => orderableIds.includes(id))),
-    [isRealMode, orderableIds, persistedCartItemIds, selectionMode, serverCart],
+    [orderableIds, persistedCartItemIds, selectionMode, serverCart],
   );
   const selectedCount = selectedIds.size;
   const localSelectedTotals = calculateCartTotals(cartItems, selectedIds);
-  const selectedTotals =
-    isRealMode && serverCart
-      ? { ...localSelectedTotals, productTotal: serverCart.itemAmount }
-      : localSelectedTotals;
+  const selectedTotals = serverCart
+    ? { ...localSelectedTotals, productTotal: serverCart.itemAmount }
+    : localSelectedTotals;
   const allSelected = orderableIds.length > 0 && selectedCount === orderableIds.length;
   const partiallySelected = selectedCount > 0 && !allSelected;
 
@@ -196,16 +193,8 @@ export function CartPageView() {
     options.freeShippingThreshold !== null &&
     (options.freeShippingThreshold <= 0 ||
       selectedTotals.productTotal >= options.freeShippingThreshold);
-  const shippingFee = isRealMode
-    ? (serverCart?.shippingFee ?? null)
-    : options
-      ? calculateShippingFee(selectedTotals.productTotal, options)
-      : null;
-  const paymentAmount = isRealMode
-    ? (serverCart?.paymentAmount ?? null)
-    : shippingFee === null
-      ? null
-      : selectedTotals.productTotal + shippingFee;
+  const shippingFee = serverCart?.shippingFee ?? null;
+  const paymentAmount = serverCart?.paymentAmount ?? null;
   const showFreeShippingBanner = Boolean(options && resolvedOptions?.hasFreeShippingThreshold);
   const toggleSelected = (itemId: string, checked: boolean) => {
     if (isCartMutationDisabled) return;
@@ -400,9 +389,7 @@ export function CartPageView() {
               <ul className="divide-y divide-line">
                 {groups.orderableItems.map((item) => {
                   const skuId = Number(item.id.replace(/^server-cart-/, ''));
-                  const serverItem = isRealMode
-                    ? serverCart?.items.find((cartItem) => cartItem.skuId === skuId)
-                    : undefined;
+                  const serverItem = serverCart?.items.find((cartItem) => cartItem.skuId === skuId);
                   return (
                     <CartLine
                       key={item.id}
@@ -410,7 +397,6 @@ export function CartPageView() {
                       selected={selectedIds.has(item.id)}
                       isMutationDisabled={isCartMutationDisabled}
                       serverAmount={serverItem?.amount}
-                      isRealMode={isRealMode}
                       onSelect={(checked) => toggleSelected(item.id, checked)}
                       onQuantity={(quantity) => {
                         if (!isCartMutationDisabled) changeQuantity(item.id, quantity);
@@ -435,9 +421,7 @@ export function CartPageView() {
                 {groups.unorderableItems.map(({ cartItem, reason }) =>
                   (() => {
                     const skuId = Number(cartItem.id.replace(/^server-cart-/, ''));
-                    const serverItem = isRealMode
-                      ? serverCart?.items.find((item) => item.skuId === skuId)
-                      : undefined;
+                    const serverItem = serverCart?.items.find((item) => item.skuId === skuId);
                     const unavailableLabel =
                       serverItem?.status === 'NOT_ON_SALE'
                         ? '판매 중이 아닙니다'
@@ -453,7 +437,6 @@ export function CartPageView() {
                         unavailableReason={reason}
                         unavailableLabel={unavailableLabel}
                         serverAmount={serverItem?.amount}
-                        isRealMode={isRealMode}
                         onSelect={() => undefined}
                         onQuantity={(quantity) => {
                           if (!isCartMutationDisabled) changeQuantity(cartItem.id, quantity);
@@ -557,7 +540,6 @@ function CartLine({
   unavailableReason,
   unavailableLabel,
   serverAmount,
-  isRealMode = false,
   onSelect,
   onQuantity,
   onRemove,
@@ -568,7 +550,6 @@ function CartLine({
   unavailableReason?: 'priceHidden' | 'soldOut' | 'optionUnavailable' | 'skuUnavailable';
   unavailableLabel?: string;
   serverAmount?: number | null;
-  isRealMode?: boolean;
   onSelect: (checked: boolean) => void;
   onQuantity: (quantity: number) => void;
   onRemove: () => void;
@@ -576,16 +557,12 @@ function CartLine({
   const unavailable = Boolean(unavailableReason);
   const soldOut = unavailableReason === 'soldOut';
   const price = getPriceDisplay(item.product);
-  const option = resolveCartOption(item.product, item.optionId);
-  const linePrice = isRealMode
-    ? typeof serverAmount === 'number'
+  const linePrice =
+    typeof serverAmount === 'number'
       ? formatKrw(serverAmount)
       : serverAmount === null && price.isPriceVisible
         ? '금액 확인 필요'
-        : '구매 불가'
-    : price.isPriceVisible && option.isAvailable
-      ? formatKrw(((item.product.price ?? 0) + option.priceDelta) * item.quantity)
-      : '구매 불가';
+        : '구매 불가';
 
   return (
     <li

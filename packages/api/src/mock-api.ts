@@ -1,7 +1,7 @@
 import { collectCategoryIdsWithDescendants } from './category-tree';
 import { resolveCartOption } from './cart';
 import { canBuyNow } from './price';
-import { assertMockAllowed, type ApiConfig } from './config';
+import { assertMockAllowed, type MockApiConfig } from './config';
 import { ApiError } from './errors';
 import { DEFAULT_BRAND_ACCENT_COLOR } from './brand-defaults';
 import { mockAddresses } from './mock/addresses';
@@ -545,13 +545,13 @@ function toAdminProductDetailResponse(product: AdminProduct): AdminProductDetail
 }
 
 /**
- * 목 데이터로 ShopApi를 구현하는 함수(개발·검증 전용).
- * 운영에서 허용 플래그 없이 부르면 ApiConfigError를 던집니다.
+ * 테스트에서 목 데이터로 ShopApi를 구현하는 함수입니다.
+ * 앱 runtime에서는 선택하지 않습니다.
  * 시나리오(normal/empty/error)와 지연 시간으로 로딩·빈·에러 상태를 재현하고,
  * 응답은 structuredClone으로 복사해서 화면이 목 원본을 바꾸지 못하게 합니다.
  */
 export function createMockApi(
-  config: ApiConfig,
+  config: MockApiConfig,
   options: {
     getCurrentMember?: () => Promise<BuyerSessionMember | null>;
     store?: KeyValueStore;

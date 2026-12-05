@@ -35,17 +35,13 @@ import {
 } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getShopApi } from '@/lib/shop-api';
-import { getWebApiConfig } from '@/lib/api-config';
 import { useMemberSession } from '@/features/auth/member-session';
 import { useCheckout } from '@/features/checkout/checkout-context';
 import {
-  CART_STORAGE_KEY,
-  LEGACY_CART_STORAGE_KEY,
   areCartLineSnapshotsEqual,
   areOrderedCartSnapshotsEqual,
   clearPendingOrderedCartCleanup,
   markPendingOrderedCartCleanupComplete,
-  readPendingOrderedCartCleanup,
   readPendingOrderedCartCleanupIntent,
   readStoredCart,
   serializeCart,
@@ -577,7 +573,6 @@ export function CartProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     currentMemberIdRef.current = member?.id ?? null;
   }, [member?.id]);
-  const isRealMode = getWebApiConfig().mode === 'real';
   const [cartState, dispatch] = useReducer(cartReducer, {
     cartItems: [],
     hasRestored: false,
@@ -591,7 +586,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const serverCartQuery = useQuery({
     queryKey: queryKeys.cart.byMember(member?.id ?? 'anonymous'),
-    enabled: isRealMode && memberStatus === 'ready' && Boolean(member),
+    enabled: memberStatus === 'ready' && Boolean(member),
     queryFn: async ({ signal }) => (await getShopApi()).cart.get({ signal }),
     staleTime: 0,
   });
@@ -603,7 +598,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const pendingDeleteSkuIds = useRef(new Set<number>());
   const pendingSelectionSkuIds = useRef(new Set<number>());
   const previousMemberIdRef = useRef<string | null>(member?.id ?? null);
-  const serverCart = isRealMode ? (serverCartQuery.data ?? null) : null;
+  const serverCart = serverCartQuery.data ?? null;
   useEffect(() => {
     if (memberStatus === 'loading') return;
     const previousMemberId = previousMemberIdRef.current;
@@ -701,7 +696,6 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const restoreCurrentStoredCart = useCallback(
     (isStorageEvent = false) => {
-      if (isRealMode) return;
       isStorageRestorePendingRef.current = isStorageEvent;
       if (isStorageEvent) dispatch({ type: 'storageRestoreStarted' });
       const storageRead = tryReadStoredCart();
@@ -712,7 +706,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       }
       void restoreCart(storageRead.cartLines, isStorageEvent);
     },
-    [isRealMode, restoreCart],
+    [restoreCart],
   );
 
   const retryPendingOrderCleanup = useCallback(
@@ -892,104 +886,21 @@ export function CartProvider({ children }: { children: ReactNode }) {
   );
 
   const retryRestore = useCallback(() => {
-    const pendingLines =
-      cartState.pendingOrderedLines.length > 0
-        ? cartState.pendingOrderedLines
-        : readPendingOrderedCartCleanup();
-    if (pendingLines.length > 0) {
-      retryPendingOrderCleanup(pendingLines);
-      return;
-    }
-    restoreCurrentStoredCart();
-  }, [cartState.pendingOrderedLines, restoreCurrentStoredCart, retryPendingOrderCleanup]);
+    void serverCartQuery.refetch();
+  }, [serverCartQuery]);
 
-  const consumeOrderedCartItems = useCallback(
-    (orderedLines: readonly OrderedCartLine[]) => {
-      if (cartState.pendingOrderedLines.length > 0) return;
-      retryPendingOrderCleanup(orderedLines);
-    },
-    [cartState.pendingOrderedLines, retryPendingOrderCleanup],
-  );
+  const consumeOrderedCartItems = useCallback(() => undefined, []);
 
-  useEffect(() => {
-    if (isRealMode) return;
-    const pendingOrderedLines = readPendingOrderedCartCleanup();
-    dispatch({ type: 'cleanupIntentLoaded', orderedLines: pendingOrderedLines });
-    if (pendingOrderedLines.length > 0) {
-      retryPendingOrderCleanup(pendingOrderedLines);
-    } else {
-      restoreCurrentStoredCart();
-    }
-    const handleStorage = (storageEvent: StorageEvent) => {
-      if (
-        storageEvent.key !== null &&
-        storageEvent.key !== CART_STORAGE_KEY &&
-        storageEvent.key !== LEGACY_CART_STORAGE_KEY
-      ) {
-        return;
-      }
-      // A queued storage event may describe an older write than the value currently stored.
-      restoreCurrentStoredCart(true);
-    };
-    window.addEventListener('storage', handleStorage);
-    return () => {
-      restoreSequence.current += 1;
-      window.removeEventListener('storage', handleStorage);
-    };
-  }, [isRealMode, restoreCurrentStoredCart, retryPendingOrderCleanup]);
-
-  useEffect(() => {
-    if (isRealMode) return;
-    if (
-      !cartState.hasRestored ||
-      cartState.restoreError ||
-      cartState.isReconciling ||
-      cartState.pendingOrderedLines.length > 0
-    ) {
-      return;
-    }
-    const currentStorageRead = tryReadStoredCart();
-    if (!currentStorageRead.ok) return;
-    const currentStorageSnapshot = serializeStoredCartSnapshot(currentStorageRead.cartLines);
-    if (
-      lastObservedStorageSnapshot.current !== null &&
-      currentStorageSnapshot !== lastObservedStorageSnapshot.current
-    ) {
-      // Do not let a hydration effect clobber a write that another tab made after our read.
-      return;
-    }
-    const cartLines = cartState.cartItems.map(({ productId, quantity, optionId, optionLabel }) => ({
-      productId,
-      quantity,
-      optionId,
-      optionLabel,
-    }));
-    if (writeStoredCart(cartLines)) {
-      lastObservedStorageSnapshot.current = serializeStoredCartSnapshot(cartLines);
-    }
-  }, [
-    isRealMode,
-    cartState.cartItems,
-    cartState.hasRestored,
-    cartState.isReconciling,
-    cartState.pendingOrderedLines,
-    cartState.restoreError,
-  ]);
-
-  const hasPendingOrderCleanup = !isRealMode && cartState.pendingOrderedLines.length > 0;
-  const hasRestored = isRealMode
-    ? memberStatus !== 'loading' &&
-      (!member || serverCartQuery.isSuccess || serverCartQuery.isError)
-    : cartState.hasRestored;
-  const restoreError = isRealMode ? serverCartQuery.isError : cartState.restoreError;
-  const cartItems =
-    isRealMode && serverCart ? mapServerCartToItems(serverCart) : cartState.cartItems;
+  const hasPendingOrderCleanup = false;
+  const hasRestored =
+    memberStatus !== 'loading' && (!member || serverCartQuery.isSuccess || serverCartQuery.isError);
+  const restoreError = serverCartQuery.isError;
+  const cartItems = serverCart ? mapServerCartToItems(serverCart) : [];
   const isCartOperationPending =
     isCheckoutOrderPending ||
     cartState.isReconciling ||
     hasPendingOrderCleanup ||
-    (!isRealMode && !cartState.cleanupIntentLoaded) ||
-    (isRealMode && (serverCartQuery.isFetching || memberStatus === 'loading'));
+    serverCartQuery.isFetching || memberStatus === 'loading';
 
   const cartContentValue = useMemo<CartContentContextValue>(() => {
     return {
@@ -1008,7 +919,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     () => ({
       hasRestored,
       restoreError,
-      orderCleanupError: isRealMode ? false : cartState.orderCleanupError,
+      orderCleanupError: false,
       hasPendingOrderCleanup,
       isOrderPending: isCartOperationPending,
       isCartSelectionPending,
@@ -1017,8 +928,6 @@ export function CartProvider({ children }: { children: ReactNode }) {
     [
       hasRestored,
       restoreError,
-      isRealMode,
-      cartState.orderCleanupError,
       hasPendingOrderCleanup,
       isCartOperationPending,
       isCartSelectionPending,
@@ -1031,12 +940,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
       if (isStorageRestorePendingRef.current || isOrderRequestPending() || isCartOperationPending) {
         return { status: 'rejected' };
       }
-      if (isRealMode) {
-        if (!member || memberStatus !== 'ready') {
+      if (!member || memberStatus !== 'ready') {
           setServerMutationError('장바구니를 사용하려면 로그인해 주세요.');
           return { status: 'rejected' };
-        }
-        setServerMutationError(null);
+      }
+      setServerMutationError(null);
         const requestKey = `${member.id}:${product.id}:${optionId ?? 'default'}`;
         const existingRequest = inFlightAddRequests.current.get(requestKey);
         if (existingRequest) return existingRequest;
@@ -1163,21 +1071,17 @@ export function CartProvider({ children }: { children: ReactNode }) {
           }
         })();
         inFlightAddRequests.current.set(requestKey, request);
-        try {
-          return await request;
-        } finally {
-          if (inFlightAddRequests.current.get(requestKey) === request) {
-            inFlightAddRequests.current.delete(requestKey);
-          }
+      try {
+        return await request;
+      } finally {
+        if (inFlightAddRequests.current.get(requestKey) === request) {
+          inFlightAddRequests.current.delete(requestKey);
         }
       }
-      dispatch({ type: 'add', product, quantity, optionId, optionLabel });
-      return { status: 'added' };
     },
     [
       isCartOperationPending,
       isOrderRequestPending,
-      isRealMode,
       member,
       memberStatus,
       queryClient,
@@ -1186,7 +1090,6 @@ export function CartProvider({ children }: { children: ReactNode }) {
   );
   const changeQuantity = useCallback<CartContextValue['changeQuantity']>(
     (cartItemId, quantity) => {
-      if (isRealMode) {
         const skuId = getServerSkuId(cartItemId);
         if (
           !skuId ||
@@ -1223,16 +1126,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
             pendingQuantitySkuIds.current.delete(skuId);
           });
         return;
-      }
-      if (!isStorageRestorePendingRef.current && !isCartOperationPending) {
-        dispatch({ type: 'updateQuantity', cartItemId, quantity });
-      }
     },
-    [isCartOperationPending, isRealMode, member, queryClient],
+    [member, queryClient],
   );
   const removeFromCart = useCallback<CartContextValue['removeFromCart']>(
     (cartItemIds) => {
-      if (isRealMode) {
         const skuIds = [...cartItemIds]
           .map(getServerSkuId)
           .filter((skuId): skuId is number => skuId !== null)
@@ -1264,12 +1162,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
           }
         })();
         return;
-      }
-      if (!isStorageRestorePendingRef.current && !isCartOperationPending) {
-        dispatch({ type: 'remove', cartItemIds });
-      }
     },
-    [isCartOperationPending, isRealMode, member, queryClient],
+    [member, queryClient],
   );
   const refreshServerCartSelection = useCallback(
     async (desiredCartItemIds?: readonly string[]) => {
@@ -1311,7 +1205,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   );
   const setServerCartSelection = useCallback<CartContextValue['setServerCartSelection']>(
     (cartItemIds) => {
-      if (!isRealMode || !member || !serverCart) return;
+      if (!member || !serverCart) return;
       if (currentMemberIdRef.current !== member.id) return;
       const selectedIds = new Set(cartItemIds);
       const changes = serverCart.items.filter(
@@ -1355,7 +1249,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         }
       })();
     },
-    [isRealMode, member, refreshServerCartSelection, serverCart],
+    [member, refreshServerCartSelection, serverCart],
   );
   const retryServerCartSelection = useCallback(() => {
     void refreshServerCartSelection();

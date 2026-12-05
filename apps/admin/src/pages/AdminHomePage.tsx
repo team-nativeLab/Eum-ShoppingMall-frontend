@@ -11,7 +11,7 @@ import {
   AdminSelect,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
-import type { AdminHomeContentInput, AdminProduct } from '@eum/api/types';
+import type { AdminHomeContentInput } from '@eum/api/types';
 
 const homeQueryKey = ['admin', 'home-content'];
 
@@ -24,16 +24,10 @@ function moveItem<T>(items: T[], index: number, offset: -1 | 1): T[] {
 }
 
 export function AdminHomePage() {
-  const isRealMode = import.meta.env.VITE_API_MODE === 'real';
   const queryClient = useQueryClient();
   const contentQuery = useQuery({
     queryKey: homeQueryKey,
     queryFn: async ({ signal }) => (await getShopApi()).home.getAdminContent({ signal }),
-  });
-  const productsQuery = useQuery({
-    queryKey: ['admin', 'products'],
-    queryFn: async ({ signal }) => (await getShopApi()).products.adminList({ signal }),
-    enabled: !isRealMode,
   });
   const [draftState, setDraftState] = useState<AdminHomeContentInput | null>(null);
   const draft = draftState ?? contentQuery.data ?? null;
@@ -49,21 +43,16 @@ export function AdminHomePage() {
   const [retryingSync, setRetryingSync] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
-  const [productSearch, setProductSearch] = useState('');
-  if (contentQuery.isPending || (!isRealMode && productsQuery.isPending))
+  if (contentQuery.isPending)
     return <AdminLoading label="홈 편성을 불러오는 중입니다." />;
-  if ((contentQuery.isError && !draftState) || (!isRealMode && productsQuery.isError))
+  if (contentQuery.isError && !draftState)
     return (
       <AdminError
         title="홈 편성을 불러오지 못했습니다"
-        onRetry={() => {
-          void contentQuery.refetch();
-          if (!isRealMode) void productsQuery.refetch();
-        }}
+        onRetry={() => void contentQuery.refetch()}
       />
     );
   if (!draft) return <AdminEmpty title="홈 편성 데이터를 사용할 수 없습니다" />;
-  const products = productsQuery.data ?? [];
   const updateHero = (
     index: number,
     update: (
@@ -125,9 +114,7 @@ export function AdminHomePage() {
         void queryClient.invalidateQueries({ queryKey: ['home', 'content'] });
         void queryClient.invalidateQueries({ queryKey: ['products'] });
         setMessage(
-          isRealMode
-            ? '홈 편성을 서버에 저장하고 최신 서버 값으로 동기화했습니다. 추천 상품 ID 편집은 현재 real API에서 지원하지 않습니다.'
-            : '홈 편성은 목 API에, 배송·서비스 혜택은 Preview 브라우저 저장소에 저장하고 최신 값으로 동기화했습니다.',
+          '홈 편성을 서버에 저장하고 최신 서버 값으로 동기화했습니다. 추천 상품 ID는 서버 응답값을 보존합니다.',
         );
       } catch {
         setDraftState(saved);
@@ -159,17 +146,6 @@ export function AdminHomePage() {
       savingRef.current = false;
       setRetryingSync(false);
     }
-  };
-  const updateSelectedProduct = (product: AdminProduct, checked: boolean) => {
-    setDraft(
-      (current) =>
-        current && {
-          ...current,
-          featuredProductIds: checked
-            ? [...new Set([...current.featuredProductIds, product.id])]
-            : current.featuredProductIds.filter((id) => id !== product.id),
-        },
-    );
   };
   const addHero = () =>
     setDraft(
@@ -574,16 +550,7 @@ export function AdminHomePage() {
         >
           <div className="grid gap-10 p-16">
             <NoticeInline tone="warning">
-              {isRealMode
-                ? '서비스 혜택은 관리자 홈 API에 저장됩니다. 관리자 인증 연결 전에는 실제 운영 API 요청이 인증 오류로 실패할 수 있습니다.'
-                : '혜택은 Preview에서 Web과 Admin을 같은 주소로 열 때 공유되며 이 브라우저에 저장됩니다.'}
-              {!isRealMode ? (
-                <>
-                  로컬 Web과 Admin은 포트가 달라 공유되지 않고, 실제 운영 서버에도 저장되지
-                  않습니다. 자동 만료되지 않으며 브라우저의 사이트 데이터를 삭제하면 초기화됩니다.
-                  테스트 문구만 사용하세요.
-                </>
-              ) : null}
+              배송·서비스 혜택 변경 사항은 홈 편성 서버 API에 저장됩니다.
             </NoticeInline>
             {draft.serviceBenefits.map((benefit, index) => (
               <div
@@ -688,50 +655,10 @@ export function AdminHomePage() {
           description="웹 홈의 베스트셀러 영역에서 표시할 상품을 선택합니다."
         >
           <div className="px-16 pt-16">
-            {isRealMode ? (
-              <NoticeInline tone="warning">
-                추천 상품 목록 API는 아직 연결되지 않았습니다. 서버에서 받은 추천 상품 ID는 저장 시
-                보존되며 이 영역은 편집할 수 없습니다.
-              </NoticeInline>
-            ) : null}
-            <label className="grid gap-4 text-label-s">
-              상품 검색
-              <input
-                type="search"
-                disabled={isRealMode}
-                value={productSearch}
-                onChange={(event) => setProductSearch(event.target.value)}
-                placeholder="상품명 또는 브랜드를 검색해 주세요"
-                className="h-40 rounded-6 border border-line-control px-12"
-              />
-            </label>
-          </div>
-          <div className="grid gap-8 p-16 md:grid-cols-2">
-            {!isRealMode
-              ? products
-                  .filter((product) => product.isVisible !== false)
-                  .filter((product) =>
-                    `${product.name} ${product.brand}`
-                      .toLocaleLowerCase('ko-KR')
-                      .includes(productSearch.trim().toLocaleLowerCase('ko-KR')),
-                  )
-                  .map((product) => (
-                    <label
-                      key={product.id}
-                      className="flex items-center gap-8 rounded-8 border border-line px-12 py-10"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={draft.featuredProductIds.includes(product.id)}
-                        onChange={(event) => updateSelectedProduct(product, event.target.checked)}
-                      />
-                      <span>
-                        {product.name}
-                        <small className="ml-8 text-text-3">{product.brand}</small>
-                      </span>
-                    </label>
-                  ))
-              : null}
+            <NoticeInline tone="warning">
+              추천 상품 목록 API가 연결되지 않아 추천 상품은 선택할 수 없습니다. 서버에서 받은 추천 상품 ID는
+              저장 시 그대로 보존됩니다.
+            </NoticeInline>
           </div>
         </AdminPanel>
       </fieldset>

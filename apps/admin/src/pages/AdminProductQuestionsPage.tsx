@@ -11,13 +11,11 @@ import {
   formatAdminDateTime,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
-import { getAdminApiConfig } from '@/lib/api-config';
 import { getAdminMutationErrorMessage } from '@/lib/admin-api-message';
 
 /** 상품 문의 처리 화면. 공개 답변과 내부 메모를 분리해 저장합니다. */
 export function AdminProductQuestionsPage() {
   const queryClient = useQueryClient();
-  const isRealMode = getAdminApiConfig().mode === 'real';
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState('');
   const [answer, setAnswer] = useState<string | null>(null);
@@ -28,11 +26,6 @@ export function AdminProductQuestionsPage() {
     queryKey: ['admin', 'product-questions', page],
     queryFn: async ({ signal }) =>
       (await getShopApi()).products.adminListQuestionsPage({ page, pageSize: 20 }, { signal }),
-  });
-  const productsQuery = useQuery({
-    queryKey: ['admin', 'products', 'question-labels'],
-    queryFn: async ({ signal }) => (await getShopApi()).products.adminList({ signal }),
-    enabled: !isRealMode,
   });
   const questions = questionsQuery.data?.items ?? [];
   const activeSummary = questions.find((question) => question.id === selectedId) ?? questions[0];
@@ -63,15 +56,14 @@ export function AdminProductQuestionsPage() {
       setMemo(null);
     }
   }, [activeSummary, selectedId]);
-  if (questionsQuery.isPending || (!isRealMode && productsQuery.isPending))
+  if (questionsQuery.isPending)
     return <AdminLoading label="상품 문의를 불러오고 있습니다." />;
-  if (questionsQuery.isError || (!isRealMode && productsQuery.isError))
+  if (questionsQuery.isError)
     return (
       <AdminError
         title="상품 문의를 불러오지 못했습니다"
         onRetry={() => {
           void questionsQuery.refetch();
-          if (!isRealMode) void productsQuery.refetch();
         }}
       />
     );
@@ -80,9 +72,7 @@ export function AdminProductQuestionsPage() {
   const activeAnswer = answer ?? active?.answer ?? '';
   const activeMemo = memo ?? active?.adminMemo ?? '';
   const productName = (question: (typeof questions)[number]) =>
-    question.productName ??
-    productsQuery.data?.find((product) => product.id === question.productId)?.name ??
-    '상품 정보 없음';
+    question.productName ?? '상품 정보 없음';
   const save = async () => {
     if (!active || isSaving) return;
     setIsSaving(true);
@@ -91,8 +81,7 @@ export function AdminProductQuestionsPage() {
       await (
         await getShopApi()
       ).products.updateQuestionAdmin(active.id, {
-        ...(isRealMode ? {} : { status: activeAnswer.trim() ? 'answered' : 'waiting' }),
-        answer: isRealMode ? activeAnswer.trim() : activeAnswer.trim() || null,
+        answer: activeAnswer.trim(),
         adminMemo: activeMemo,
       });
       await Promise.all([
@@ -101,11 +90,7 @@ export function AdminProductQuestionsPage() {
       ]);
       setAnswer(null);
       setMemo(null);
-      setMessage(
-        isRealMode
-          ? '서버 API에 상품 문의 답변과 내부 메모를 저장했습니다.'
-          : '상품 문의 답변을 목 API에 저장했습니다. 공개 답변은 같은 목 API 인스턴스의 Web 상품 상세에 반영됩니다.',
-      );
+      setMessage('서버 API에 상품 문의 답변과 내부 메모를 저장했습니다.');
     } catch (error) {
       setMessage(getAdminMutationErrorMessage(error, '상품 문의', '저장'));
     } finally {
@@ -120,9 +105,7 @@ export function AdminProductQuestionsPage() {
         description={`전체 ${(questionsQuery.data?.totalCount ?? 0).toLocaleString('ko-KR')}건`}
       />
       <AdminNotice tone="warning" className="mb-16">
-        {isRealMode
-          ? '상품 문의는 1:1 문의와 별도 API로 관리합니다. 상품명과 문의 내용은 서버 응답을 표시합니다.'
-          : '구매자 Web에는 아직 상품 문의 작성 화면이 연결되지 않았습니다. 이 화면은 기존 문의에 답변하는 운영 도구입니다.'}
+        상품 문의는 1:1 문의와 별도 API로 관리합니다. 상품명과 문의 내용은 서버 응답을 표시합니다.
       </AdminNotice>
       <div className="grid items-start gap-16 xl:grid-cols-[minmax(360px,1fr)_minmax(420px,1.2fr)]">
         <div>
@@ -207,7 +190,7 @@ export function AdminProductQuestionsPage() {
               <textarea
                 value={activeAnswer}
                 onChange={(event) => setAnswer(event.target.value)}
-                maxLength={isRealMode ? 2000 : 5000}
+                maxLength={2000}
                 className="min-h-96 rounded-8 border border-line-control p-12 text-body-s"
               />
             </label>

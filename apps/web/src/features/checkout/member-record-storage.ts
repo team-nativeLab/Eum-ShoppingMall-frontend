@@ -1,8 +1,7 @@
-import { getWebApiConfig } from '@/lib/api-config';
 
 /**
- * 회원 ID별 브라우저 localStorage 기록입니다. 키는 `<prefix>.<API 모드>.<회원 ID>`로 나뉘어,
- * 한 회원의 쓰기가 다른 회원 값을 건드리지 않고 mock 세션의 기록이 real 세션을 막지 않습니다.
+ * 회원 ID별 브라우저 localStorage 기록입니다. 키는 `<prefix>.real.<회원 ID>` 형식이며,
+ * 회원별 값을 분리해 다른 회원의 기록을 읽거나 덮어쓰지 않습니다.
  *
  * 읽기·쓰기는 예외를 밖으로 던지지 않습니다. 형식이 어긋난 값은 추측해 고치지 않고 'corrupt'로 돌려주며,
  * 손상된 회원 항목에는 쓰지 않습니다(차단 유지). 저장소 쓰기가 막힌 환경에서는 같은 값을 모듈 메모리에 두어
@@ -34,9 +33,9 @@ const LEGACY_CHECKOUT_KEYS = [
   'eum.checkout.acceptedOrderNotice',
 ] as const;
 
-/** 회원 항목의 localStorage 키입니다. API 모드를 키에 넣어 mock과 real 기록을 나눕니다. */
+/** 회원 항목의 localStorage 키를 `<prefix>.real.<회원 ID>` 형식으로 만듭니다. */
 export function memberRecordStorageKey(keyPrefix: string, memberId: string): string {
-  return `${keyPrefix}.${getWebApiConfig().mode}.${memberId}`;
+  return `${keyPrefix}.real.${memberId}`;
 }
 
 /**

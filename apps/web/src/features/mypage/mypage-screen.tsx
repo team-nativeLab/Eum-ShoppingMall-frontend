@@ -5,25 +5,21 @@ import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useLocalCollections } from '@/features/products/local-collections-context';
 import { useMemberSession } from '@/features/auth/member-session';
 import { MyPageShell, type MyPageSection } from './mypage-shell';
 import { getCollectionProductIds, useMyPageData, type MyPageData } from './mypage-data';
-import { profileEditGrant } from './mypage-profile-edit-grant';
 import { PageErrorState, PageLoadingState } from './mypage-ui';
 import { AddressesView, ProfileView } from './mypage-account-sections';
 import { ClaimsView, ClaimFormView } from './mypage-claim-sections';
 import { ProductCollectionView } from './mypage-collection-section';
 import { CouponsView, PointsView } from './mypage-benefit-sections';
-import { getWebApiConfig } from '@/lib/api-config';
 import {
   DashboardSummary,
   DashboardView,
   BuyerOrdersView,
   BuyerOrderDetailView,
-  OrderDetailView,
-  OrdersView,
 } from './mypage-order-sections';
 
 export function MyPageScreen({
@@ -36,27 +32,10 @@ export function MyPageScreen({
   preferredClaimType?: ClaimType;
 }) {
   const router = useRouter();
-  const [profileEditAuthorization, setProfileEditAuthorization] = useState(() => ({
-    section,
-    isAuthorized: section === 'profile-edit' && profileEditGrant.current,
-  }));
-  const isProfileEditAuthorized =
-    profileEditAuthorization.section === section
-      ? profileEditAuthorization.isAuthorized
-      : section === 'profile-edit' && profileEditGrant.current;
-
-  if (profileEditAuthorization.section !== section) {
-    setProfileEditAuthorization({ section, isAuthorized: isProfileEditAuthorized });
-  }
-
   useEffect(() => {
     if (section !== 'profile-edit') return;
-    if (!isProfileEditAuthorized) {
-      router.replace('/mypage/profile');
-      return;
-    }
-    profileEditGrant.current = false;
-  }, [isProfileEditAuthorized, router, section]);
+    router.replace('/mypage/profile');
+  }, [router, section]);
 
   return (
     <MyPageContent
@@ -127,18 +106,15 @@ function MyPageContent({
       case 'dashboard':
         return <DashboardView data={memberData} />;
       case 'orders':
-        if (getWebApiConfig().mode === 'real') {
+        {
           const page = data.buyerOrders;
           const orderPage = Array.isArray(page)
             ? { items: page, page: 0, pageSize: page.length, totalCount: page.length }
             : (page ?? { items: [], page: 0, pageSize: 20, totalCount: 0 });
           return <BuyerOrdersView orderPage={orderPage} />;
         }
-        return <OrdersView orders={data.orders} />;
       case 'order-detail':
-        if (getWebApiConfig().mode === 'real')
-          return <BuyerOrderDetailView order={data.buyerOrderDetail ?? null} />;
-        return <OrderDetailView order={data.orders.find((order) => order.id === itemId)} />;
+        return <BuyerOrderDetailView order={data.buyerOrderDetail ?? null} />;
       case 'claims':
         return (
           <ClaimsView claims={data.claims} orders={data.orders} initialPage={data.claimsPage} />

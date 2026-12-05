@@ -1,4 +1,4 @@
-import type { ApiConfig } from './config';
+import type { MockApiConfig } from './config';
 import type { CartItem, Product } from './types';
 
 /** 테스트용 상품을 만드는 함수. 필요한 값만 덮어씁니다. */
@@ -47,8 +47,8 @@ export function buildCartItem(product: Product, quantity = 1): CartItem {
   };
 }
 
-/** 테스트용 목 모드 ApiConfig(지연 0) */
-export function buildMockConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {
+/** 테스트용 mock adapter 설정(응답 지연 0) */
+export function buildMockConfig(overrides: Partial<MockApiConfig> = {}): MockApiConfig {
   return {
     mode: 'mock',
     baseUrl: '',

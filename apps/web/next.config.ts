@@ -99,47 +99,37 @@ const nextConfig: NextConfig = {
 
 /**
  * 운영 빌드 시점에 API 설정을 검증하는 함수. 런타임(src/lib/api-config.ts)과 같은 resolveApiConfig를 씁니다.
- * 모드 미지정, mock인데 NEXT_PUBLIC_ALLOW_MOCK_IN_PRODUCTION=true 없음, real인데 baseUrl 없음이면 빌드를 실패시킵니다.
+ * API origin이 없거나 유효하지 않으면 운영 빌드를 실패시킵니다.
  */
 function assertProductionApiConfig(): void {
   const isVercelProductionBuild = process.env.VERCEL_ENV === 'production';
   const apiConfig = assertBuildApiEnv({
-    mode: process.env.NEXT_PUBLIC_API_MODE,
     baseUrl: process.env.NEXT_PUBLIC_API_BASE_URL,
-    mockScenario: process.env.NEXT_PUBLIC_MOCK_SCENARIO,
-    allowMockInProduction: process.env.NEXT_PUBLIC_ALLOW_MOCK_IN_PRODUCTION,
     isProduction: true,
   });
-  if (apiConfig.mode === 'real') {
-    assertRealApiBaseUrl(apiConfig.baseUrl);
-    if (isVercelProductionBuild) {
-      const apiUrl = new URL(apiConfig.baseUrl);
-      if (apiUrl.hostname.toLowerCase().replace(/\.+$/, '').endsWith('.invalid')) {
-        throw new ApiConfigError(
-          'Vercel Production 배포에는 실제 NEXT_PUBLIC_API_BASE_URL이 필요합니다. Preview placeholder는 사용할 수 없습니다.',
-        );
-      }
+  assertRealApiBaseUrl(apiConfig.baseUrl);
+  if (isVercelProductionBuild) {
+    const apiUrl = new URL(apiConfig.baseUrl);
+    if (apiUrl.hostname.toLowerCase().replace(/\.+$/, '').endsWith('.invalid')) {
+      throw new ApiConfigError(
+        'Vercel Production 배포에는 실제 NEXT_PUBLIC_API_BASE_URL이 필요합니다. Preview placeholder는 사용할 수 없습니다.',
+      );
     }
   }
-  console.info(`[api-config] web 운영 빌드 API 모드: ${apiConfig.mode}`);
+  console.info('[api-config] web 운영 빌드 API origin 검증 완료');
 }
 
-/** 인증만 별도 real로 연결할 때도 빌드 단계에서 주소와 운영 mock 가드를 검증합니다. */
+/** 빌드 단계에서 구매자 인증 서버 origin을 검증합니다. */
 function assertProductionAuthApiConfig(): void {
   const authConfig = assertBuildWebAuthApiConfig(
     {
-      authMode: process.env.NEXT_PUBLIC_AUTH_MODE,
       authBaseUrl: process.env.NEXT_PUBLIC_AUTH_API_BASE_URL,
-      authAllowMockInProduction: process.env.NEXT_PUBLIC_AUTH_ALLOW_MOCK_IN_PRODUCTION,
-      apiMode: process.env.NEXT_PUBLIC_API_MODE,
       apiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL,
-      apiAllowMockInProduction: process.env.NEXT_PUBLIC_ALLOW_MOCK_IN_PRODUCTION,
-      mockScenario: process.env.NEXT_PUBLIC_MOCK_SCENARIO,
       isProduction: true,
     },
     process.env.VERCEL_ENV === 'production',
   );
-  console.info(`[api-config] web 운영 빌드 인증 API 모드: ${authConfig.mode}`);
+  console.info(`[api-config] web 운영 인증 API origin 검증 완료: ${authConfig.baseUrl}`);
 }
 
 /**

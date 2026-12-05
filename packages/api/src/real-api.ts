@@ -2839,7 +2839,7 @@ export function createRealApi(
         )
           return target.request(path, init);
         if (!options.withAdminAuthorization && !options.getAdminAuthorizationHeader)
-          return target.request(path, init);
+          throw new ApiError('INVALID_CREDENTIALS', '관리자 인증 연결이 필요합니다.');
         const invoke = (authorization: string) =>
           target.request(path, {
             ...init,
