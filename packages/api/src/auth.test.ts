@@ -1459,6 +1459,74 @@ describe('createRealMemberAuth 세션 경합', () => {
     expect(session).not.toHaveProperty('role');
   });
 
+  it('acceptAccessToken clears local and server sessions when member lookup fails', async () => {
+    const sessionStorage = setBrowserStorage();
+    const localStorage = (window as unknown as { localStorage: Storage }).localStorage;
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/me')) return envelope(null);
+      if (url.endsWith('/api/v1/auth/logout')) return serverError(500, 'INTERNAL_ERROR');
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+
+    await expect(
+      auth.acceptAccessToken?.('unified-access-token', { remember: true }),
+    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+
+    expect(auth.getAccessTokenSnapshot?.()).toBeNull();
+    expect(localStorage.getItem('eum.member-auth.refresh-preference.v1')).toBeNull();
+    expect(sessionStorage.getItem('eum.member-auth.refresh-preference.v1')).toBeNull();
+    const logoutCall = fetcher.mock.calls.find(([input]) =>
+      String(input).endsWith('/api/v1/auth/logout'),
+    );
+    expect(logoutCall?.[1]?.credentials).toBe('include');
+    expect(new Headers(logoutCall?.[1]?.headers).get('authorization')).toBe(
+      'Bearer unified-access-token',
+    );
+
+    fetcher.mockClear();
+    await expect(auth.getCurrentUser()).resolves.toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('acceptAccessToken cleanup does not clear a newer session while logout is pending', async () => {
+    const sessionStorage = setBrowserStorage();
+    const localStorage = (window as unknown as { localStorage: Storage }).localStorage;
+    const logoutResponse = deferred<Response>();
+    let memberLookupCount = 0;
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/me')) {
+        memberLookupCount += 1;
+        return memberLookupCount === 1 ? envelope(null) : envelope(member('new-member'));
+      }
+      if (url.endsWith('/api/v1/auth/logout')) return logoutResponse.promise;
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealMemberAuth(config);
+
+    const failedLogin = auth.acceptAccessToken?.('old-unified-token', { remember: false });
+    await vi.waitFor(() =>
+      expect(
+        fetcher.mock.calls.some(([input]) => String(input).endsWith('/api/v1/auth/logout')),
+      ).toBe(true),
+    );
+
+    await expect(
+      auth.acceptAccessToken?.('new-unified-token', { remember: true }),
+    ).resolves.toMatchObject({ id: 'new-member' });
+    logoutResponse.resolve(serverError(500, 'INTERNAL_ERROR'));
+
+    await expect(failedLogin).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    expect(auth.getAccessTokenSnapshot?.()).toBe('new-unified-token');
+    expect(localStorage.getItem('eum.member-auth.refresh-preference.v1')).toBe('remember');
+    expect(sessionStorage.getItem('eum.member-auth.refresh-preference.v1')).toBeNull();
+    await expect(auth.getCurrentUser()).resolves.toMatchObject({ id: 'new-member' });
+  });
+
   it('refresh 401 clears preference and logout failure clears session state', async () => {
     const storage = setBrowserStorage();
     storage.setItem('eum.member-auth.refresh-preference.v1', 'session');

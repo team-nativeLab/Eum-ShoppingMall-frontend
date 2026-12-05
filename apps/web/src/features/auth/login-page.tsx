@@ -13,7 +13,6 @@ import { ApiError } from '@eum/api/errors';
 import { SignupForm } from './signup-form';
 import { useSignupDraft } from './signup-draft';
 import { AuthFrame } from './auth-frame';
-import { getWebAuthApiConfig } from '@/lib/auth-api-config';
 import { useMemberSession } from './member-session';
 import { getMemberAuth, getUnifiedAuth } from '@/lib/member-auth';
 import { startSocialOAuth, consumeKakaoOAuthTransaction } from './kakao-oauth';
@@ -43,6 +42,12 @@ function isSocialCallbackMessage(value: unknown): value is SocialCallbackMessage
 }
 
 function getLoginFailureMessage(loginFailure: unknown): string {
+  if (
+    loginFailure instanceof Error &&
+    loginFailure.message.includes('NEXT_PUBLIC_AUTH_API_BASE_URL')
+  ) {
+    return loginFailure.message;
+  }
   if (!(loginFailure instanceof ApiError))
     return '로그인하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.';
 
@@ -62,7 +67,7 @@ function getLoginFailureMessage(loginFailure: unknown): string {
       return '이메일 또는 비밀번호가 올바르지 않습니다.';
     default:
       if (loginFailure.code === 'NOT_IMPLEMENTED')
-        return '실제 로그인 API는 아직 연결되지 않았습니다. 목 데모 모드에서 확인해 주세요.';
+        return '로그인 서비스를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.';
       if (loginFailure.code === 'INVALID_CREDENTIALS')
         return '이메일을 확인하거나 회원가입을 진행해 주세요.';
       return '로그인하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.';
@@ -202,7 +207,6 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
     flushSync(() => leaveSignupMode());
     loginTabRef.current?.focus();
   };
-  const isMockMode = getWebAuthApiConfig().mode === 'mock';
   const redirectPath = sanitizeRedirectPath(rawRedirect, '/');
   const recoveryRedirectQuery = `?redirect=${encodeURIComponent(redirectPath)}`;
 
@@ -226,10 +230,6 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
   const handleSocialLogin = async (provider: 'google' | 'kakao') => {
     const providerName = provider === 'google' ? 'Google' : '카카오';
     setSocialError('');
-    if (isMockMode) {
-      setSocialError('목 데모에서는 외부 로그인을 사용할 수 없습니다.');
-      return;
-    }
     const enabled =
       provider === 'kakao'
         ? process.env.NEXT_PUBLIC_KAKAO_OAUTH_ENABLED === 'true'
@@ -238,6 +238,10 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
       provider === 'kakao'
         ? process.env.NEXT_PUBLIC_KAKAO_REST_API_KEY
         : process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+    if (process.env.NEXT_PUBLIC_OAUTH_CALLBACK_SECURITY_READY !== 'true') {
+      setSocialError('소셜 로그인 보안 설정이 완료되지 않았습니다. 잠시 후 다시 시도해 주세요.');
+      return;
+    }
     let callbackOrigin = window.location.origin;
     const configuredRedirect = process.env.NEXT_PUBLIC_OAUTH_REDIRECT_URI;
     if (configuredRedirect) {
@@ -494,15 +498,17 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
         return;
       }
       if (loginResult.role === 'admin-mfa') {
-        const setup =
-          loginResult.setupRequired && auth.setupMfa
-            ? await auth.setupMfa(loginResult.mfaToken)
-            : null;
+        if (loginResult.setupRequired && !auth.setupMfa) {
+          throw new Error('관리자 2단계 인증 설정을 시작할 수 없습니다. 다시 시도해 주세요.');
+        }
+        const setup = loginResult.setupRequired
+          ? await auth.setupMfa?.(loginResult.mfaToken)
+          : null;
         setAdminQr(null);
         setAdminMfa({
           token: loginResult.mfaToken,
           setupRequired: loginResult.setupRequired,
-          ...(setup ?? {}),
+          ...(setup ? { secret: setup.secret, uri: setup.otpauthUri } : {}),
         });
         setPassword('');
         return;
@@ -525,7 +531,10 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
     setIsSubmitting(true);
     try {
       const auth = await getUnifiedAuth();
-      await auth.verifyMfa?.(adminMfa.token, adminOtp);
+      if (!auth.verifyMfa) {
+        throw new Error('관리자 2단계 인증을 확인할 수 없습니다. 다시 시도해 주세요.');
+      }
+      await auth.verifyMfa(adminMfa.token, adminOtp);
       setAdminQr(null);
       setAdminMfa(null);
       setAdminOtp('');
@@ -683,12 +692,6 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
                 >
                   로그인 상태 유지
                 </Checkbox>
-                {isMockMode ? (
-                  <p className="text-caption text-text-3">
-                    목 데모 로그인은 로그아웃할 때까지 유지됩니다. 로그인 상태 유지는 목 모드에
-                    적용되지 않습니다.
-                  </p>
-                ) : null}
               </div>
             </div>
             {error ? (
@@ -751,9 +754,8 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
             <div className="flex flex-col gap-8">
               <button
                 type="button"
-                className="bg-white flex h-56 w-full items-center justify-center gap-12 rounded-8 border border-[#747775] px-20 text-label-l text-[#1f1f1f] focus-ring transition-colors hover:enabled:bg-surface disabled:cursor-not-allowed disabled:opacity-70"
+                className="bg-white flex h-56 w-full items-center justify-center rounded-8 border border-[#747775] px-20 text-label-l text-[#1f1f1f] focus-ring transition-colors hover:enabled:bg-surface disabled:cursor-not-allowed disabled:opacity-70"
                 disabled={
-                  isMockMode ||
                   process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED !== 'true' ||
                   !process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() ||
                   process.env.NEXT_PUBLIC_OAUTH_CALLBACK_SECURITY_READY !== 'true' ||
@@ -763,21 +765,22 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
                 aria-label="Google로 로그인"
                 onClick={() => void handleSocialLogin('google')}
               >
-                <Image
-                  src="/oauth/google-signin-icon.svg"
-                  width="40"
-                  height="40"
-                  alt=""
-                  aria-hidden="true"
-                  unoptimized
-                />
-                Google로 로그인
+                <span className="grid w-[224px] max-w-full grid-cols-[40px_1fr] items-center gap-12 text-left">
+                  <Image
+                    src="/oauth/google-signin-icon.svg"
+                    width="40"
+                    height="40"
+                    alt=""
+                    aria-hidden="true"
+                    unoptimized
+                  />
+                  <span>Google로 로그인</span>
+                </span>
               </button>
               <button
                 type="button"
                 className="flex h-56 w-full items-center justify-center rounded-[12px] bg-[#FEE500] px-20 text-label-l text-[#000000d9] focus-ring transition-colors hover:enabled:brightness-95 disabled:cursor-not-allowed disabled:opacity-70"
                 disabled={
-                  isMockMode ||
                   process.env.NEXT_PUBLIC_KAKAO_OAUTH_ENABLED !== 'true' ||
                   !process.env.NEXT_PUBLIC_KAKAO_REST_API_KEY?.trim() ||
                   process.env.NEXT_PUBLIC_OAUTH_CALLBACK_SECURITY_READY !== 'true' ||
@@ -787,19 +790,21 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
                 aria-label="카카오로 로그인"
                 onClick={() => void handleSocialLogin('kakao')}
               >
-                {isSocialSubmitting ? (
-                  '카카오 로그인 중…'
-                ) : (
-                  <Image
-                    src="/oauth/kakao-login.svg"
-                    width="224"
-                    height="46"
-                    alt=""
+                <span className="grid w-[224px] max-w-full grid-cols-[40px_1fr] items-center gap-12 text-left">
+                  <svg
                     aria-hidden="true"
-                    className="max-w-full"
-                    unoptimized
-                  />
-                )}
+                    className="h-40 w-40"
+                    viewBox="60 15 16 16"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="M68.001 16.5225C64.4222 16.5225 61.5225 19.0037 61.5225 22.0641C61.5225 24.0312 62.7219 25.7596 64.5292 26.7423L63.9181 29.2113C63.8954 29.285 63.9132 29.364 63.9619 29.4184C63.9975 29.457 64.0461 29.478 64.0931 29.478C64.1337 29.478 64.1742 29.464 64.2082 29.4341L66.834 27.5144C67.2117 27.5723 67.6007 27.6039 67.9994 27.6039C71.5767 27.6039 74.478 25.1226 74.478 22.0623C74.478 19.002 71.5783 16.5225 68.001 16.5225Z"
+                      fill="#191919"
+                    />
+                  </svg>
+                  <span>{isSocialSubmitting ? '카카오 로그인 중…' : '카카오 로그인'}</span>
+                </span>
               </button>
             </div>
             {socialError ? (
@@ -808,16 +813,10 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
               </p>
             ) : null}
             <p id="social-login-note" className="text-caption text-text-3">
-              {isMockMode
-                ? '목 데모에서는 외부 로그인을 사용할 수 없습니다.'
-                : 'OAuth provider 키, callback 보안 헤더, 서버 PKCE·redirect 설정이 확인된 뒤 이용할 수 있습니다.'}
+              OAuth provider 키, callback 보안 헤더, 서버 PKCE·redirect 설정이 확인된 뒤 이용할 수
+              있습니다.
             </p>
           </div>
-          {isMockMode ? (
-            <p className="text-caption text-text-3">
-              목 로그인은 화면 흐름 확인용이며 실제 인증은 처리되지 않습니다.
-            </p>
-          ) : null}
         </div>
       )}
     </AuthFrame>

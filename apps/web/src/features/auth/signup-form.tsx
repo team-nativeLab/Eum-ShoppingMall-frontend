@@ -16,7 +16,6 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { getMemberAuth } from '@/lib/member-auth';
-import { getWebAuthApiConfig } from '@/lib/auth-api-config';
 import type { ConsentDocument, SignupDraft } from './signup-draft';
 import { useMemberSession } from './member-session';
 
@@ -39,22 +38,17 @@ const SIGNUP_OUTCOME_UNKNOWN_MESSAGE =
   '가입 여부를 확인해 주세요. 가입이 끝났다면 로그인해 주세요.';
 const SUBMIT_TERMS_MESSAGE = '이용약관과 개인정보 수집·이용에 동의해 주세요.';
 const VERIFICATION_CODE_LENGTH = 6;
-const VERIFICATION_SECONDS = 180;
 // 실연결 재발송 대기는 서버 Retry-After가 아니라 화면의 고정 쿨다운입니다(Retry-After 노출은 보류).
 const RESEND_COOLDOWN_MS = 60_000;
 // 인증 요청·확인 버튼은 한 폭으로 고정합니다. 글자 길이에 맡기면 '확인'만 좁아집니다. 높이는 size="m"(h-48)로 함께 맞춥니다.
 const VERIFICATION_BUTTON_CLASS_NAME = 'w-140';
 
-// 목 규칙과 실연결(서버 스키마) 규칙을 나눠 둡니다.
-const MOCK_PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
+// 서버 회원가입 schema와 맞춘 입력 규칙입니다.
 const REAL_PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d)[\x21-\x7E]{8,64}$/;
-const REAL_EMAIL_PATTERN = /^[\x21-\x7E]{1,255}$/;
+const REAL_EMAIL_PATTERN = /^[\x21-\x7E]+@[\x21-\x7E]+\.[\x21-\x7E]+$/;
 const REAL_VERIFICATION_CODE_PATTERN = /^[A-Za-z0-9]{6}$/;
 const REAL_NAME_MAX_LENGTH = 50;
 
-const MOCK_PASSWORD_STEP_ISSUE = '비밀번호는 영문과 숫자를 포함해 8자 이상 입력해 주세요.';
-const MOCK_PASSWORD_FIELD_ERROR = '영문·숫자 조합 8자 이상 입력해 주세요.';
-const MOCK_PASSWORD_HELPER = '영문·숫자 조합 8자 이상';
 const REAL_PASSWORD_STEP_ISSUE =
   '비밀번호는 영문과 숫자를 포함해 8~64자로 입력해 주세요(공백·한글 제외).';
 const REAL_PASSWORD_FIELD_ERROR = '영문·숫자 조합 8~64자로 입력해 주세요(공백·한글 제외).';
@@ -87,13 +81,6 @@ const FIELD_LABELS = new Map<string, string>([
   ['emailVerificationToken', '이메일 인증'],
 ]);
 
-/** mock 인증번호 6자리를 만듭니다. 화면에 그대로 보여 주는 목 값이라 실제 발송·확인 API와 무관합니다. */
-function createMockVerificationCode(): string {
-  const randomNumber = new Uint32Array(1);
-  crypto.getRandomValues(randomNumber);
-  return String((randomNumber[0] ?? 0) % 1_000_000).padStart(6, '0');
-}
-
 function formatCountdown(secondsRemaining: number): string {
   return `남은 시간 ${String(Math.floor(secondsRemaining / 60)).padStart(2, '0')}:${String(secondsRemaining % 60).padStart(2, '0')}`;
 }
@@ -105,6 +92,9 @@ function secondsUntil(expiresAtMs: number): number {
 
 // 인증번호 발송·확인 실패를 화면 문구로 바꿉니다. 분기는 ApiError.serverCode 기준입니다.
 function getEmailVerificationFailureMessage(failure: unknown): string {
+  if (failure instanceof Error && failure.message.includes('NEXT_PUBLIC_AUTH_API_BASE_URL')) {
+    return failure.message;
+  }
   if (!(failure instanceof ApiError)) return NETWORK_FAILURE_MESSAGE;
   switch (failure.serverCode) {
     case 'VERIFICATION_RESEND_TOO_SOON':
@@ -139,6 +129,9 @@ function getEmailVerificationFailureMessage(failure: unknown): string {
 
 // 가입 요청 실패를 화면 문구로 바꿉니다. 중복(EMAIL_ALREADY_EXISTS)은 호출부가 1단계 입력란 안내로 따로 처리합니다.
 function getSignupFailureMessage(failure: unknown): string {
+  if (failure instanceof Error && failure.message.includes('NEXT_PUBLIC_AUTH_API_BASE_URL')) {
+    return failure.message;
+  }
   if (!(failure instanceof ApiError)) return SIGNUP_FAILURE_MESSAGE;
   switch (failure.serverCode) {
     case 'INVALID_INPUT': {
@@ -179,14 +172,8 @@ export function SignupForm({
     currentEmailRef,
     email,
     setEmail,
-    checkedEmail,
-    setCheckedEmail,
-    emailAvailable,
-    setEmailAvailable,
     emailVerificationCode,
     setEmailVerificationCode,
-    generatedEmailCode,
-    setGeneratedEmailCode,
     emailVerificationSecondsRemaining,
     setEmailVerificationSecondsRemaining,
     isEmailVerified,
@@ -209,8 +196,6 @@ export function SignupForm({
     setPasswordConfirmation,
     name,
     setName,
-    isEmailChecking,
-    setIsEmailChecking,
     isSubmitting,
     setIsSubmitting,
     acceptedTerms,
@@ -255,50 +240,32 @@ export function SignupForm({
   }, []);
 
   const redirectPath = sanitizeRedirectPath(rawRedirect, '/');
-  const isRealMode = getWebAuthApiConfig().mode === 'real';
   const normalizedEmail = email.trim().toLowerCase();
-  const isEmailCheckCurrent = checkedEmail === normalizedEmail;
-  // 인증번호가 발급된 상태입니다. 실연결은 보낸 이메일이 지금 이메일과 같을 때만 참입니다.
-  const isCodeIssued = isRealMode
-    ? sentEmail !== '' && sentEmail === normalizedEmail
-    : generatedEmailCode !== '';
-  // 실연결은 중복 확인을 하지 않으므로 인증번호를 보낸 것을 이메일 확인으로 봅니다.
-  const isEmailConfirmed = isRealMode
-    ? isCodeIssued
-    : isEmailCheckCurrent && emailAvailable === true;
-  const duplicateEmailMessage =
-    isEmailCheckCurrent && emailAvailable === false ? DUPLICATE_EMAIL_MESSAGE : undefined;
-  const availableEmailMessage =
-    isEmailCheckCurrent && emailAvailable ? '사용 가능한 이메일입니다.' : undefined;
+  const isCodeIssued = sentEmail !== '' && sentEmail === normalizedEmail;
+  const isEmailConfirmed = isCodeIssued;
   const emailCodeErrorMessage =
     isCodeIssued && isEmailVerificationExpired && !isEmailVerified
       ? '인증번호 유효 시간이 만료되었습니다. 인증번호를 다시 받아 주세요.'
       : undefined;
   const emailCodeHelperText =
     isCodeIssued && !isEmailVerified && !isEmailVerificationExpired
-      ? isRealMode
-        ? formatCountdown(emailVerificationSecondsRemaining)
-        : `${formatCountdown(emailVerificationSecondsRemaining)} · 목 이메일 인증번호 ${generatedEmailCode}`
+      ? formatCountdown(emailVerificationSecondsRemaining)
       : undefined;
-  const isPasswordValid = (isRealMode ? REAL_PASSWORD_PATTERN : MOCK_PASSWORD_PATTERN).test(
-    password,
-  );
-  const isNameTooLong = isRealMode && name.trim().length > REAL_NAME_MAX_LENGTH;
+  const isPasswordValid = REAL_PASSWORD_PATTERN.test(password);
+  const isNameTooLong = name.trim().length > REAL_NAME_MAX_LENGTH;
   const areAllTermsAccepted = acceptedTerms && acceptedPrivacy && acceptedMarketing;
 
   // 단계별 막힘 사유입니다. null이면 그 단계 조건을 충족합니다. 제출 시에도 같은 함수로 다시 확인합니다.
   const getEmailStepIssue = (): string | null => {
     if (!normalizedEmail) return '이메일을 입력해 주세요.';
-    if (isRealMode && !REAL_EMAIL_PATTERN.test(normalizedEmail))
+    if (!REAL_EMAIL_PATTERN.test(normalizedEmail))
       return '이메일은 영문·숫자·기호만 입력할 수 있습니다.';
-    if (isEmailCheckCurrent && emailAvailable === false)
-      return '사용 가능한 이메일로 바꾼 뒤 인증 번호 받기를 눌러 주세요.';
     if (!isEmailConfirmed) return '인증 번호 받기를 눌러 이메일을 확인해 주세요.';
     if (!isEmailVerified) return '이메일 인증번호를 받아 입력하고 확인해 주세요.';
     return null;
   };
   const getPasswordStepIssue = (): string | null => {
-    if (!isPasswordValid) return isRealMode ? REAL_PASSWORD_STEP_ISSUE : MOCK_PASSWORD_STEP_ISSUE;
+    if (!isPasswordValid) return REAL_PASSWORD_STEP_ISSUE;
     if (password !== passwordConfirmation)
       return '비밀번호 확인이 비밀번호와 같은지 확인해 주세요.';
     if (name.trim().length === 0) return '이름을 입력해 주세요.';
@@ -317,7 +284,7 @@ export function SignupForm({
   const currentStepIssue = stepIssues[step];
   const canSubmit = SIGNUP_STEPS.every((stepNumber) => stepIssues[stepNumber] === null);
   // 실연결에서 2단계 이후에 1단계 이메일 인증이 풀렸는지(30분 마감 등) 봅니다. 풀렸다면 현재 단계에 이유를 보여 줍니다.
-  const isVerificationLostOnLaterStep = isRealMode && step > 1 && stepIssues[1] !== null;
+  const isVerificationLostOnLaterStep = step > 1 && stepIssues[1] !== null;
 
   const handleEmailChange = (nextEmail: string) => {
     currentEmailRef.current = nextEmail.trim().toLowerCase();
@@ -325,12 +292,7 @@ export function SignupForm({
     sendGenerationRef.current += 1;
     confirmGenerationRef.current += 1;
     setEmail(nextEmail);
-    setEmailAvailable(null);
-    setCheckedEmail('');
-    // 이메일이 바뀌면 이전 이메일로 받은 인증번호와 그 확인 결과는 무효입니다(목·실연결 공통).
-    setGeneratedEmailCode('');
     setEmailVerificationCode('');
-    setEmailVerificationSecondsRemaining(VERIFICATION_SECONDS);
     setIsEmailVerified(false);
     resetRealVerification();
     setMessage('');
@@ -340,34 +302,6 @@ export function SignupForm({
   // 응답이 도착했을 때 화면이 아직 떠 있고 같은 이메일을 보고 있을 때만 결과를 씁니다. 아니면 응답을 버립니다.
   const isCurrentEmailRequest = (requestedEmail: string): boolean =>
     isMountedRef.current && currentEmailRef.current === requestedEmail;
-
-  // 이메일 중복 확인(isEmailAvailable)입니다. 목 모드에서만 호출합니다. 결과는 폼 상태에 쓰고, 응답 전에 이메일이 바뀌었으면 버린 뒤 null을 돌려줍니다.
-  const checkEmailAvailability = async (): Promise<boolean | null> => {
-    const requestedEmail = normalizedEmail;
-    setIsEmailChecking(true);
-    try {
-      const isAvailable = await (await getMemberAuth()).isEmailAvailable(requestedEmail);
-      // 응답 전에 이메일이 바뀌었다면 이전 이메일의 결과는 버립니다.
-      if (requestedEmail !== currentEmailRef.current) return null;
-      setCheckedEmail(requestedEmail);
-      setEmailAvailable(isAvailable);
-      return isAvailable;
-    } catch (checkFailure: unknown) {
-      if (requestedEmail !== currentEmailRef.current) return null;
-      const code =
-        typeof checkFailure === 'object' && checkFailure !== null && 'code' in checkFailure
-          ? checkFailure.code
-          : '';
-      setError(
-        code === 'NOT_IMPLEMENTED'
-          ? '실제 이메일 확인 API는 아직 연결되지 않았습니다.'
-          : '이메일을 확인하지 못했습니다. 다시 시도해 주세요.',
-      );
-      return null;
-    } finally {
-      setIsEmailChecking(false);
-    }
-  };
 
   // 실연결 인증번호 발송입니다. 중복 확인은 하지 않고, 중복은 가입 요청의 409로 안내합니다.
   const requestRealEmailCode = async (requestedEmail: string) => {
@@ -394,8 +328,6 @@ export function SignupForm({
       setIsEmailVerified(false);
       setVerificationExpiresAtMs(null);
       // 중복 결과(409 뒤 1단계 복귀 포함)는 새 발송과 함께 지웁니다. 중복은 다시 가입 요청에서만 확인합니다.
-      setCheckedEmail('');
-      setEmailAvailable(null);
       setSentEmail(requestedEmail);
       setCodeExpiresAtMs(expiresAtMs);
       setEmailVerificationSecondsRemaining(secondsUntil(expiresAtMs));
@@ -464,7 +396,7 @@ export function SignupForm({
     }
   };
 
-  // '인증 번호 받기'는 목 모드에서 중복 확인을 먼저 실행합니다. 이미 쓰는 이메일이면 입력란 아래 안내만 두고 인증번호를 보내지 않습니다.
+  // 서버에 이메일 인증번호 발송을 요청합니다.
   const handleRequestEmailCode = async () => {
     setError('');
     setMessage('');
@@ -472,37 +404,16 @@ export function SignupForm({
       setError('이메일을 입력해 주세요.');
       return;
     }
-    if (isRealMode) {
-      await requestRealEmailCode(normalizedEmail);
+    if (!REAL_EMAIL_PATTERN.test(normalizedEmail)) {
+      setError('올바른 이메일 형식으로 입력해 주세요.');
       return;
     }
-    const isAvailable = await checkEmailAvailability();
-    if (isAvailable !== true) return;
-    setGeneratedEmailCode(createMockVerificationCode());
-    setEmailVerificationCode('');
-    setEmailVerificationSecondsRemaining(VERIFICATION_SECONDS);
-    setIsEmailVerified(false);
-    setMessage('목 이메일 인증번호를 만들었습니다. 화면에 표시된 번호를 입력해 주세요.');
+    await requestRealEmailCode(normalizedEmail);
   };
 
   const handleVerifyEmailCode = () => {
     setError('');
-    if (isRealMode) {
-      void requestRealEmailVerification();
-      return;
-    }
-    if (
-      generatedEmailCode &&
-      !isEmailVerificationExpired &&
-      emailVerificationCode === generatedEmailCode
-    ) {
-      setIsEmailVerified(true);
-      // 인증이 끝났으므로 발급 안내는 지우고, 결과는 입력란의 완료 문구로만 보여 줍니다.
-      setMessage('');
-      return;
-    }
-    setIsEmailVerified(false);
-    setError('이메일 인증번호가 일치하지 않습니다.');
+    void requestRealEmailVerification();
   };
 
   // 단계를 옮길 때 이전 단계의 안내·오류 문구를 지우고, 새 단계 제목으로 포커스를 옮깁니다.
@@ -528,18 +439,6 @@ export function SignupForm({
 
   // 가입 실패를 나눕니다. 실연결 실패(가입 여부를 모르는 경우 제외)는 인증 토큰을 버리고 1단계에서 다시 인증하게 합니다. 입력값은 유지하고 비밀번호 두 칸만 지웁니다.
   const handleSignupFailure = (signupFailure: unknown) => {
-    if (!isRealMode) {
-      const code =
-        typeof signupFailure === 'object' && signupFailure !== null && 'code' in signupFailure
-          ? signupFailure.code
-          : '';
-      setError(
-        code === 'NOT_IMPLEMENTED'
-          ? '실제 회원가입 API는 아직 연결되지 않았습니다.'
-          : SIGNUP_FAILURE_MESSAGE,
-      );
-      return;
-    }
     if (signupFailure instanceof SignupOutcomeUnknownError) {
       // 가입 여부를 알 수 없으므로 입력값과 단계, 인증 상태를 그대로 둡니다. 다시 제출하거나 로그인 화면으로 갈 수 있습니다.
       setError(SIGNUP_OUTCOME_UNKNOWN_MESSAGE);
@@ -557,11 +456,10 @@ export function SignupForm({
       return;
     }
     if (signupFailure instanceof ApiError && signupFailure.serverCode === 'EMAIL_ALREADY_EXISTS') {
-      // 중복은 1단계 이메일 입력란 아래 안내로 보여 주고, 확인 결과는 입력한 이메일에 묶습니다.
+      // 중복 가입 오류는 1단계로 돌아가 알림으로 안내하고 인증 토큰을 폐기합니다.
       resetRealVerification();
       moveToStep(1);
-      setCheckedEmail(normalizedEmail);
-      setEmailAvailable(false);
+      setError(DUPLICATE_EMAIL_MESSAGE);
       return;
     }
     resetRealVerification();
@@ -586,7 +484,7 @@ export function SignupForm({
     }
     if (isSigningUpRef.current) return;
     // 인증 후 30분이 지났으면 서버가 거절하므로, 보내기 전에 다시 인증하도록 돌려보냅니다.
-    if (isRealMode && verificationExpiresAtMs !== null && Date.now() >= verificationExpiresAtMs) {
+    if (verificationExpiresAtMs !== null && Date.now() >= verificationExpiresAtMs) {
       resetRealVerification();
       moveToStep(1);
       setError(VERIFICATION_REQUIRED_MESSAGE);
@@ -603,7 +501,7 @@ export function SignupForm({
         termsAgreed: acceptedTerms,
         privacyAgreed: acceptedPrivacy,
         marketingAgreed: acceptedMarketing,
-        ...(isRealMode ? { emailVerificationToken } : {}),
+        emailVerificationToken,
       };
       const member = await (await getMemberAuth()).signup(signupInput);
       setMember(member);
@@ -611,15 +509,13 @@ export function SignupForm({
       setPassword('');
       setPasswordConfirmation('');
       setEmailVerificationCode('');
-      setGeneratedEmailCode('');
-      setEmailVerificationSecondsRemaining(VERIFICATION_SECONDS);
       setIsEmailVerified(false);
       resetRealVerification();
+      setResendAvailableAtMs(null);
+      setResendSecondsRemaining(0);
       // 가입이 끝났으므로 입력한 개인정보와 약관 동의도 화면 상태에서 비웁니다(같은 로그인 화면에 남지 않도록).
       currentEmailRef.current = '';
       setEmail('');
-      setCheckedEmail('');
-      setEmailAvailable(null);
       setName('');
       setAcceptedTerms(false);
       setAcceptedPrivacy(false);
@@ -672,12 +568,9 @@ export function SignupForm({
     handleVerifyEmailCode();
   };
 
-  // 인증번호 입력값을 모드에 맞게 거릅니다. 목은 숫자만, 실연결은 영문 대소문자·숫자를 받습니다.
+  // 서버가 발급한 인증번호 형식에 맞춰 영문 대소문자와 숫자만 허용합니다.
   const normalizeVerificationCodeInput = (rawCode: string): string =>
-    (isRealMode ? rawCode.replace(/[^A-Za-z0-9]/g, '') : rawCode.replace(/\D/g, '')).slice(
-      0,
-      VERIFICATION_CODE_LENGTH,
-    );
+    rawCode.replace(/[^A-Za-z0-9]/g, '').slice(0, VERIFICATION_CODE_LENGTH);
 
   if (isSignupCompleted) {
     return (
@@ -716,8 +609,6 @@ export function SignupForm({
                 value={email}
                 onKeyDown={handleStepInputKeyDown}
                 onChange={(event) => handleEmailChange(event.target.value)}
-                errorMessage={duplicateEmailMessage}
-                successMessage={availableEmailMessage}
               />
               <Button
                 type="button"
@@ -725,17 +616,15 @@ export function SignupForm({
                 size="m"
                 className={`${VERIFICATION_BUTTON_CLASS_NAME} mt-28`}
                 onClick={() => void handleRequestEmailCode()}
-                disabled={isEmailChecking || isSendingCode || resendSecondsRemaining > 0}
+                disabled={isSendingCode || resendSecondsRemaining > 0}
               >
-                {isEmailChecking
-                  ? '확인 중…'
-                  : resendSecondsRemaining > 0
-                    ? `${resendSecondsRemaining}초 후 재발송`
-                    : '인증 번호 받기'}
+                {resendSecondsRemaining > 0
+                  ? `${resendSecondsRemaining}초 후 재발송`
+                  : '인증 번호 받기'}
               </Button>
             </div>
             <p role="status" aria-live="polite" className="sr-only">
-              {duplicateEmailMessage ?? availableEmailMessage ?? ''}
+              {message}
             </p>
             <div className="grid gap-8 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
               <TextField
@@ -743,7 +632,7 @@ export function SignupForm({
                 showRequiredIndicator
                 name="emailVerificationCode"
                 required
-                inputMode={isRealMode ? 'text' : 'numeric'}
+                inputMode="text"
                 autoComplete="one-time-code"
                 maxLength={VERIFICATION_CODE_LENGTH}
                 placeholder="인증번호 6자리"
@@ -789,13 +678,9 @@ export function SignupForm({
               onKeyDown={handleStepInputKeyDown}
               onChange={(event) => setPassword(event.target.value)}
               placeholder="비밀번호를 입력해 주세요"
-              helperText={isRealMode ? REAL_PASSWORD_HELPER : MOCK_PASSWORD_HELPER}
+              helperText={REAL_PASSWORD_HELPER}
               errorMessage={
-                password.length > 0 && !isPasswordValid
-                  ? isRealMode
-                    ? REAL_PASSWORD_FIELD_ERROR
-                    : MOCK_PASSWORD_FIELD_ERROR
-                  : undefined
+                password.length > 0 && !isPasswordValid ? REAL_PASSWORD_FIELD_ERROR : undefined
               }
             />
             <TextField
@@ -1000,11 +885,6 @@ export function SignupForm({
           로그인
         </Link>
       </p>
-      {isRealMode ? null : (
-        <p className="text-caption text-text-3">
-          목 가입과 이메일 인증 확인은 화면 흐름용이며 실제 계정이나 인증 메일은 생성되지 않습니다.
-        </p>
-      )}
       <ConsentDocumentModal document={consentDocument} onClose={() => setConsentDocument(null)} />
     </div>
   );

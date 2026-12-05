@@ -7,17 +7,12 @@ export type ConsentDocument = 'terms' | 'privacy' | 'marketing';
  * 로그인 탭으로 갔다가 돌아와도 입력값과 약관 동의가 남습니다.
  *
  * 실연결 인증 상태(발송한 이메일, 서버 만료 시각, 재발송 대기, 인증 토큰)도 메모리에만 둡니다.
- * 인증 토큰은 localStorage·sessionStorage·URL·로그에 쓰지 않습니다. 목 상태(generatedEmailCode 등)와 섞지 않습니다.
+ * 인증 토큰은 localStorage·sessionStorage·URL·로그에 쓰지 않습니다.
  */
 export function useSignupDraft() {
   const [email, setEmail] = useState('');
-  const [checkedEmail, setCheckedEmail] = useState('');
-  const [emailAvailable, setEmailAvailable] = useState<boolean | null>(null);
-  // 이메일 인증번호는 mock 모드에서만 만들어지는 목 값입니다.
   const [emailVerificationCode, setEmailVerificationCode] = useState('');
-  const [generatedEmailCode, setGeneratedEmailCode] = useState('');
-  // 실연결 인증번호 남은 시간(초). mock은 180초에서 줄고, 실연결은 서버 expiresAt 기준으로 다시 계산합니다.
-  const [emailVerificationSecondsRemaining, setEmailVerificationSecondsRemaining] = useState(180);
+  const [emailVerificationSecondsRemaining, setEmailVerificationSecondsRemaining] = useState(0);
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   // 실연결: 인증번호를 보낸 이메일과 서버가 준 입력 마감 시각(ms)입니다.
   const [sentEmail, setSentEmail] = useState('');
@@ -31,7 +26,6 @@ export function useSignupDraft() {
   const [password, setPassword] = useState('');
   const [passwordConfirmation, setPasswordConfirmation] = useState('');
   const [name, setName] = useState('');
-  const [isEmailChecking, setIsEmailChecking] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
@@ -39,18 +33,8 @@ export function useSignupDraft() {
   const [consentDocument, setConsentDocument] = useState<ConsentDocument | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  // 중복 확인 응답이 늦게 와도 지금 입력된 이메일과 같을 때만 결과를 씁니다.
   const currentEmailRef = useRef('');
   const isEmailVerificationExpired = emailVerificationSecondsRemaining === 0;
-
-  // 이메일 인증번호 타이머(mock)는 이 훅에 있어 탭을 떠나 있어도 계속 줄고, 만료되면 입력란이 안내합니다.
-  useEffect(() => {
-    if (!generatedEmailCode || isEmailVerificationExpired || isEmailVerified) return;
-    const countdownId = window.setInterval(() => {
-      setEmailVerificationSecondsRemaining((secondsRemaining) => Math.max(0, secondsRemaining - 1));
-    }, 1000);
-    return () => window.clearInterval(countdownId);
-  }, [generatedEmailCode, isEmailVerificationExpired, isEmailVerified]);
 
   // 실연결 인증번호 타이머는 서버가 준 입력 마감 시각을 기준으로 매초 남은 초를 다시 계산합니다.
   useEffect(() => {
@@ -117,14 +101,8 @@ export function useSignupDraft() {
     currentEmailRef,
     email,
     setEmail,
-    checkedEmail,
-    setCheckedEmail,
-    emailAvailable,
-    setEmailAvailable,
     emailVerificationCode,
     setEmailVerificationCode,
-    generatedEmailCode,
-    setGeneratedEmailCode,
     emailVerificationSecondsRemaining,
     setEmailVerificationSecondsRemaining,
     isEmailVerified,
@@ -149,8 +127,6 @@ export function useSignupDraft() {
     setPasswordConfirmation,
     name,
     setName,
-    isEmailChecking,
-    setIsEmailChecking,
     isSubmitting,
     setIsSubmitting,
     acceptedTerms,

@@ -1,38 +1,19 @@
-import {
-  createRealMemberAuth,
-  getBrowserStore,
-  type MemberAuthClientWithSignup,
-} from '@eum/api/auth';
-import { getWebAuthApiConfig } from './auth-api-config';
+import { createRealMemberAuth, type MemberAuthClientWithSignup } from '@eum/api/auth';
 import { createRealUnifiedAuth, type UnifiedAuthClient } from '@eum/api/unified-auth';
+import { getWebAuthApiConfig } from './auth-api-config';
 
 let memberAuthPromise: Promise<MemberAuthClientWithSignup> | null = null;
 let unifiedAuthPromise: Promise<UnifiedAuthClient> | null = null;
 
-/** 인증 모드와 전역 모드의 build-time fallback을 같은 trim 규칙으로 판정합니다. */
-export function isRealAuthModeAtBuildTime(
-  authMode: string | undefined,
-  apiMode: string | undefined,
-): boolean {
-  const normalizedAuthMode = authMode?.trim();
-  const normalizedApiMode = apiMode?.trim();
-  return (normalizedAuthMode || normalizedApiMode) === 'real';
-}
-
-// 설정에 맞는 일반 회원 인증 구현을 만드는 함수. real 빌드에서는 목 인증 chunk가 빠집니다.
+// Web 회원 인증은 쇼핑 API 모드와 무관하게 항상 실서버 adapter를 사용합니다.
 async function loadMemberAuth(): Promise<MemberAuthClientWithSignup> {
   const apiConfig = getWebAuthApiConfig();
-  if (
-    !isRealAuthModeAtBuildTime(
-      process.env.NEXT_PUBLIC_AUTH_MODE,
-      process.env.NEXT_PUBLIC_API_MODE,
-    ) &&
-    apiConfig.mode === 'mock'
-  ) {
-    const { createMemberMockAuth } = await import('@eum/api/mock-auth');
-    return createMemberMockAuth(apiConfig, getBrowserStore());
+  if (!apiConfig.baseUrl.trim()) {
+    throw new Error(
+      '인증 서버 주소가 설정되지 않았습니다. NEXT_PUBLIC_AUTH_API_BASE_URL을 확인해 주세요.',
+    );
   }
-  return createRealMemberAuth(apiConfig);
+  return createRealMemberAuth({ ...apiConfig, mode: 'real' });
 }
 
 /**
@@ -47,20 +28,16 @@ export function getMemberAuth(): Promise<MemberAuthClientWithSignup> {
   return memberAuthPromise;
 }
 
+/** Web 구매자 로그인은 공용 서버 API로 역할을 구분하되, 구매자 토큰은 회원 adapter에 수용합니다. */
 export function getUnifiedAuth(): Promise<UnifiedAuthClient> {
   unifiedAuthPromise ??= (async () => {
     const apiConfig = getWebAuthApiConfig();
-    if (
-      !isRealAuthModeAtBuildTime(
-        process.env.NEXT_PUBLIC_AUTH_MODE,
-        process.env.NEXT_PUBLIC_API_MODE,
-      ) &&
-      apiConfig.mode === 'mock'
-    ) {
-      const { createMockUnifiedAuth } = await import('@eum/api/unified-auth');
-      return createMockUnifiedAuth(apiConfig, getBrowserStore());
+    if (!apiConfig.baseUrl.trim()) {
+      throw new Error(
+        '인증 서버 주소가 설정되지 않았습니다. NEXT_PUBLIC_AUTH_API_BASE_URL을 확인해 주세요.',
+      );
     }
-    return createRealUnifiedAuth(apiConfig, await getMemberAuth());
+    return createRealUnifiedAuth({ ...apiConfig, mode: 'real' }, await getMemberAuth());
   })().catch((loadError: unknown) => {
     unifiedAuthPromise = null;
     throw loadError;
