@@ -1,9 +1,5 @@
 import type { AdminRole, AdminUser, BuyerSessionMember } from './types';
-import type {
-  MemberLoginInput,
-  MemberAuthClientWithSignup,
-  MemberLoginOptions,
-} from './auth';
+import type { MemberLoginInput, MemberAuthClientWithSignup, MemberLoginOptions } from './auth';
 import type { ApiConfig } from './config';
 import { ApiError } from './errors';
 import { createApiClient } from './http-client';

@@ -95,7 +95,8 @@ export function AdminInquiriesPage() {
         description={`전체 ${(inquiriesQuery.data?.totalCount ?? 0).toLocaleString('ko-KR')}건`}
       />
       <AdminNotice tone="warning" className="mb-16">
-        고객 답변과 내부 메모를 서버에 저장합니다. 문의 연락처는 표시하지 않으며, 처리 상태는 답변 내용에 따라 서버가 변경합니다.
+        고객 답변과 내부 메모를 서버에 저장합니다. 문의 연락처는 표시하지 않으며, 처리 상태는 답변
+        내용에 따라 서버가 변경합니다.
       </AdminNotice>
       <div className="grid items-start gap-16 xl:grid-cols-[minmax(360px,1fr)_minmax(420px,1.2fr)]">
         <div>
@@ -188,7 +189,8 @@ export function AdminInquiriesPage() {
               />
             </label>
             <p className="mt-16 text-caption text-text-3">
-              처리 상태: {active.status === 'answered' ? '답변 완료' : '답변 대기'} · 답변 저장 시 서버에서 상태가 변경됩니다.
+              처리 상태: {active.status === 'answered' ? '답변 완료' : '답변 대기'} · 답변 저장 시
+              서버에서 상태가 변경됩니다.
             </p>
             <div className="mt-16 flex items-center justify-between">
               <span className="text-caption text-text-3">

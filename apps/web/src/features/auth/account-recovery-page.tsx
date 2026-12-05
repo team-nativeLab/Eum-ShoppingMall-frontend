@@ -189,9 +189,7 @@ export function AccountRecoveryPage({
           <h1 className="mt-8 text-h1">
             {stage === 'reset' ? '비밀번호 재설정' : stage === 'complete' ? '요청 완료' : title}
           </h1>
-          <p className="mt-8 text-body-s text-text-2">
-            회원 계정 복구를 안전하게 진행합니다.
-          </p>
+          <p className="mt-8 text-body-s text-text-2">회원 계정 복구를 안전하게 진행합니다.</p>
         </header>
         <NoticeInline tone="info" className="mb-20">
           {mode === 'email'
@@ -213,19 +211,19 @@ export function AccountRecoveryPage({
               required
             />
             <TextField
-                id="recovery-phone"
-                label="휴대폰 번호"
-                type="tel"
-                value={phone}
-                onChange={(event) => {
-                  setPhone(event.target.value);
-                  setPhoneError('');
-                  setRequestError('');
-                }}
-                autoComplete="tel"
-                errorMessage={phoneError || undefined}
-                required
-              />
+              id="recovery-phone"
+              label="휴대폰 번호"
+              type="tel"
+              value={phone}
+              onChange={(event) => {
+                setPhone(event.target.value);
+                setPhoneError('');
+                setRequestError('');
+              }}
+              autoComplete="tel"
+              errorMessage={phoneError || undefined}
+              required
+            />
             {requestError ? (
               <p role="alert" className="text-body-s text-danger">
                 {requestError}
@@ -278,19 +276,19 @@ export function AccountRecoveryPage({
             {mode === 'password' ? (
               <>
                 <>
-                    <Button className="mt-20" variant="secondary" onClick={() => setStage('reset')}>
-                      인증번호 입력
-                    </Button>
-                    <Button
-                      className="mt-20 ml-8"
-                      variant="ghost"
-                      onClick={() => {
-                        setStage('form');
-                        clearEmail();
-                      }}
-                    >
-                      다른 이메일 사용
-                    </Button>
+                  <Button className="mt-20" variant="secondary" onClick={() => setStage('reset')}>
+                    인증번호 입력
+                  </Button>
+                  <Button
+                    className="mt-20 ml-8"
+                    variant="ghost"
+                    onClick={() => {
+                      setStage('form');
+                      clearEmail();
+                    }}
+                  >
+                    다른 이메일 사용
+                  </Button>
                 </>
               </>
             ) : null}

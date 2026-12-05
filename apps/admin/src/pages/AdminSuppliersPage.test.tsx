@@ -67,7 +67,9 @@ describe('Admin 발주처 관리 real API 계약', () => {
     expect(screen.queryByLabelText('발주 기한 일수')).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: '자동 발주 사용' })).not.toBeInTheDocument();
     expect(
-      screen.getByText('발주 기한과 자동 발주 설정은 서버 API에서 지원하지 않아 저장되지 않습니다.'),
+      screen.getByText(
+        '발주 기한과 자동 발주 설정은 서버 API에서 지원하지 않아 저장되지 않습니다.',
+      ),
     ).toBeInTheDocument();
   });
 
@@ -106,7 +108,11 @@ describe('Admin 발주처 관리 real API 계약', () => {
 
     await waitFor(() => expect(apiMocks.saveAdmin).toHaveBeenCalledTimes(1));
     expect(apiMocks.saveAdmin).toHaveBeenCalledWith(
-      expect.objectContaining({ id: supplierFixture.id, orderChannel: 'fax', orderFax: '0212345678' }),
+      expect.objectContaining({
+        id: supplierFixture.id,
+        orderChannel: 'fax',
+        orderFax: '0212345678',
+      }),
     );
   });
 

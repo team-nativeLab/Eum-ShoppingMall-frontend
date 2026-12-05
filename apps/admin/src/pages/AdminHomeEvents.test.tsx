@@ -108,8 +108,9 @@ describe('홈 편성 및 이벤트 운영', () => {
     renderAdmin('/home-content');
     await user.clear(await screen.findByLabelText('상단 문구'));
     await user.type(screen.getByLabelText('상단 문구'), 'NEW HERO');
-    expect(screen.getByText(/추천 상품 목록 API가 연결되지 않아 추천 상품은 선택할 수 없습니다/))
-      .toBeInTheDocument();
+    expect(
+      screen.getByText(/추천 상품 목록 API가 연결되지 않아 추천 상품은 선택할 수 없습니다/),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: /안전모/ })).not.toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
     await waitFor(() =>
@@ -241,8 +242,9 @@ describe('홈 편성 및 이벤트 운영', () => {
     renderAdmin('/home-content');
 
     await screen.findByRole('navigation', { name: '홈 편성 섹션 바로가기' });
-    expect(screen.getByText(/추천 상품 목록 API가 연결되지 않아 추천 상품은 선택할 수 없습니다/))
-      .toBeInTheDocument();
+    expect(
+      screen.getByText(/추천 상품 목록 API가 연결되지 않아 추천 상품은 선택할 수 없습니다/),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('searchbox', { name: '상품 검색' })).not.toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
 

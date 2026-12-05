@@ -222,7 +222,13 @@ describe('Admin products API integration', () => {
     const deactivateAdminSku = vi.fn();
     const getAdminById = vi.fn().mockResolvedValue(detail);
     mocks.getShopApi.mockResolvedValue({
-      products: { getAdminById, createAdminSku, updateAdminSku, adjustAdminSkuStock, deactivateAdminSku },
+      products: {
+        getAdminById,
+        createAdminSku,
+        updateAdminSku,
+        adjustAdminSkuStock,
+        deactivateAdminSku,
+      },
     });
     renderRoute('/products/12');
 
@@ -241,5 +247,4 @@ describe('Admin products API integration', () => {
     expect(adjustAdminSkuStock).not.toHaveBeenCalled();
     expect(deactivateAdminSku).not.toHaveBeenCalled();
   });
-
 });

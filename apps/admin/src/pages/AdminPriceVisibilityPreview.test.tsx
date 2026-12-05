@@ -31,7 +31,9 @@ function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter><AdminProductsPage /></MemoryRouter>
+      <MemoryRouter>
+        <AdminProductsPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -57,8 +59,9 @@ describe('Admin 상품 목록 real API 계약', () => {
       expect.objectContaining({ page: 0, pageSize: 20, sort: ['id,DESC'] }),
       expect.anything(),
     );
-    expect(screen.getByText(/상품 상태 변경과 SKU 가격 의미·재고 표시는 확인 전까지 보류합니다/))
-      .toBeInTheDocument();
+    expect(
+      screen.getByText(/상품 상태 변경과 SKU 가격 의미·재고 표시는 확인 전까지 보류합니다/),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /일괄|가격 표시/ })).not.toBeInTheDocument();
   });
@@ -88,6 +91,8 @@ describe('Admin 상품 목록 real API 계약', () => {
       ),
     );
     expect(updateAdmin).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: /가격 표시 저장|일괄 저장/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /가격 표시 저장|일괄 저장/ }),
+    ).not.toBeInTheDocument();
   });
 });

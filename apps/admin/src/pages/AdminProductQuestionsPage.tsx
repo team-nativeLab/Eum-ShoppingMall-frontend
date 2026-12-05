@@ -56,8 +56,7 @@ export function AdminProductQuestionsPage() {
       setMemo(null);
     }
   }, [activeSummary, selectedId]);
-  if (questionsQuery.isPending)
-    return <AdminLoading label="상품 문의를 불러오고 있습니다." />;
+  if (questionsQuery.isPending) return <AdminLoading label="상품 문의를 불러오고 있습니다." />;
   if (questionsQuery.isError)
     return (
       <AdminError

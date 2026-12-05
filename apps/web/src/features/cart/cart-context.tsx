@@ -899,7 +899,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
     isCheckoutOrderPending ||
     cartState.isReconciling ||
     hasPendingOrderCleanup ||
-    serverCartQuery.isFetching || memberStatus === 'loading';
+    serverCartQuery.isFetching ||
+    memberStatus === 'loading';
 
   const cartContentValue = useMemo<CartContentContextValue>(() => {
     const cartItems = serverCart ? mapServerCartToItems(serverCart) : [];
@@ -941,136 +942,133 @@ export function CartProvider({ children }: { children: ReactNode }) {
         return { status: 'rejected' };
       }
       if (!member || memberStatus !== 'ready') {
-          setServerMutationError('장바구니를 사용하려면 로그인해 주세요.');
-          return { status: 'rejected' };
+        setServerMutationError('장바구니를 사용하려면 로그인해 주세요.');
+        return { status: 'rejected' };
       }
       setServerMutationError(null);
-        const requestKey = `${member.id}:${product.id}:${optionId ?? 'default'}`;
-        const existingRequest = inFlightAddRequests.current.get(requestKey);
-        if (existingRequest) return existingRequest;
-        const request = (async (): Promise<CartAddResult> => {
-          const controller = new AbortController();
-          activeCartMutationControllers.current.add(controller);
-          let attemptedSkuId: number | null = null;
-          let didStartSkuRequest = false;
-          try {
-            const api = await getShopApi();
-            if (currentMemberIdRef.current !== member.id) return { status: 'unknown' };
-            let sku: ProductSku | undefined;
-            if (product.skus?.length) {
-              sku = getSelectedCartSku(product, optionId);
+      const requestKey = `${member.id}:${product.id}:${optionId ?? 'default'}`;
+      const existingRequest = inFlightAddRequests.current.get(requestKey);
+      if (existingRequest) return existingRequest;
+      const request = (async (): Promise<CartAddResult> => {
+        const controller = new AbortController();
+        activeCartMutationControllers.current.add(controller);
+        let attemptedSkuId: number | null = null;
+        let didStartSkuRequest = false;
+        try {
+          const api = await getShopApi();
+          if (currentMemberIdRef.current !== member.id) return { status: 'unknown' };
+          let sku: ProductSku | undefined;
+          if (product.skus?.length) {
+            sku = getSelectedCartSku(product, optionId);
+          } else {
+            const detail = await api.products.getDetailById(product.id, {
+              signal: controller.signal,
+            });
+            if ('kind' in detail && detail.kind === 'api-detail') {
+              sku =
+                !optionId && detail.skus.length === 1
+                  ? {
+                      id: detail.skus[0]?.id ?? '',
+                      optionLabels: [],
+                      priceDelta: 0,
+                      isAvailable: true,
+                      imageUrl: null,
+                    }
+                  : undefined;
             } else {
-              const detail = await api.products.getDetailById(product.id, {
-                signal: controller.signal,
-              });
-              if ('kind' in detail && detail.kind === 'api-detail') {
-                sku =
-                  !optionId && detail.skus.length === 1
-                    ? {
-                        id: detail.skus[0]?.id ?? '',
-                        optionLabels: [],
-                        priceDelta: 0,
-                        isAvailable: true,
-                        imageUrl: null,
-                      }
-                    : undefined;
-              } else {
-                sku = getSelectedCartSku(toCartProduct(detail), optionId);
-              }
+              sku = getSelectedCartSku(toCartProduct(detail), optionId);
             }
-            const skuId = sku && /^[1-9]\d*$/.test(sku.id) ? Number(sku.id) : NaN;
-            if (!Number.isSafeInteger(skuId) || skuId < 1) {
-              setServerMutationError('상품 옵션을 확인할 수 없어 장바구니에 추가하지 못했습니다.');
-              return { status: 'rejected' };
-            }
-            attemptedSkuId = skuId;
-            if (readUnknownAddSkus(member.id).has(skuId)) {
-              setServerMutationError(
-                '장바구니 반영 여부를 확인할 수 없습니다. 장바구니를 열어 확인해 주세요.',
-              );
-              return { status: 'unknown' };
-            }
-            if (currentMemberIdRef.current !== member.id) return { status: 'unknown' };
-            const baselineQuantity =
-              serverCart?.items.find((item) => item.skuId === skuId)?.quantity ?? 0;
-            attemptedSkuId = skuId;
-            writeUnknownAddSku(member.id, skuId, baselineQuantity, quantity);
-            markUnknownAddPending(member.id, skuId);
-            didStartSkuRequest = true;
-            const addedCart = await api.cart.add(
-              { skuId, quantity },
-              { signal: controller.signal },
-            );
-            unmarkUnknownAddPending(member.id, skuId);
-            didStartSkuRequest = false;
-            if (currentMemberIdRef.current !== member.id) return { status: 'unknown' };
-            let addConfirmed =
-              addedCart && Array.isArray(addedCart.items)
-                ? confirmsUnknownCartAdd(member.id, skuId, addedCart)
-                : false;
-            if (!addConfirmed) {
-              try {
-                const confirmedCart = await queryClient.fetchQuery({
-                  queryKey: queryKeys.cart.byMember(member.id),
-                  queryFn: async ({ signal }) => (await getShopApi()).cart.get({ signal }),
-                  staleTime: 0,
-                });
-                addConfirmed = confirmsUnknownCartAdd(member.id, skuId, confirmedCart);
-              } catch {
-                // Keep the marker until a cart response confirms the expected quantity.
-              }
-            }
-            if (!addConfirmed) {
-              setServerMutationError(
-                '장바구니 반영 여부를 확인하지 못했습니다. 장바구니를 다시 불러와 확인해 주세요.',
-              );
-              return { status: 'unknown' };
-            }
-            return { status: 'added' };
-          } catch (error: unknown) {
-            if (attemptedSkuId !== null && isConfirmedCartAddRejection(error)) {
-              removeUnknownAddSku(member.id, attemptedSkuId);
-            }
-            if (didStartSkuRequest && attemptedSkuId !== null) {
-              unmarkUnknownAddPending(member.id, attemptedSkuId);
-              didStartSkuRequest = false;
-            }
-            if (currentMemberIdRef.current !== member.id) return { status: 'unknown' };
-            const isAuthenticationRejection =
-              error instanceof ApiError &&
-              (error.code === 'INVALID_CREDENTIALS' || error.status === 401);
-            let isCartConfirmed = false;
-            if (attemptedSkuId !== null && !isConfirmedCartAddRejection(error)) {
-              try {
-                const confirmedCart = await queryClient.fetchQuery({
-                  queryKey: queryKeys.cart.byMember(member.id),
-                  queryFn: async ({ signal }) => (await getShopApi()).cart.get({ signal }),
-                  staleTime: 0,
-                });
-                isCartConfirmed = confirmsUnknownCartAdd(member.id, attemptedSkuId, confirmedCart);
-              } catch {
-                // Keep the member/SKU marker when the cart state cannot be read.
-              }
-            }
-            const outcomeUnknown =
-              !isConfirmedCartAddRejection(error) &&
-              (isCartMutationOutcomeUnknown(error) || !isCartConfirmed);
-            setServerMutationError(
-              isAuthenticationRejection
-                ? '로그인이 만료되었습니다. 다시 로그인해 주세요.'
-                : outcomeUnknown
-                  ? '장바구니 반영 여부를 확인하지 못했습니다. 장바구니를 다시 불러와 확인해 주세요.'
-                  : '장바구니에 추가하지 못했습니다. 다시 시도해 주세요.',
-            );
-            return outcomeUnknown ? { status: 'unknown' } : { status: 'rejected' };
-          } finally {
-            if (didStartSkuRequest && attemptedSkuId !== null) {
-              unmarkUnknownAddPending(member.id, attemptedSkuId);
-            }
-            activeCartMutationControllers.current.delete(controller);
           }
-        })();
-        inFlightAddRequests.current.set(requestKey, request);
+          const skuId = sku && /^[1-9]\d*$/.test(sku.id) ? Number(sku.id) : NaN;
+          if (!Number.isSafeInteger(skuId) || skuId < 1) {
+            setServerMutationError('상품 옵션을 확인할 수 없어 장바구니에 추가하지 못했습니다.');
+            return { status: 'rejected' };
+          }
+          attemptedSkuId = skuId;
+          if (readUnknownAddSkus(member.id).has(skuId)) {
+            setServerMutationError(
+              '장바구니 반영 여부를 확인할 수 없습니다. 장바구니를 열어 확인해 주세요.',
+            );
+            return { status: 'unknown' };
+          }
+          if (currentMemberIdRef.current !== member.id) return { status: 'unknown' };
+          const baselineQuantity =
+            serverCart?.items.find((item) => item.skuId === skuId)?.quantity ?? 0;
+          attemptedSkuId = skuId;
+          writeUnknownAddSku(member.id, skuId, baselineQuantity, quantity);
+          markUnknownAddPending(member.id, skuId);
+          didStartSkuRequest = true;
+          const addedCart = await api.cart.add({ skuId, quantity }, { signal: controller.signal });
+          unmarkUnknownAddPending(member.id, skuId);
+          didStartSkuRequest = false;
+          if (currentMemberIdRef.current !== member.id) return { status: 'unknown' };
+          let addConfirmed =
+            addedCart && Array.isArray(addedCart.items)
+              ? confirmsUnknownCartAdd(member.id, skuId, addedCart)
+              : false;
+          if (!addConfirmed) {
+            try {
+              const confirmedCart = await queryClient.fetchQuery({
+                queryKey: queryKeys.cart.byMember(member.id),
+                queryFn: async ({ signal }) => (await getShopApi()).cart.get({ signal }),
+                staleTime: 0,
+              });
+              addConfirmed = confirmsUnknownCartAdd(member.id, skuId, confirmedCart);
+            } catch {
+              // Keep the marker until a cart response confirms the expected quantity.
+            }
+          }
+          if (!addConfirmed) {
+            setServerMutationError(
+              '장바구니 반영 여부를 확인하지 못했습니다. 장바구니를 다시 불러와 확인해 주세요.',
+            );
+            return { status: 'unknown' };
+          }
+          return { status: 'added' };
+        } catch (error: unknown) {
+          if (attemptedSkuId !== null && isConfirmedCartAddRejection(error)) {
+            removeUnknownAddSku(member.id, attemptedSkuId);
+          }
+          if (didStartSkuRequest && attemptedSkuId !== null) {
+            unmarkUnknownAddPending(member.id, attemptedSkuId);
+            didStartSkuRequest = false;
+          }
+          if (currentMemberIdRef.current !== member.id) return { status: 'unknown' };
+          const isAuthenticationRejection =
+            error instanceof ApiError &&
+            (error.code === 'INVALID_CREDENTIALS' || error.status === 401);
+          let isCartConfirmed = false;
+          if (attemptedSkuId !== null && !isConfirmedCartAddRejection(error)) {
+            try {
+              const confirmedCart = await queryClient.fetchQuery({
+                queryKey: queryKeys.cart.byMember(member.id),
+                queryFn: async ({ signal }) => (await getShopApi()).cart.get({ signal }),
+                staleTime: 0,
+              });
+              isCartConfirmed = confirmsUnknownCartAdd(member.id, attemptedSkuId, confirmedCart);
+            } catch {
+              // Keep the member/SKU marker when the cart state cannot be read.
+            }
+          }
+          const outcomeUnknown =
+            !isConfirmedCartAddRejection(error) &&
+            (isCartMutationOutcomeUnknown(error) || !isCartConfirmed);
+          setServerMutationError(
+            isAuthenticationRejection
+              ? '로그인이 만료되었습니다. 다시 로그인해 주세요.'
+              : outcomeUnknown
+                ? '장바구니 반영 여부를 확인하지 못했습니다. 장바구니를 다시 불러와 확인해 주세요.'
+                : '장바구니에 추가하지 못했습니다. 다시 시도해 주세요.',
+          );
+          return outcomeUnknown ? { status: 'unknown' } : { status: 'rejected' };
+        } finally {
+          if (didStartSkuRequest && attemptedSkuId !== null) {
+            unmarkUnknownAddPending(member.id, attemptedSkuId);
+          }
+          activeCartMutationControllers.current.delete(controller);
+        }
+      })();
+      inFlightAddRequests.current.set(requestKey, request);
       try {
         return await request;
       } finally {
@@ -1079,89 +1077,82 @@ export function CartProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [
-      isCartOperationPending,
-      isOrderRequestPending,
-      member,
-      memberStatus,
-      queryClient,
-      serverCart,
-    ],
+    [isCartOperationPending, isOrderRequestPending, member, memberStatus, queryClient, serverCart],
   );
   const changeQuantity = useCallback<CartContextValue['changeQuantity']>(
     (cartItemId, quantity) => {
-        const skuId = getServerSkuId(cartItemId);
-        if (
-          !skuId ||
-          !member ||
-          currentMemberIdRef.current !== member.id ||
-          pendingQuantitySkuIds.current.has(skuId)
-        )
-          return;
-        pendingQuantitySkuIds.current.add(skuId);
-        setServerMutationError(null);
-        const controller = new AbortController();
-        activeCartMutationControllers.current.add(controller);
-        void getShopApi()
-          .then((api) => {
-            if (currentMemberIdRef.current !== member.id) return null;
-            return api.cart.update(skuId, { quantity }, { signal: controller.signal });
-          })
-          .then(() =>
-            currentMemberIdRef.current === member.id
-              ? queryClient.invalidateQueries({ queryKey: queryKeys.cart.byMember(member.id) })
-              : undefined,
-          )
-          .catch(async (error: unknown) => {
-            if (currentMemberIdRef.current !== member.id) return;
-            await queryClient.invalidateQueries({ queryKey: queryKeys.cart.byMember(member.id) });
-            setServerMutationError(
-              isCartMutationOutcomeUnknown(error)
-                ? '수량 변경 여부를 확인하지 못했습니다. 장바구니를 다시 확인해 주세요.'
-                : '수량을 변경하지 못했습니다. 다시 시도해 주세요.',
-            );
-          })
-          .finally(() => {
-            activeCartMutationControllers.current.delete(controller);
-            pendingQuantitySkuIds.current.delete(skuId);
-          });
+      const skuId = getServerSkuId(cartItemId);
+      if (
+        !skuId ||
+        !member ||
+        currentMemberIdRef.current !== member.id ||
+        pendingQuantitySkuIds.current.has(skuId)
+      )
         return;
+      pendingQuantitySkuIds.current.add(skuId);
+      setServerMutationError(null);
+      const controller = new AbortController();
+      activeCartMutationControllers.current.add(controller);
+      void getShopApi()
+        .then((api) => {
+          if (currentMemberIdRef.current !== member.id) return null;
+          return api.cart.update(skuId, { quantity }, { signal: controller.signal });
+        })
+        .then(() =>
+          currentMemberIdRef.current === member.id
+            ? queryClient.invalidateQueries({ queryKey: queryKeys.cart.byMember(member.id) })
+            : undefined,
+        )
+        .catch(async (error: unknown) => {
+          if (currentMemberIdRef.current !== member.id) return;
+          await queryClient.invalidateQueries({ queryKey: queryKeys.cart.byMember(member.id) });
+          setServerMutationError(
+            isCartMutationOutcomeUnknown(error)
+              ? '수량 변경 여부를 확인하지 못했습니다. 장바구니를 다시 확인해 주세요.'
+              : '수량을 변경하지 못했습니다. 다시 시도해 주세요.',
+          );
+        })
+        .finally(() => {
+          activeCartMutationControllers.current.delete(controller);
+          pendingQuantitySkuIds.current.delete(skuId);
+        });
+      return;
     },
     [member, queryClient],
   );
   const removeFromCart = useCallback<CartContextValue['removeFromCart']>(
     (cartItemIds) => {
-        const skuIds = [...cartItemIds]
-          .map(getServerSkuId)
-          .filter((skuId): skuId is number => skuId !== null)
-          .filter((skuId) => !pendingDeleteSkuIds.current.has(skuId));
-        if (!member || skuIds.length === 0) return;
-        if (currentMemberIdRef.current !== member.id) return;
-        setServerMutationError(null);
-        const controller = new AbortController();
-        activeCartMutationControllers.current.add(controller);
-        skuIds.forEach((skuId) => pendingDeleteSkuIds.current.add(skuId));
-        void (async () => {
-          try {
-            const api = await getShopApi();
-            for (const skuId of skuIds) {
-              if (currentMemberIdRef.current !== member.id) return;
-              await api.cart.delete(skuId, { signal: controller.signal });
-            }
+      const skuIds = [...cartItemIds]
+        .map(getServerSkuId)
+        .filter((skuId): skuId is number => skuId !== null)
+        .filter((skuId) => !pendingDeleteSkuIds.current.has(skuId));
+      if (!member || skuIds.length === 0) return;
+      if (currentMemberIdRef.current !== member.id) return;
+      setServerMutationError(null);
+      const controller = new AbortController();
+      activeCartMutationControllers.current.add(controller);
+      skuIds.forEach((skuId) => pendingDeleteSkuIds.current.add(skuId));
+      void (async () => {
+        try {
+          const api = await getShopApi();
+          for (const skuId of skuIds) {
             if (currentMemberIdRef.current !== member.id) return;
-            await queryClient.invalidateQueries({ queryKey: queryKeys.cart.byMember(member.id) });
-          } catch {
-            if (currentMemberIdRef.current !== member.id) return;
-            await queryClient.invalidateQueries({ queryKey: queryKeys.cart.byMember(member.id) });
-            setServerMutationError(
-              '선택한 상품 변경 여부를 확인하지 못했습니다. 장바구니를 다시 확인해 주세요.',
-            );
-          } finally {
-            activeCartMutationControllers.current.delete(controller);
-            skuIds.forEach((skuId) => pendingDeleteSkuIds.current.delete(skuId));
+            await api.cart.delete(skuId, { signal: controller.signal });
           }
-        })();
-        return;
+          if (currentMemberIdRef.current !== member.id) return;
+          await queryClient.invalidateQueries({ queryKey: queryKeys.cart.byMember(member.id) });
+        } catch {
+          if (currentMemberIdRef.current !== member.id) return;
+          await queryClient.invalidateQueries({ queryKey: queryKeys.cart.byMember(member.id) });
+          setServerMutationError(
+            '선택한 상품 변경 여부를 확인하지 못했습니다. 장바구니를 다시 확인해 주세요.',
+          );
+        } finally {
+          activeCartMutationControllers.current.delete(controller);
+          skuIds.forEach((skuId) => pendingDeleteSkuIds.current.delete(skuId));
+        }
+      })();
+      return;
     },
     [member, queryClient],
   );

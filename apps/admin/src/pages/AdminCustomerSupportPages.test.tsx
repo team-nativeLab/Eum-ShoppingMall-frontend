@@ -183,9 +183,7 @@ describe('고객지원 운영 화면', () => {
     const user = userEvent.setup();
     renderPage(<AdminInquiriesPage />);
     await screen.findByRole('heading', { name: '상품 문의 · 안전모' });
-    expect(
-      screen.getByText(/고객 답변과 내부 메모를 서버에 저장합니다/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/고객 답변과 내부 메모를 서버에 저장합니다/)).toBeInTheDocument();
     expect(screen.getByText(/상품: 안전모 · 옵션: 대형 · 수량: 2/)).toBeInTheDocument();
     await user.type(screen.getByLabelText('고객 공개 답변'), '내일 출고 예정입니다.');
     await user.type(screen.getByLabelText('내부 메모'), '창고 확인 완료');

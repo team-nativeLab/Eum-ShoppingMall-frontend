@@ -195,7 +195,9 @@ describe('AdminCategoriesPage 순서 조작', () => {
     await user.click(screen.getByRole('button', { name: '두 번째 하위 순서 위로 이동' }));
 
     expect(await screen.findByText('서버 API에 카테고리 순서를 저장했습니다.')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('서버 API에 카테고리 순서를 저장했습니다.');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '서버 API에 카테고리 순서를 저장했습니다.',
+    );
     expect(screen.getByRole('status')).toHaveClass('text-success');
     expect(screen.queryByText('카테고리 순서를 저장하고 있습니다.')).not.toBeInTheDocument();
     expect(save).toHaveBeenCalledTimes(2);
@@ -351,7 +353,9 @@ describe('AdminCategoriesPage 순서 조작', () => {
     const categoryDescriptionInput = screen.getByRole('textbox', { name: /부제/ });
     const visibilityCheckbox = screen.getByRole('checkbox');
     const sortOrderInput = screen.getByRole('spinbutton');
-    expect(screen.getByText('서버 API 계약에 필터 속성 관리가 없어 편집할 수 없습니다.')).toBeInTheDocument();
+    expect(
+      screen.getByText('서버 API 계약에 필터 속성 관리가 없어 편집할 수 없습니다.'),
+    ).toBeInTheDocument();
     const deleteButton = screen.getByRole('button', { name: '삭제' });
     const saveButton = screen.getByRole('button', { name: '저장' });
 

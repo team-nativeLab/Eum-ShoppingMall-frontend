@@ -43,10 +43,7 @@ function readImageFile(file: File): Promise<string> {
   });
 }
 
-function isAllowedPopupImageSource(
-  imageUrl: string,
-  existingImageUrl?: string | null,
-): boolean {
+function isAllowedPopupImageSource(imageUrl: string, existingImageUrl?: string | null): boolean {
   return (
     /^\/assets\/(?!\/)/i.test(imageUrl) ||
     /^data:image\/(?:jpeg|png|webp);base64,/i.test(imageUrl) ||

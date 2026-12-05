@@ -138,9 +138,7 @@ export function AdminEventsPage() {
         queryClient.invalidateQueries({ queryKey: eventQueryKey }),
         queryClient.invalidateQueries({ queryKey: ['events'] }),
       ]);
-      setMessage(
-        `${deleteTarget.title} 이벤트를 서버 API에서 삭제했습니다.`,
-      );
+      setMessage(`${deleteTarget.title} 이벤트를 서버 API에서 삭제했습니다.`);
     } catch (error) {
       setMessage(getAdminMutationErrorMessage(error, '이벤트', '삭제'));
     } finally {
@@ -286,20 +284,20 @@ export function AdminEventsPage() {
                     />
                   </label>
                   <div className="grid gap-4 text-label-s">
-                      진행 상태
-                      {event ? (
-                        <p className="h-40 rounded-8 border border-line bg-surface px-12 py-10 text-body-s">
-                          {event.status === 'ongoing'
-                            ? '진행중'
-                            : event.status === 'upcoming'
-                              ? '예정'
-                              : '종료'}
-                        </p>
-                      ) : (
-                        <p className="rounded-8 border border-line bg-surface px-12 py-10 text-body-s text-text-3">
-                          시작일·종료일을 기준으로 서버에서 자동 계산됩니다.
-                        </p>
-                      )}
+                    진행 상태
+                    {event ? (
+                      <p className="h-40 rounded-8 border border-line bg-surface px-12 py-10 text-body-s">
+                        {event.status === 'ongoing'
+                          ? '진행중'
+                          : event.status === 'upcoming'
+                            ? '예정'
+                            : '종료'}
+                      </p>
+                    ) : (
+                      <p className="rounded-8 border border-line bg-surface px-12 py-10 text-body-s text-text-3">
+                        시작일·종료일을 기준으로 서버에서 자동 계산됩니다.
+                      </p>
+                    )}
                   </div>
                   <label className="flex items-center gap-8 border-t border-line pt-12 text-label-s">
                     <input name="isVisible" type="checkbox" defaultChecked={draft.isVisible} />
@@ -403,9 +401,7 @@ export function AdminEventsPage() {
           }}
           title="이벤트 삭제"
           description={
-            deleteTarget
-              ? `${deleteTarget.title} 이벤트를 서버 API에서 삭제할까요?`
-              : undefined
+            deleteTarget ? `${deleteTarget.title} 이벤트를 서버 API에서 삭제할까요?` : undefined
           }
           actions={
             <>

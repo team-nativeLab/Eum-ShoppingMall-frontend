@@ -110,9 +110,7 @@ export function MyPageShell({
   const { clearMember, member, status } = useMemberSession();
   const visibleNavigation = MYPAGE_NAV_GROUPS.map((group) => ({
     ...group,
-    links: group.links.filter(
-      (link) => !['coupons', 'points'].includes(link.key),
-    ),
+    links: group.links.filter((link) => !['coupons', 'points'].includes(link.key)),
   })).filter((group) => group.links.length > 0);
   const isLoggedIn = status === 'ready' && member !== null;
   const activeKey = SECTION_NAV_KEY[activeSection];

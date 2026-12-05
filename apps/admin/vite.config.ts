@@ -36,9 +36,7 @@ function assertBuildApiConfig(viteMode: string): void {
         );
       }
       if (apiUrl.protocol !== 'https:') {
-        throw new ApiConfigError(
-          'Vercel Production의 VITE_API_BASE_URL은 https 주소여야 합니다.',
-        );
+        throw new ApiConfigError('Vercel Production의 VITE_API_BASE_URL은 https 주소여야 합니다.');
       }
     }
   }

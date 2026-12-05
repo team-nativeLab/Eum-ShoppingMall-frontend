@@ -13,11 +13,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { getShopApi } from '@/lib/shop-api';
 import { formatMyPageDate, formatMyPagePrice } from './mypage-data';
-import {
-  dateInputValue,
-  isCouponExpired,
-  subtractMonthsClamped,
-} from './mypage-utils';
+import { dateInputValue, isCouponExpired, subtractMonthsClamped } from './mypage-utils';
 import { NoticeResult, TabBar, type LocalNotice } from './mypage-ui';
 
 type PointTab = 'all' | 'earned' | 'spent' | 'expired';
@@ -391,27 +387,27 @@ export function PointsView({
           </div>
           <ul className="divide-y divide-line">
             {displayRows.map((point) => (
-                <li
-                  key={point.id}
-                  className="grid gap-8 py-14 text-body-s lg:grid-cols-[120px_minmax(140px,1fr)_minmax(140px,1fr)_110px_120px] lg:items-center lg:px-12"
+              <li
+                key={point.id}
+                className="grid gap-8 py-14 text-body-s lg:grid-cols-[120px_minmax(140px,1fr)_minmax(140px,1fr)_110px_120px] lg:items-center lg:px-12"
+              >
+                <time className="text-text-2">{formatMyPageDate(point.occurredAt)}</time>
+                <span>{point.description}</span>
+                <span className="text-caption text-text-3">—</span>
+                <span
+                  className={cx(
+                    'font-medium tabular-nums lg:text-right',
+                    point.amount < 0 ? 'text-text-1' : 'text-success',
+                  )}
                 >
-                  <time className="text-text-2">{formatMyPageDate(point.occurredAt)}</time>
-                  <span>{point.description}</span>
-                  <span className="text-caption text-text-3">—</span>
-                  <span
-                    className={cx(
-                      'font-medium tabular-nums lg:text-right',
-                      point.amount < 0 ? 'text-text-1' : 'text-success',
-                    )}
-                  >
-                    {point.amount > 0 ? '+' : ''}
-                    {formatMyPagePrice(point.amount)}
-                  </span>
-                  <span className="text-caption text-text-3 lg:text-right">
-                    {point.expiresAt ? formatMyPageDate(point.expiresAt) : '—'}
-                  </span>
-                </li>
-              ))}
+                  {point.amount > 0 ? '+' : ''}
+                  {formatMyPagePrice(point.amount)}
+                </span>
+                <span className="text-caption text-text-3 lg:text-right">
+                  {point.expiresAt ? formatMyPageDate(point.expiresAt) : '—'}
+                </span>
+              </li>
+            ))}
           </ul>
           <Pagination
             currentPage={currentPage}

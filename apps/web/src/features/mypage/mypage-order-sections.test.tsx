@@ -336,9 +336,7 @@ describe('BuyerOrdersView', () => {
     fireEvent.click(screen.getByRole('button', { name: '주문 취소' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent(firstOrder.orderNo);
     await waitFor(() => expect(getBuyerDetail).toHaveBeenCalledWith(firstOrder.orderNo));
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '취소 요청' })).toBeEnabled(),
-    );
+    await waitFor(() => expect(screen.getByRole('button', { name: '취소 요청' })).toBeEnabled());
     expect(cancelBuyerOrder).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '취소 요청' }));
     await waitFor(() => expect(cancelBuyerOrder).toHaveBeenCalledTimes(1));

@@ -471,7 +471,9 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                       {sku.active ? '판매중' : '판매중지'}
                     </span>
                   </div>
-                  <p className="mt-4 text-body-s text-text-2">SKU 가격·재고 표시는 보류 중입니다.</p>
+                  <p className="mt-4 text-body-s text-text-2">
+                    SKU 가격·재고 표시는 보류 중입니다.
+                  </p>
                   {sku.active ? (
                     <>
                       <form

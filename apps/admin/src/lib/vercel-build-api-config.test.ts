@@ -1,12 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveConfig } from 'vite';
 
-const environmentVariableNames = [
-  'NODE_ENV',
-  'VERCEL',
-  'VERCEL_ENV',
-  'VITE_API_BASE_URL',
-] as const;
+const environmentVariableNames = ['NODE_ENV', 'VERCEL', 'VERCEL_ENV', 'VITE_API_BASE_URL'] as const;
 
 type BuildEnvironment = Partial<Record<(typeof environmentVariableNames)[number], string>>;
 

@@ -1,12 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@eum/ui/components/Button';
-import {
-  AdminError,
-  AdminLoading,
-  AdminNotice,
-  AdminPageHeader,
-} from '@/components/AdminUI';
+import { AdminError, AdminLoading, AdminNotice, AdminPageHeader } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
 import type { AdminShippingPolicy } from '@eum/api/types';
 import { useMutation } from '@tanstack/react-query';

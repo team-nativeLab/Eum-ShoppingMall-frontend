@@ -58,9 +58,7 @@ export function assertRealAuthApiBaseUrl(
     );
   }
   if (parsedApiUrl.protocol !== 'https:') {
-    throw new ApiConfigError(
-      '구매자 인증 API의 NEXT_PUBLIC_AUTH_API_BASE_URL은 HTTPS여야 합니다.',
-    );
+    throw new ApiConfigError('구매자 인증 API의 NEXT_PUBLIC_AUTH_API_BASE_URL은 HTTPS여야 합니다.');
   }
   if (
     isVercelProductionBuild &&

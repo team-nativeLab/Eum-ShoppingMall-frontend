@@ -53,7 +53,9 @@ function parseApiOrigin(rawBaseUrl: string | undefined, isProduction: boolean): 
     parsedUrl.hash !== '' ||
     baseUrl.includes('\\')
   ) {
-    throw new ApiConfigError('API_BASE_URL에는 인증정보나 경로 없이 HTTP(S) origin만 지정해야 합니다.');
+    throw new ApiConfigError(
+      'API_BASE_URL에는 인증정보나 경로 없이 HTTP(S) origin만 지정해야 합니다.',
+    );
   }
   if (isProduction && parsedUrl.protocol !== 'https:') {
     throw new ApiConfigError('운영 API_BASE_URL은 HTTPS origin이어야 합니다.');

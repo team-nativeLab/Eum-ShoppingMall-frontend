@@ -38,9 +38,9 @@ describe.each(APP_TARGETS)('$workspace build environment', (appTarget) => {
   });
 
   it('rejects HTTP for production builds', () => {
-    expect(
-      withApiOrigin('http://api.example.test', { NODE_ENV: 'production' }).error,
-    ).toContain('운영 빌드에서 HTTPS origin');
+    expect(withApiOrigin('http://api.example.test', { NODE_ENV: 'production' }).error).toContain(
+      '운영 빌드에서 HTTPS origin',
+    );
   });
 
   it('accepts HTTP for a non-production local build', () => {
@@ -51,9 +51,9 @@ describe.each(APP_TARGETS)('$workspace build environment', (appTarget) => {
   });
 
   it('rejects a Vercel build without a recognized deployment environment', () => {
-    expect(
-      withApiOrigin('https://api.example.test', { VERCEL: '1' }).error,
-    ).toContain('VERCEL_ENV=preview 또는 production');
+    expect(withApiOrigin('https://api.example.test', { VERCEL: '1' }).error).toContain(
+      'VERCEL_ENV=preview 또는 production',
+    );
   });
 
   it.each(['preview', 'production'])('accepts a valid Vercel %s build', (vercelEnv) => {

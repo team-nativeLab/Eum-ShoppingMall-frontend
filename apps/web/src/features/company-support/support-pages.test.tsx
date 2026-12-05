@@ -495,7 +495,9 @@ describe('company support routes', () => {
       target: { value: '실패 본문' },
     });
     fireEvent.click(screen.getByRole('button', { name: '문의 등록' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('문의 접수에 실패했습니다. 다시 시도해 주세요.');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '문의 접수에 실패했습니다. 다시 시도해 주세요.',
+    );
     expect(screen.getByLabelText(/제목/)).toHaveValue('실패 제목');
     expect(screen.getByRole('textbox', { name: /문의 내용/ })).toHaveValue('실패 본문');
     expect(screen.queryByRole('heading', { name: '문의 접수 완료' })).not.toBeInTheDocument();

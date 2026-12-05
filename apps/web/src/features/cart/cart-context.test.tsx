@@ -767,5 +767,4 @@ describe('CartProvider', () => {
       ]),
     );
   });
-
 });

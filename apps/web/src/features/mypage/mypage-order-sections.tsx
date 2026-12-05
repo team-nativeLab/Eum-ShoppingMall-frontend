@@ -39,11 +39,7 @@ import {
 import { getShopApi } from '@/lib/shop-api';
 import { MyPageActionLink } from './mypage-shell';
 import { formatMyPageDate, formatMyPagePrice, type MyPageData } from './mypage-data';
-import {
-  dateInputValue,
-  getTrackingProgressIndex,
-  subtractMonthsClamped,
-} from './mypage-utils';
+import { dateInputValue, getTrackingProgressIndex, subtractMonthsClamped } from './mypage-utils';
 import { DateRangeFilter, DividerTitle, StatusBadge, TabBar } from './mypage-ui';
 
 type OrderTab = OrderStatus | 'all';
@@ -140,13 +136,13 @@ export function DashboardView({
   const orderProgress = ORDER_STAGE_ORDER.map((status) => ({
     status,
     count: buyerOrders.filter((order) => {
-          if (status === 'paymentPending')
-            return ['PENDING', 'PAYMENT_PROCESSING', 'WAITING_DEPOSIT'].includes(order.status);
-          if (status === 'paid') return order.status === 'PAID';
-          if (status === 'preparing') return order.status === 'PREPARING';
-          if (status === 'shipping') return order.status === 'SHIPPED';
-          return order.status === 'DELIVERED';
-        }).length,
+      if (status === 'paymentPending')
+        return ['PENDING', 'PAYMENT_PROCESSING', 'WAITING_DEPOSIT'].includes(order.status);
+      if (status === 'paid') return order.status === 'PAID';
+      if (status === 'preparing') return order.status === 'PREPARING';
+      if (status === 'shipping') return order.status === 'SHIPPED';
+      return order.status === 'DELIVERED';
+    }).length,
   }));
   return (
     <div className="space-y-24 lg:space-y-32">
@@ -193,42 +189,42 @@ export function DashboardView({
           </Link>
         </div>
         {buyerOrders.length === 0 ? (
-            <EmptyState
-              icon={ShoppingBag}
-              title="주문 내역이 없습니다."
-              description="상품을 둘러보고 필요한 안전용품을 찾아보세요."
-              action={
-                <MyPageActionLink href="/" variant="primary">
-                  상품 보러 가기
-                </MyPageActionLink>
-              }
-            />
-          ) : (
-            <ul className="space-y-12">
-              {buyerOrders.slice(0, 2).map((order) => (
-                <li
-                  key={order.orderNo}
-                  className="rounded-12 border border-line px-16 py-16 lg:px-24 lg:py-20"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-8">
-                    <time className="text-label-m" dateTime={order.createdAt}>
-                      {formatMyPageDate(order.createdAt)}
-                    </time>
-                    <Link
-                      href={`/mypage/orders/${encodeURIComponent(order.orderNo)}`}
-                      className="rounded-4 text-label-s focus-ring hover:underline"
-                    >
-                      주문 상세
-                    </Link>
-                  </div>
-                  <p className="mt-12 text-label-m">{order.orderName}</p>
-                  <p className="mt-4 text-caption text-text-2">
-                    {formatMyPagePrice(order.totalAmount)}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
+          <EmptyState
+            icon={ShoppingBag}
+            title="주문 내역이 없습니다."
+            description="상품을 둘러보고 필요한 안전용품을 찾아보세요."
+            action={
+              <MyPageActionLink href="/" variant="primary">
+                상품 보러 가기
+              </MyPageActionLink>
+            }
+          />
+        ) : (
+          <ul className="space-y-12">
+            {buyerOrders.slice(0, 2).map((order) => (
+              <li
+                key={order.orderNo}
+                className="rounded-12 border border-line px-16 py-16 lg:px-24 lg:py-20"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-8">
+                  <time className="text-label-m" dateTime={order.createdAt}>
+                    {formatMyPageDate(order.createdAt)}
+                  </time>
+                  <Link
+                    href={`/mypage/orders/${encodeURIComponent(order.orderNo)}`}
+                    className="rounded-4 text-label-s focus-ring hover:underline"
+                  >
+                    주문 상세
+                  </Link>
+                </div>
+                <p className="mt-12 text-label-m">{order.orderName}</p>
+                <p className="mt-4 text-caption text-text-2">
+                  {formatMyPagePrice(order.totalAmount)}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </div>
   );
@@ -1378,9 +1374,7 @@ export function OrderDetailView({ order }: { order?: Order }) {
           <Button variant="secondary" disabled>
             영수증 출력
           </Button>
-          <span className="text-caption text-text-3">
-            증빙 서류는 서버에서 제공하지 않습니다.
-          </span>
+          <span className="text-caption text-text-3">증빙 서류는 서버에서 제공하지 않습니다.</span>
         </div>
       </section>
       <div className="flex justify-center">

@@ -20,9 +20,9 @@ describe('resolveWebAuthApiConfig', () => {
   });
 
   it('falls back to the shared API origin when the auth origin is absent', () => {
-    expect(
-      resolveWebAuthApiConfig({ ...baseEnv, apiBaseUrl: 'https://api.example.test' }),
-    ).toEqual({ baseUrl: 'https://api.example.test', isProduction: false });
+    expect(resolveWebAuthApiConfig({ ...baseEnv, apiBaseUrl: 'https://api.example.test' })).toEqual(
+      { baseUrl: 'https://api.example.test', isProduction: false },
+    );
   });
 
   it('requires an API origin', () => {

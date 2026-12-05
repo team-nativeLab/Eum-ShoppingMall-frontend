@@ -113,7 +113,8 @@ function RealAdminProductsPage() {
         }
       />
       <AdminNotice tone="warning" className="mb-16">
-        상품 상태 변경과 SKU 가격 의미·재고 표시는 확인 전까지 보류합니다. 상품 삭제는 서버 API로 처리합니다.
+        상품 상태 변경과 SKU 가격 의미·재고 표시는 확인 전까지 보류합니다. 상품 삭제는 서버 API로
+        처리합니다.
       </AdminNotice>
       <form
         onSubmit={applySearch}

@@ -157,12 +157,10 @@ function saveCart(
       (items.some((item) => item.status === 'ORDERABLE') ? 3000 : 0),
     totalAmount: items.reduce((sum, item) => sum + (item.amount ?? 0), 0),
   }));
-  apiMocks.updateCart.mockImplementation(
-    async (skuId: number, changes: { selected?: boolean }) => {
-      const item = items.find((cartItem) => cartItem.skuId === skuId);
-      if (item && typeof changes.selected === 'boolean') item.selected = changes.selected;
-    },
-  );
+  apiMocks.updateCart.mockImplementation(async (skuId: number, changes: { selected?: boolean }) => {
+    const item = items.find((cartItem) => cartItem.skuId === skuId);
+    if (item && typeof changes.selected === 'boolean') item.selected = changes.selected;
+  });
 }
 
 function PendingOrderProbe() {
@@ -761,5 +759,4 @@ describe('CartPageView free shipping progress', () => {
     expect(removeButton).toBeEnabled();
     expect(increaseButton).toBeEnabled();
   });
-
 });

@@ -608,9 +608,7 @@ function InquiryForm({
   // 접수 여부를 확인하지 못한 뒤에는 중복 접수를 막으려고 다시 제출하지 않습니다(같은 화면 상태 동안).
   const [isSubmitLocked, setIsSubmitLocked] = useState(false);
   // 같은 탭 세션에서 이미 잠겼는지 마운트 시 확인합니다(새로고침 후에도 재제출 차단). 회원 real 접수에만 적용합니다.
-  const [isLockedFromStorage] = useState(
-    () => !isGuest && hasStoredUnconfirmedLock(),
-  );
+  const [isLockedFromStorage] = useState(() => !isGuest && hasStoredUnconfirmedLock());
   const [submittedInquiryId, setSubmittedInquiryId] = useState<string | null>(null);
   // 연속 클릭과 같은 틱 재진입은 state 갱신 전에 들어올 수 있어 ref로 막습니다.
   const submitGuardRef = useRef(false);
@@ -737,7 +735,9 @@ function InquiryForm({
     setSubmitError('');
     setFieldErrors({});
     try {
-      const submitted = await (await getShopApi()).inquiries.submit(
+      const submitted = await (
+        await getShopApi()
+      ).inquiries.submit(
         buildRealInquirySubmitInput({
           memberId,
           title: submittedTitle,
@@ -769,9 +769,7 @@ function InquiryForm({
         setFieldErrors(toInquiryFieldErrors(error.fieldErrors));
       }
       // 실패해도 입력값은 그대로 둡니다. 실 모드 문구는 고정 문구만 씁니다.
-      setSubmitError(
-        toRealSubmitFailureMessage(error),
-      );
+      setSubmitError(toRealSubmitFailureMessage(error));
     } finally {
       submitGuardRef.current = false;
       setIsSubmitting(false);
@@ -897,18 +895,18 @@ function InquiryForm({
           </div>
         ) : null}
         <SelectField
-            label="문의 유형"
-            showRequiredIndicator
-            required
-            options={INQUIRY_TYPE_OPTIONS.map((option) => ({ value: option, label: option }))}
-            placeholder="문의 유형을 선택해 주세요"
-            value={inquiryType}
-            onChange={(event) => {
-              setInquiryType(event.currentTarget.value);
-              setFieldErrors((current) => withoutFieldError(current, 'inquiryType'));
-            }}
-            errorMessage={fieldErrors.inquiryType}
-          />
+          label="문의 유형"
+          showRequiredIndicator
+          required
+          options={INQUIRY_TYPE_OPTIONS.map((option) => ({ value: option, label: option }))}
+          placeholder="문의 유형을 선택해 주세요"
+          value={inquiryType}
+          onChange={(event) => {
+            setInquiryType(event.currentTarget.value);
+            setFieldErrors((current) => withoutFieldError(current, 'inquiryType'));
+          }}
+          errorMessage={fieldErrors.inquiryType}
+        />
         <TextField
           label="제목"
           showRequiredIndicator

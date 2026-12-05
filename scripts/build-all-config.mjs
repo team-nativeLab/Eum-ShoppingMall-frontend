@@ -33,7 +33,9 @@ export function resolveBuildEnvironment(appTarget, sourceEnv) {
     apiUrl.hash !== '' ||
     baseUrl.includes('\\')
   ) {
-    return { error: `${appTarget.apiBaseUrlEnv}에는 인증정보나 경로 없이 HTTP(S) origin만 지정해야 합니다.` };
+    return {
+      error: `${appTarget.apiBaseUrlEnv}에는 인증정보나 경로 없이 HTTP(S) origin만 지정해야 합니다.`,
+    };
   }
 
   const isDeploymentBuild = isVercelPreview || isVercelProduction;

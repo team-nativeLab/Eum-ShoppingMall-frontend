@@ -43,8 +43,7 @@ export function AdminHomePage() {
   const [retryingSync, setRetryingSync] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
-  if (contentQuery.isPending)
-    return <AdminLoading label="홈 편성을 불러오는 중입니다." />;
+  if (contentQuery.isPending) return <AdminLoading label="홈 편성을 불러오는 중입니다." />;
   if (contentQuery.isError && !draftState)
     return (
       <AdminError
@@ -656,8 +655,8 @@ export function AdminHomePage() {
         >
           <div className="px-16 pt-16">
             <NoticeInline tone="warning">
-              추천 상품 목록 API가 연결되지 않아 추천 상품은 선택할 수 없습니다. 서버에서 받은 추천 상품 ID는
-              저장 시 그대로 보존됩니다.
+              추천 상품 목록 API가 연결되지 않아 추천 상품은 선택할 수 없습니다. 서버에서 받은 추천
+              상품 ID는 저장 시 그대로 보존됩니다.
             </NoticeInline>
           </div>
         </AdminPanel>

@@ -115,14 +115,7 @@ function AdminSupportContentPage({ mode }: { mode: ContentMode }) {
         if (noticeStatus === 'hidden') return !item.isVisible;
         return noticeStatus === 'published' ? item.isVisible : true;
       }),
-    [
-      data,
-      noticeStatus,
-      pinnedFilter,
-      search,
-      selectedFaqCategory,
-      visibilityFilter,
-    ],
+    [data, noticeStatus, pinnedFilter, search, selectedFaqCategory, visibilityFilter],
   );
   const faqCategories = useMemo(
     () =>

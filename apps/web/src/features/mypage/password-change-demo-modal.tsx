@@ -56,7 +56,8 @@ export function PasswordChangeDemoModal({
       : '새 비밀번호는 공백 없이 영문·숫자·기호로 8~64자 입력해 주세요.';
     const nextConfirmationError =
       newPassword !== confirmation ? '새 비밀번호와 확인 내용이 일치하지 않습니다.' : '';
-    const nextCurrentPasswordError = currentPassword.length === 0 ? '현재 비밀번호를 입력해 주세요.' : '';
+    const nextCurrentPasswordError =
+      currentPassword.length === 0 ? '현재 비밀번호를 입력해 주세요.' : '';
     setNewPasswordError(nextNewPasswordError);
     setCurrentPasswordError(nextCurrentPasswordError);
     setConfirmationError(nextConfirmationError);
@@ -113,18 +114,18 @@ export function PasswordChangeDemoModal({
       ) : (
         <form id="password-change-demo-form" onSubmit={handleSubmit} className="mt-20 space-y-12">
           <TextField
-              label="현재 비밀번호"
-              type="password"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(event) => {
-                setCurrentPassword(event.target.value);
-                setCurrentPasswordError('');
-                setRequestError('');
-              }}
-              errorMessage={currentPasswordError || undefined}
-              required
-            />
+            label="현재 비밀번호"
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(event) => {
+              setCurrentPassword(event.target.value);
+              setCurrentPasswordError('');
+              setRequestError('');
+            }}
+            errorMessage={currentPasswordError || undefined}
+            required
+          />
           <TextField
             label="새 비밀번호"
             type="password"

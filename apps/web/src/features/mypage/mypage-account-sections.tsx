@@ -321,36 +321,36 @@ export function AddressesView({
           </div>
           <ul className="divide-y divide-line">
             {addresses.map((address) => (
-                <li
-                  key={address.id}
-                  className="grid gap-10 py-16 lg:grid-cols-[minmax(120px,0.8fr)_minmax(120px,0.8fr)_minmax(220px,2fr)_minmax(120px,1fr)_112px] lg:items-center lg:px-16"
-                >
-                  <div className="flex flex-wrap items-center gap-8">
-                    <span className="text-label-m">{address.label}</span>
-                    {address.isDefault ? <Badge tone="dark">기본 배송지</Badge> : null}
-                  </div>
-                  <p className="text-body-s">{address.recipientName}</p>
-                  <p className="text-body-s">
-                    {address.postalCode} {address.address1} {address.address2}
-                  </p>
-                  <p className="text-body-s">{address.phone}</p>
-                  <div className="flex flex-wrap gap-8 lg:justify-center">
-                    <Button size="s" variant="secondary" onClick={() => openEdit(address)}>
-                      수정
+              <li
+                key={address.id}
+                className="grid gap-10 py-16 lg:grid-cols-[minmax(120px,0.8fr)_minmax(120px,0.8fr)_minmax(220px,2fr)_minmax(120px,1fr)_112px] lg:items-center lg:px-16"
+              >
+                <div className="flex flex-wrap items-center gap-8">
+                  <span className="text-label-m">{address.label}</span>
+                  {address.isDefault ? <Badge tone="dark">기본 배송지</Badge> : null}
+                </div>
+                <p className="text-body-s">{address.recipientName}</p>
+                <p className="text-body-s">
+                  {address.postalCode} {address.address1} {address.address2}
+                </p>
+                <p className="text-body-s">{address.phone}</p>
+                <div className="flex flex-wrap gap-8 lg:justify-center">
+                  <Button size="s" variant="secondary" onClick={() => openEdit(address)}>
+                    수정
+                  </Button>
+                  {!address.isDefault ? (
+                    <Button
+                      size="s"
+                      variant="secondary"
+                      disabled={isSaving}
+                      onClick={() => setPendingDelete(address)}
+                    >
+                      삭제
                     </Button>
-                    {!address.isDefault ? (
-                      <Button
-                        size="s"
-                        variant="secondary"
-                        disabled={isSaving}
-                        onClick={() => setPendingDelete(address)}
-                      >
-                        삭제
-                      </Button>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
+                  ) : null}
+                </div>
+              </li>
+            ))}
           </ul>
         </>
       )}

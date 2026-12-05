@@ -165,7 +165,9 @@ describe('회원 계정 복구', () => {
     await user.click(screen.getByRole('button', { name: '비밀번호 재설정' }));
 
     expect(await screen.findByText('비밀번호를 재설정했습니다.')).toBeInTheDocument();
-    expect(recoveryAuthMock.requestPasswordReset).toHaveBeenCalledWith({ email: 'person@example.com' });
+    expect(recoveryAuthMock.requestPasswordReset).toHaveBeenCalledWith({
+      email: 'person@example.com',
+    });
     expect(recoveryAuthMock.confirmPasswordReset).toHaveBeenCalledWith({
       email: 'person@example.com',
       code: 'A1b2C3',

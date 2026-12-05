@@ -46,7 +46,9 @@ describe('회원 탈퇴 화면', () => {
 
     await user.click(screen.getByRole('radio', { name: '서비스 이용이 불편함' }));
     await user.click(screen.getByRole('button', { name: '다음' }));
-    expect(screen.getByText(/계정 탈퇴 기능은 현재 서버에서 제공하지 않습니다/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/계정 탈퇴 기능은 현재 서버에서 제공하지 않습니다/),
+    ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '탈퇴 기능 준비 중' })).toBeDisabled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(sessionMock.clearMember).not.toHaveBeenCalled();

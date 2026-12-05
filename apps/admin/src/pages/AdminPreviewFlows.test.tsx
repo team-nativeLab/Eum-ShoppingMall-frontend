@@ -3,7 +3,11 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
-import type { AdminMemberDetailDto, AdminOrderDetailDto, AdminShippingPolicy } from '@eum/api/types';
+import type {
+  AdminMemberDetailDto,
+  AdminOrderDetailDto,
+  AdminShippingPolicy,
+} from '@eum/api/types';
 import { AdminMemberDetailPage } from './AdminMemberDetailPage';
 import { AdminOrderDetailPage } from './AdminOrderDetailPage';
 import { AdminCouponsPage } from './AdminCouponsPage';
@@ -43,7 +47,9 @@ const order: AdminOrderDetailDto = {
   orderName: '안전모',
   totalAmount: 12000,
   createdAt: '2026-10-14T12:00:00.000Z',
-  items: [{ id: 'item-1', productName: '안전모', orderPrice: 12000, quantity: 1, status: 'ORDERED' }],
+  items: [
+    { id: 'item-1', productName: '안전모', orderPrice: 12000, quantity: 1, status: 'ORDERED' },
+  ],
 };
 
 function renderRoute(path: string) {
@@ -108,8 +114,9 @@ describe('Admin real API 경계', () => {
 
   it('쿠폰 저장 API 미지원 안내를 표시한다', () => {
     const couponRouter = renderRoute('/coupons');
-    expect(screen.getByText(/쿠폰 생성·수정·발급 API와 운영 정책이 확정되지 않아 사용할 수 없습니다/))
-      .toBeInTheDocument();
+    expect(
+      screen.getByText(/쿠폰 생성·수정·발급 API와 운영 정책이 확정되지 않아 사용할 수 없습니다/),
+    ).toBeInTheDocument();
     expect(mocks.getShopApi).not.toHaveBeenCalled();
     couponRouter.dispose();
   });

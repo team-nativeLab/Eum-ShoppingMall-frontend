@@ -17,7 +17,8 @@ export function AdminWithdrawnMemberDetailPage() {
         }
       />
       <AdminNotice tone="warning">
-        탈퇴 회원 상세 조회는 서버 API에서 지원하지 않습니다. 회원 상태를 임의로 분류하거나 표시하지 않습니다.
+        탈퇴 회원 상세 조회는 서버 API에서 지원하지 않습니다. 회원 상태를 임의로 분류하거나 표시하지
+        않습니다.
       </AdminNotice>
     </section>
   );

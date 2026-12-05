@@ -23,7 +23,9 @@ function renderDashboard() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter><AdminDashboardPage /></MemoryRouter>
+      <MemoryRouter>
+        <AdminDashboardPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -53,7 +55,9 @@ describe('Admin 대시보드 real API 계약', () => {
     await screen.findByText('7');
     await user.selectOptions(screen.getByLabelText('조회 기간'), 'MONTH');
 
-    await waitFor(() => expect(getAdminSummary).toHaveBeenLastCalledWith('MONTH', expect.anything()));
+    await waitFor(() =>
+      expect(getAdminSummary).toHaveBeenLastCalledWith('MONTH', expect.anything()),
+    );
   });
 
   it('서버 조회 실패 시 오류와 재시도 동작을 제공한다', async () => {
@@ -65,7 +69,9 @@ describe('Admin 대시보드 real API 계약', () => {
     const user = userEvent.setup();
     renderDashboard();
 
-    expect(await screen.findByRole('heading', { name: '정보를 불러오지 못했습니다' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: '정보를 불러오지 못했습니다' }),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '다시 불러오기' }));
     expect(await screen.findByText('7')).toBeInTheDocument();
     expect(getAdminSummary).toHaveBeenCalledTimes(2);

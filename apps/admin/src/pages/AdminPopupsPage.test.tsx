@@ -170,7 +170,9 @@ describe('ShopApi 기반 팝업 관리', () => {
       target: { value: 'javascript:alert(1)' },
     });
     await user.click(screen.getByRole('button', { name: '저장' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('서버에 등록된 이미지, /assets/ 경로 또는 이미지 파일을 사용해 주세요.');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '서버에 등록된 이미지, /assets/ 경로 또는 이미지 파일을 사용해 주세요.',
+    );
     expect(saveAdmin).not.toHaveBeenCalled();
   });
 

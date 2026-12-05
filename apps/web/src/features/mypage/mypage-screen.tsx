@@ -40,11 +40,7 @@ export function MyPageScreen({
   if (section === 'profile-edit') return <PageLoadingState />;
 
   return (
-    <MyPageContent
-      section={section}
-      itemId={itemId}
-      preferredClaimType={preferredClaimType}
-    />
+    <MyPageContent section={section} itemId={itemId} preferredClaimType={preferredClaimType} />
   );
 }
 
@@ -100,14 +96,13 @@ function MyPageContent({
     switch (section) {
       case 'dashboard':
         return <DashboardView data={memberData} />;
-      case 'orders':
-        {
-          const page = data.buyerOrders;
-          const orderPage = Array.isArray(page)
-            ? { items: page, page: 0, pageSize: page.length, totalCount: page.length }
-            : (page ?? { items: [], page: 0, pageSize: 20, totalCount: 0 });
-          return <BuyerOrdersView orderPage={orderPage} />;
-        }
+      case 'orders': {
+        const page = data.buyerOrders;
+        const orderPage = Array.isArray(page)
+          ? { items: page, page: 0, pageSize: page.length, totalCount: page.length }
+          : (page ?? { items: [], page: 0, pageSize: 20, totalCount: 0 });
+        return <BuyerOrdersView orderPage={orderPage} />;
+      }
       case 'order-detail':
         return <BuyerOrderDetailView order={data.buyerOrderDetail ?? null} />;
       case 'claims':

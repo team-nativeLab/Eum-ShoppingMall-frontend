@@ -23,9 +23,10 @@ describe('resolveApiConfig', () => {
   });
 
   it('유효한 API origin을 정규화해 real-only 설정으로 반환합니다', () => {
-    expect(
-      resolveApiConfig({ ...baseEnv, baseUrl: ' https://api.example.com ' }),
-    ).toEqual({ baseUrl: 'https://api.example.com', isProduction: false });
+    expect(resolveApiConfig({ ...baseEnv, baseUrl: ' https://api.example.com ' })).toEqual({
+      baseUrl: 'https://api.example.com',
+      isProduction: false,
+    });
   });
 
   it.each([

@@ -440,25 +440,25 @@ export function AdminCategoriesPage() {
               />
             </label>
             <label className="grid gap-8 text-label-m">
-                영문 slug
-                <input
-                  value={newCategorySlug}
-                  name="slug"
-                  autoComplete="off"
-                  maxLength={60}
-                  pattern="[a-z0-9]+(-[a-z0-9]+)*"
-                  aria-describedby="new-category-slug-help"
-                  disabled={isReordering || isSavingNewCategory}
-                  onChange={(event) => {
-                    if (reorderingCategoryId) return;
-                    setNewCategorySlug(event.target.value);
-                  }}
-                  className="h-48 rounded-8 border border-line-control bg-bg px-14 text-body-s"
-                  placeholder="head-protection"
-                />
-                <span id="new-category-slug-help" className="text-caption text-text-3">
-                  영문 소문자와 숫자를 하이픈으로 구분해 입력해 주세요.
-                </span>
+              영문 slug
+              <input
+                value={newCategorySlug}
+                name="slug"
+                autoComplete="off"
+                maxLength={60}
+                pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                aria-describedby="new-category-slug-help"
+                disabled={isReordering || isSavingNewCategory}
+                onChange={(event) => {
+                  if (reorderingCategoryId) return;
+                  setNewCategorySlug(event.target.value);
+                }}
+                className="h-48 rounded-8 border border-line-control bg-bg px-14 text-body-s"
+                placeholder="head-protection"
+              />
+              <span id="new-category-slug-help" className="text-caption text-text-3">
+                영문 소문자와 숫자를 하이픈으로 구분해 입력해 주세요.
+              </span>
             </label>
             <label className="grid gap-8 text-label-m">
               상위 카테고리
@@ -688,9 +688,7 @@ export function AdminCategoriesPage() {
                             queryKey: ['admin', 'categories'],
                           });
                           await queryClient.invalidateQueries({ queryKey: ['categories'] });
-                          showPreviewMessage(
-                            '서버 API에 카테고리 노출 상태를 저장했습니다.',
-                          );
+                          showPreviewMessage('서버 API에 카테고리 노출 상태를 저장했습니다.');
                         } catch (updateError) {
                           showPreviewMessage(
                             updateError instanceof Error
@@ -808,9 +806,7 @@ export function AdminCategoriesPage() {
                         delete next[activeCategory.id];
                         return next;
                       });
-                      showPreviewMessage(
-                        '서버 API에 카테고리 변경 사항을 저장했습니다.',
-                      );
+                      showPreviewMessage('서버 API에 카테고리 변경 사항을 저장했습니다.');
                     } catch (saveError) {
                       showPreviewMessage(
                         saveError instanceof Error

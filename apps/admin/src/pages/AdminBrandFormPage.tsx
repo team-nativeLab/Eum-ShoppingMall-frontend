@@ -255,7 +255,8 @@ export function AdminBrandFormPage() {
         }
       />
       <AdminNotice className="mb-16">
-        새 브랜드 이미지는 파일 선택 후 서버 API로 전송됩니다. 기존 이미지는 유지하거나 비울 수 있습니다.
+        새 브랜드 이미지는 파일 선택 후 서버 API로 전송됩니다. 기존 이미지는 유지하거나 비울 수
+        있습니다.
       </AdminNotice>
       <form onSubmit={submit}>
         <div className="grid items-start gap-16 xl:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.85fr)]">

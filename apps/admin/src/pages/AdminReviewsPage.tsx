@@ -55,8 +55,7 @@ export function AdminReviewsPage() {
       setVisible(null);
     }
   }, [active, selectedId]);
-  if (reviewsQuery.isPending)
-    return <AdminLoading label="상품 리뷰를 불러오고 있습니다." />;
+  if (reviewsQuery.isPending) return <AdminLoading label="상품 리뷰를 불러오고 있습니다." />;
   if (reviewsQuery.isError)
     return (
       <AdminError
@@ -68,8 +67,7 @@ export function AdminReviewsPage() {
   const activeReply = reply ?? active?.adminReply ?? '';
   const activeMemo = memo ?? active?.adminMemo ?? '';
   const activeVisibility = visible ?? active?.isVisible ?? true;
-  const productName = (review: (typeof reviews)[number]) =>
-    review.productName ?? '상품 정보 없음';
+  const productName = (review: (typeof reviews)[number]) => review.productName ?? '상품 정보 없음';
   const save = async () => {
     if (!active || isSaving) return;
     setIsSaving(true);
@@ -104,7 +102,8 @@ export function AdminReviewsPage() {
         description={`전체 ${(reviewsQuery.data?.totalCount ?? 0).toLocaleString('ko-KR')}건`}
       />
       <AdminNotice tone="warning" className="mb-16">
-        공개 여부는 서버의 visible 필드에 저장됩니다. 리뷰 답변과 내부 메모는 계약된 관리자 필드에 각각 저장됩니다.
+        공개 여부는 서버의 visible 필드에 저장됩니다. 리뷰 답변과 내부 메모는 계약된 관리자 필드에
+        각각 저장됩니다.
       </AdminNotice>
       <div className="grid items-start gap-16 xl:grid-cols-[minmax(360px,1fr)_minmax(420px,1.2fr)]">
         <div>

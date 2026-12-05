@@ -77,8 +77,8 @@ export function WithdrawalPage() {
             </header>
           ) : null}
           <NoticeInline tone="warning" className="mb-20">
-            이 화면에서는 탈퇴 신청이나 계정 삭제가 진행되지 않습니다. 필요한 경우 고객센터로
-            문의해 주세요.
+            이 화면에서는 탈퇴 신청이나 계정 삭제가 진행되지 않습니다. 필요한 경우 고객센터로 문의해
+            주세요.
           </NoticeInline>
           {step === 1 ? (
             <form onSubmit={handleReasonSubmit} className="space-y-20">
