@@ -1,6 +1,7 @@
 'use client';
 
 import type { Address, OrderReceipt, PaymentMethod } from '@eum/api/types';
+import { useMemberSession } from '@/features/auth/member-session';
 import {
   createContext,
   use,
@@ -98,6 +99,7 @@ function storeCheckoutSelection(selection: CheckoutSelectionSnapshot): void {
 
 /** 주소·연락처·결제 입력은 브라우저 저장소에 쓰지 않고 현재 앱 메모리에만 둡니다. */
 export function CheckoutProvider({ children }: { children: ReactNode }) {
+  const { member, status: memberStatus } = useMemberSession();
   const [state, setState] = useState<CheckoutState>(EMPTY_CHECKOUT_STATE);
   const [isSelectionReady, setIsSelectionReady] = useState(false);
   const [checkoutGeneration, setCheckoutGeneration] = useState(0);
@@ -106,6 +108,7 @@ export function CheckoutProvider({ children }: { children: ReactNode }) {
   const checkoutGenerationRef = useRef(0);
   const activeOrderRequestIdRef = useRef<number | null>(null);
   const orderRequestSequenceRef = useRef(0);
+  const resolvedMemberIdRef = useRef<string | null | undefined>(undefined);
 
   const commitState = useCallback((nextState: CheckoutState, selectionChanged = false) => {
     stateRef.current = nextState;
@@ -118,7 +121,44 @@ export function CheckoutProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let isMounted = true;
+    if (memberStatus === 'loading') return;
     void Promise.resolve().then(() => {
+      const memberId = member?.id ?? null;
+      const previousMemberId = resolvedMemberIdRef.current;
+      if (memberStatus === 'error' && memberId === null) {
+        storeCheckoutSelection({
+          cartItemIds: [],
+          directLines: [],
+          selectionMode: 'defaultAll',
+          selectionSource: 'cart',
+          checkoutStarted: false,
+        });
+        activeOrderRequestIdRef.current = null;
+        setActiveOrderRequestId(null);
+        commitState(EMPTY_CHECKOUT_STATE, true);
+        resolvedMemberIdRef.current = null;
+        setIsSelectionReady(true);
+        return;
+      }
+      if (previousMemberId !== undefined && previousMemberId !== memberId) {
+        storeCheckoutSelection({
+          cartItemIds: [],
+          directLines: [],
+          selectionMode: 'defaultAll',
+          selectionSource: 'cart',
+          checkoutStarted: false,
+        });
+        activeOrderRequestIdRef.current = null;
+        setActiveOrderRequestId(null);
+        commitState(EMPTY_CHECKOUT_STATE, true);
+        resolvedMemberIdRef.current = memberId;
+        setIsSelectionReady(true);
+        return;
+      }
+      if (previousMemberId === undefined && memberId !== null) {
+        resolvedMemberIdRef.current = memberId;
+      }
+      resolvedMemberIdRef.current = memberId;
       let storedSelection: string | null;
       try {
         storedSelection = window.sessionStorage.getItem(CHECKOUT_SELECTION_STORAGE_KEY);
@@ -137,7 +177,7 @@ export function CheckoutProvider({ children }: { children: ReactNode }) {
     return () => {
       isMounted = false;
     };
-  }, [commitState]);
+  }, [commitState, member?.id, memberStatus]);
 
   useEffect(() => {
     if (!isSelectionReady) return;

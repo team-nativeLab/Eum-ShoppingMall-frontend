@@ -1,6 +1,6 @@
 import { CART_MAX_QUANTITY, resolveCartOption } from '@eum/api/cart';
 import { canBuyNow } from '@eum/api/price';
-import type { CartItem, CreateOrderInput, Product } from '@eum/api/types';
+import type { CartItem, CartItemInput, CreateOrderInput, Product } from '@eum/api/types';
 import type { CheckoutSelectionSource, DirectCheckoutLine } from './checkout-selection-storage';
 
 export type DirectCheckoutItemsResolution =
@@ -85,4 +85,23 @@ export function buildCheckoutOrderLines(items: readonly CartItem[]): CreateOrder
       skuId: hasValidSkuId ? skuId : null,
     };
   });
+}
+
+/** API cart IDs retain the selected SKU; direct checkout resolves the SKU from current product data. */
+export function buildServerCheckoutItems(items: readonly CartItem[]): CartItemInput[] | null {
+  const result: CartItemInput[] = [];
+  for (const item of items) {
+    const serverCartMatch = /^server-cart-(\d+)$/.exec(item.id);
+    const option = resolveCartOption(item.product, item.optionId);
+    const optionSkuId = option.isAvailable ? option.sku?.id : undefined;
+    const skuIdText =
+      serverCartMatch?.[1] ??
+      optionSkuId ??
+      (item.product.skus?.length === 1 ? item.product.skus[0]?.id : undefined);
+    if (!skuIdText || !/^[1-9]\d*$/.test(skuIdText)) return null;
+    const skuId = Number(skuIdText);
+    if (!Number.isSafeInteger(skuId)) return null;
+    result.push({ skuId, quantity: item.quantity });
+  }
+  return result;
 }

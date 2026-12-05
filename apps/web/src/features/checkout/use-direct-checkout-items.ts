@@ -7,25 +7,6 @@ import type { DirectCheckoutLine } from './checkout-selection-storage';
 import { resolveDirectCheckoutItems } from './direct-checkout-items';
 
 function mapApiProductDetailToProduct(detail: ApiProductDetail): Product {
-  const optionId = 'server-sku';
-  const getSkuPriceDelta = (skuPrice: number | null) =>
-    detail.price !== null && skuPrice !== null ? skuPrice - detail.price : 0;
-  const options =
-    detail.skus.length > 1
-      ? [
-          {
-            id: optionId,
-            label: '옵션',
-            required: true,
-            choices: detail.skus.map((sku) => ({
-              id: sku.id,
-              label: sku.optionName,
-              priceDelta: getSkuPriceDelta(sku.price),
-            })),
-          },
-        ]
-      : [];
-
   return {
     id: detail.id,
     name: detail.name,
@@ -41,14 +22,19 @@ function mapApiProductDetailToProduct(detail: ApiProductDetail): Product {
     detailDescriptionFormat: detail.detailDescriptionFormat,
     modelName: detail.modelName,
     images: detail.images,
-    options,
-    skus: detail.skus.map((sku) => ({
-      id: sku.id,
-      optionLabels: detail.skus.length > 1 ? [`옵션: ${sku.optionName}`] : [],
-      priceDelta: getSkuPriceDelta(sku.price),
-      isAvailable: !sku.soldOut && sku.price !== null,
-      imageUrl: null,
-    })),
+    options: [],
+    skus:
+      detail.skus.length === 1
+        ? [
+            {
+              id: detail.skus[0]?.id ?? '',
+              optionLabels: [],
+              priceDelta: 0,
+              isAvailable: !detail.skus[0]?.soldOut,
+              imageUrl: null,
+            },
+          ]
+        : [],
     specifications: detail.specifications,
     certifications: detail.certifications,
     shipping: {
@@ -92,7 +78,13 @@ export function useDirectCheckoutItems(
       );
       if (
         productEntries.some(
-          ([, productDetail]) => 'kind' in productDetail && productDetail.skus.length === 0,
+          ([, productDetail]) => 'kind' in productDetail && productDetail.skus.length !== 1,
+        ) ||
+        directLines.some((line) =>
+          productEntries.some(
+            ([productId, productDetail]) =>
+              productId === line.productId && 'kind' in productDetail && line.optionId !== null,
+          ),
         )
       ) {
         return { isValid: false, reason: 'productUnavailable' } as const;

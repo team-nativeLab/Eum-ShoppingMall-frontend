@@ -9,10 +9,11 @@ import { TextField } from '@eum/ui/components/TextField';
 import { ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCart } from '@/features/cart/cart-context';
 import { useMemberSession } from '@/features/auth/member-session';
 import { useCheckout } from './checkout-context';
+import { getWebApiConfig } from '@/lib/api-config';
 import {
   CheckoutOrderSummary,
   CheckoutPageShell,
@@ -21,8 +22,14 @@ import {
   MockOnlyNotice,
 } from './checkout-common';
 import { calculateShippingFee, resolveCheckoutOptions } from './checkout-utils';
-import { useAddressesQuery, useCheckoutOptionsQuery } from './use-checkout-queries';
+import {
+  useAddressesQuery,
+  useCheckoutOptionsQuery,
+  useOrderPreviewQuery,
+  useRemoteAreaQuery,
+} from './use-checkout-queries';
 import { useDirectCheckoutItems } from './use-direct-checkout-items';
+import { buildServerCheckoutItems } from './direct-checkout-items';
 
 interface ShippingFields {
   recipientName: string;
@@ -51,9 +58,11 @@ export function ShippingPageView() {
     orderCleanupError,
     isOrderPending: isCartOperationPending,
     retryRestore,
+    serverCart,
   } = useCart();
   const { member, status: memberStatus } = useMemberSession();
   const checkout = useCheckout();
+  const isRealMode = getWebApiConfig().mode === 'real';
   const isOrderRequestPending = checkout.isOrderPending || isCartOperationPending;
   const addressesQuery = useAddressesQuery();
   const optionsQuery = useCheckoutOptionsQuery();
@@ -74,6 +83,23 @@ export function ShippingPageView() {
   const [isChoosingAddress, setIsChoosingAddress] = useState(false);
   const [deliveryRequest, setDeliveryRequest] = useState(checkout.deliveryRequest);
   const [formError, setFormError] = useState('');
+  const [formMemberId, setFormMemberId] = useState<string | null>(member?.id ?? null);
+  const previousFormMemberId = useRef<string | null>(member?.id ?? null);
+
+  useEffect(() => {
+    if (memberStatus === 'loading') return;
+    const nextMemberId = member?.id ?? null;
+    if (previousFormMemberId.current !== nextMemberId || (isRealMode && !member)) {
+      previousFormMemberId.current = nextMemberId;
+      setFormMemberId(nextMemberId);
+      setSelectedAddress(null);
+      setFields(EMPTY_SHIPPING_FIELDS);
+      setDeliveryRequest('');
+      setFormError('');
+      setAddressMode('saved');
+      setIsChoosingAddress(false);
+    }
+  }, [isRealMode, member, memberStatus]);
 
   const memberAddresses = useMemo(() => {
     if (!member || !addressesQuery.data) return [];
@@ -92,6 +118,19 @@ export function ShippingPageView() {
         )
       : [];
   const checkoutItems = isDirectCheckout ? directItems : cartItems;
+  const orderItems = checkoutItems.filter((item) => selectedIds.includes(item.id));
+  const serverItems = buildServerCheckoutItems(orderItems);
+  const postalCodeForPreview =
+    addressMode === 'saved' ? (selectedShipping?.postalCode ?? '') : fields.postalCode;
+  const previewZipCode = /^\d{5}$/.test(postalCodeForPreview) ? postalCodeForPreview : null;
+  const shippingPreview = useOrderPreviewQuery(
+    { items: serverItems ?? [], zipCode: previewZipCode },
+    isRealMode && checkout.checkoutStarted && Boolean(serverItems?.length),
+  );
+  const remoteAreaQuery = useRemoteAreaQuery(
+    postalCodeForPreview,
+    isRealMode && checkout.checkoutStarted,
+  );
 
   useEffect(() => {
     if (
@@ -148,6 +187,7 @@ export function ShippingPageView() {
   }
   if (
     memberStatus === 'loading' ||
+    (isRealMode && formMemberId !== (member?.id ?? null)) ||
     !checkout.isSelectionReady ||
     (!isDirectCheckout && !hasRestored) ||
     (isDirectCheckout &&
@@ -248,16 +288,29 @@ export function ShippingPageView() {
     );
   }
 
-  const orderItems = checkoutItems.filter((item) => selectedIds.includes(item.id));
-  const productTotal = calculateCartTotals(checkoutItems, new Set(selectedIds)).productTotal;
-  const shippingFee = options ? calculateShippingFee(productTotal, options) : 0;
-  const shippingFeeLabel = options
-    ? shippingFee === 0
-      ? '무료'
-      : formatKrw(shippingFee)
-    : hasOptionsError
+  const productTotal = isRealMode
+    ? (shippingPreview.data?.itemAmount ?? null)
+    : calculateCartTotals(checkoutItems, new Set(selectedIds)).productTotal;
+  const shippingFee = isRealMode
+    ? (shippingPreview.data?.shippingFee ?? null)
+    : options
+      ? calculateShippingFee(productTotal ?? 0, options)
+      : 0;
+  const shippingFeeLabel = isRealMode
+    ? shippingPreview.isError
       ? '운임 확인 필요'
-      : '운임 확인 중';
+      : shippingPreview.data
+        ? shippingPreview.data.shippingFee === 0
+          ? '무료'
+          : formatKrw(shippingPreview.data.shippingFee)
+        : '운임 확인 중'
+    : options
+      ? shippingFee === 0
+        ? '무료'
+        : formatKrw(shippingFee ?? 0)
+      : hasOptionsError
+        ? '운임 확인 필요'
+        : '운임 확인 중';
   const updateField = (field: keyof ShippingFields, value: string) =>
     setFields((current) => ({ ...current, [field]: value }));
 
@@ -265,8 +318,9 @@ export function ShippingPageView() {
     <CheckoutPageShell>
       <CheckoutPageTitle>주문/결제</CheckoutPageTitle>
       <MockOnlyNotice>
-        배송지와 주문은 이 화면의 데모 입력으로만 처리됩니다. 실제 주문이나 결제는 진행되지
-        않습니다.
+        {isRealMode
+          ? '배송지는 주문 생성을 위해 서버로 전송됩니다. 결제 연동은 아직 사용할 수 없습니다.'
+          : '배송지와 주문은 이 화면의 데모 입력으로만 처리됩니다. 실제 주문이나 결제는 진행되지 않습니다.'}
       </MockOnlyNotice>
       {isOrderRequestPending ? (
         <p role="status" className="mt-16 text-body-s text-text-2">
@@ -309,9 +363,17 @@ export function ShippingPageView() {
                     </p>
                   </div>
                   <strong className="shrink-0 text-label-m">
-                    {formatKrw(
-                      ((item.product.price ?? 0) + resolvePriceDelta(item)) * item.quantity,
-                    )}
+                    {isRealMode
+                      ? isDirectCheckout
+                        ? '확인 필요'
+                        : formatOptionalAmount(
+                            serverCart?.items.find(
+                              (serverItem) => `server-cart-${serverItem.skuId}` === item.id,
+                            )?.amount ?? null,
+                          )
+                      : formatKrw(
+                          ((item.product.price ?? 0) + resolvePriceDelta(item)) * item.quantity,
+                        )}
                   </strong>
                 </li>
               ))}
@@ -536,6 +598,27 @@ export function ShippingPageView() {
                 </label>
               ))}
             </fieldset>
+            {isRealMode && remoteAreaQuery.data && remoteAreaQuery.data.area !== 'NONE' ? (
+              <p className="mt-12 text-caption text-text-2">
+                도서·산간 추가 배송비 {formatKrw(remoteAreaQuery.data.extraFee)}가 배송비에
+                포함됩니다.
+              </p>
+            ) : null}
+            {isRealMode && remoteAreaQuery.isError ? (
+              <div className="mt-12 flex flex-wrap items-center gap-8">
+                <NoticeInline tone="danger" role="alert">
+                  배송 지역을 확인하지 못했습니다.
+                </NoticeInline>
+                <Button
+                  variant="secondary"
+                  size="s"
+                  onClick={() => void remoteAreaQuery.refetch()}
+                  disabled={remoteAreaQuery.isFetching}
+                >
+                  다시 확인
+                </Button>
+              </div>
+            ) : null}
           </CheckoutSection>
         </div>
         <CheckoutOrderSummary
@@ -543,11 +626,22 @@ export function ShippingPageView() {
           selectedCartItemIds={selectedIds}
           options={options ?? EMPTY_OPTIONS}
           showPointsRow={false}
-          amountsStatus={amountsStatus}
+          amountsStatus={
+            isRealMode
+              ? shippingPreview.isError
+                ? 'error'
+                : shippingPreview.data
+                  ? 'ready'
+                  : 'loading'
+              : amountsStatus
+          }
+          serverPreview={isRealMode ? shippingPreview.data : undefined}
           buttonLabel="결제 단계로"
           buttonDisabled={
             isOrderRequestPending ||
             !options ||
+            (isRealMode &&
+              (!shippingPreview.data || shippingPreview.isFetching || shippingPreview.isError)) ||
             selectedIds.length === 0 ||
             (addressMode === 'saved' && !selectedShipping)
           }
@@ -562,6 +656,10 @@ export function ShippingPageView() {
 function resolvePriceDelta(item: CartItem) {
   const option = resolveCartOption(item.product, item.optionId);
   return option.isAvailable ? option.priceDelta : 0;
+}
+
+function formatOptionalAmount(amount: number | null): string {
+  return amount === null ? '확인 필요' : formatKrw(amount);
 }
 
 const EMPTY_OPTIONS: CheckoutOptions = {
