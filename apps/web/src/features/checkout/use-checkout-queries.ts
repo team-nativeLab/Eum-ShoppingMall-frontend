@@ -74,11 +74,13 @@ export function useOrderPreviewQuery(input: OrderPreviewInput, enabled: boolean)
 }
 
 export function useRemoteAreaQuery(zipCode: string, enabled: boolean) {
+  const { member, status } = useMemberSession();
+  const sessionZipCode = status === 'ready' && member ? zipCode : '';
   return useQuery({
-    queryKey: ['shipping-policy', 'remote-area', zipCode] as const,
-    enabled: enabled && /^\d{5}$/.test(zipCode),
+    queryKey: ['shipping-policy', 'remote-area', sessionZipCode] as const,
+    enabled: enabled && Boolean(member) && status === 'ready' && /^\d{5}$/.test(sessionZipCode),
     queryFn: async ({ signal }) =>
-      (await getShopApi()).shippingPolicy!.getRemoteArea(zipCode, { signal }),
+      (await getShopApi()).shippingPolicy!.getRemoteArea(sessionZipCode, { signal }),
     staleTime: 60_000,
   });
 }

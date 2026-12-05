@@ -58,8 +58,10 @@ export function ShippingPageView() {
     retryRestore,
     serverCart,
   } = useCart();
-  const { member, status: memberStatus } = useMemberSession();
+  const { member, status: memberStatus, refreshMember } = useMemberSession();
   const checkout = useCheckout();
+  const isCheckoutOwnerReady =
+    checkout.isSelectionReady && checkout.checkoutOwnerMemberId === (member?.id ?? null);
   const isOrderRequestPending = checkout.isOrderPending || isCartOperationPending;
   const addressesQuery = useAddressesQuery();
   const optionsQuery = useCheckoutOptionsQuery();
@@ -117,26 +119,24 @@ export function ShippingPageView() {
   const orderItems = checkoutItems.filter((item) => selectedIds.includes(item.id));
   const serverItems = buildServerCheckoutItems(orderItems);
   const postalCodeForPreview =
-    addressMode === 'saved' ? (selectedShipping?.postalCode ?? '') : fields.postalCode;
+    member && memberStatus === 'ready' && isCheckoutOwnerReady
+      ? addressMode === 'saved'
+        ? (selectedShipping?.postalCode ?? '')
+        : fields.postalCode
+      : '';
   const previewZipCode = /^\d{5}$/.test(postalCodeForPreview) ? postalCodeForPreview : null;
   const shippingPreview = useOrderPreviewQuery(
     { items: serverItems ?? [], zipCode: previewZipCode },
-    checkout.checkoutStarted && Boolean(serverItems?.length),
+    memberStatus === 'ready' &&
+      Boolean(member) &&
+      isCheckoutOwnerReady &&
+      checkout.checkoutStarted &&
+      Boolean(serverItems?.length),
   );
   const remoteAreaQuery = useRemoteAreaQuery(
     postalCodeForPreview,
-    checkout.checkoutStarted,
+    memberStatus === 'ready' && Boolean(member) && checkout.checkoutStarted && isCheckoutOwnerReady,
   );
-
-  useEffect(() => {
-    if (
-      memberStatus === 'ready' &&
-      checkout.isSelectionReady &&
-      (isDirectCheckout || hasRestored) &&
-      !member
-    )
-      router.replace('/login?redirect=%2Fcheckout%2Fshipping');
-  }, [checkout.isSelectionReady, hasRestored, isDirectCheckout, member, memberStatus, router]);
 
   const handleContinue = () => {
     if (!options || isOrderRequestPending) return;
@@ -183,8 +183,9 @@ export function ShippingPageView() {
   }
   if (
     memberStatus === 'loading' ||
-    formMemberId !== (member?.id ?? null) ||
     !checkout.isSelectionReady ||
+    !isCheckoutOwnerReady ||
+    formMemberId !== (member?.id ?? null) ||
     (!isDirectCheckout && !hasRestored) ||
     (isDirectCheckout &&
       checkout.directLines.length > 0 &&
@@ -196,17 +197,28 @@ export function ShippingPageView() {
       </CheckoutPageShell>
     );
   }
-  if (memberStatus === 'error') {
+  if (memberStatus === 'error' || !member) {
     return (
       <CheckoutPageShell>
-        <CheckoutNotice>회원 세션을 확인하지 못했습니다. 다시 시도해 주세요.</CheckoutNotice>
-      </CheckoutPageShell>
-    );
-  }
-  if (!member) {
-    return (
-      <CheckoutPageShell>
-        <CheckoutNotice>로그인 후 주문서로 돌아옵니다.</CheckoutNotice>
+        <CheckoutPageTitle>주문/결제</CheckoutPageTitle>
+        <CheckoutNotice>
+          {memberStatus === 'error'
+            ? '회원 세션을 확인하지 못했습니다. 회원 정보와 배송지를 보호하기 위해 입력 영역을 숨겼습니다.'
+            : '배송지 정보와 주문 진행은 로그인 후 이용할 수 있습니다.'}
+        </CheckoutNotice>
+        <div className="mt-24 flex flex-wrap gap-8">
+          {memberStatus === 'error' ? (
+            <Button variant="secondary" onClick={() => void refreshMember()}>
+              회원 정보 다시 확인
+            </Button>
+          ) : null}
+          <Link
+            href="/login?redirect=%2Fcheckout%2Fshipping"
+            className={buttonClassName({ size: 'm' })}
+          >
+            로그인
+          </Link>
+        </div>
       </CheckoutPageShell>
     );
   }
@@ -282,12 +294,12 @@ export function ShippingPageView() {
   }
 
   const shippingFeeLabel = shippingPreview.isError
-      ? '운임 확인 필요'
-      : shippingPreview.data
-        ? shippingPreview.data.shippingFee === 0
-          ? '무료'
-          : formatKrw(shippingPreview.data.shippingFee)
-        : '운임 확인 중'
+    ? '운임 확인 필요'
+    : shippingPreview.data
+      ? shippingPreview.data.shippingFee === 0
+        ? '무료'
+        : formatKrw(shippingPreview.data.shippingFee)
+      : '운임 확인 중';
   const updateField = (field: keyof ShippingFields, value: string) =>
     setFields((current) => ({ ...current, [field]: value }));
 
@@ -341,10 +353,10 @@ export function ShippingPageView() {
                     {isDirectCheckout
                       ? '확인 필요'
                       : formatOptionalAmount(
-                            serverCart?.items.find(
-                              (serverItem) => `server-cart-${serverItem.skuId}` === item.id,
-                            )?.amount ?? null,
-                          )}
+                          serverCart?.items.find(
+                            (serverItem) => `server-cart-${serverItem.skuId}` === item.id,
+                          )?.amount ?? null,
+                        )}
                   </strong>
                 </li>
               ))}
@@ -605,7 +617,9 @@ export function ShippingPageView() {
           buttonDisabled={
             isOrderRequestPending ||
             !options ||
-            (!shippingPreview.data || shippingPreview.isFetching || shippingPreview.isError) ||
+            !shippingPreview.data ||
+            shippingPreview.isFetching ||
+            shippingPreview.isError ||
             selectedIds.length === 0 ||
             (addressMode === 'saved' && !selectedShipping)
           }

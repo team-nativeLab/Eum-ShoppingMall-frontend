@@ -1571,6 +1571,12 @@ function mapHomeContent(input: unknown): HomeContent {
     const path = sanitizeRedirectPath(rawPath, '');
     return path === '' ? '' : path;
   };
+  const homeContentId = (value: unknown, field: string): string => {
+    if (typeof value === 'string' && value.trim().length > 0) return value;
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
+      return String(value);
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) ID 형식이 올바르지 않습니다.`);
+  };
   const heroSlides = readArray('heroSlides').map((entry) => {
     const slide = asRecord(entry, '히어로 배너');
     const title = slide.title;
@@ -1600,7 +1606,7 @@ function mapHomeContent(input: unknown): HomeContent {
             })();
     const destination = safeDestination(slide.destination, '히어로 링크 경로');
     return {
-      id: asSafeId(slide.id, '히어로 배너'),
+      id: homeContentId(slide.id, '히어로 배너'),
       eyebrow: asString(slide.eyebrow, '히어로 문구'),
       title: title as string[],
       description:
@@ -1627,7 +1633,7 @@ function mapHomeContent(input: unknown): HomeContent {
         '실제 API 응답(프로모션 스타일)을 처리할 수 없습니다.',
       );
     return {
-      id: asSafeId(banner.id, '프로모션 배너'),
+      id: homeContentId(banner.id, '프로모션 배너'),
       title: title as string[],
       description:
         banner.description === undefined ? '' : asString(banner.description, '프로모션 설명'),
@@ -1639,7 +1645,7 @@ function mapHomeContent(input: unknown): HomeContent {
   const serviceBenefits = readArray('serviceBenefits').map((entry) => {
     const benefit = asRecord(entry, '서비스 안내');
     return {
-      id: asSafeId(benefit.id, '서비스 안내'),
+      id: homeContentId(benefit.id, '서비스 안내'),
       title: asString(benefit.title, '서비스 안내 제목'),
       description:
         benefit.description === undefined ? '' : asString(benefit.description, '서비스 안내 설명'),

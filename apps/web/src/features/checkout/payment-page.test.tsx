@@ -16,7 +16,7 @@ import type { ShopApi } from '@eum/api/shop-api';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { MemberSessionProvider, useMemberSession } from '@/features/auth/member-session';
 import { CartProvider, useCart } from '@/features/cart/cart-context';
@@ -42,6 +42,7 @@ import {
 } from './order-idempotency-storage';
 import { PaymentPageView } from './payment-page';
 import { ShippingPageView } from './shipping-page';
+import { useRemoteAreaQuery } from './use-checkout-queries';
 
 type CheckoutOrderInput = Parameters<ShopApi['orders']['createFromCheckout']>[0];
 type CheckoutOrderOptions = Parameters<ShopApi['orders']['createFromCheckout']>[2];
@@ -235,8 +236,7 @@ const orderPreview: OrderPreview = {
   maxUsablePoints: 0,
 };
 
-const PAYMENT_INTEGRATION_NOTICE =
-  '결제 수단 선택과 승인은 결제 연동 후 진행할 수 있습니다.';
+const PAYMENT_INTEGRATION_NOTICE = '결제 수단 선택과 승인은 결제 연동 후 진행할 수 있습니다.';
 
 const productById = new Map([
   [product.id, product],
@@ -334,6 +334,24 @@ function CheckoutStateObserver() {
       </output>
       <output data-testid="order-pending">{String(checkout.isOrderPending)}</output>
     </>
+  );
+}
+
+function RemoteAreaQueryLogoutHarness() {
+  const { setMember } = useMemberSession();
+  const [isEnabled, setIsEnabled] = useState(false);
+  useRemoteAreaQuery('12345', isEnabled);
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        setMember(null);
+        setIsEnabled(true);
+      }}
+    >
+      로그아웃 후 원격지역 조회 활성화
+    </button>
   );
 }
 
@@ -437,6 +455,28 @@ afterEach(() => {
 });
 
 describe('PaymentPageView', () => {
+  it('비회원 결제 시 개인정보를 숨기고 로그인으로 안내합니다', async () => {
+    savePaymentCart();
+    apiMocks.getCurrentUser.mockResolvedValue(null);
+    renderPaymentPage(true);
+
+    expect(
+      await screen.findByText(
+        '쿠폰·적립금·주문자 정보 확인과 주문 접수는 로그인 후 이용할 수 있습니다.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole('link', { name: '로그인' })
+        .some(
+          (loginLink) => loginLink.getAttribute('href') === '/login?redirect=%2Fcheckout%2Fpayment',
+        ),
+    ).toBe(true);
+    expect(screen.queryByText(member.name)).not.toBeInTheDocument();
+    expect(screen.queryByText('테스트 주소')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /주문 접수하기/ })).not.toBeInTheDocument();
+  });
+
   it('real preview가 실패하면 요약 금액을 로컬 계산으로 대신하지 않고 주문을 막습니다', async () => {
     saveServerPaymentCart();
     configureApi({
@@ -455,6 +495,18 @@ describe('PaymentPageView', () => {
   it('회원 전환 후 마운트된 배송 입력에 이전 회원 정보가 남지 않습니다', async () => {
     const user = userEvent.setup();
     saveServerPaymentCart();
+    const memberBAddress: Address = {
+      ...shippingAddress,
+      id: 'member-b-address',
+      recipientName: '회원 B',
+      phone: '01000000000',
+      address1: '회원 B 주소',
+    };
+    const listAddresses = vi
+      .fn<() => Promise<Address[]>>()
+      .mockResolvedValueOnce([shippingAddress])
+      .mockResolvedValue([memberBAddress]);
+    configureApi({ listAddresses });
     apiMocks.getCurrentUser
       .mockResolvedValueOnce(member)
       .mockResolvedValueOnce({ ...member, id: 'member-b', name: '회원 B' });
@@ -468,7 +520,36 @@ describe('PaymentPageView', () => {
 
     await user.click(screen.getByRole('button', { name: '테스트용 회원 세션 갱신' }));
 
-    await waitFor(() => expect(screen.queryByText('회원 A 이름')).not.toBeInTheDocument());
+    await waitFor(() => {
+      expect(screen.queryByText('회원 A 이름')).not.toBeInTheDocument();
+      expect(screen.queryByText('테스트 주소')).not.toBeInTheDocument();
+      expect(screen.queryByText(member.phone)).not.toBeInTheDocument();
+    });
+  });
+
+  it('로그아웃 직후 이전 우편번호를 포함한 shipping-policy 요청을 보내지 않습니다', async () => {
+    const user = userEvent.setup();
+    const getRemoteArea = vi.fn(async () => ({ zipCode: '12345', area: 'NONE', extraFee: 0 }));
+    vi.mocked(getShopApi).mockResolvedValue({
+      shippingPolicy: { getRemoteArea },
+    } as unknown as ShopApi);
+    apiMocks.getCurrentUser.mockResolvedValue(member);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemberSessionProvider>
+          <RemoteAreaQueryLogoutHarness />
+        </MemberSessionProvider>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole('button', { name: '로그아웃 후 원격지역 조회 활성화' });
+    await user.click(screen.getByRole('button', { name: '로그아웃 후 원격지역 조회 활성화' }));
+
+    expect(getRemoteArea).not.toHaveBeenCalled();
   });
 
   it('real 모드에서 비활성 쿠폰 조회의 pending 상태가 결제 화면을 막지 않습니다', async () => {
@@ -620,7 +701,7 @@ describe('PaymentPageView', () => {
     renderPaymentPage();
 
     expect(
-      await screen.findByText('회원 세션을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.'),
+      await screen.findByText(/회원 세션을 확인하지 못했습니다.*입력 영역을 숨겼습니다/),
     ).toBeInTheDocument();
     expect(document.querySelector('[aria-busy="true"]')).toBeNull();
   });
@@ -1003,7 +1084,9 @@ describe('PaymentPageView', () => {
     await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
     await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('link', { name: '변경' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('radio', { name: /계좌 이체|가상계좌|신용카드/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('radio', { name: /계좌 이체|가상계좌|신용카드/ }),
+    ).not.toBeInTheDocument();
     const couponSelect = screen.getByLabelText('쿠폰');
     expect(couponSelect).toBeDisabled();
     expect(screen.getByRole('option', { name: /테스트 쿠폰/ })).toBeInTheDocument();
@@ -1675,9 +1758,11 @@ describe('PaymentPageView 주문 접수 처리', () => {
     '%s 뒤에는 보낸 시각부터 2분 동안 답변을 막고, 2분이 지나면 답변할 수 있다',
     async (_label, makeFailure) => {
       const user = userEvent.setup();
-      const createFromCheckout = vi.fn(async (_input: CheckoutOrderInput): Promise<OrderReceipt> => {
-        throw makeFailure();
-      });
+      const createFromCheckout = vi.fn(
+        async (_input: CheckoutOrderInput): Promise<OrderReceipt> => {
+          throw makeFailure();
+        },
+      );
       configureApi({
         productResponses: new Map([[productWithOption.id, productWithOption]]),
         createFromCheckout,
@@ -1891,7 +1976,9 @@ describe('PaymentPageView 주문 접수 처리', () => {
 
   it('요청을 보내기 직전에 남긴 확인 필요 기록은 응답 전에 화면을 닫아도 같은 회원의 다른 주문을 막는다', async () => {
     const user = userEvent.setup();
-    const createFromCheckout = vi.fn((_input: CheckoutOrderInput) => new Promise<OrderReceipt>(() => {}));
+    const createFromCheckout = vi.fn(
+      (_input: CheckoutOrderInput) => new Promise<OrderReceipt>(() => {}),
+    );
     configureApi({
       productResponses: new Map([[productWithOption.id, productWithOption]]),
       createFromCheckout,

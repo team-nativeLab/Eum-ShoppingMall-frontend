@@ -26,10 +26,7 @@ import {
   CheckoutSection,
   CheckoutNotice,
 } from './checkout-common';
-import {
-  resolveAvailablePaymentMethod,
-  resolveCheckoutOptions,
-} from './checkout-utils';
+import { resolveAvailablePaymentMethod, resolveCheckoutOptions } from './checkout-utils';
 import { buildServerCheckoutItems } from './direct-checkout-items';
 import {
   useCheckoutOptionsQuery,
@@ -80,7 +77,7 @@ export function PaymentPageView() {
     retryRestore,
     serverCart,
   } = useCart();
-  const { member, status: memberStatus } = useMemberSession();
+  const { member, status: memberStatus, refreshMember } = useMemberSession();
   const checkout = useCheckout();
   const optionsQuery = useCheckoutOptionsQuery();
   const couponsQuery = useCouponsQuery();
@@ -115,6 +112,7 @@ export function PaymentPageView() {
     privacy: false,
     payment: false,
   });
+  const [paymentFormMemberId, setPaymentFormMemberId] = useState<string | null>(member?.id ?? null);
   const [orderError, setOrderError] = useState<OrderError | null>(null);
   // 접수 안내는 완료 처리로 세대가 바뀌어도 남아야 하므로 세대 없이 다음 주문 시도 전까지 유지합니다.
   const [orderNotice, setOrderNotice] = useState<string | null>(null);
@@ -130,22 +128,31 @@ export function PaymentPageView() {
     if (previousMemberIdRef.current !== nextMemberId) {
       activeOrderControllerRef.current?.abort();
       previousMemberIdRef.current = nextMemberId;
+      setPaymentFormMemberId(nextMemberId);
+      setCouponId(null);
+      setPointsInput('0');
+      setAcceptedTerms({ order: false, privacy: false, payment: false });
+      setOrderError(null);
     }
   }, [member?.id, memberStatus]);
 
   const availableCoupons = couponsQuery.data?.filter((coupon) => !coupon.isUsed) ?? [];
   const selectedCoupon = availableCoupons.find((coupon) => coupon.id === couponId);
   const requestedPoints = Math.max(0, Number(pointsInput) || 0);
+  const isCheckoutMemberDataReady =
+    Boolean(member) &&
+    memberStatus === 'ready' &&
+    checkout.checkoutOwnerMemberId === member?.id &&
+    paymentFormMemberId === member?.id;
   const previewQuery = useOrderPreviewQuery(
     {
       items: serverItems ?? [],
-      zipCode: checkout.shippingAddress?.postalCode ?? null,
-      memberCouponId: couponId && /^\d+$/.test(couponId) ? Number(couponId) : null,
-      pointsToUse: requestedPoints,
+      zipCode: isCheckoutMemberDataReady ? (checkout.shippingAddress?.postalCode ?? null) : null,
+      memberCouponId:
+        isCheckoutMemberDataReady && couponId && /^\d+$/.test(couponId) ? Number(couponId) : null,
+      pointsToUse: isCheckoutMemberDataReady ? requestedPoints : 0,
     },
-    Boolean(member) &&
-      Boolean(checkout.shippingAddress) &&
-      Boolean(serverItems?.length),
+    isCheckoutMemberDataReady && Boolean(checkout.shippingAddress) && Boolean(serverItems?.length),
   );
   const currentPreview = previewQuery.isFetching ? undefined : previewQuery.data;
   const productTotal = currentPreview?.itemAmount ?? 0;
@@ -163,6 +170,23 @@ export function PaymentPageView() {
     setAcceptedTerms((current) => ({ ...current, [term]: checked }));
 
   const handleOrder = async () => {
+    const isSelectionReadyForSubmission =
+      checkout.isSelectionReady &&
+      checkout.checkoutStarted &&
+      (isDirectCheckout
+        ? checkout.directLines.length > 0 &&
+          !directItemsQuery.isPending &&
+          !directItemsQuery.isFetching &&
+          directItemsQuery.data?.isValid === true &&
+          directItems.length > 0
+        : hasRestored && selectedIds.length > 0);
+    if (!isCheckoutMemberDataReady || !isSelectionReadyForSubmission) {
+      setOrderError({
+        generation: checkout.checkoutGeneration,
+        message: '회원 세션과 주문 정보를 다시 확인해 주세요.',
+      });
+      return;
+    }
     if (
       !member ||
       !checkout.shippingAddress ||
@@ -254,8 +278,7 @@ export function PaymentPageView() {
       }
       isOrderRequestSent = true;
       acceptedAttempt = startedAttempt;
-      if (!serverItems?.length)
-        throw new ApiError('VALIDATION', '주문 상품 옵션을 확인해 주세요.');
+      if (!serverItems?.length) throw new ApiError('VALIDATION', '주문 상품 옵션을 확인해 주세요.');
       createdReceipt = await api.orders.createFromCheckout(serverOrderInput, startedAttempt.key, {
         signal: orderRequestController.signal,
       });
@@ -442,14 +465,28 @@ export function PaymentPageView() {
   if (memberStatus === 'error') {
     return (
       <CheckoutPageShell>
+        <CheckoutPageTitle>주문/결제</CheckoutPageTitle>
         <CheckoutNotice>
-          회원 세션을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.
+          회원 세션을 확인하지 못했습니다. 회원 정보와 배송지를 보호하기 위해 입력 영역을
+          숨겼습니다.
         </CheckoutNotice>
+        <div className="mt-24 flex flex-wrap items-center gap-8">
+          <Button variant="secondary" onClick={() => void refreshMember()}>
+            회원 정보 다시 확인
+          </Button>
+          <Link
+            href="/login?redirect=%2Fcheckout%2Fpayment"
+            className={buttonClassName({ size: 'm' })}
+          >
+            로그인
+          </Link>
+        </div>
       </CheckoutPageShell>
     );
   }
   if (
     memberStatus === 'loading' ||
+    (Boolean(member) && !isCheckoutMemberDataReady) ||
     !checkout.isSelectionReady ||
     (!isDirectCheckout && !hasRestored) ||
     (isDirectCheckout &&
@@ -523,15 +560,18 @@ export function PaymentPageView() {
   if (!member) {
     return (
       <CheckoutPageShell>
+        <CheckoutPageTitle>주문/결제</CheckoutPageTitle>
         <CheckoutNotice>
-          로그인이 필요합니다. 로그인 화면으로 이동한 뒤 다시 시도해 주세요.
+          쿠폰·적립금·주문자 정보 확인과 주문 접수는 로그인 후 이용할 수 있습니다.
         </CheckoutNotice>
-        <Link
-          href="/login?redirect=%2Fcheckout%2Fpayment"
-          className={buttonClassName({ size: 'm' }) + ' mt-20'}
-        >
-          로그인
-        </Link>
+        <div className="mt-24">
+          <Link
+            href="/login?redirect=%2Fcheckout%2Fpayment"
+            className={buttonClassName({ size: 'm' })}
+          >
+            로그인
+          </Link>
+        </div>
       </CheckoutPageShell>
     );
   }
@@ -633,10 +673,10 @@ export function PaymentPageView() {
                         {isDirectCheckout
                           ? '확인 필요'
                           : formatOptionalAmount(
-                                serverCart?.items.find(
-                                  (serverItem) => `server-cart-${serverItem.skuId}` === item.id,
-                                )?.amount ?? null,
-                              )}
+                              serverCart?.items.find(
+                                (serverItem) => `server-cart-${serverItem.skuId}` === item.id,
+                              )?.amount ?? null,
+                            )}
                       </span>
                     </li>
                   ))}
@@ -743,9 +783,7 @@ export function PaymentPageView() {
                 disabled={isOrdering || !hasPointBalance}
                 inputMode="numeric"
                 min={0}
-                max={
-                  currentPreview?.maxUsablePoints ?? 0
-                }
+                max={currentPreview?.maxUsablePoints ?? 0}
                 value={pointsInput}
                 onChange={(event) => setPointsInput(event.target.value.replace(/\D/g, ''))}
                 helperText={
@@ -759,13 +797,7 @@ export function PaymentPageView() {
                 size="s"
                 className="mb-24"
                 disabled={isOrdering || !hasPointBalance}
-                onClick={() =>
-                  setPointsInput(
-                    String(
-                      currentPreview?.maxUsablePoints ?? 0,
-                    ),
-                  )
-                }
+                onClick={() => setPointsInput(String(currentPreview?.maxUsablePoints ?? 0))}
               >
                 전액 사용
               </Button>
@@ -848,7 +880,8 @@ export function PaymentPageView() {
                   보유 기간: 관련 법령에 따른 보관 기간 또는 처리 목적 달성 시까지
                 </p>
                 <p className="mt-12">
-                  실제 주문 접수 시 개인정보를 처리합니다. 자세한 내용은 개인정보처리방침을 확인해 주세요.
+                  실제 주문 접수 시 개인정보를 처리합니다. 자세한 내용은 개인정보처리방침을 확인해
+                  주세요.
                 </p>
               </div>
             </Modal>
@@ -881,9 +914,7 @@ export function PaymentPageView() {
           options={options}
           coupon={selectedCoupon}
           serverPreview={currentPreview}
-          amountsStatus={
-            previewQuery.isError ? 'error' : currentPreview ? 'ready' : 'loading'
-          }
+          amountsStatus={previewQuery.isError ? 'error' : currentPreview ? 'ready' : 'loading'}
           pointsToUse={pointsToUse}
           buttonLabel="주문 접수하기"
           buttonDisabled={

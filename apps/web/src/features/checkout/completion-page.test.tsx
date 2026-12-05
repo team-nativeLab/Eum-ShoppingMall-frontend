@@ -8,6 +8,9 @@ import { CompletionPageView } from './completion-page';
 interface CompletionMocks {
   apiMode: string;
   receipt: CompletedCheckout | null;
+  checkoutOwnerMemberId: string | null;
+  memberId: string | null;
+  memberStatus: 'loading' | 'ready' | 'error';
   resetCheckout: Mock;
   routerPush: Mock;
 }
@@ -15,13 +18,26 @@ interface CompletionMocks {
 const apiMocks: CompletionMocks = vi.hoisted(() => ({
   apiMode: 'mock',
   receipt: null,
+  checkoutOwnerMemberId: 'member-a',
+  memberId: 'member-a',
+  memberStatus: 'ready',
   resetCheckout: vi.fn(),
   routerPush: vi.fn(),
 }));
 
 vi.mock('@/lib/api-config', () => ({ getWebApiConfig: () => ({ mode: apiMocks.apiMode }) }));
 vi.mock('./checkout-context', () => ({
-  useCheckout: () => ({ receipt: apiMocks.receipt, resetCheckout: apiMocks.resetCheckout }),
+  useCheckout: () => ({
+    receipt: apiMocks.receipt,
+    checkoutOwnerMemberId: apiMocks.checkoutOwnerMemberId,
+    resetCheckout: apiMocks.resetCheckout,
+  }),
+}));
+vi.mock('@/features/auth/member-session', () => ({
+  useMemberSession: () => ({
+    member: apiMocks.memberId ? { id: apiMocks.memberId } : null,
+    status: apiMocks.memberStatus,
+  }),
 }));
 vi.mock('@/features/cart/cart-context', () => ({
   useCartStatus: () => ({ orderCleanupError: null }),
@@ -71,11 +87,65 @@ const realReceipt: CompletedCheckout = {
 beforeEach(() => {
   apiMocks.apiMode = 'real';
   apiMocks.receipt = realReceipt;
+  apiMocks.checkoutOwnerMemberId = 'member-a';
+  apiMocks.memberId = 'member-a';
+  apiMocks.memberStatus = 'ready';
   apiMocks.resetCheckout.mockReset();
   apiMocks.routerPush.mockReset();
 });
 
 describe('CompletionPageView', () => {
+  it('회원 A 영수증은 회원 B 로그인 직후 DOM과 접근성 트리에 표시하지 않는다', () => {
+    const { rerender } = render(<CompletionPageView />);
+
+    apiMocks.memberId = 'member-b';
+    rerender(<CompletionPageView />);
+
+    expect(
+      screen.getByRole('heading', { name: '주문 결과를 확인할 수 없습니다' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('홍길동')).not.toBeInTheDocument();
+    expect(screen.queryByText('010-1234-5678')).not.toBeInTheDocument();
+    expect(screen.queryByText(/서울시 강남구/)).not.toBeInTheDocument();
+    expect(screen.queryByText('12345')).not.toBeInTheDocument();
+  });
+
+  it('세션 확인 중 오류가 나면 영수증 개인정보를 숨긴다', () => {
+    apiMocks.memberStatus = 'error';
+    apiMocks.memberId = null;
+    render(<CompletionPageView />);
+
+    expect(
+      screen.getByRole('heading', { name: '주문 결과를 확인할 수 없습니다' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('홍길동')).not.toBeInTheDocument();
+    expect(screen.queryByText('010-1234-5678')).not.toBeInTheDocument();
+    expect(screen.queryByText(/서울시 강남구/)).not.toBeInTheDocument();
+    expect(screen.queryByText('12345')).not.toBeInTheDocument();
+  });
+
+  it('로그아웃 상태에서는 이전 checkout 영수증을 렌더하지 않는다', () => {
+    apiMocks.memberId = null;
+    render(<CompletionPageView />);
+
+    expect(
+      screen.getByRole('heading', { name: '주문 결과를 확인할 수 없습니다' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('홍길동')).not.toBeInTheDocument();
+    expect(screen.queryByText('010-1234-5678')).not.toBeInTheDocument();
+    expect(screen.queryByText(/서울시 강남구/)).not.toBeInTheDocument();
+  });
+
+  it('세션 복원 중에는 영수증 개인정보 없이 로딩 상태를 표시한다', () => {
+    apiMocks.memberStatus = 'loading';
+    render(<CompletionPageView />);
+
+    expect(document.querySelector('[aria-busy="true"]')).toBeInTheDocument();
+    expect(screen.queryByText('홍길동')).not.toBeInTheDocument();
+    expect(screen.queryByText('010-1234-5678')).not.toBeInTheDocument();
+    expect(screen.queryByText(/서울시 강남구/)).not.toBeInTheDocument();
+  });
+
   it('real 모드에서는 주문 접수와 결제 미완료 문구, 결제 기한을 보여 준다', () => {
     render(<CompletionPageView />);
 
