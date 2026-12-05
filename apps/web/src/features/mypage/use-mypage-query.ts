@@ -168,6 +168,88 @@ export function useMyPageData(
         };
       }
 
+      if (isRealMode && scope === 'claims') {
+        if (!api.claims.listBuyerPage) throw new Error('실제 신청 목록 API를 사용할 수 없습니다.');
+        const [claimsPage, orders] = await Promise.all([
+          api.claims.listBuyerPage(0, 20, { signal }),
+          api.orders.listByMember(member.id, { signal }),
+        ]);
+        return {
+          member,
+          orders,
+          claims: claimsPage.items,
+          claimsPage,
+          coupons: [],
+          couponOffers: [],
+          points: [],
+          addresses: [],
+          products: [],
+          unavailableProductIds: [],
+          loadWarnings: [],
+        };
+      }
+      if (isRealMode && scope === 'claim-new') {
+        if (!api.orders.listBuyerDetailsPage)
+          throw new Error('실제 주문 페이지 API를 사용할 수 없습니다.');
+        const [buyerOrderPage, addresses] = await Promise.all([
+          api.orders.listBuyerDetailsPage(0, 20, { signal }),
+          api.addresses.list({ signal }),
+        ]);
+        return {
+          member,
+          orders: buyerOrderPage.items,
+          buyerOrderPage,
+          claims: [],
+          coupons: [],
+          couponOffers: [],
+          points: [],
+          addresses,
+          products: [],
+          unavailableProductIds: [],
+          loadWarnings: [],
+        };
+      }
+      if (isRealMode && scope === 'coupons') {
+        const [coupons, couponOffers] = await Promise.all([
+          api.coupons.historyList({ signal }),
+          api.coupons.availableList({ signal }),
+        ]);
+        return {
+          member,
+          orders: [],
+          claims: [],
+          coupons,
+          couponOffers,
+          points: [],
+          addresses: [],
+          products: [],
+          unavailableProductIds: [],
+          loadWarnings: [],
+        };
+      }
+      if (isRealMode && scope === 'points') {
+        if (!api.points.listBuyerPage)
+          throw new Error('실제 적립금 페이지 API를 사용할 수 없습니다.');
+        const [pointsPage, pointsBalance] = await Promise.all([
+          api.points.listBuyerPage(0, 20, { signal }),
+          api.points.getBuyerBalance?.({ signal }) ?? Promise.resolve(undefined),
+        ]);
+        return {
+          member,
+          orders: [],
+          claims: [],
+          coupons: [],
+          couponOffers: [],
+          points: pointsPage.items,
+          pointsPage,
+          pointsBalance,
+          addresses: [],
+          products: [],
+          unavailableProductIds: [],
+          loadWarnings: [],
+        };
+      }
+
       const needsOrders =
         (!isRealMode && scope === 'dashboard') ||
         scope === 'orders' ||

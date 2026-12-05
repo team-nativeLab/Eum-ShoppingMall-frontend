@@ -140,20 +140,10 @@ function MyPageContent({
           return <BuyerOrderDetailView order={data.buyerOrderDetail ?? null} />;
         return <OrderDetailView order={data.orders.find((order) => order.id === itemId)} />;
       case 'claims':
-        if (getWebApiConfig().mode === 'real')
-          return (
-            <NoticeInline tone="info" role="status">
-              교환·반품 청구 API가 없어 real 모드에서 사용할 수 없습니다.
-            </NoticeInline>
-          );
-        return <ClaimsView claims={data.claims} orders={data.orders} />;
+        return (
+          <ClaimsView claims={data.claims} orders={data.orders} initialPage={data.claimsPage} />
+        );
       case 'claim-new':
-        if (getWebApiConfig().mode === 'real')
-          return (
-            <NoticeInline tone="info" role="status">
-              교환·반품 청구 API가 없어 real 모드에서 사용할 수 없습니다.
-            </NoticeInline>
-          );
         return (
           <ClaimFormView
             key={itemId ?? 'claim-form-default'}
@@ -162,15 +152,10 @@ function MyPageContent({
             preferredOrderId={itemId}
             preferredClaimType={preferredClaimType}
             memberId={memberData.member.id}
+            initialOrderPage={data.buyerOrderPage}
           />
         );
       case 'coupons':
-        if (getWebApiConfig().mode === 'real')
-          return (
-            <NoticeInline tone="info" role="status">
-              쿠폰 API가 없어 real 모드에서 사용할 수 없습니다.
-            </NoticeInline>
-          );
         return (
           <CouponsView
             coupons={data.coupons}
@@ -178,15 +163,16 @@ function MyPageContent({
             memberId={memberData.member.id}
           />
         );
-      case 'points':
-        if (getWebApiConfig().mode === 'real') return null;
-        return memberData.member.pointBalance === undefined ? (
+      case 'points': {
+        const balance = data.pointsBalance ?? memberData.member.pointBalance;
+        return balance === undefined ? (
           <NoticeInline tone="info" role="status">
             적립금 정보가 제공되지 않아 조회하거나 사용할 수 없습니다.
           </NoticeInline>
         ) : (
-          <PointsView memberBalance={memberData.member.pointBalance} points={data.points} />
+          <PointsView memberBalance={balance} points={data.points} initialPage={data.pointsPage} />
         );
+      }
       case 'profile':
         return <ProfileView member={memberData.member} />;
       case 'profile-edit':

@@ -30,11 +30,11 @@ function useMemberInquiries() {
       if (!member) throw new Error('문의 내역을 확인할 회원이 없습니다.');
       const api = (await getShopApi()).inquiries;
       const inquiries = api.listBuyerPage
-        ? await api.listBuyerPage(member.id, { signal })
+        ? await api.listBuyerPage({ signal })
         : await api.listByMember(member.id, { signal });
       const items = Array.isArray(inquiries) ? inquiries : inquiries.items;
       return {
-        items: items.filter((inquiry) => inquiry.memberId === member.id),
+        items,
         totalCount: Array.isArray(inquiries) ? items.length : inquiries.totalCount,
       };
     },

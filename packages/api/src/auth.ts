@@ -158,8 +158,23 @@ export interface MemberAuthClient extends AuthClient<BuyerSessionMember, MemberL
     request: (authorization: string) => Promise<T>,
     options?: MemberAuthRequestOptions,
   ): Promise<T>;
+  acceptAccessToken?(
+    accessToken: string,
+    options?: MemberLoginOptions,
+  ): Promise<BuyerSessionMember>;
 }
-export type AdminAuthClient = AuthClient<AdminUser, AdminLoginInput>;
+export interface AdminAuthClient extends AuthClient<AdminUser, AdminLoginInput> {
+  getCurrentUser(options?: AdminAuthRequestOptions): Promise<AdminUser | null>;
+  getAuthorizationHeader?(options?: AdminAuthRequestOptions): Promise<string | null>;
+  withAuthorization?<T>(
+    request: (authorization: string) => Promise<T>,
+    options?: AdminAuthRequestOptions,
+  ): Promise<T>;
+}
+
+export interface AdminAuthRequestOptions {
+  signal?: AbortSignal;
+}
 
 /** 이메일 중복 확인과 회원가입을 포함한 일반 회원 인증 클라이언트. */
 export interface MemberAuthClientWithSignup extends MemberAuthClient {
@@ -695,6 +710,18 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
 
   // 가입 뒤 자동 로그인에서 같은 클라이언트의 login을 다시 쓰도록 객체를 이름 붙여 둡니다.
   const realMemberAuth: MemberAuthClientWithSignup = {
+    async acceptAccessToken(token, options = {}) {
+      if (token.trim() === '' || token.trim() !== token)
+        throw new ApiError('INVALID_RESPONSE', '인증 서버 응답 형식이 올바르지 않습니다.');
+      sessionRevision += 1;
+      const currentRevision = sessionRevision;
+      accessToken = token;
+      refreshPreference = writeRefreshPreference(options.remember === true);
+      const member = await getCurrentUser();
+      if (currentRevision !== sessionRevision || member === null)
+        throw new ApiError('INVALID_RESPONSE', '로그인한 회원 정보를 확인할 수 없습니다.');
+      return member;
+    },
     login(input, options = {}) {
       sessionRevision += 1;
       const loginRevision = sessionRevision;
@@ -1123,25 +1150,217 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
   return realMemberAuth;
 }
 
-/** real 모드 관리자 인증. 로그아웃만 연결하고 로그인·현재 사용자 조회는 아직 스텁입니다. */
+/** Admin access token은 메모리에만 두며 refresh token은 서버 HttpOnly 쿠키로 관리합니다. */
 export function createRealAdminAuth(config: ApiConfig): AdminAuthClient {
   const client = createApiClient(config.baseUrl);
+  let accessToken: string | null = null;
+  let sessionRevision = 0;
+  let isSessionBlocked = false;
+  let refreshRequest: { revision: number; promise: Promise<string | null> } | null = null;
+  let cookieMutationQueue: Promise<void> = Promise.resolve();
+
+  const invalidateSession = (expectedRevision: number): void => {
+    if (sessionRevision !== expectedRevision) return;
+    accessToken = null;
+    isSessionBlocked = true;
+    sessionRevision += 1;
+  };
+
+  const serializeCookieMutation = <T>(operation: () => Promise<T>): Promise<T> => {
+    const pendingMutation = cookieMutationQueue.then(async () => {
+      const lockManager = globalThis.navigator?.locks;
+      if (lockManager === undefined) return operation();
+      return lockManager.request(
+        'eum.admin-auth.cookie-mutation',
+        { mode: 'exclusive' },
+        operation,
+      );
+    });
+    cookieMutationQueue = pendingMutation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return pendingMutation;
+  };
+
+  const refresh = async (): Promise<string | null> => {
+    if (isSessionBlocked) return null;
+    const requestRevision = sessionRevision;
+    let currentRefresh = refreshRequest?.revision === requestRevision ? refreshRequest : null;
+    if (currentRefresh === null) {
+      const refreshPromise = (async () => {
+        try {
+          const response = await serializeCookieMutation(() =>
+            client.request('/api/v1/admin/auth/refresh', {
+              method: 'POST',
+              credentials: 'include',
+              requireEnvelope: true,
+            }),
+          );
+          if (
+            !isRecord(response) ||
+            typeof response.accessToken !== 'string' ||
+            response.accessToken.trim() === '' ||
+            typeof response.expiresIn !== 'number' ||
+            !Number.isFinite(response.expiresIn) ||
+            response.expiresIn <= 0
+          ) {
+            throw new ApiError('INVALID_RESPONSE', '관리자 인증 응답 형식이 올바르지 않습니다.');
+          }
+          if (requestRevision !== sessionRevision) return null;
+          accessToken = response.accessToken;
+          return response.accessToken;
+        } catch (refreshFailure: unknown) {
+          if (isUnauthorized(refreshFailure)) {
+            invalidateSession(requestRevision);
+            return null;
+          }
+          throw refreshFailure;
+        }
+      })();
+      const newRefresh = { revision: requestRevision, promise: refreshPromise };
+      refreshRequest = newRefresh;
+      void refreshPromise.then(
+        () => {
+          if (refreshRequest === newRefresh) refreshRequest = null;
+        },
+        () => {
+          if (refreshRequest === newRefresh) refreshRequest = null;
+        },
+      );
+      currentRefresh = newRefresh;
+    }
+    return currentRefresh.promise;
+  };
+
+  const fetchCurrentAdmin = async (
+    token: string,
+    requestRevision: number,
+    signal?: AbortSignal,
+  ): Promise<AdminUser | null> => {
+    const response = await client.request('/api/v1/admin/me', {
+      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'omit',
+      signal,
+      requireEnvelope: true,
+    });
+    if (
+      !isRecord(response) ||
+      (typeof response.id !== 'number' && typeof response.id !== 'string') ||
+      typeof response.email !== 'string' ||
+      typeof response.name !== 'string' ||
+      (response.role !== 'ADMIN' && response.role !== 'SUPER_ADMIN') ||
+      (response.status !== 'ACTIVE' &&
+        response.status !== 'SUSPENDED' &&
+        response.status !== 'WITHDRAWN')
+    ) {
+      throw new ApiError('INVALID_RESPONSE', '관리자 정보 응답 형식이 올바르지 않습니다.');
+    }
+    if (response.status !== 'ACTIVE') {
+      invalidateSession(requestRevision);
+      return null;
+    }
+    return {
+      id: String(response.id),
+      loginId: response.email,
+      email: response.email,
+      name: response.name,
+      role: response.role,
+      status: response.status,
+    };
+  };
+
+  const getCurrentUser = async (
+    options: AdminAuthRequestOptions = {},
+  ): Promise<AdminUser | null> => {
+    if (isSessionBlocked) return null;
+    const requestRevision = sessionRevision;
+    let token = accessToken ?? (await waitForPromiseOrAbort(refresh(), options.signal));
+    if (requestRevision !== sessionRevision || !token || options.signal?.aborted) return null;
+    try {
+      const currentUser = await fetchCurrentAdmin(token, requestRevision, options.signal);
+      return requestRevision === sessionRevision && !options.signal?.aborted ? currentUser : null;
+    } catch (currentUserFailure: unknown) {
+      if (!isUnauthorized(currentUserFailure)) throw currentUserFailure;
+      if (requestRevision !== sessionRevision) return null;
+      if (accessToken === token) accessToken = null;
+      token = await waitForPromiseOrAbort(refresh(), options.signal);
+      if (!token || requestRevision !== sessionRevision || options.signal?.aborted) return null;
+      try {
+        const refreshedUser = await fetchCurrentAdmin(token, requestRevision, options.signal);
+        return requestRevision === sessionRevision && !options.signal?.aborted
+          ? refreshedUser
+          : null;
+      } catch (retryFailure: unknown) {
+        if (isUnauthorized(retryFailure)) {
+          invalidateSession(requestRevision);
+          return null;
+        }
+        throw retryFailure;
+      }
+    }
+  };
+
   return {
     login: notImplemented('admin.login'),
-    // 관리자 Access 토큰은 메모리에 없으므로 Authorization 없이 Refresh 쿠키만 보냅니다.
     logout: async () => {
-      // 빈 JSON 객체({})를 application/json으로 보냅니다. JSON Content-Type은 보조 방어입니다. 교차 출처 fetch에 CORS 사전 요청을 강제합니다. 주된 방어는 서버의 SameSite 쿠키 설정과 CORS 허용 목록이며, 이는 서버에서 확인해야 합니다. Authorization은 붙이지 않습니다.
-      const response = await client.request('/api/v1/admin/auth/logout', {
-        method: 'POST',
-        json: {},
-        credentials: 'include',
-        allowVoidEnvelope: true,
-      });
-      // 빈 본문(204 등), data 없는 성공 envelope, data가 null인 성공 envelope을 성공으로 봅니다. 그 밖의 본문은 형식이 다르므로 거절합니다.
-      if (response !== undefined && response !== null) {
-        throw new ApiError('INVALID_RESPONSE', '관리자 로그아웃 응답 형식이 올바르지 않습니다.');
+      const token = accessToken;
+      isSessionBlocked = true;
+      invalidateSession(sessionRevision);
+      try {
+        const response = await serializeCookieMutation(() =>
+          client.request('/api/v1/admin/auth/logout', {
+            method: 'POST',
+            json: {},
+            ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+            credentials: 'include',
+            allowVoidEnvelope: true,
+          }),
+        );
+        if (response !== undefined && response !== null) {
+          throw new ApiError('INVALID_RESPONSE', '관리자 로그아웃 응답 형식이 올바르지 않습니다.');
+        }
+      } finally {
+        accessToken = null;
       }
     },
-    getCurrentUser: notImplemented('admin.getCurrentUser'),
+    getCurrentUser,
+    getAuthorizationHeader: async (options: AdminAuthRequestOptions = {}) => {
+      if (isSessionBlocked) return null;
+      const requestRevision = sessionRevision;
+      if (!accessToken) await waitForPromiseOrAbort(refresh(), options.signal);
+      if (requestRevision !== sessionRevision || options.signal?.aborted) return null;
+      return accessToken ? `Bearer ${accessToken}` : null;
+    },
+    withAuthorization: async <T>(
+      request: (authorization: string) => Promise<T>,
+      options: AdminAuthRequestOptions = {},
+    ) => {
+      if (isSessionBlocked) {
+        throw new ApiError('INVALID_CREDENTIALS', '관리자 로그인이 필요합니다.');
+      }
+      const requestRevision = sessionRevision;
+      const token = accessToken ?? (await waitForPromiseOrAbort(refresh(), options.signal));
+      const authorization = token ? `Bearer ${token}` : null;
+      if (!authorization) throw new ApiError('INVALID_CREDENTIALS', '관리자 로그인이 필요합니다.');
+      try {
+        const response = await request(authorization);
+        if (requestRevision !== sessionRevision) {
+          throw new ApiError('INVALID_CREDENTIALS', '관리자 로그인이 필요합니다.');
+        }
+        return response;
+      } catch (failure: unknown) {
+        if (!isUnauthorized(failure) || requestRevision !== sessionRevision) throw failure;
+        accessToken = null;
+        const refreshedToken = await waitForPromiseOrAbort(refresh(), options.signal);
+        if (!refreshedToken || requestRevision !== sessionRevision) throw failure;
+        try {
+          return await request(`Bearer ${refreshedToken}`);
+        } catch (retryFailure: unknown) {
+          if (isUnauthorized(retryFailure)) invalidateSession(requestRevision);
+          throw retryFailure;
+        }
+      }
+    },
   };
 }

@@ -32,6 +32,13 @@ const lockedLegal: AdminLegalDocument = {
   locked: true,
 };
 
+const unlockedLegal: AdminLegalDocument = {
+  ...lockedLegal,
+  version: '1.1',
+  isPublished: false,
+  locked: false,
+};
+
 function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -75,6 +82,43 @@ describe('회사·정책 관리', () => {
 
     await user.click(screen.getByRole('button', { name: '이용약관' }));
     expect(saveLegal).not.toHaveBeenCalled();
+  });
+
+  it('저장 응답에서 잠금으로 바뀐 문서는 즉시 편집과 저장을 막는다', async () => {
+    const user = userEvent.setup();
+    const savedLockedLegal = {
+      ...unlockedLegal,
+      title: '저장된 약관 제목',
+      locked: true,
+    };
+    saveLegal.mockResolvedValueOnce(savedLockedLegal);
+    mocks.getShopApi.mockResolvedValue({
+      company: {
+        getAdminInfo: vi.fn(async () => structuredClone(company)),
+        saveAdminInfo: saveCompany,
+      },
+      legalDocuments: {
+        adminList: vi.fn(async () => [structuredClone(unlockedLegal)]),
+        saveAdmin: saveLegal,
+      },
+    });
+    renderPage();
+
+    const titleField = await screen.findByLabelText('문서 제목');
+    expect(titleField).toBeEnabled();
+    await user.clear(titleField);
+    await user.type(titleField, '사용자가 수정한 제목');
+    await user.click(screen.getByRole('button', { name: '정책 문서 저장' }));
+
+    await waitFor(() => expect(titleField).toBeDisabled());
+    expect(saveLegal).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '사용자가 수정한 제목', locked: false }),
+    );
+    expect(titleField).toHaveValue('저장된 약관 제목');
+    expect(screen.getByRole('button', { name: '정책 문서 저장' })).toBeDisabled();
+    expect(
+      screen.getByText(/버전 이력에서 새 버전을 등록하는 흐름은 아직 연결되지 않았습니다/),
+    ).toBeInTheDocument();
   });
 
   it('선택형 전화 링크를 지우면 null로 보내고 견적 이메일을 보존한다', async () => {

@@ -56,6 +56,12 @@ import type {
   BuyerSessionMember,
   BuyerOrderDetail,
   BuyerOrderSummary,
+  Claim,
+  Coupon,
+  CouponOffer,
+  Point,
+  ShopEvent,
+  Order,
   CheckoutOptions,
   CreateOrderInput,
   OrderReceipt,
@@ -67,6 +73,7 @@ import type {
   OrderPreview,
   ServerOrderCreateInput,
   MemberCheckoutCoupon,
+  AdminShippingPolicy,
   LegalDocumentId,
   Category,
   FacetCount,
@@ -122,6 +129,12 @@ function asNonNegativeSafeInteger(input: unknown, field: string): number {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
   }
+  return value;
+}
+
+function asPositiveSafeInteger(input: unknown, field: string): number {
+  const value = asNonNegativeSafeInteger(input, field);
+  if (value < 1) throw new ApiError('INVALID_RESPONSE', `${field} 응답 형식이 올바르지 않습니다.`);
   return value;
 }
 
@@ -394,9 +407,30 @@ function mapBuyerPage<T>(
   return {
     items: page.content.map(mapItem),
     page: asNonNegativeSafeInteger(page.page, `${field} 페이지`),
-    pageSize: asNonNegativeSafeInteger(page.size, `${field} 페이지 크기`),
+    pageSize: asPositiveSafeInteger(page.size, `${field} 페이지 크기`),
     totalCount: asNonNegativeSafeInteger(page.totalElements, `${field} 전체 수`),
   };
+}
+
+function buildBuyerPageQuery(page: number, size: number, sort?: string): string {
+  if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(size) || size < 1)
+    throw new ApiError('VALIDATION', '페이지 번호와 크기를 확인해 주세요.');
+  const query = new URLSearchParams({ page: String(page), size: String(size) });
+  if (sort) query.set('sort', sort);
+  return query.toString();
+}
+
+function assertBuyerPageRequest(
+  page: PagedResult<unknown>,
+  requestedPage: number,
+  requestedSize: number,
+  label: string,
+) {
+  if (page.page !== requestedPage || page.pageSize !== requestedSize)
+    throw new ApiError(
+      'INVALID_RESPONSE',
+      `실제 API 응답(${label}) 페이지 정보가 요청과 일치하지 않습니다.`,
+    );
 }
 
 function mapBuyerInquiry(input: unknown, memberId: string): Inquiry {
@@ -620,8 +654,10 @@ function mapBuyerOrderDetail(input: unknown): BuyerOrderDetail {
     order.shippingAddress === null ? null : asRecord(order.shippingAddress, '주문 배송지');
   return {
     ...summary,
+    refundAccountRequired: asBoolean(order.refundAccountRequired, '환불 계좌 필요 여부'),
     itemAmount: asNonNegativeSafeInteger(order.itemAmount, '상품 금액'),
     discountAmount: asNonNegativeSafeInteger(order.discountAmount, '할인 금액'),
+    pointsUsed: asNonNegativeSafeInteger(order.pointsUsed, '사용 적립금'),
     shippingFee: asNonNegativeSafeInteger(order.shippingFee, '배송비'),
     shippingAddress:
       address === null
@@ -645,8 +681,264 @@ function mapBuyerOrderDetail(input: unknown): BuyerOrderDetail {
         optionName: asString(item.optionName, '주문 옵션'),
         orderPrice: asNonNegativeSafeInteger(item.orderPrice, '주문 단가'),
         quantity: asNonNegativeSafeInteger(item.quantity, '주문 수량'),
+        returnedQuantity: asNonNegativeSafeInteger(item.returnedQuantity, '반품 완료 수량'),
       };
     }),
+  };
+}
+
+function toRefundAccountRequest(input: {
+  bankCode: string;
+  accountNumber: string;
+  holderName: string;
+}): JsonRecord {
+  const bankCode = input.bankCode.trim();
+  const accountNumber = input.accountNumber.trim();
+  const holderName = input.holderName.trim();
+  if (
+    !bankCode ||
+    !/^[0-9](-?[0-9]){5,19}$/.test(accountNumber) ||
+    !holderName ||
+    holderName.length > 50
+  )
+    throw new ApiError('VALIDATION', '환불 계좌 정보를 확인해 주세요.');
+  return { bankCode, accountNumber, holderName };
+}
+
+function mapBuyerClaim(input: unknown): Claim {
+  const claim = asRecord(input, '취소·반품·교환 신청');
+  const type = asString(claim.type, '신청 종류');
+  const status = asString(claim.status, '신청 상태');
+  const requestedAt = asString(claim.requestedAt, '신청 시각');
+  if (
+    !['CANCEL', 'RETURN', 'EXCHANGE'].includes(type) ||
+    !['REQUESTED', 'PROCESSING', 'COMPLETED', 'REJECTED', 'WITHDRAWN'].includes(status) ||
+    Number.isNaN(Date.parse(requestedAt))
+  )
+    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(신청 정보) 형식이 올바르지 않습니다.');
+  return {
+    id: asSafeId(claim.id, '신청'),
+    orderId: asString(claim.orderNo, '주문번호'),
+    type: type === 'CANCEL' ? 'cancel' : type === 'RETURN' ? 'return' : 'exchange',
+    status:
+      status === 'REQUESTED'
+        ? 'requested'
+        : status === 'PROCESSING'
+          ? 'processing'
+          : status === 'COMPLETED'
+            ? 'completed'
+            : status === 'REJECTED'
+              ? 'rejected'
+              : 'withdrawn',
+    reason: asString(claim.reason, '신청 사유'),
+    description: asString(claim.description, '신청 내용'),
+    items: Array.isArray(claim.items)
+      ? claim.items.map((entry) => {
+          const item = asRecord(entry, '신청 품목');
+          return {
+            productId: asSafeId(item.productId, '상품'),
+            quantity: asNonNegativeSafeInteger(item.quantity, '신청 수량'),
+            ...(item.skuId === null || item.skuId === undefined
+              ? {}
+              : { skuId: asSafeId(item.skuId, 'SKU') }),
+            ...(item.productName === undefined
+              ? {}
+              : { productName: asString(item.productName, '신청 상품명') }),
+            ...(item.optionName === undefined
+              ? {}
+              : { optionName: asString(item.optionName, '신청 옵션명') }),
+            ...(item.orderPrice === undefined
+              ? {}
+              : { unitPrice: asNonNegativeSafeInteger(item.orderPrice, '신청 단가') }),
+          };
+        })
+      : [],
+    returnMethod:
+      claim.returnMethod === 'PICKUP'
+        ? 'pickup'
+        : claim.returnMethod === 'DIRECT'
+          ? 'direct'
+          : undefined,
+    returnAddress:
+      claim.returnAddress === null || claim.returnAddress === undefined
+        ? undefined
+        : (() => {
+            const address = asRecord(claim.returnAddress, '회수 주소');
+            return {
+              recipientName: asString(address.recipient, '받는 분'),
+              phone: asString(address.recipientPhone, '연락처'),
+              postalCode: asString(address.zipCode, '우편번호'),
+              address1: asString(address.address, '주소'),
+              address2: asNullableString(address.addressDetail, '상세 주소') ?? '',
+            };
+          })(),
+    attachments: Array.isArray(claim.attachments)
+      ? claim.attachments.map((entry) => {
+          const attachment = asRecord(entry, '첨부 정보');
+          return {
+            fileName: asString(attachment.fileName, '파일 이름'),
+            mimeType: asString(attachment.mimeType, '파일 형식'),
+            sizeBytes: asNonNegativeSafeInteger(attachment.sizeBytes, '파일 크기'),
+          };
+        })
+      : [],
+    requestedAt,
+  };
+}
+
+function mapMemberCoupon(input: unknown): Coupon {
+  const coupon = asRecord(input, '회원 쿠폰');
+  const discountType = asString(coupon.discountType, '쿠폰 할인 종류');
+  if (discountType !== 'RATE' && discountType !== 'AMOUNT')
+    throw new ApiError('INVALID_RESPONSE', '쿠폰 할인 종류가 올바르지 않습니다.');
+  const status = asString(coupon.status, '쿠폰 상태');
+  if (!['AVAILABLE', 'PAUSED', 'USED', 'EXPIRED'].includes(status))
+    throw new ApiError('INVALID_RESPONSE', '쿠폰 상태가 올바르지 않습니다.');
+  return {
+    id: asSafeId(coupon.id, '쿠폰'),
+    adminCouponId: asSafeId(coupon.couponId, '쿠폰 카탈로그'),
+    name: asString(coupon.name, '쿠폰 이름'),
+    discountType: discountType === 'RATE' ? 'rate' : 'amount',
+    discountValue: asNonNegativeSafeInteger(coupon.discountValue, '쿠폰 할인 값'),
+    maxDiscountAmount:
+      coupon.maxDiscountAmount === null
+        ? undefined
+        : asNonNegativeSafeInteger(coupon.maxDiscountAmount, '최대 할인 금액'),
+    minOrderAmount: asNonNegativeSafeInteger(coupon.minOrderAmount, '최소 주문 금액'),
+    expiresAt: asString(coupon.expiresAt, '쿠폰 만료 시각'),
+    isUsed: status === 'USED',
+    status:
+      status === 'AVAILABLE'
+        ? 'available'
+        : status === 'PAUSED'
+          ? 'paused'
+          : status === 'USED'
+            ? 'used'
+            : 'expired',
+  };
+}
+
+function mapCouponOffer(input: unknown): CouponOffer {
+  const offer = asRecord(input, '쿠폰 제안');
+  const discountType = asString(offer.discountType, '쿠폰 할인 종류');
+  const issueMethod = asString(offer.issueMethod, '쿠폰 발급 방법');
+  if (
+    (discountType !== 'RATE' && discountType !== 'AMOUNT') ||
+    !['AUTOMATIC', 'DOWNLOAD', 'CODE'].includes(issueMethod)
+  )
+    throw new ApiError('INVALID_RESPONSE', '쿠폰 제안 형식이 올바르지 않습니다.');
+  return {
+    id: asSafeId(offer.id, '쿠폰'),
+    name: asString(offer.name, '쿠폰 이름'),
+    discountType: discountType === 'RATE' ? 'rate' : 'amount',
+    discountValue: asNonNegativeSafeInteger(offer.discountValue, '쿠폰 할인 값'),
+    maxDiscountAmount:
+      offer.maxDiscountAmount === null
+        ? undefined
+        : asNonNegativeSafeInteger(offer.maxDiscountAmount, '최대 할인 금액'),
+    minOrderAmount: asNonNegativeSafeInteger(offer.minOrderAmount, '최소 주문 금액'),
+    expiresAt: asString(offer.expiresAt, '쿠폰 만료 시각'),
+    issueMethod:
+      issueMethod === 'AUTOMATIC' ? 'automatic' : issueMethod === 'DOWNLOAD' ? 'download' : 'code',
+    isAcquired: asBoolean(offer.acquired, '쿠폰 발급 여부'),
+  };
+}
+
+function mapBuyerEvent(input: unknown): ShopEvent {
+  const event = asRecord(input, '이벤트');
+  const status = asString(event.status, '이벤트 상태');
+  if (!['ONGOING', 'UPCOMING', 'ENDED'].includes(status))
+    throw new ApiError('INVALID_RESPONSE', '이벤트 상태가 올바르지 않습니다.');
+  if (!Array.isArray(event.heroTitle) || !Array.isArray(event.sections))
+    throw new ApiError('INVALID_RESPONSE', '이벤트 상세 형식이 올바르지 않습니다.');
+  const startAt = asString(event.startAt, '이벤트 시작 시각');
+  const endAt = asString(event.endAt, '이벤트 종료 시각');
+  if (Number.isNaN(Date.parse(startAt)) || Number.isNaN(Date.parse(endAt)))
+    throw new ApiError('INVALID_RESPONSE', '이벤트 기간 형식이 올바르지 않습니다.');
+  return {
+    id: asSafeId(event.id, '이벤트'),
+    title: asString(event.title, '이벤트 이름'),
+    subtitle: asString(event.subtitle, '이벤트 부제'),
+    status: status === 'ONGOING' ? 'ongoing' : status === 'UPCOMING' ? 'upcoming' : 'ended',
+    startAt,
+    endAt,
+    eyebrow: asString(event.eyebrow, '이벤트 소제목'),
+    heroTitle: event.heroTitle.map((line) => asString(line, '이벤트 제목')),
+    heroDescription: asString(event.heroDescription, '이벤트 설명'),
+    body: asString(event.body, '이벤트 본문'),
+    sections: event.sections.map((entry) => {
+      const section = asRecord(entry, '이벤트 섹션');
+      return {
+        heading: asString(section.heading, '섹션 제목'),
+        body: asString(section.body, '섹션 본문'),
+      };
+    }),
+    searchKeyword: asString(event.searchKeyword, '이벤트 검색어'),
+  };
+}
+
+function mapBuyerDetailToOrder(detail: BuyerOrderDetail): Order {
+  const statuses: Record<BuyerOrderDetail['status'], Order['status']> = {
+    PENDING: 'paymentPending',
+    PAYMENT_PROCESSING: 'paymentPending',
+    WAITING_DEPOSIT: 'paymentPending',
+    PAID: 'paid',
+    PREPARING: 'preparing',
+    CANCEL_REQUESTED: 'preparing',
+    SHIPPED: 'shipping',
+    DELIVERED: 'delivered',
+    CANCELED: 'canceled',
+    EXPIRED: 'canceled',
+  };
+  const address = detail.shippingAddress;
+  return {
+    id: detail.orderNo,
+    orderNumber: detail.orderNo,
+    orderedAt: detail.createdAt,
+    status: statuses[detail.status],
+    lines: detail.items.map((item) => ({
+      orderItemId: item.id,
+      remainingQuantity: Math.max(0, item.quantity - item.returnedQuantity),
+      productId: item.skuId,
+      productName: item.productName,
+      unitPrice: item.orderPrice,
+      quantity: item.quantity,
+      skuId: item.skuId,
+      optionLabel: item.optionName,
+    })),
+    productTotal: detail.itemAmount,
+    shippingFee: detail.shippingFee,
+    discountTotal: detail.discountAmount,
+    pointUsed: detail.pointsUsed,
+    paymentTotal: detail.totalAmount,
+    refundAccountRequired: detail.refundAccountRequired,
+    claimCancelEligible: ['PENDING', 'WAITING_DEPOSIT', 'PAID', 'PREPARING'].includes(
+      detail.status,
+    ),
+    claimReturnEligible: ['SHIPPED', 'DELIVERED'].includes(detail.status),
+    shippingAddress: address
+      ? {
+          id: `order-${detail.orderNo}`,
+          label: '주문 배송지',
+          recipientName: address.recipient,
+          phone: address.recipientPhone,
+          postalCode: address.zipCode,
+          address1: address.address,
+          address2: address.addressDetail ?? '',
+          isDefault: false,
+        }
+      : {
+          id: `order-${detail.orderNo}`,
+          label: '주문 배송지',
+          recipientName: '',
+          phone: '',
+          postalCode: '',
+          address1: '',
+          address2: '',
+          isDefault: false,
+        },
+    trackingCarrier: detail.courier,
+    trackingNumber: detail.trackingNumber,
   };
 }
 
@@ -2523,9 +2815,46 @@ export function createRealApi(
       request: (authorization: string) => Promise<T>,
       options?: RequestOptions,
     ) => Promise<T>;
+    getAdminAuthorizationHeader?: (options?: RequestOptions) => Promise<string | null>;
+    withAdminAuthorization?: <T>(
+      request: (authorization: string) => Promise<T>,
+      options?: RequestOptions,
+    ) => Promise<T>;
   } = {},
 ): ShopApi {
-  const client = createApiClient(config.baseUrl);
+  const rawClient = createApiClient(config.baseUrl);
+  const adminAuthBypass = [
+    '/api/v1/admin/auth/login',
+    '/api/v1/admin/auth/refresh',
+    '/api/v1/admin/auth/logout',
+    '/api/v1/admin/auth/mfa/',
+  ];
+  const client = new Proxy(rawClient, {
+    get(target, property, receiver) {
+      if (property !== 'request') return Reflect.get(target, property, receiver) as unknown;
+      return async (path: string, init: Parameters<typeof rawClient.request>[1] = {}) => {
+        if (
+          !path.startsWith('/api/v1/admin/') ||
+          adminAuthBypass.some((prefix) => path.startsWith(prefix))
+        )
+          return target.request(path, init);
+        if (!options.withAdminAuthorization && !options.getAdminAuthorizationHeader)
+          return target.request(path, init);
+        const invoke = (authorization: string) =>
+          target.request(path, {
+            ...init,
+            headers: { ...new Headers(init.headers), Authorization: authorization },
+            credentials: 'omit',
+          });
+        if (options.withAdminAuthorization)
+          return options.withAdminAuthorization(invoke, { signal: init.signal });
+        const authorization = await options.getAdminAuthorizationHeader?.({ signal: init.signal });
+        if (!authorization)
+          throw new ApiError('INVALID_CREDENTIALS', '관리자 로그인이 필요합니다.');
+        return invoke(authorization);
+      };
+    },
+  });
   const get = (path: string, signal?: AbortSignal, requireEnvelope = false) =>
     client.request(path, { signal, requireEnvelope });
   const requestWithAuthorization = async <T>(
@@ -2581,11 +2910,89 @@ export function createRealApi(
       signal,
     );
   };
+  const listBuyerDetailsPage = async (page = 0, size = 20, requestOptions?: RequestOptions) => {
+    const summaries = mapBuyerPage(
+      await getAuthenticated(
+        `/api/v1/orders?${buildBuyerPageQuery(page, size, 'createdAt,desc')}`,
+        requestOptions?.signal,
+        true,
+      ),
+      '구매자 주문 목록',
+      mapBuyerOrderSummary,
+    );
+    assertBuyerPageRequest(summaries, page, size, '주문');
+    const details = await Promise.all(
+      summaries.items.map((summary) =>
+        getAuthenticated(buildBuyerOrderPath(summary.orderNo), requestOptions?.signal, true).then(
+          mapBuyerOrderDetail,
+        ),
+      ),
+    );
+    return { ...summaries, items: details.map(mapBuyerDetailToOrder) };
+  };
+  const listBuyerClaimPage = async (page = 0, size = 20, requestOptions?: RequestOptions) => {
+    const result = mapBuyerPage(
+      await getAuthenticated(
+        `/api/v1/me/claims?${buildBuyerPageQuery(page, size, 'requestedAt,desc')}`,
+        requestOptions?.signal,
+        true,
+      ),
+      '회원 신청 페이지',
+      mapBuyerClaim,
+    );
+    assertBuyerPageRequest(result, page, size, '클레임');
+    return result;
+  };
+  const getBuyerClaimById = async (claimId: string, requestOptions?: RequestOptions) => {
+    const firstPage = await listBuyerClaimPage(0, 20, requestOptions);
+    const firstMatch = firstPage.items.find((claim) => claim.id === claimId);
+    if (firstMatch) return firstMatch;
+    const totalPages = Math.ceil(firstPage.totalCount / firstPage.pageSize);
+    for (let page = 1; page < totalPages; page += 1) {
+      const result = await listBuyerClaimPage(page, firstPage.pageSize, requestOptions);
+      const match = result.items.find((claim) => claim.id === claimId);
+      if (match) return match;
+    }
+    return null;
+  };
+  const mapBuyerPoint = (entry: unknown): Point => {
+    const point = asRecord(entry, '적립금');
+    const occurredAt = asString(point.occurredAt, '적립 시각');
+    if (Number.isNaN(Date.parse(occurredAt)))
+      throw new ApiError('INVALID_RESPONSE', '적립 시각 형식이 올바르지 않습니다.');
+    return {
+      id: asSafeId(point.id, '적립금'),
+      description: asString(point.description, '적립 내역'),
+      amount: asNumber(point.amount, '적립 금액'),
+      occurredAt,
+      expiresAt: asNullableString(point.expiresAt, '적립금 만료 시각'),
+    };
+  };
+  const listBuyerPointPage = async (page = 0, size = 20, requestOptions?: RequestOptions) => {
+    const response = asRecord(
+      await getAuthenticated(
+        `/api/v1/me/points?${buildBuyerPageQuery(page, size, 'occurredAt,desc')}`,
+        requestOptions?.signal,
+        true,
+      ),
+      '회원 적립금',
+    );
+    const result = mapBuyerPage(
+      asRecord(response.history, '적립금 내역'),
+      '적립금 내역',
+      mapBuyerPoint,
+    );
+    assertBuyerPageRequest(result, page, size, '적립금');
+    return result;
+  };
   return {
     dashboard: {
       getAdminSummary: async (period, options): Promise<AdminDashboardSummary> => {
         const query = new URLSearchParams({ period });
-        const response = await get(`/api/v1/admin/dashboard?${query}`, options?.signal, true);
+        const response = await client.request(`/api/v1/admin/dashboard?${query}`, {
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
         return mapAdminDashboardSummary(response, period);
       },
     },
@@ -3093,6 +3500,60 @@ export function createRealApi(
           extraFee: asNonNegativeSafeInteger(response.extraFee, '추가 배송비'),
         };
       },
+      adminGet: async (requestOptions): Promise<AdminShippingPolicy> => {
+        const value = asRecord(
+          await get('/api/v1/admin/shipping-policy', requestOptions?.signal, true),
+          '배송 정책',
+        );
+        const updatedAt = asNullableString(value.updatedAt, '정책 변경 시각');
+        return {
+          shippingFee: asNonNegativeSafeInteger(value.shippingFee, '기본 배송비'),
+          freeShippingThreshold: asNullableNumber(value.freeShippingThreshold, '무료배송 기준'),
+          remoteAreaFeeEnabled: asBoolean(value.remoteAreaFeeEnabled, '지역 추가 배송비 설정'),
+          jejuExtraFee: asNonNegativeSafeInteger(value.jejuExtraFee, '제주 추가 배송비'),
+          islandExtraFee: asNonNegativeSafeInteger(value.islandExtraFee, '도서산간 추가 배송비'),
+          islandZipRanges: asString(value.islandZipRanges, '도서산간 우편번호'),
+          returnShippingFee: asNonNegativeSafeInteger(value.returnShippingFee, '반품 배송비'),
+          exchangeShippingFee: asNonNegativeSafeInteger(value.exchangeShippingFee, '교환 배송비'),
+          combineReturnShipping: asBoolean(value.combineReturnShipping, '반품 합산 설정'),
+          updatedAt,
+        };
+      },
+      saveAdmin: async (input, requestOptions): Promise<AdminShippingPolicy> => {
+        const body = {
+          shippingFee: input.shippingFee,
+          freeShippingThreshold: input.freeShippingThreshold,
+          remoteAreaFeeEnabled: input.remoteAreaFeeEnabled,
+          jejuExtraFee: input.jejuExtraFee,
+          islandExtraFee: input.islandExtraFee,
+          islandZipRanges: input.islandZipRanges,
+          returnShippingFee: input.returnShippingFee,
+          exchangeShippingFee: input.exchangeShippingFee,
+          combineReturnShipping: input.combineReturnShipping,
+        };
+        const value = asRecord(
+          await client.request('/api/v1/admin/shipping-policy', {
+            method: 'PUT',
+            json: body,
+            signal: requestOptions?.signal,
+            requireEnvelope: true,
+          }),
+          '배송 정책',
+        );
+        const updatedAt = asNullableString(value.updatedAt, '정책 변경 시각');
+        return {
+          ...body,
+          shippingFee: asNonNegativeSafeInteger(value.shippingFee, '기본 배송비'),
+          freeShippingThreshold: asNullableNumber(value.freeShippingThreshold, '무료배송 기준'),
+          remoteAreaFeeEnabled: asBoolean(value.remoteAreaFeeEnabled, '지역 추가 배송비 설정'),
+          jejuExtraFee: asNonNegativeSafeInteger(value.jejuExtraFee, '제주 추가 배송비'),
+          islandExtraFee: asNonNegativeSafeInteger(value.islandExtraFee, '도서산간 추가 배송비'),
+          returnShippingFee: asNonNegativeSafeInteger(value.returnShippingFee, '반품 배송비'),
+          exchangeShippingFee: asNonNegativeSafeInteger(value.exchangeShippingFee, '교환 배송비'),
+          combineReturnShipping: asBoolean(value.combineReturnShipping, '반품 합산 설정'),
+          updatedAt,
+        };
+      },
     },
     settings: {
       getAdmin: notImplemented('settings.getAdmin'),
@@ -3187,10 +3648,12 @@ export function createRealApi(
     company: {
       getInfo: async (options) =>
         mapCompanyInfo(await get('/api/v1/company', options?.signal, true)),
-      getAdminInfo: async (options) =>
-        mapCompanyInfo(await get('/api/v1/admin/company', options?.signal, true)),
-      saveAdminInfo: async (input, options) =>
-        mapCompanyInfo(
+      getAdminInfo: async (options) => {
+        const response = await get('/api/v1/admin/company', options?.signal, true);
+        return response === null ? null : mapCompanyInfo(response);
+      },
+      saveAdminInfo: async (input, options) => {
+        return mapCompanyInfo(
           await client.request('/api/v1/admin/company', {
             method: 'PUT',
             json: {
@@ -3205,13 +3668,16 @@ export function createRealApi(
               customerCenterHours: input.customerCenterHours,
               ...(input.customerCenterTel === undefined
                 ? {}
-                : { customerCenterTel: input.customerCenterTel }),
-              ...(input.quoteEmail === undefined ? {} : { quoteEmail: input.quoteEmail }),
+                : { customerCenterTel: input.customerCenterTel?.trim() || null }),
+              ...(input.quoteEmail === undefined
+                ? {}
+                : { quoteEmail: input.quoteEmail?.trim() || null }),
             },
             signal: options?.signal,
             requireEnvelope: true,
           }),
-        ),
+        );
+      },
     },
     legalDocuments: {
       getPublished: async (documentId, options) =>
@@ -3302,8 +3768,15 @@ export function createRealApi(
       adminList: notImplemented('orders.adminList'),
       adminGetById: notImplemented('orders.adminGetById'),
       updateAdmin: notImplemented('orders.updateAdmin'),
-      listByMember: notImplemented('orders.listByMember'),
-      getById: notImplemented('orders.getById'),
+      listByMember: async (_memberId, options) =>
+        (await listBuyerDetailsPage(0, 20, options)).items,
+      listBuyerDetailsPage,
+      getById: async (orderId, options) =>
+        mapBuyerDetailToOrder(
+          await mapBuyerOrderDetail(
+            await getAuthenticated(buildBuyerOrderPath(orderId), options?.signal, true),
+          ),
+        ),
       create: async (input: CreateOrderInput, options): Promise<OrderReceipt> => {
         // 키·items·배송지 검증은 모두 fetch 전에 끝냅니다. 실패하면 서버 호출 0회입니다.
         const idempotencyKey = input.idempotencyKey;
@@ -3392,21 +3865,13 @@ export function createRealApi(
         };
       },
       listBuyerSummaries: async (page = 0, options) => {
-        const requestedPage = Number.isSafeInteger(page) ? Math.max(0, page) : 0;
+        const query = buildBuyerPageQuery(page, 20);
         const result = mapBuyerPage(
-          await getAuthenticated(
-            `/api/v1/orders?page=${requestedPage}&size=20`,
-            options?.signal,
-            true,
-          ),
+          await getAuthenticated(`/api/v1/orders?${query}`, options?.signal, true),
           '구매자 주문 목록',
           mapBuyerOrderSummary,
         );
-        if (result.page !== requestedPage)
-          throw new ApiError(
-            'INVALID_RESPONSE',
-            '주문 목록 페이지 응답이 요청과 일치하지 않습니다.',
-          );
+        assertBuyerPageRequest(result, page, 20, '주문');
         return result;
       },
       getBuyerDetail: async (orderNo, options) =>
@@ -3421,16 +3886,94 @@ export function createRealApi(
             requireEnvelope: true,
           }),
         ),
+      cancelBuyerOrderWithRefundAccount: async (orderNo, account, options) =>
+        mapBuyerOrderDetail(
+          await requestAuthenticated(buildBuyerOrderPath(orderNo, '/cancel'), {
+            method: 'POST',
+            json: { refundAccount: toRefundAccountRequest(account) },
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        ),
+      listRefundBanks: async (options) => {
+        const result = await get('/api/v1/refund-banks', options?.signal, true);
+        if (!Array.isArray(result))
+          throw new ApiError('INVALID_RESPONSE', '환불 은행 목록 형식이 올바르지 않습니다.');
+        return result.map((entry) => {
+          const bank = asRecord(entry, '환불 은행');
+          return { code: asString(bank.code, '은행 코드'), name: asString(bank.name, '은행 이름') };
+        });
+      },
+      verifyRefundAccount: async (orderNo, account, options) => {
+        const result = asRecord(
+          await requestAuthenticated(buildBuyerOrderPath(orderNo, '/refund-account/verify'), {
+            method: 'POST',
+            json: toRefundAccountRequest(account),
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+          '환불 계좌 확인',
+        );
+        return asBoolean(result.valid, '환불 계좌 확인 결과');
+      },
     },
     claims: {
       adminList: notImplemented('claims.adminList'),
       updateAdmin: notImplemented('claims.updateAdmin'),
       submit: notImplemented('claims.submit'),
       completeOrderCancellation: notImplemented('claims.completeOrderCancellation'),
-      listByMember: notImplemented('claims.listByMember'),
+      listByMember: async (_memberId, options) => (await listBuyerClaimPage(0, 20, options)).items,
+      listBuyerPage: listBuyerClaimPage,
+      getBuyerById: getBuyerClaimById,
+      submitBuyer: async (orderNo, input, refundAccount, options) => {
+        const type =
+          input.type === 'cancel' ? 'CANCEL' : input.type === 'return' ? 'RETURN' : 'EXCHANGE';
+        const body: JsonRecord = {
+          type,
+          reason: input.reason.trim(),
+          description: input.description.trim(),
+        };
+        if (type !== 'CANCEL') {
+          if (!input.items.length || input.items.some((item) => !item.orderItemId))
+            throw new ApiError('VALIDATION', '주문 품목을 확인하지 못해 신청할 수 없습니다.');
+          if (!input.returnMethod || !input.returnAddress)
+            throw new ApiError('VALIDATION', '회수 방법과 회수지를 입력해 주세요.');
+          body.items = input.items.map((item) => ({
+            orderItemId: Number(item.orderItemId),
+            quantity: item.quantity,
+          }));
+          body.returnMethod = input.returnMethod === 'pickup' ? 'PICKUP' : 'DIRECT';
+          body.returnAddress = {
+            recipient: input.returnAddress.recipientName,
+            recipientPhone: input.returnAddress.phone,
+            zipCode: input.returnAddress.postalCode,
+            address: input.returnAddress.address1,
+            addressDetail: input.returnAddress.address2 || null,
+          };
+        }
+        if (input.attachments?.length)
+          body.attachments = input.attachments.map((attachment) => ({
+            fileName: attachment.fileName,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+          }));
+        if (refundAccount) body.refundAccount = toRefundAccountRequest(refundAccount);
+        const response = await requestAuthenticated(buildBuyerOrderPath(orderNo, '/claims'), {
+          method: 'POST',
+          json: body,
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
+        try {
+          return mapBuyerClaim(response);
+        } catch {
+          throw new ApiError('INVALID_RESPONSE', '신청 접수 여부를 확인할 수 없습니다.', {
+            serverCode: 'CLAIM_ACCEPTED_UNVERIFIED',
+          });
+        }
+      },
     },
     coupons: {
-      list: notImplemented('coupons.list'),
       listCheckoutAvailable: async (options) => {
         const response = await getAuthenticated(
           '/api/v1/me/coupons?status=AVAILABLE',
@@ -3441,16 +3984,59 @@ export function createRealApi(
           throw new ApiError('INVALID_RESPONSE', '보유 쿠폰 목록 형식이 올바르지 않습니다.');
         return response.map(mapCheckoutCoupon);
       },
-      historyList: notImplemented('coupons.historyList'),
-      availableList: notImplemented('coupons.availableList'),
-      acquire: notImplemented('coupons.acquire'),
-      redeemCode: notImplemented('coupons.redeemCode'),
+      list: async (options) => {
+        const result = await getAuthenticated(
+          '/api/v1/me/coupons?status=AVAILABLE',
+          options?.signal,
+          true,
+        );
+        if (!Array.isArray(result))
+          throw new ApiError('INVALID_RESPONSE', '쿠폰 목록 형식이 올바르지 않습니다.');
+        return result.map(mapMemberCoupon);
+      },
+      historyList: async (options) => {
+        const result = await getAuthenticated('/api/v1/me/coupons', options?.signal, true);
+        if (!Array.isArray(result))
+          throw new ApiError('INVALID_RESPONSE', '쿠폰 목록 형식이 올바르지 않습니다.');
+        return result.map(mapMemberCoupon);
+      },
+      availableList: async (options) => {
+        const result = await getAuthenticated('/api/v1/me/coupons/offers', options?.signal, true);
+        if (!Array.isArray(result))
+          throw new ApiError('INVALID_RESPONSE', '쿠폰 제안 목록 형식이 올바르지 않습니다.');
+        return result.map(mapCouponOffer);
+      },
+      acquire: async (couponId, options) =>
+        mapMemberCoupon(
+          await requestAuthenticated(
+            `/api/v1/me/coupons/${encodeAdminId(couponId, '쿠폰')}/download`,
+            { method: 'POST', signal: options?.signal, requireEnvelope: true },
+          ),
+        ),
+      redeemCode: async (code, options) =>
+        mapMemberCoupon(
+          await requestAuthenticated('/api/v1/me/coupons/redeem', {
+            method: 'POST',
+            json: { code },
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        ),
       adminList: notImplemented('coupons.adminList'),
       saveAdmin: notImplemented('coupons.saveAdmin'),
       deleteAdmin: notImplemented('coupons.deleteAdmin'),
     },
     points: {
-      list: notImplemented('points.list'),
+      list: async (options) => (await listBuyerPointPage(0, 20, options)).items,
+      listBuyerPage: listBuyerPointPage,
+      getBuyerBalance: async (options) =>
+        asNonNegativeSafeInteger(
+          asRecord(
+            await getAuthenticated('/api/v1/me/points?page=0&size=1', options?.signal, true),
+            '회원 적립금',
+          ).balance,
+          '적립금 잔액',
+        ),
       adminList: notImplemented('points.adminList'),
       adjustAdmin: notImplemented('points.adjustAdmin'),
     },
@@ -3637,8 +4223,16 @@ export function createRealApi(
       },
     },
     events: {
-      list: notImplemented('events.list'),
-      getById: notImplemented('events.getById'),
+      list: async (options) => {
+        const response = await get('/api/v1/events', options?.signal, true);
+        if (!Array.isArray(response))
+          throw new ApiError('INVALID_RESPONSE', '이벤트 목록 형식이 올바르지 않습니다.');
+        return response.map(mapBuyerEvent);
+      },
+      getById: async (eventId, options) =>
+        mapBuyerEvent(
+          await get(`/api/v1/events/${encodeAdminId(eventId, '이벤트')}`, options?.signal, true),
+        ),
       adminList: async (options) => {
         const response = await get('/api/v1/admin/events', options?.signal, true);
         if (!Array.isArray(response))
@@ -3779,11 +4373,11 @@ export function createRealApi(
         );
         return page.items;
       },
-      listBuyerPage: async (memberId, options) =>
+      listBuyerPage: async (options) =>
         mapBuyerPage(
           await getAuthenticated('/api/v1/support/inquiries?page=0&size=20', options?.signal, true),
           '1:1 문의 페이지',
-          (entry) => mapBuyerInquiry(entry, memberId),
+          (entry) => mapBuyerInquiry(entry, ''),
         ),
       getBuyerById: async (inquiryId, memberId, options) =>
         mapBuyerInquiry(

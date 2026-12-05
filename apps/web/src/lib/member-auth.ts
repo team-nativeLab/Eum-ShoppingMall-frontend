@@ -60,7 +60,7 @@ export function getUnifiedAuth(): Promise<UnifiedAuthClient> {
       const { createMockUnifiedAuth } = await import('@eum/api/unified-auth');
       return createMockUnifiedAuth(apiConfig, getBrowserStore());
     }
-    return createRealUnifiedAuth(apiConfig);
+    return createRealUnifiedAuth(apiConfig, await getMemberAuth());
   })().catch((loadError: unknown) => {
     unifiedAuthPromise = null;
     throw loadError;

@@ -27,7 +27,7 @@ export function AdminTopBar() {
     .findLast(isAdminRouteHandle);
   const currentAdminQuery = useQuery({
     queryKey: currentAdminQueryKey,
-    queryFn: async () => (await getAdminAuth()).getCurrentUser(),
+    queryFn: async ({ signal }) => (await getAdminAuth()).getCurrentUser({ signal }),
   });
   const webBaseUrl = import.meta.env.VITE_WEB_BASE_URL;
   const isMockMode = getAdminApiConfig().mode === 'mock';

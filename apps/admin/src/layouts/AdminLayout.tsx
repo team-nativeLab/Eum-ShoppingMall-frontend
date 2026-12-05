@@ -17,7 +17,7 @@ import { currentAdminQueryKey, getAdminAuth } from '@/lib/admin-auth';
 export function AdminLayout() {
   const currentAdminQuery = useQuery({
     queryKey: currentAdminQueryKey,
-    queryFn: async () => (await getAdminAuth()).getCurrentUser(),
+    queryFn: async ({ signal }) => (await getAdminAuth()).getCurrentUser({ signal }),
   });
 
   useEffect(() => {
