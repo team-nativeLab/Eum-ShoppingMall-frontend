@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { Button } from '@eum/ui/components/Button';
 import { Pagination } from '@eum/ui/components/Pagination';
-import { Modal } from '@eum/ui/components/Modal';
 import {
   AdminEmpty,
   AdminError,

@@ -185,11 +185,7 @@ export function ProductListingView({
     enabled: isCategoryResolved,
     shouldKeepPreviousData: true,
   });
-  const visibleSortOptions = SORT_OPTIONS.filter((sortOption) =>
-    true
-      ? sortOption.value !== 'ratingDesc'
-      : sortOption.value !== 'popular',
-  );
+  const visibleSortOptions = SORT_OPTIONS.filter((sortOption) => sortOption.value !== 'ratingDesc');
 
   const categoryNameById = new Map(categoryList.map((category) => [category.id, category.name]));
   const searchCategoryFacets = (facetsQuery.data?.categories ?? []).filter(

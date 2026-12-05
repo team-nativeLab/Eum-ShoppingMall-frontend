@@ -2,147 +2,67 @@ import { describe, expect, it } from 'vitest';
 import { APP_TARGETS, resolveBuildEnvironment } from './build-all-config.mjs';
 
 describe.each(APP_TARGETS)('$workspace build environment', (appTarget) => {
-  it('allows Production real mode and leaves URL validation to the app config', () => {
-    const buildEnvironment = resolveBuildEnvironment(appTarget, {
-      VERCEL: '1',
-      VERCEL_ENV: 'production',
-      [appTarget.modeEnv]: 'real',
+  const withApiOrigin = (apiOrigin: string, environment: Record<string, string> = {}) =>
+    resolveBuildEnvironment(appTarget, {
+      ...environment,
+      [appTarget.apiBaseUrlEnv]: apiOrigin,
     });
+
+  it('accepts an API origin and normalizes its trailing slash', () => {
+    const buildEnvironment = withApiOrigin('https://api.example.test/');
 
     expect(buildEnvironment.error).toBeUndefined();
-    expect(buildEnvironment.env?.[appTarget.modeEnv]).toBe('real');
+    expect(buildEnvironment.env?.[appTarget.apiBaseUrlEnv]).toBe('https://api.example.test');
   });
 
-  it('allows Production mock mode with its app-specific opt-in flag', () => {
+  it.each([undefined, ''])('requires an API origin when the value is %s', (apiOrigin) => {
     const buildEnvironment = resolveBuildEnvironment(appTarget, {
-      VERCEL: '1',
-      VERCEL_ENV: 'production',
-      [appTarget.modeEnv]: 'mock',
-      [appTarget.allowEnv]: 'true',
+      [appTarget.apiBaseUrlEnv]: apiOrigin,
     });
 
-    expect(buildEnvironment.error).toBeUndefined();
-    expect(buildEnvironment.env?.[appTarget.modeEnv]).toBe('mock');
+    expect(buildEnvironment.error).toContain(appTarget.apiBaseUrlEnv);
   });
 
-  it('rejects Production mock mode when its app-specific opt-in flag is missing', () => {
-    const buildEnvironment = resolveBuildEnvironment(appTarget, {
-      VERCEL: '1',
-      VERCEL_ENV: 'production',
-      [appTarget.modeEnv]: 'mock',
-    });
-
-    expect(buildEnvironment.error).toContain(`${appTarget.allowEnv}=true`);
-  });
-
-  it('rejects Production mock mode when its app-specific opt-in flag is not exactly true', () => {
-    const buildEnvironment = resolveBuildEnvironment(appTarget, {
-      VERCEL: '1',
-      VERCEL_ENV: 'production',
-      [appTarget.modeEnv]: 'mock',
-      [appTarget.allowEnv]: 'false',
-    });
-
-    expect(buildEnvironment.error).toContain(`${appTarget.allowEnv}=true`);
-  });
-
-  it.each([undefined, ''])('rejects Production when mode is %s', (apiMode) => {
-    const buildEnvironment = resolveBuildEnvironment(appTarget, {
-      VERCEL: '1',
-      VERCEL_ENV: 'production',
-      [appTarget.modeEnv]: apiMode,
-    });
-
-    expect(buildEnvironment.error).toContain(appTarget.modeEnv);
-  });
-
-  it('defaults an unset Preview mode to mock with the opt-in flag', () => {
-    const buildEnvironment = resolveBuildEnvironment(appTarget, {
-      VERCEL: '1',
-      VERCEL_ENV: 'preview',
-    });
-
-    expect(buildEnvironment.env?.[appTarget.modeEnv]).toBe('mock');
-    expect(buildEnvironment.env?.[appTarget.allowEnv]).toBe('true');
-  });
-
-  it('preserves an explicit Preview override', () => {
-    const buildEnvironment = resolveBuildEnvironment(appTarget, {
-      VERCEL: '1',
-      VERCEL_ENV: 'preview',
-      [appTarget.modeEnv]: 'real',
-    });
-
-    expect(buildEnvironment.error).toBeUndefined();
-    expect(buildEnvironment.env?.[appTarget.modeEnv]).toBe('real');
-    expect(buildEnvironment.env?.[appTarget.allowEnv]).toBeUndefined();
-  });
-
-  it('rejects an unset mode in general CI', () => {
-    const buildEnvironment = resolveBuildEnvironment(appTarget, { CI: 'true' });
-
-    expect(buildEnvironment.error).toContain(`CI/Vercel에서는 ${appTarget.modeEnv}`);
+  it('rejects an invalid URL', () => {
+    expect(withApiOrigin('not a URL').error).toContain('유효한 HTTP(S) origin');
   });
 
   it.each([
-    ['missing VERCEL_ENV', { VERCEL: '1' }],
-    ['unknown VERCEL_ENV', { VERCEL: '1', VERCEL_ENV: 'development' }],
-    ['unknown VERCEL_ENV without VERCEL', { VERCEL_ENV: 'development' }],
-  ])('rejects %s with mock mode and opt-in', (_environmentCase, vercelEnvironment) => {
-    const buildEnvironment = resolveBuildEnvironment(appTarget, {
-      ...vercelEnvironment,
-      [appTarget.modeEnv]: 'mock',
-    });
-
-    expect(buildEnvironment.error).toContain('VERCEL_ENV=preview 또는 production');
+    'https://api.example.test/v1',
+    'https://api.example.test?debug=true',
+    'https://api.example.test/#section',
+    'https://user:password@api.example.test',
+    'https://api.example.test\\v1',
+  ])('rejects a URL that is not a bare origin: %s', (apiOrigin) => {
+    expect(withApiOrigin(apiOrigin).error).toContain('인증정보나 경로 없이 HTTP(S) origin');
   });
 
-  it.each([
-    ['missing VERCEL_ENV', { VERCEL: '1' }],
-    ['unknown VERCEL_ENV', { VERCEL: '1', VERCEL_ENV: 'development' }],
-    ['unknown VERCEL_ENV without VERCEL', { VERCEL_ENV: 'development' }],
-  ])('rejects %s with real mode', (_environmentCase, vercelEnvironment) => {
-    const buildEnvironment = resolveBuildEnvironment(appTarget, {
-      ...vercelEnvironment,
-      [appTarget.modeEnv]: 'real',
-    });
-
-    expect(buildEnvironment.error).toContain('VERCEL_ENV=preview 또는 production');
+  it('rejects HTTP for production builds', () => {
+    expect(
+      withApiOrigin('http://api.example.test', { NODE_ENV: 'production' }).error,
+    ).toContain('운영 빌드에서 HTTPS origin');
   });
 
-  it('recognizes a valid Vercel Preview from VERCEL_ENV alone', () => {
-    const buildEnvironment = resolveBuildEnvironment(appTarget, {
-      VERCEL_ENV: 'preview',
-      [appTarget.modeEnv]: 'real',
+  it('accepts HTTP for a non-production local build', () => {
+    const buildEnvironment = withApiOrigin('http://localhost:8080');
+
+    expect(buildEnvironment.error).toBeUndefined();
+    expect(buildEnvironment.env?.[appTarget.apiBaseUrlEnv]).toBe('http://localhost:8080');
+  });
+
+  it('rejects a Vercel build without a recognized deployment environment', () => {
+    expect(
+      withApiOrigin('https://api.example.test', { VERCEL: '1' }).error,
+    ).toContain('VERCEL_ENV=preview 또는 production');
+  });
+
+  it.each(['preview', 'production'])('accepts a valid Vercel %s build', (vercelEnv) => {
+    const buildEnvironment = withApiOrigin('https://api.example.test', {
+      VERCEL: '1',
+      VERCEL_ENV: vercelEnv,
     });
 
     expect(buildEnvironment.error).toBeUndefined();
-    expect(buildEnvironment.env?.[appTarget.modeEnv]).toBe('real');
-  });
-
-  it('recognizes a valid Vercel Production from VERCEL_ENV alone', () => {
-    const buildEnvironment = resolveBuildEnvironment(appTarget, {
-      VERCEL_ENV: 'production',
-      [appTarget.modeEnv]: 'mock',
-      [appTarget.allowEnv]: 'true',
-    });
-
-    expect(buildEnvironment.error).toBeUndefined();
-  });
-
-  it('defaults an unset local mode to a verification-only mock build', () => {
-    const buildEnvironment = resolveBuildEnvironment(appTarget, {});
-
-    expect(buildEnvironment.env?.[appTarget.modeEnv]).toBe('mock');
-    expect(buildEnvironment.env?.[appTarget.allowEnv]).toBe('true');
-  });
-
-  it('preserves an explicitly empty mode for the app build validator to reject', () => {
-    const buildEnvironment = resolveBuildEnvironment(appTarget, {
-      [appTarget.modeEnv]: '',
-    });
-
-    expect(buildEnvironment.error).toBeUndefined();
-    expect(buildEnvironment.env?.[appTarget.modeEnv]).toBe('');
+    expect(buildEnvironment.env?.[appTarget.apiBaseUrlEnv]).toBe('https://api.example.test');
   });
 });

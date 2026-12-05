@@ -37,12 +37,13 @@ export function MyPageScreen({
     router.replace('/mypage/profile');
   }, [router, section]);
 
+  if (section === 'profile-edit') return <PageLoadingState />;
+
   return (
     <MyPageContent
       section={section}
       itemId={itemId}
       preferredClaimType={preferredClaimType}
-      isProfileEditAuthorized={isProfileEditAuthorized}
     />
   );
 }
@@ -51,12 +52,10 @@ function MyPageContent({
   section,
   itemId,
   preferredClaimType,
-  isProfileEditAuthorized,
 }: {
   section: MyPageSection;
   itemId?: string;
   preferredClaimType?: ClaimType;
-  isProfileEditAuthorized: boolean;
 }) {
   const addAddressActionRef = useRef<(() => void) | null>(null);
   const { member, status: memberStatus, refreshMember } = useMemberSession();
@@ -67,10 +66,6 @@ function MyPageContent({
     member?.id ?? null,
     itemId,
   );
-
-  if (section === 'profile-edit' && !isProfileEditAuthorized) {
-    return <PageLoadingState />;
-  }
 
   const dashboardTop =
     section === 'dashboard' && query.data?.member ? (

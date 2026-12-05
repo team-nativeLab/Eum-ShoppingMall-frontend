@@ -694,7 +694,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     [queryClient],
   );
 
-  const restoreCurrentStoredCart = useCallback(
+  const _restoreCurrentStoredCart = useCallback(
     (isStorageEvent = false) => {
       isStorageRestorePendingRef.current = isStorageEvent;
       if (isStorageEvent) dispatch({ type: 'storageRestoreStarted' });
@@ -709,7 +709,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     [restoreCart],
   );
 
-  const retryPendingOrderCleanup = useCallback(
+  const _retryPendingOrderCleanup = useCallback(
     (orderedLines: readonly OrderedCartLine[]) => {
       const cleanupLines = orderedLines.map(({ productId, optionId, quantity }) => ({
         productId,
@@ -895,7 +895,6 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const hasRestored =
     memberStatus !== 'loading' && (!member || serverCartQuery.isSuccess || serverCartQuery.isError);
   const restoreError = serverCartQuery.isError;
-  const cartItems = serverCart ? mapServerCartToItems(serverCart) : [];
   const isCartOperationPending =
     isCheckoutOrderPending ||
     cartState.isReconciling ||
@@ -903,6 +902,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     serverCartQuery.isFetching || memberStatus === 'loading';
 
   const cartContentValue = useMemo<CartContentContextValue>(() => {
+    const cartItems = serverCart ? mapServerCartToItems(serverCart) : [];
     return {
       cartItems,
       cartGroups: groupCartItems(cartItems),
@@ -913,7 +913,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         0,
       ),
     };
-  }, [cartItems, serverCart]);
+  }, [serverCart]);
 
   const cartStatusValue = useMemo<CartStatusContextValue>(
     () => ({
@@ -936,7 +936,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   );
 
   const addToCart = useCallback<CartContextValue['addToCart']>(
-    async (product, quantity = 1, optionId = null, optionLabel = null) => {
+    async (product, quantity = 1, optionId = null, _optionLabel = null) => {
       if (isStorageRestorePendingRef.current || isOrderRequestPending() || isCartOperationPending) {
         return { status: 'rejected' };
       }

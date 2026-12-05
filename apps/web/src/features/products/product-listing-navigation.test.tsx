@@ -828,8 +828,7 @@ describe('ProductListingView listing toolbar', () => {
     }
   });
 
-  it('adds the rating sort option and resets pagination when it is selected', async () => {
-    const user = userEvent.setup();
+  it('does not expose the unsupported rating sort option', async () => {
     apiMocks.listProducts.mockImplementation(
       async (params: { page: number; pageSize: number }) => ({
         items: [],
@@ -839,16 +838,12 @@ describe('ProductListingView listing toolbar', () => {
       }),
     );
     render(<ProductListingView />, { wrapper: createWrapper() });
-    await user.click(await screen.findByRole('button', { name: '2페이지' }));
-    await user.selectOptions(
-      screen.getByLabelText('정렬', { selector: '#sort-products' }),
-      'ratingDesc',
-    );
+    await screen.findByRole('button', { name: '2페이지' });
+    const sort = screen.getByLabelText('정렬', { selector: '#sort-products' });
 
-    await waitFor(() =>
-      expect(apiMocks.listProducts.mock.calls.at(-1)?.[0]).toEqual(
-        expect.objectContaining({ page: 1, sortBy: 'ratingDesc' }),
-      ),
+    expect(within(sort).queryByRole('option', { name: '별점순' })).not.toBeInTheDocument();
+    expect(apiMocks.listProducts.mock.calls.at(-1)?.[0]).not.toEqual(
+      expect.objectContaining({ sortBy: 'ratingDesc' }),
     );
   });
 });

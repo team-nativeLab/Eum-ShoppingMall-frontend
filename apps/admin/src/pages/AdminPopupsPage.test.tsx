@@ -83,14 +83,14 @@ describe('ShopApi 기반 팝업 관리', () => {
     render(<AdminPopupsPage />, { wrapper: createWrapper() });
     await user.click(await screen.findByRole('button', { name: '새로 등록' }));
     await user.type(screen.getByLabelText('제목'), '안전 캠페인');
-    await user.type(screen.getByLabelText('사진 URL'), 'https://example.test/campaign.png');
+    await user.type(screen.getByLabelText('사진 URL'), '/assets/campaign.png');
     await user.type(screen.getByLabelText('내용'), '현장 안전용품을 준비해 주세요.');
     expect(screen.getByRole('region', { name: '웹 팝업 미리보기' })).toHaveTextContent(
       '안전 캠페인',
     );
     expect(screen.getByRole('img', { name: '팝업 이미지 미리보기' })).toHaveAttribute(
       'src',
-      'https://example.test/campaign.png',
+      '/assets/campaign.png',
     );
     expect(screen.getByLabelText('정렬 순서').className).toContain('w-full');
     expect(screen.getByRole('region', { name: '웹 팝업 미리보기' }).className).toContain('min-w-0');
@@ -101,7 +101,7 @@ describe('ShopApi 기반 팝업 관리', () => {
       expect(saveAdmin).toHaveBeenCalledWith(
         expect.objectContaining({
           title: '안전 캠페인',
-          imageUrl: 'https://example.test/campaign.png',
+          imageUrl: '/assets/campaign.png',
           body: '현장 안전용품을 준비해 주세요.',
           isVisible: true,
           sortOrder: 0,
@@ -170,7 +170,7 @@ describe('ShopApi 기반 팝업 관리', () => {
       target: { value: 'javascript:alert(1)' },
     });
     await user.click(screen.getByRole('button', { name: '저장' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('이미지 URL은 http(s) 주소');
+    expect(await screen.findByRole('alert')).toHaveTextContent('서버에 등록된 이미지, /assets/ 경로 또는 이미지 파일을 사용해 주세요.');
     expect(saveAdmin).not.toHaveBeenCalled();
   });
 

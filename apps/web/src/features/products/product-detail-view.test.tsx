@@ -371,6 +371,7 @@ describe('ProductDetailView content layout', () => {
 
 describe('ProductDetailView required option validation', () => {
   const renderWithOptions = (options: ProductOption[]) => {
+    detailMocks.member = { id: 'member-product-detail-test' };
     detailMocks.productQuery.mockReturnValue({
       data: { ...testProduct, options },
       isPending: false,
@@ -497,6 +498,7 @@ describe('ProductDetailView required option validation', () => {
 
   it('removes an item with an unknown add result from retryable purchase rows', async () => {
     const user = userEvent.setup();
+    detailMocks.member = { id: 'member-product-detail-test' };
     detailMocks.addToCart.mockResolvedValue({ status: 'unknown' });
     render(<ProductDetailView productId="product-test" />);
 

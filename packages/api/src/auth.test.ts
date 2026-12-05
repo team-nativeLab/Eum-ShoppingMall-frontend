@@ -10,12 +10,8 @@ import {
 import type { ApiConfig } from './config';
 
 const config: ApiConfig = {
-  mode: 'real',
   baseUrl: 'https://eum.https.gsmsv.site',
-  mockLatencyMs: 0,
-  mockScenario: 'normal',
   isProduction: false,
-  isMockAllowedInProduction: false,
 };
 
 function createStorage(): Storage {

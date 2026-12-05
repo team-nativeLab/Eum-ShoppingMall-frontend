@@ -1,9 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, InquirySubmitUnconfirmedError } from './errors';
-import { createRealApi } from './real-api';
+import { createRealApi as createRealApiWithoutAdminAuth } from './real-api';
 import { buildMockConfig } from './test-fixtures';
 import type { AdminBrandInput, AdminShopEventInput, AdminSupplierInput } from './shop-api';
 import type { Address, CompanyInfo, CreateOrderInput } from './types';
+
+/** 일반 API 계약 테스트는 격리된 테스트용 Admin 자격 증명을 사용합니다. */
+function createRealApi(
+  config: Parameters<typeof createRealApiWithoutAdminAuth>[0],
+  options: Parameters<typeof createRealApiWithoutAdminAuth>[1] = {},
+) {
+  return createRealApiWithoutAdminAuth(config, {
+    getAdminAuthorizationHeader: async () => 'Bearer test-admin-token',
+    ...options,
+  });
+}
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -1155,6 +1166,27 @@ describe('real ShopApi stubs', () => {
       'Bearer admin-memory-token',
     );
     expect(fetchMock.mock.calls[0]?.[1]?.credentials).toBe('omit');
+  });
+
+  it('rejects protected Admin requests when no Admin auth callback is configured', async () => {
+    const fetchMock = stubApiResponse(adminDashboardResponse());
+    const api = createRealApiWithoutAdminAuth(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.dashboard.getAdminSummary('WEEK')).rejects.toMatchObject({
+      code: 'INVALID_CREDENTIALS',
+    });
+    await expect(
+      api.products.createAdmin({
+        name: '신규 안전모',
+        basePrice: 12000,
+        imageUrl: '/uploads/safety-helmet.png',
+        status: 'ON_SALE',
+        skus: [{ optionName: '기본', price: 12000, stock: 4 }],
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('maps company, legal document, and shipping policy contracts and preserves nullable company fields', async () => {
@@ -3790,7 +3822,6 @@ describe('real ShopApi stubs', () => {
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
-      { getAuthorizationHeader: async () => 'Bearer test-admin-token' },
     );
 
     const page = await api.products.adminPage({
@@ -3843,6 +3874,9 @@ describe('real ShopApi stubs', () => {
     expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('PATCH');
     expect(String(fetchMock.mock.calls.at(-1)?.[0])).toBe(
       'https://api.example.test/api/v1/admin/products/12',
+    );
+    expect(new Headers(fetchMock.mock.calls.at(-1)?.[1]?.headers).get('authorization')).toBe(
+      'Bearer test-admin-token',
     );
     expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual(updateInput);
 

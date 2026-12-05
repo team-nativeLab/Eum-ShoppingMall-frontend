@@ -41,13 +41,13 @@ describe('resolveWebAuthApiConfig', () => {
     ).toThrow(ApiConfigError);
   });
 
-  it('requires an explicit auth origin for Vercel Production', () => {
-    expect(() =>
+  it('uses the configured production API origin when no auth-specific origin is set', () => {
+    expect(
       resolveWebAuthApiConfig(
-        { ...baseEnv, apiBaseUrl: 'https://api.example.test', isProduction: true },
+        { ...baseEnv, apiBaseUrl: 'https://eum.https.gsmsv.site', isProduction: true },
         true,
       ),
-    ).toThrow(/NEXT_PUBLIC_AUTH_API_BASE_URL/);
+    ).toEqual({ baseUrl: 'https://eum.https.gsmsv.site', isProduction: true });
   });
 
   it('rejects an invalid placeholder origin for Vercel Production', () => {

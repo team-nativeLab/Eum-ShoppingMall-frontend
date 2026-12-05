@@ -13,7 +13,7 @@ import {
 
 /**
  * 접수 여부를 모르는 주문 표식(미확인 표식)을 회원 ID별로 브라우저 localStorage에 둡니다.
- * 키는 접두사·API 모드·회원 ID로 나뉩니다. 저장 값에는 fingerprint 해시와 재시도 키를 넣지 않습니다.
+ * 저장 키는 `<접두사>.real.<회원 ID>` 형식으로 회원별 분리됩니다. 저장 값에는 fingerprint 해시와 재시도 키를 넣지 않습니다.
  */
 export const ORDER_RECORD_STORAGE_PREFIX = 'eum.checkout.orderRecord';
 

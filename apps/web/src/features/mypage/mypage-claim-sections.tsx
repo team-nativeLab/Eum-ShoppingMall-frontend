@@ -521,20 +521,17 @@ export function ClaimFormView({
           : {}),
         ...(attachment ? { attachments: [attachment] } : {}),
       };
-      const claim =
-        true
-          ? await api.claims.submitBuyer?.(
-              order.id,
-              claimInput,
-              needsRefundAccount
-                ? {
-                    bankCode: refundBankCode,
-                    accountNumber: refundAccountNumber,
-                    holderName: refundHolderName.trim(),
-                  }
-                : undefined,
-            )
-          : await api.claims.submit(claimInput);
+      const claim = await api.claims.submitBuyer?.(
+        order.id,
+        claimInput,
+        needsRefundAccount
+          ? {
+              bankCode: refundBankCode,
+              accountNumber: refundAccountNumber,
+              holderName: refundHolderName.trim(),
+            }
+          : undefined,
+      );
       if (!claim) throw new Error('신청 API를 사용할 수 없습니다.');
       setSubmittedClaimId(claim.id);
       clearRefundAccount();
@@ -544,12 +541,11 @@ export function ClaimFormView({
       ]);
     } catch (error) {
       const submissionMayHaveSucceeded =
-        true &&
-        (!(error instanceof ApiError) ||
-          error.status === undefined ||
-          error.status >= 500 ||
-          (error.status >= 200 && error.status < 300 && error.code === 'INVALID_RESPONSE') ||
-          error.serverCode === 'CLAIM_ACCEPTED_UNVERIFIED');
+        !(error instanceof ApiError) ||
+        error.status === undefined ||
+        error.status >= 500 ||
+        (error.status >= 200 && error.status < 300 && error.code === 'INVALID_RESPONSE') ||
+        error.serverCode === 'CLAIM_ACCEPTED_UNVERIFIED';
       if (submissionMayHaveSucceeded) {
         setSubmitUnconfirmed(true);
         clearRefundAccount();

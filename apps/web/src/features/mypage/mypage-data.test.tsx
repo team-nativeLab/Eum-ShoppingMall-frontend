@@ -14,6 +14,7 @@ const apiMocks = vi.hoisted(() => ({
   claimsList: vi.fn(),
   couponsList: vi.fn(),
   pointsList: vi.fn(),
+  listBuyerPoints: vi.fn(),
   addressesList: vi.fn(),
   productDetailById: vi.fn(),
   listBuyerSummaries: vi.fn(),
@@ -51,21 +52,31 @@ describe('useMyPageData', () => {
       pointBalance: 0,
     });
     apiMocks.ordersList.mockResolvedValue([]);
+    apiMocks.listBuyerSummaries.mockResolvedValue({
+      items: [],
+      page: 0,
+      pageSize: 20,
+      totalCount: 0,
+    });
     apiMocks.claimsList.mockResolvedValue([]);
     apiMocks.couponsList.mockResolvedValue([]);
     apiMocks.pointsList.mockResolvedValue([]);
+    apiMocks.listBuyerPoints.mockResolvedValue({ items: [], page: 0, pageSize: 20, totalCount: 0 });
     apiMocks.addressesList.mockResolvedValue([]);
     apiMocks.productDetailById.mockResolvedValue({ id: 'product-a', name: '목 상품' });
     apiMocks.getShopApi.mockResolvedValue({
       members: { getCurrent: apiMocks.currentMember, list: apiMocks.membersList },
-      orders: { listByMember: apiMocks.ordersList },
+      orders: {
+        listByMember: apiMocks.ordersList,
+        listBuyerSummaries: apiMocks.listBuyerSummaries,
+      },
       claims: { listByMember: apiMocks.claimsList },
       coupons: {
         list: apiMocks.couponsList,
         historyList: apiMocks.couponsList,
         availableList: vi.fn().mockResolvedValue([]),
       },
-      points: { list: apiMocks.pointsList },
+      points: { list: apiMocks.pointsList, listBuyerPage: apiMocks.listBuyerPoints },
       addresses: { list: apiMocks.addressesList },
       products: { getDetailById: apiMocks.productDetailById },
     });
@@ -116,8 +127,8 @@ describe('useMyPageData', () => {
     );
   });
 
-  it('a relevant endpoint failure reaches the existing query error and retry state', async () => {
-    apiMocks.ordersList.mockRejectedValue(new Error('주문 API 일시 오류'));
+  it('a relevant buyer-order endpoint failure reaches the query error state', async () => {
+    apiMocks.listBuyerSummaries.mockRejectedValue(new Error('주문 API 일시 오류'));
 
     const { Wrapper } = createWrapper();
     const { result } = renderHook(() => useMyPageData([], 'orders', 'member-a'), {
@@ -126,7 +137,8 @@ describe('useMyPageData', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
 
     expect(apiMocks.currentMember).toHaveBeenCalledOnce();
-    expect(apiMocks.ordersList).toHaveBeenCalledOnce();
+    expect(apiMocks.listBuyerSummaries).toHaveBeenCalledOnce();
+    expect(apiMocks.ordersList).not.toHaveBeenCalled();
     expect(apiMocks.claimsList).not.toHaveBeenCalled();
     expect(apiMocks.couponsList).not.toHaveBeenCalled();
     expect(apiMocks.pointsList).not.toHaveBeenCalled();
@@ -273,10 +285,9 @@ describe('useMyPageData', () => {
     expect(result.current.error).toEqual(new Error('실제 주문 목록 API를 사용할 수 없습니다.'));
   });
 
-  it('keeps the member order query when an order detail has no order number', async () => {
+  it('does not fetch order history when the detail route has no order number', async () => {
     apiModeMock.mode = 'real';
-    const memberOrders = [{ id: 'legacy-order' }];
-    apiMocks.ordersList.mockResolvedValue(memberOrders);
+    apiMocks.ordersList.mockResolvedValue([{ id: 'legacy-order' }]);
     apiMocks.listBuyerSummaries.mockResolvedValue({
       items: [],
       page: 0,
@@ -297,13 +308,28 @@ describe('useMyPageData', () => {
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(result.current.data?.orders).toEqual(memberOrders);
+    expect(result.current.data?.orders).toEqual([]);
     expect(result.current.data?.buyerOrders).toBeUndefined();
-    expect(apiMocks.ordersList).toHaveBeenCalledOnce();
+    expect(apiMocks.ordersList).not.toHaveBeenCalled();
     expect(apiMocks.listBuyerSummaries).not.toHaveBeenCalled();
   });
 
-  it('does not request point history when the member balance is not provided', async () => {
+  it('loads supported point history even when the member profile omits the balance', async () => {
+    const points = [
+      {
+        id: 'point-1',
+        description: '주문 적립',
+        amount: 100,
+        occurredAt: '2026-12-01T00:00:00.000Z',
+        expiresAt: null,
+      },
+    ];
+    apiMocks.listBuyerPoints.mockResolvedValue({
+      items: points,
+      page: 0,
+      pageSize: 20,
+      totalCount: 1,
+    });
     apiMocks.currentMember.mockResolvedValue({
       id: 'real-member',
       name: '실제 회원',
@@ -318,8 +344,16 @@ describe('useMyPageData', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(result.current.data?.member?.pointBalance).toBeUndefined();
-    expect(result.current.data?.points).toEqual([]);
-    expect(apiMocks.pointsList).not.toHaveBeenCalled();
+    expect(result.current.data?.points).toEqual([
+      {
+        id: 'point-1',
+        description: '주문 적립',
+        amount: 100,
+        occurredAt: '2026-12-01T00:00:00.000Z',
+        expiresAt: null,
+      },
+    ]);
+    expect(apiMocks.listBuyerPoints).toHaveBeenCalledOnce();
   });
 
   it('stores member-owned screens in member-specific cache entries', async () => {

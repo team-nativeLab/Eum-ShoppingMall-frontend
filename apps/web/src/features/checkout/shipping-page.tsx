@@ -281,8 +281,6 @@ export function ShippingPageView() {
     );
   }
 
-  const productTotal = shippingPreview.data?.itemAmount ?? null;
-  const shippingFee = shippingPreview.data?.shippingFee ?? null;
   const shippingFeeLabel = shippingPreview.isError
       ? '운임 확인 필요'
       : shippingPreview.data

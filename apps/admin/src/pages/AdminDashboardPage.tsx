@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button } from '@eum/ui/components/Button';
 import {
   AdminCountTile,
   AdminError,

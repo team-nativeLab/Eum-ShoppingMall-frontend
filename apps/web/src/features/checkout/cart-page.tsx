@@ -94,7 +94,16 @@ export function CartPageView() {
   const selectedCount = selectedIds.size;
   const localSelectedTotals = calculateCartTotals(cartItems, selectedIds);
   const selectedTotals = serverCart
-    ? { ...localSelectedTotals, productTotal: serverCart.itemAmount }
+    ? {
+        ...localSelectedTotals,
+        productTotal: serverCart.items.reduce(
+          (amount, item) =>
+            item.status === 'ORDERABLE' && selectedIds.has(`server-cart-${item.skuId}`)
+              ? amount + (item.amount ?? 0)
+              : amount,
+          0,
+        ),
+      }
     : localSelectedTotals;
   const allSelected = orderableIds.length > 0 && selectedCount === orderableIds.length;
   const partiallySelected = selectedCount > 0 && !allSelected;

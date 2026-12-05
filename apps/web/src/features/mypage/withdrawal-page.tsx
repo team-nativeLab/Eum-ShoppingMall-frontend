@@ -5,7 +5,6 @@ import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { PageContainer } from '@/components/page-container';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
 import { useMemberSession } from '@/features/auth/member-session';
 import { MyPageShell } from './mypage-shell';
 
@@ -17,8 +16,7 @@ const WITHDRAWAL_REASONS = [
 ] as const;
 
 export function WithdrawalPage() {
-  const router = useRouter();
-  const { member, status: memberStatus, refreshMember, clearMember } = useMemberSession();
+  const { member, status: memberStatus, refreshMember } = useMemberSession();
   const [reason, setReason] = useState<(typeof WITHDRAWAL_REASONS)[number] | ''>('');
   const [detail, setDetail] = useState('');
   const [step, setStep] = useState<1 | 2>(1);

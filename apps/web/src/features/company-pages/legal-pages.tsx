@@ -711,6 +711,7 @@ function GuideOrShippingPage({ document }: { document: GuideDocument }) {
             policy={shippingPolicyQuery.data}
             failed={shippingPolicyQuery.isError}
           />
+          <ShippingSupportActions />
         </PageContainer>
       </>
     );
@@ -724,6 +725,7 @@ function GuideOrShippingPage({ document }: { document: GuideDocument }) {
       <PageContainer className="px-16 pt-24 pb-64 sm:px-20 lg:pt-40 lg:pb-80">
         <h1 className="text-h1 lg:text-web-h2">배송 안내</h1>
         <ShippingPolicySummary policy={policy} failed={shippingPolicyQuery.isError} />
+        <ShippingSupportActions />
       </PageContainer>
     );
   }
@@ -743,8 +745,8 @@ function GuideOrShippingPage({ document }: { document: GuideDocument }) {
         <p className="text-caption text-text-3">고객지원</p>
         <h1 className="mt-8 text-h1 lg:text-web-h2">{content.title}</h1>
       </header>
-      {document === 'guide' ? <GuideSteps /> : null}
-      {document !== 'shipping' ? <GuideTabs active="guide" /> : null}
+      <GuideSteps />
+      <GuideTabs active="guide" />
       <div className="grid gap-24 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-48">
         <nav aria-label="문서 목차" className="lg:sticky lg:top-96 lg:h-fit">
           <label htmlFor="document-toc" className="sr-only">
@@ -798,23 +800,26 @@ function GuideOrShippingPage({ document }: { document: GuideDocument }) {
           ))}
         </div>
       </div>
-      {document === 'shipping' ? (
-        <div className="mt-32 flex flex-wrap gap-8">
-          <Link
-            href="/mypage/claims/new"
-            className="inline-flex min-h-48 items-center rounded-8 bg-text-1 px-16 text-label-m text-inverse focus-ring"
-          >
-            교환·반품 신청
-          </Link>
-          <Link
-            href="/support/inquiry"
-            className="inline-flex min-h-48 items-center rounded-8 border border-line-strong px-16 text-label-m focus-ring"
-          >
-            1:1 문의
-          </Link>
-        </div>
-      ) : null}
     </PageContainer>
+  );
+}
+
+function ShippingSupportActions() {
+  return (
+    <div className="mt-32 flex flex-wrap gap-8">
+      <Link
+        href="/mypage/claims/new"
+        className="inline-flex min-h-48 items-center rounded-8 bg-text-1 px-16 text-label-m text-inverse focus-ring"
+      >
+        교환·반품 신청
+      </Link>
+      <Link
+        href="/support/inquiry"
+        className="inline-flex min-h-48 items-center rounded-8 border border-line-strong px-16 text-label-m focus-ring"
+      >
+        1:1 문의
+      </Link>
+    </div>
   );
 }
 

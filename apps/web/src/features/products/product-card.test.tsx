@@ -41,6 +41,15 @@ function createProduct(overrides: Partial<Product> = {}): Product {
     listPrice: 20900,
     priceVisible: true,
     stockStatus: 'inStock',
+    skus: [
+      {
+        id: '123',
+        optionLabels: [],
+        priceDelta: 0,
+        isAvailable: true,
+        imageUrl: null,
+      },
+    ],
     thumbnailUrl: null,
     summary: '',
     modelName: null,
@@ -91,8 +100,8 @@ describe('ProductCard', () => {
     cardMocks.addToCart.mockReset();
     cardMocks.addToCart.mockResolvedValue({ status: 'added' });
     cardMocks.isOrderPending = false;
-    cardMocks.apiMode = 'mock';
-    cardMocks.member = null;
+    cardMocks.apiMode = 'real';
+    cardMocks.member = { id: 'member-product-card-test' };
     cardMocks.memberStatus = 'ready';
   });
 

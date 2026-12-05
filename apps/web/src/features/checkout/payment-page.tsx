@@ -2,7 +2,7 @@
 
 import { ApiError } from '@eum/api/errors';
 import { formatKrw } from '@eum/api/price';
-import type { OrderReceipt, PaymentMethod } from '@eum/api/types';
+import type { OrderReceipt } from '@eum/api/types';
 import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { Checkbox } from '@eum/ui/components/Checkbox';
 import { Modal } from '@eum/ui/components/Modal';
@@ -105,7 +105,7 @@ export function PaymentPageView() {
     : cartItems.filter((item) => selectedIds.includes(item.id));
   const checkoutItems = isDirectCheckout ? directItems : cartItems;
   const serverItems = buildServerCheckoutItems(selectedItems);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(checkout.paymentMethod);
+  const paymentMethod = checkout.paymentMethod;
   const [couponId, setCouponId] = useState<string | null>(checkout.couponId);
   const [pointsInput, setPointsInput] = useState(
     checkout.pointsToUse ? String(checkout.pointsToUse) : '0',
@@ -179,7 +179,6 @@ export function PaymentPageView() {
     if (requestId === null) return;
     setOrderError(null);
     setOrderNotice(null);
-    const couponDiscount = currentPreview?.discountAmount ?? 0;
     const safePoints = currentPreview?.pointsUsed ?? 0;
     const expectedGeneration = checkout.setPayment(
       selectedPaymentMethod ?? 'creditCard',
@@ -609,8 +608,6 @@ export function PaymentPageView() {
   }
 
   const couponDiscount = currentPreview?.discountAmount ?? 0;
-  const canUsePoints = currentPreview?.maxUsablePoints ?? 0;
-
   return (
     <CheckoutPageShell>
       <CheckoutPageTitle>주문/결제</CheckoutPageTitle>

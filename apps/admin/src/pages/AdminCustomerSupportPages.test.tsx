@@ -184,22 +184,17 @@ describe('고객지원 운영 화면', () => {
     renderPage(<AdminInquiriesPage />);
     await screen.findByRole('heading', { name: '상품 문의 · 안전모' });
     expect(
-      screen.getByText(/현재 브라우저의 localStorage 목 저장소에 보관되므로/),
+      screen.getByText(/고객 답변과 내부 메모를 서버에 저장합니다/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/실제 개인정보나 민감정보 대신 테스트 데이터만/)).toBeInTheDocument();
-    expect(screen.getByText(/저장 데이터는 자동 만료되지 않으며/)).toBeInTheDocument();
-    expect(screen.getByText(/브라우저 사이트 데이터를 삭제해야 정리됩니다/)).toBeInTheDocument();
     expect(screen.getByText(/상품: 안전모 · 옵션: 대형 · 수량: 2/)).toBeInTheDocument();
     await user.type(screen.getByLabelText('고객 공개 답변'), '내일 출고 예정입니다.');
     await user.type(screen.getByLabelText('내부 메모'), '창고 확인 완료');
-    await user.selectOptions(screen.getByLabelText('처리 상태'), 'answered');
     await user.click(screen.getByRole('button', { name: '답변 저장' }));
     expect(mocks.updateInquiry).toHaveBeenCalledWith(
       'inq-test',
       expect.objectContaining({
         answer: '내일 출고 예정입니다.',
         adminMemo: '창고 확인 완료',
-        status: 'answered',
       }),
     );
   });
@@ -216,7 +211,6 @@ describe('고객지원 운영 화면', () => {
       expect.objectContaining({
         answer: '착용 가능합니다.',
         adminMemo: '제품팀 확인 완료',
-        status: 'answered',
       }),
     );
   });

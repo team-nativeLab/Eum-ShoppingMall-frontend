@@ -98,7 +98,7 @@ describe('Admin products API integration', () => {
       ),
     );
     expect(screen.queryByText(/재고\s*4/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '상품 삭제' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '삭제' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '상품 등록' })).toHaveAttribute(
       'href',
       '/products/new',
@@ -176,11 +176,11 @@ describe('Admin products API integration', () => {
     const user = userEvent.setup();
     renderRoute('/products');
     await screen.findByText('안전모');
-    await user.click(screen.getByRole('button', { name: '상품 삭제' }));
+    await user.click(screen.getByRole('button', { name: '삭제' }));
     expect(deleteAdmin).not.toHaveBeenCalled();
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '취소' }));
     expect(deleteAdmin).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '상품 삭제' }));
+    await user.click(screen.getByRole('button', { name: '삭제' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }));
     await waitFor(() => expect(deleteAdmin).toHaveBeenCalledWith('12'));
   });

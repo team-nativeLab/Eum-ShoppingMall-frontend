@@ -1,7 +1,5 @@
 import { Button } from '@eum/ui/components/Button';
-import { Checkbox } from '@eum/ui/components/Checkbox';
 import { Modal } from '@eum/ui/components/Modal';
-import { TextField } from '@eum/ui/components/TextField';
 import { queryKeys } from '@eum/api/query-keys';
 import type { AdminSupplierInput } from '@eum/api/shop-api';
 import type { AdminSupplier, SupplierOrderChannel } from '@eum/api/types';
@@ -18,11 +16,6 @@ import {
 import { getShopApi } from '@/lib/shop-api';
 
 const supplierQueryKey = queryKeys.suppliers.adminList;
-// 발주 기한 입력은 UI 검증용으로만 남아 있으며 실제 공급처 API에는 저장하지 않습니다.
-const ORDER_DEADLINE_MIN_DAYS = 1;
-const ORDER_DEADLINE_MAX_DAYS = 14;
-const DEFAULT_ORDER_DEADLINE_DAYS = 2;
-const ORDER_DEADLINE_ERROR_MESSAGE = `발주 기한은 ${ORDER_DEADLINE_MIN_DAYS}~${ORDER_DEADLINE_MAX_DAYS}일 사이의 정수(일)로 입력해 주세요.`;
 const REAL_MODE_SETTINGS_NOTICE =
   '발주 기한과 자동 발주 설정은 서버 API에서 지원하지 않아 저장되지 않습니다.';
 
@@ -37,21 +30,13 @@ type SupplierTextFieldKey =
   | 'address'
   | 'memo';
 
-/** 폼 초안. 기한은 입력 중 문자열이며 저장 직전에 정수·범위를 검사합니다. */
-interface SupplierDraft extends Omit<AdminSupplierInput, 'orderDeadlineDays' | 'autoOrderEnabled'> {
-  orderDeadlineDraft: string;
-  autoOrderEnabled: boolean;
-}
+/** 폼 초안은 실제 공급처 API가 지원하는 필드만 보관합니다. */
+type SupplierDraft = Omit<AdminSupplierInput, 'orderDeadlineDays' | 'autoOrderEnabled'>;
 
 interface SupplierDraftHandlers {
   updateText: (field: SupplierTextFieldKey, value: string) => void;
   updateOrderChannel: (orderChannel: SupplierOrderChannel) => void;
-  updateOrderDeadlineDraft: (orderDeadlineDraft: string) => void;
-  updateAutoOrderEnabled: (autoOrderEnabled: boolean) => void;
 }
-
-/** 기한 오류는 입력 필드에 직접 붙으므로 실패 결과에는 문구를 싣지 않습니다. */
-type SupplierInputResult = { ok: true; input: AdminSupplierInput } | { ok: false };
 
 const emptyDraft: SupplierDraft = {
   companyName: '',
@@ -63,46 +48,28 @@ const emptyDraft: SupplierDraft = {
   orderFax: null,
   address: '',
   memo: '',
-  orderDeadlineDraft: String(DEFAULT_ORDER_DEADLINE_DAYS),
-  autoOrderEnabled: false,
 };
 
 function toSupplierDraft(supplier: AdminSupplier): SupplierDraft {
-  const { orderDeadlineDays, autoOrderEnabled, ...supplierFields } = supplier;
   return {
-    ...supplierFields,
-    orderDeadlineDraft: String(orderDeadlineDays ?? DEFAULT_ORDER_DEADLINE_DAYS),
-    autoOrderEnabled: autoOrderEnabled ?? false,
+    id: supplier.id,
+    companyName: supplier.companyName,
+    contactName: supplier.contactName,
+    contactPhone: supplier.contactPhone,
+    contactEmail: supplier.contactEmail,
+    orderChannel: supplier.orderChannel,
+    orderEmail: supplier.orderEmail,
+    orderFax: supplier.orderFax,
+    address: supplier.address,
+    memo: supplier.memo,
   };
-}
-
-/**
- * 기한 입력 문자열을 정수 일수로 바꿉니다. 숫자가 아니거나 소수·음수·지수 표기면 null을 돌려줍니다.
- */
-function parseOrderDeadlineDays(orderDeadlineDraft: string): number | null {
-  const trimmed = orderDeadlineDraft.trim();
-  // Number("1e1")이나 Number("2.0")처럼 정수로 보이는 다른 표기를 막기 위해 자릿수만 허용합니다.
-  if (!/^\d+$/.test(trimmed)) return null;
-  const days = Number(trimmed);
-  return days >= ORDER_DEADLINE_MIN_DAYS && days <= ORDER_DEADLINE_MAX_DAYS ? days : null;
-}
-
-function getOrderDeadlineErrorMessage(orderDeadlineDraft: string): string | undefined {
-  return parseOrderDeadlineDays(orderDeadlineDraft) === null
-    ? ORDER_DEADLINE_ERROR_MESSAGE
-    : undefined;
 }
 
 /**
  * 저장 본문을 만듭니다. real 모드에서는 설정 필드를 숨기므로 본문에도 새 필드를 넣지 않습니다.
  */
-function buildSupplierInput(draft: SupplierDraft): SupplierInputResult {
-  const { orderDeadlineDraft, autoOrderEnabled, ...supplierFields } = draft;
-  return { ok: true, input: supplierFields };
-
-  const orderDeadlineDays = parseOrderDeadlineDays(orderDeadlineDraft);
-  if (orderDeadlineDays === null) return { ok: false };
-  return { ok: true, input: { ...supplierFields, orderDeadlineDays, autoOrderEnabled } };
+function buildSupplierInput(draft: SupplierDraft): AdminSupplierInput {
+  return draft;
 }
 
 function createDraftHandlers(
@@ -111,10 +78,6 @@ function createDraftHandlers(
   return {
     updateText: (field, value) => applyChange((draft) => ({ ...draft, [field]: value })),
     updateOrderChannel: (orderChannel) => applyChange((draft) => ({ ...draft, orderChannel })),
-    updateOrderDeadlineDraft: (orderDeadlineDraft) =>
-      applyChange((draft) => ({ ...draft, orderDeadlineDraft })),
-    updateAutoOrderEnabled: (autoOrderEnabled) =>
-      applyChange((draft) => ({ ...draft, autoOrderEnabled })),
   };
 }
 
@@ -149,12 +112,11 @@ export function AdminSuppliersPage() {
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isCreating) return;
-    const result = buildSupplierInput(createDraft);
-    if (!result.ok) return;
+    const supplierInput = buildSupplierInput(createDraft);
     setIsCreating(true);
     setMessage('');
     try {
-      await (await getShopApi()).suppliers.saveAdmin(result.input);
+      await (await getShopApi()).suppliers.saveAdmin(supplierInput);
       setCreateDraft(emptyDraft);
       await invalidateSupplierRelatedQueries();
       setMessage('발주처 정보를 저장했습니다.');
@@ -167,12 +129,11 @@ export function AdminSuppliersPage() {
   const handleUpdate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!editDraft || isUpdating) return;
-    const result = buildSupplierInput(editDraft);
-    if (!result.ok) return;
+    const supplierInput = buildSupplierInput(editDraft);
     setIsUpdating(true);
     setEditMessage('');
     try {
-      await (await getShopApi()).suppliers.saveAdmin(result.input);
+      await (await getShopApi()).suppliers.saveAdmin(supplierInput);
       await invalidateSupplierRelatedQueries();
       setEditDraft(null);
       setMessage('발주처 정보를 수정했습니다.');

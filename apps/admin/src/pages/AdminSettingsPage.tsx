@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@eum/ui/components/Button';
-import { Modal } from '@eum/ui/components/Modal';
 import {
   AdminError,
   AdminLoading,

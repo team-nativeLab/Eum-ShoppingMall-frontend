@@ -92,6 +92,14 @@ describe('법률 문서 페이지', () => {
     expect(
       screen.getByText('상품 금액 합계 100,000원 이상이면 무료배송입니다.'),
     ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '교환·반품 신청' })).toHaveAttribute(
+      'href',
+      '/mypage/claims/new',
+    );
+    expect(screen.getByRole('link', { name: '1:1 문의' })).toHaveAttribute(
+      'href',
+      '/support/inquiry',
+    );
   });
   it('real 배송 정책 실패 시 값이나 fixture 법률 안내를 성공처럼 표시하지 않습니다', async () => {
     mocks.mode = 'real';

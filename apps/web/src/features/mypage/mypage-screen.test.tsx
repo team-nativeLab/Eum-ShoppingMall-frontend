@@ -17,7 +17,6 @@ const apiMocks = vi.hoisted(() => ({
   listRefundBanks: vi.fn(),
   verifyRefundAccount: vi.fn(),
 }));
-const apiConfigMock = vi.hoisted(() => ({ mode: 'mock' as 'mock' | 'real' }));
 const queryClientMock = vi.hoisted(() => ({
   invalidateQueries: vi.fn().mockResolvedValue(undefined),
 }));
@@ -45,7 +44,6 @@ vi.mock('@/lib/shop-api', () => ({
     },
   }),
 }));
-vi.mock('@/lib/api-config', () => ({ getWebApiConfig: () => apiConfigMock }));
 vi.mock('./mypage-data', () => ({
   formatMyPageDate: (value: string) => value,
   formatMyPagePrice: (value: number) => `${value}원`,
@@ -91,6 +89,7 @@ const order: Order = {
   orderNumber: 'ORD-001',
   orderedAt: '2026-10-01T00:00:00+09:00',
   status: 'delivered',
+  claimReturnEligible: true,
   memberId: member.id,
   lines: [{ productId: 'product-1', productName: '안전모', unitPrice: 12000, quantity: 2 }],
   productTotal: 24000,
@@ -139,7 +138,6 @@ function getReasonCard(reason: string) {
 }
 
 beforeEach(() => {
-  apiConfigMock.mode = 'mock';
   queryClientMock.invalidateQueries.mockReset().mockResolvedValue(undefined);
   routerMock.push.mockReset();
   routerMock.replace.mockReset();
@@ -212,7 +210,7 @@ describe('MyPageScreen claim application', () => {
     }
   });
 
-  it('spaces the points-period and address-request chevrons while keeping native selects', () => {
+  it('keeps the points-period select native and explains that delivery requests are unsupported', () => {
     const pointsPage = renderMyPageSection('points');
     const periodSelect = screen.getByRole('combobox', { name: '조회 기간' });
     expect(periodSelect.tagName).toBe('SELECT');
@@ -224,33 +222,28 @@ describe('MyPageScreen claim application', () => {
     pointsPage.unmount();
 
     renderMyPageSection('addresses');
+    expect(
+      screen.getByText(
+        '배송 요청사항은 서버 주소록 필드에 없어 저장하지 않습니다. 기본 배송지는 삭제할 수 없습니다.',
+      ),
+    ).toBeInTheDocument();
     const addressLabel = screen.getAllByText(address.label)[0];
     if (!addressLabel) throw new Error('배송지 이름을 찾지 못했습니다.');
     const addressRow = addressLabel.closest('li');
     if (!addressRow) throw new Error('배송지 행을 찾지 못했습니다.');
     fireEvent.click(within(addressRow).getByRole('button', { name: '수정' }));
-    const deliveryNoteSelect = screen.getByRole('combobox', { name: '배송 요청사항' });
-    expect(deliveryNoteSelect.tagName).toBe('SELECT');
-    expect(deliveryNoteSelect).toHaveClass('appearance-none', 'pr-40');
-    expect(deliveryNoteSelect.parentElement).toHaveClass('relative', 'w-full');
-    expect(deliveryNoteSelect.parentElement?.querySelector('svg[aria-hidden="true"]')).toHaveClass(
-      'right-14',
-    );
-    expect(deliveryNoteSelect).toHaveValue('');
-    expect(screen.getByRole('option', { name: '선택해 주세요' })).toHaveValue('');
-    expect(screen.getByRole('option', { name: '배송 전 연락 바랍니다' })).toHaveValue(
-      '배송 전 연락 바랍니다',
-    );
-    expect(screen.getByRole('option', { name: '문 앞에 놓아 주세요' })).toHaveValue(
-      '문 앞에 놓아 주세요',
-    );
-
-    fireEvent.change(deliveryNoteSelect, { target: { value: '문 앞에 놓아 주세요' } });
-    expect(deliveryNoteSelect).toHaveValue('문 앞에 놓아 주세요');
+    expect(screen.getByRole('dialog', { name: '배송지 수정' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: '배송 요청사항' })).not.toBeInTheDocument();
   });
 
   it('dims unselected reason cards and resets the selection when the claim type changes', () => {
-    const payableOrder = { ...order, id: 'order-paid', status: 'paid' as const };
+    const payableOrder = {
+      ...order,
+      id: 'order-paid',
+      status: 'paid' as const,
+      claimReturnEligible: false,
+      claimCancelEligible: true,
+    };
     vi.mocked(useMyPageData).mockReturnValue({
       data: { ...myPageData, orders: [order, payableOrder] },
       isPending: false,
@@ -297,29 +290,37 @@ describe('MyPageScreen claim application', () => {
     fireEvent.click(screen.getByRole('button', { name: '신청하기' }));
 
     await waitFor(() =>
-      expect(apiMocks.submitClaim).toHaveBeenCalledWith({
-        orderId: 'order-1',
-        type: 'return',
-        reason: '상품 불량·파손',
-        description: '상품이 파손되어 도착했습니다.',
-        items: [{ productId: 'product-1', quantity: 2 }],
-        returnMethod: 'direct',
-        returnAddress: {
-          recipientName: '목 회원',
-          phone: '010-0000-0000',
-          postalCode: '00000',
-          address1: '서울시',
-          address2: '마포구',
+      expect(apiMocks.submitClaim).toHaveBeenCalledWith(
+        'order-1',
+        {
+          orderId: 'order-1',
+          type: 'return',
+          reason: '상품 불량·파손',
+          description: '상품이 파손되어 도착했습니다.',
+          items: [{ productId: 'product-1', quantity: 2 }],
+          returnMethod: 'direct',
+          returnAddress: {
+            recipientName: '목 회원',
+            phone: '010-0000-0000',
+            postalCode: '00000',
+            address1: '서울시',
+            address2: '마포구',
+          },
+          attachments: [{ fileName: 'damage.jpg', mimeType: 'image/jpeg', sizeBytes: 6 }],
         },
-        attachments: [{ fileName: 'damage.jpg', mimeType: 'image/jpeg', sizeBytes: 6 }],
-      }),
+        undefined,
+      ),
     );
-    expect(apiMocks.listClaims).toHaveBeenCalledWith(member.id);
     expect(await screen.findByText(/신청번호 claim-web-001/)).toBeInTheDocument();
   });
 
   it('opens the cancel request mode for an eligible order and submits it through the buyer API', async () => {
-    const payableOrder = { ...order, status: 'paid' as const };
+    const payableOrder = {
+      ...order,
+      status: 'paid' as const,
+      claimReturnEligible: false,
+      claimCancelEligible: true,
+    };
     vi.mocked(useMyPageData).mockReturnValue({
       data: { ...myPageData, orders: [payableOrder] },
       isPending: false,
@@ -344,20 +345,22 @@ describe('MyPageScreen claim application', () => {
     fireEvent.click(screen.getByRole('button', { name: '신청하기' }));
 
     await waitFor(() =>
-      expect(apiMocks.submitClaim).toHaveBeenCalledWith({
-        orderId: payableOrder.id,
-        type: 'cancel',
-        reason: '주문 변경',
-        description: '주문을 잘못했습니다.',
-        items: [{ productId: 'product-1', quantity: 2 }],
-      }),
+      expect(apiMocks.submitClaim).toHaveBeenCalledWith(
+        payableOrder.id,
+        {
+          orderId: payableOrder.id,
+          type: 'cancel',
+          reason: '주문 변경',
+          description: '주문을 잘못했습니다.',
+          items: [{ productId: 'product-1', quantity: 2 }],
+        },
+        undefined,
+      ),
     );
-    expect(apiMocks.listClaims).toHaveBeenCalledWith(member.id);
     expect(await screen.findByText(/신청번호 claim-web-001/)).toBeInTheDocument();
   });
 
   it('locks claim resubmission when a successful server response cannot be verified', async () => {
-    apiConfigMock.mode = 'real';
     const payableOrder = { ...order, status: 'paid' as const, claimCancelEligible: true };
     vi.mocked(useMyPageData).mockReturnValue({
       data: { ...myPageData, orders: [payableOrder] },
@@ -473,7 +476,6 @@ describe('MyPageScreen claim application', () => {
   });
 
   it('discards a claim refund account verification response after account input changes', async () => {
-    apiConfigMock.mode = 'real';
     let resolveVerification: ((valid: boolean) => void) | undefined;
     apiMocks.verifyRefundAccount.mockReturnValue(
       new Promise<boolean>((resolve) => {
@@ -527,12 +529,16 @@ describe('MyPageScreen claim application', () => {
         id: `order-${status}`,
         orderNumber: `ORD-${status}`,
         status,
+        claimReturnEligible: false,
+        claimCancelEligible: true,
       })),
       ...(['shipping', 'delivered'] as const).map((status) => ({
         ...order,
         id: `order-${status}`,
         orderNumber: `ORD-${status}`,
         status,
+        claimReturnEligible: true,
+        claimCancelEligible: false,
       })),
     ];
     const shippingOrder = claimOrders.find((candidate) => candidate.status === 'shipping');
@@ -602,54 +608,7 @@ describe('MyPageScreen claim application', () => {
   });
 });
 
-describe('MyPageScreen profile reauthentication demo', () => {
-  it('개인회원 정보 수정에서 사업자 정보는 없고 기본 정보와 수신 동의는 유지합니다', () => {
-    const { rerender } = renderMyPageSection('profile');
-
-    fireEvent.change(screen.getByLabelText('비밀번호'), {
-      target: { value: 'temporary-demo-value' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '확인' }));
-    rerender(<MyPageScreen section="profile-edit" />);
-
-    expect(screen.getByRole('heading', { name: '기본 정보' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '수신 동의' })).toBeInTheDocument();
-    expect(screen.getByLabelText('이름')).toBeInTheDocument();
-    // 프로필 수정에는 휴대폰 번호 행과 변경 모달이 없습니다.
-    expect(screen.queryByLabelText('휴대폰 번호')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '변경' })).not.toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: '마케팅 정보 수신 동의' })).toBeInTheDocument();
-    expect(screen.queryByText('사업자 정보')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('회사명')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('사업자등록번호')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('담당 부서')).not.toBeInTheDocument();
-  });
-
-  it('requires a password, grants the edit route after the demo step, and clears that grant on exit', async () => {
-    const { rerender } = renderMyPageSection('profile');
-    const passwordField = screen.getByLabelText('비밀번호');
-
-    fireEvent.click(screen.getByRole('button', { name: '확인' }));
-    expect(screen.getByRole('status')).toHaveTextContent('비밀번호를 입력해 주세요.');
-
-    fireEvent.change(passwordField, { target: { value: 'temporary-demo-value' } });
-    fireEvent.click(screen.getByRole('button', { name: '확인' }));
-    expect(routerMock.push).toHaveBeenCalledWith('/mypage/profile/edit');
-    expect(passwordField).toHaveValue('');
-    expect(screen.getByText(/실제 본인 확인은 진행되지 않습니다/)).toBeInTheDocument();
-
-    rerender(<MyPageScreen section="profile-edit" />);
-    expect(screen.getByLabelText('이름')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('이름'), { target: { value: '임시 이름' } });
-    fireEvent.click(screen.getByRole('button', { name: '저장' }));
-    expect(screen.getByRole('status')).toHaveTextContent('서버에는 저장되지 않습니다.');
-
-    rerender(<MyPageScreen section="profile" />);
-    rerender(<MyPageScreen section="profile-edit" />);
-    await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/mypage/profile'));
-    expect(screen.queryByLabelText('이름')).not.toBeInTheDocument();
-  });
-
+describe('MyPageScreen profile edit route', () => {
   it('redirects direct edit-route entry to the profile screen without showing editable fields', async () => {
     renderMyPageSection('profile-edit');
 

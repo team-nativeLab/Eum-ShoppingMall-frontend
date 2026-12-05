@@ -1065,9 +1065,8 @@ export function BuyerOrdersView({
                 pendingOrderNo !== null ||
                 selectedOrder === null ||
                 unconfirmedCancelOrderNo === selectedOrder.orderNo ||
-                (true &&
-                  (cancelDetail?.orderNo !== selectedOrder.orderNo ||
-                    (cancelDetail.refundAccountRequired && !refundAccountVerified)))
+                cancelDetail?.orderNo !== selectedOrder.orderNo ||
+                (cancelDetail.refundAccountRequired && !refundAccountVerified)
               }
               onClick={() =>
                 selectedOrder &&
@@ -1096,12 +1095,10 @@ export function BuyerOrdersView({
             </p>
             <p>주문 상품: {selectedOrder.orderName}</p>
             <p>이 주문을 취소 요청하시겠습니까?</p>
-            {true &&
-            cancelDetail?.orderNo !== selectedOrder.orderNo ? (
+            {cancelDetail?.orderNo !== selectedOrder.orderNo ? (
               <p role="status">주문 취소 조건을 확인하고 있습니다.</p>
             ) : null}
-            {true &&
-            cancelDetail?.orderNo === selectedOrder.orderNo &&
+            {cancelDetail?.orderNo === selectedOrder.orderNo &&
             cancelDetail.refundAccountRequired ? (
               <section
                 className="space-y-8 rounded-8 border border-line p-12"

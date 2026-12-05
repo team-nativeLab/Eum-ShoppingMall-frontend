@@ -68,18 +68,6 @@ const realReceipt: CompletedCheckout = {
   shippingAddress,
 };
 
-const mockReceipt: CompletedCheckout = {
-  orderNumber: 'MOCK-ORDER-1',
-  productTotal: 18000,
-  discountTotal: 0,
-  shippingFee: 3000,
-  pointsUsed: 0,
-  paymentTotal: 21000,
-  paymentMethod: 'bankTransfer',
-  paymentMethodLabel: '계좌 이체',
-  shippingAddress,
-};
-
 beforeEach(() => {
   apiMocks.apiMode = 'real';
   apiMocks.receipt = realReceipt;
@@ -130,19 +118,16 @@ describe('CompletionPageView', () => {
     expect(screen.getByText('결제 예정 금액')).toBeInTheDocument();
   });
 
-  it('mock 모드에서는 기존 데모 문구와 결제 수단 행을 그대로 보여 준다', () => {
+  it('legacy mock mode also renders the real order receipt without demo payment data', () => {
     apiMocks.apiMode = 'mock';
-    apiMocks.receipt = mockReceipt;
+    apiMocks.receipt = realReceipt;
     render(<CompletionPageView />);
 
-    expect(screen.getByRole('heading', { name: '주문이 완료되었습니다' })).toBeInTheDocument();
-    expect(screen.getByText(/데모 주문 내역을 만들었습니다/)).toBeInTheDocument();
-    expect(screen.getByText('결제 수단')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '주문 내역 보기' })).toHaveAttribute(
-      'href',
-      '/mypage/orders',
-    );
-    expect(screen.queryByText('결제 기한')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '주문 접수 완료' })).toBeInTheDocument();
+    expect(screen.getByText('EUM-ORDER-1')).toBeInTheDocument();
+    expect(screen.queryByText(/데모/)).not.toBeInTheDocument();
+    expect(screen.queryByText('결제 수단')).not.toBeInTheDocument();
+    expect(screen.getByText('결제 기한')).toBeInTheDocument();
   });
 
   it('real 모드에서 주문번호 형식이 안전하지 않으면 상세 링크 대신 주문 내역 링크를 보여 준다', () => {

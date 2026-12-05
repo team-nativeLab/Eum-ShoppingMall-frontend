@@ -108,15 +108,12 @@ export function MyPageShell({
 }) {
   const router = useRouter();
   const { clearMember, member, status } = useMemberSession();
-  const visibleNavigation =
-    true
-      ? MYPAGE_NAV_GROUPS.map((group) => ({
-          ...group,
-          links: group.links.filter(
-            (link) => !['coupons', 'points', 'claims', 'claim-new'].includes(link.key),
-          ),
-        })).filter((group) => group.links.length > 0)
-      : MYPAGE_NAV_GROUPS;
+  const visibleNavigation = MYPAGE_NAV_GROUPS.map((group) => ({
+    ...group,
+    links: group.links.filter(
+      (link) => !['coupons', 'points'].includes(link.key),
+    ),
+  })).filter((group) => group.links.length > 0);
   const isLoggedIn = status === 'ready' && member !== null;
   const activeKey = SECTION_NAV_KEY[activeSection];
   const mobileNavRef = useRef<HTMLElement | null>(null);
