@@ -146,14 +146,6 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
   const [isSignup, setIsSignup] = useState(false);
   const [socialError, setSocialError] = useState('');
   const [sessionCleanupError, setSessionCleanupError] = useState('');
-  const [adminMfa, setAdminMfa] = useState<{
-    token: string;
-    setupRequired: boolean;
-    secret?: string;
-    uri?: string;
-  } | null>(null);
-  const [adminOtp, setAdminOtp] = useState('');
-  const [adminQr, setAdminQr] = useState<{ uri: string; data: string } | null>(null);
   const [isSocialSubmitting, setIsSocialSubmitting] = useState(false);
   const [socialSignup, setSocialSignup] = useState<{
     signupToken: string;
@@ -209,23 +201,6 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
   };
   const redirectPath = sanitizeRedirectPath(rawRedirect, '/');
   const recoveryRedirectQuery = `?redirect=${encodeURIComponent(redirectPath)}`;
-
-  useEffect(() => {
-    const uri = adminMfa?.uri;
-    if (!uri) return;
-    let active = true;
-    void import('qrcode')
-      .then(({ default: QRCode }) => QRCode.toDataURL(uri, { margin: 1, width: 192 }))
-      .then((value) => {
-        if (active) setAdminQr({ uri, data: value });
-      })
-      .catch(() => {
-        if (active) setAdminQr(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [adminMfa?.uri]);
 
   const handleSocialLogin = async (provider: 'google' | 'kakao') => {
     const providerName = provider === 'google' ? 'Google' : '카카오';
@@ -497,49 +472,16 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
         return;
       }
       if (loginResult.role === 'admin-mfa') {
-        if (loginResult.setupRequired && !auth.setupMfa) {
-          throw new Error('관리자 2단계 인증 설정을 시작할 수 없습니다. 다시 시도해 주세요.');
-        }
-        const setup = loginResult.setupRequired
-          ? await auth.setupMfa?.(loginResult.mfaToken)
-          : null;
-        setAdminQr(null);
-        setAdminMfa({
-          token: loginResult.mfaToken,
-          setupRequired: loginResult.setupRequired,
-          ...(setup ? { secret: setup.secret, uri: setup.otpauthUri } : {}),
-        });
         setPassword('');
+        setError(
+          '관리자 2단계 인증이 아직 요구되고 있습니다. 서버 설정을 확인한 뒤 다시 로그인해 주세요.',
+        );
         return;
       }
       setMember(loginResult.user);
       router.replace(redirectPath.startsWith('/admin') ? '/' : redirectPath);
     } catch (loginFailure: unknown) {
       setError(getLoginFailureMessage(loginFailure));
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const submitAdminOtp = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!adminMfa || !/^\d{6}$/.test(adminOtp)) {
-      setError('인증 앱의 6자리 코드를 입력해 주세요.');
-      return;
-    }
-    setIsSubmitting(true);
-    try {
-      const auth = await getUnifiedAuth();
-      if (!auth.verifyMfa) {
-        throw new Error('관리자 2단계 인증을 확인할 수 없습니다. 다시 시도해 주세요.');
-      }
-      await auth.verifyMfa(adminMfa.token, adminOtp);
-      setAdminQr(null);
-      setAdminMfa(null);
-      setAdminOtp('');
-      router.replace(redirectPath.startsWith('/admin') ? redirectPath : '/admin');
-    } catch (failure: unknown) {
-      setError(getLoginFailureMessage(failure));
     } finally {
       setIsSubmitting(false);
     }
@@ -589,63 +531,6 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
           rawRedirect={rawRedirect}
           onBackToLogin={handleBackToLogin}
         />
-      ) : adminMfa ? (
-        <form onSubmit={(event) => void submitAdminOtp(event)} className="flex flex-col gap-16">
-          <h2 className="text-h3">관리자 2단계 인증</h2>
-          {adminMfa.setupRequired ? (
-            <>
-              <p className="text-body-s text-text-2">
-                인증 앱으로 QR 코드를 스캔한 뒤 6자리 코드를 입력해 등록을 완료해 주세요.
-              </p>
-              {adminQr && adminQr.uri === adminMfa.uri ? (
-                <Image
-                  src={adminQr.data}
-                  width={192}
-                  height={192}
-                  alt="인증 앱 등록 QR 코드"
-                  className="mx-auto"
-                  unoptimized
-                />
-              ) : (
-                <p role="status">QR 코드를 준비하고 있습니다.</p>
-              )}
-              {adminMfa.secret ? (
-                <p className="text-caption break-all">
-                  수동 등록 키: <code>{adminMfa.secret}</code>
-                </p>
-              ) : null}
-            </>
-          ) : null}
-          <TextField
-            label="인증 코드"
-            name="admin-otp"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            value={adminOtp}
-            onChange={(event) => setAdminOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
-            required
-          />
-          {error ? (
-            <p role="alert" className="rounded-8 bg-danger-tint p-12 text-body-s text-danger">
-              {error}
-            </p>
-          ) : null}
-          <Button type="submit" size="l" isFullWidth disabled={isSubmitting}>
-            {isSubmitting ? '확인 중…' : '인증하고 계속'}
-          </Button>
-          <button
-            type="button"
-            className="text-body-s underline"
-            onClick={() => {
-              setAdminQr(null);
-              setAdminMfa(null);
-              setAdminOtp('');
-              setError('');
-            }}
-          >
-            로그인으로 돌아가기
-          </button>
-        </form>
       ) : (
         <div className="flex flex-col gap-32">
           <form
@@ -789,24 +674,24 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
                 aria-label="카카오로 로그인"
                 onClick={() => void handleSocialLogin('kakao')}
               >
-                <span className="relative flex w-[224px] max-w-full items-center justify-center">
-                  <svg
-                    aria-hidden="true"
-                    className="absolute top-1/2 left-0 h-32 w-32 -translate-y-1/2"
-                    viewBox="60 15 16 16"
-                    fill="none"
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="32"
-                    height="32"
-                  >
-                    <path
-                      d="M68.001 16.5225C64.4222 16.5225 61.5225 19.0037 61.5225 22.0641C61.5225 24.0312 62.7219 25.7596 64.5292 26.7423L63.9181 29.2113C63.8954 29.285 63.9132 29.364 63.9619 29.4184C63.9975 29.457 64.0461 29.478 64.0931 29.478C64.1337 29.478 64.1742 29.464 64.2082 29.4341L66.834 27.5144C67.2117 27.5723 67.6007 27.6039 67.9994 27.6039C71.5767 27.6039 74.478 25.1226 74.478 22.0623C74.478 19.002 71.5783 16.5225 68.001 16.5225Z"
-                      fill="#191919"
-                    />
-                  </svg>
-                  <span className="w-full text-center">
-                    {isSocialSubmitting ? '카카오 로그인 중…' : '카카오 로그인'}
+                <span className="grid w-[224px] max-w-full grid-cols-[40px_1fr] items-center gap-12 text-left">
+                  <span className="flex h-40 w-40 items-center justify-center">
+                    <svg
+                      aria-hidden="true"
+                      className="h-24 w-24"
+                      viewBox="60 15 16 16"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                      width="24"
+                      height="24"
+                    >
+                      <path
+                        d="M68.001 16.5225C64.4222 16.5225 61.5225 19.0037 61.5225 22.0641C61.5225 24.0312 62.7219 25.7596 64.5292 26.7423L63.9181 29.2113C63.8954 29.285 63.9132 29.364 63.9619 29.4184C63.9975 29.457 64.0461 29.478 64.0931 29.478C64.1337 29.478 64.1742 29.464 64.2082 29.4341L66.834 27.5144C67.2117 27.5723 67.6007 27.6039 67.9994 27.6039C71.5767 27.6039 74.478 25.1226 74.478 22.0623C74.478 19.002 71.5783 16.5225 68.001 16.5225Z"
+                        fill="#191919"
+                      />
+                    </svg>
                   </span>
+                  <span>{isSocialSubmitting ? '카카오 로그인 중…' : '카카오 로그인'}</span>
                 </span>
               </button>
             </div>

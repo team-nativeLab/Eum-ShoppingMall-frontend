@@ -6,7 +6,8 @@ import type { Claim, Order } from '@eum/api/types';
 import { Badge } from '@eum/ui/components/Badge';
 import { Button } from '@eum/ui/components/Button';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useMemberSession } from '@/features/auth/member-session';
 import { getShopApi } from '@/lib/shop-api';
@@ -62,12 +63,29 @@ function ClaimDetailContent({
   data,
   onRetryOrder,
   isRetrying,
+  onWithdraw,
+  onSubmitInvoice,
+  isWithdrawing,
+  isSubmittingInvoice,
+  mutationError,
 }: {
   data: ClaimDetailData;
   onRetryOrder: () => void;
   isRetrying: boolean;
+  onWithdraw: () => void;
+  onSubmitInvoice: (input: { courier: string; trackingNumber: string }) => void;
+  isWithdrawing: boolean;
+  isSubmittingInvoice: boolean;
+  mutationError: string;
 }) {
   const { claim } = data;
+  const [courier, setCourier] = useState('');
+  const [trackingNumber, setTrackingNumber] = useState('');
+  function submitInvoice(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!courier.trim() || !trackingNumber.trim() || isSubmittingInvoice) return;
+    onSubmitInvoice({ courier: courier.trim(), trackingNumber: trackingNumber.trim() });
+  }
   const orderFailureKind = data.orderResult.status === 'error' ? data.orderResult.kind : undefined;
   const orderLookupFailed = orderFailureKind !== undefined;
   const canRetryOrder = orderFailureKind === 'temporary';
@@ -312,11 +330,58 @@ function ClaimDetailContent({
               교환 배송은 상품별 정책에 따라 안내됩니다.
             </p>
           ) : null}
+          {claim.returnMethod === 'direct' && ['requested', 'processing'].includes(claim.status) ? (
+            <form
+              onSubmit={submitInvoice}
+              className="mt-16 grid gap-12 border-t border-line pt-16 sm:grid-cols-2"
+            >
+              <label className="text-body-s">
+                택배사
+                <input
+                  required
+                  maxLength={50}
+                  value={courier}
+                  onChange={(event) => setCourier(event.target.value)}
+                  className="mt-8 min-h-44 w-full rounded-8 border border-line-strong px-12 focus-ring"
+                />
+              </label>
+              <label className="text-body-s">
+                송장번호
+                <input
+                  required
+                  maxLength={100}
+                  value={trackingNumber}
+                  onChange={(event) => setTrackingNumber(event.target.value)}
+                  className="mt-8 min-h-44 w-full rounded-8 border border-line-strong px-12 focus-ring"
+                />
+              </label>
+              <div className="sm:col-span-2 sm:justify-self-end">
+                <Button
+                  type="submit"
+                  disabled={isSubmittingInvoice || !courier.trim() || !trackingNumber.trim()}
+                >
+                  {isSubmittingInvoice ? '등록 중…' : '송장 등록'}
+                </Button>
+              </div>
+            </form>
+          ) : null}
         </section>
       ) : null}
       <NoticeInline className="mt-20">
         신청 상태는 서버 응답입니다. 회수와 환불 결과는 별도 처리 상태를 확인해 주세요.
       </NoticeInline>
+      {mutationError ? (
+        <NoticeInline tone="danger" role="alert" className="mt-16">
+          {mutationError}
+        </NoticeInline>
+      ) : null}
+      {claim.status === 'requested' ? (
+        <div className="mt-16">
+          <Button variant="danger" disabled={isWithdrawing} onClick={onWithdraw}>
+            {isWithdrawing ? '철회 중…' : '신청 철회'}
+          </Button>
+        </div>
+      ) : null}
       <div className="mt-24 flex flex-col items-start gap-12 sm:flex-row sm:items-center">
         <Link
           href="/mypage/claims"
@@ -351,6 +416,32 @@ function ClaimStatusBadge({ claim }: { claim: Claim }) {
 
 export function ClaimDetailPage({ claimId }: { claimId: string }) {
   const { member, status: memberStatus, refreshMember } = useMemberSession();
+  const queryClient = useQueryClient();
+  const withdrawLock = useRef(false);
+  const invoiceLock = useRef(false);
+  const claimWithdraw = useMutation({
+    mutationFn: async () => (await getShopApi()).claims.withdrawBuyer(claimId),
+    onSuccess: async () =>
+      queryClient.invalidateQueries({
+        queryKey: [
+          ...queryKeys.myPage.byMember(member?.id ?? 'anonymous'),
+          'claim-detail',
+          claimId,
+        ],
+      }),
+  });
+  const invoiceSubmit = useMutation({
+    mutationFn: async (input: { courier: string; trackingNumber: string }) =>
+      (await getShopApi()).claims.submitReturnInvoice(claimId, input),
+    onSuccess: async () =>
+      queryClient.invalidateQueries({
+        queryKey: [
+          ...queryKeys.myPage.byMember(member?.id ?? 'anonymous'),
+          'claim-detail',
+          claimId,
+        ],
+      }),
+  });
   const detailQuery = useQuery({
     queryKey: [...queryKeys.myPage.byMember(member?.id ?? 'anonymous'), 'claim-detail', claimId],
     enabled: Boolean(member?.id && claimId),
@@ -465,6 +556,43 @@ export function ClaimDetailPage({ claimId }: { claimId: string }) {
           data={detailQuery.data}
           onRetryOrder={() => void detailQuery.refetch()}
           isRetrying={detailQuery.isFetching}
+          onWithdraw={() => {
+            if (
+              withdrawLock.current ||
+              !window.confirm(
+                '접수된 신청을 철회하시겠습니까? 철회 후에는 같은 주문에 다시 신청할 수 있습니다.',
+              )
+            )
+              return;
+            withdrawLock.current = true;
+            claimWithdraw.mutate(undefined, {
+              onSettled: () => {
+                withdrawLock.current = false;
+              },
+            });
+          }}
+          onSubmitInvoice={(input) => {
+            if (
+              invoiceLock.current ||
+              !window.confirm('입력한 택배사와 송장번호를 등록하시겠습니까?')
+            )
+              return;
+            invoiceLock.current = true;
+            invoiceSubmit.mutate(input, {
+              onSettled: () => {
+                invoiceLock.current = false;
+              },
+            });
+          }}
+          isWithdrawing={claimWithdraw.isPending}
+          isSubmittingInvoice={invoiceSubmit.isPending}
+          mutationError={
+            claimWithdraw.isError
+              ? '신청을 철회하지 못했습니다. 최신 상태를 다시 확인해 주세요.'
+              : invoiceSubmit.isError
+                ? '송장 정보를 등록하지 못했습니다. 입력 내용을 확인해 주세요.'
+                : ''
+          }
         />
       ) : null}
     </MyPageShell>

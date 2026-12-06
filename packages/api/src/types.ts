@@ -478,8 +478,24 @@ export type AdminHeroSlide = Omit<HeroSlide, 'description' | 'tagline' | 'second
   tagline?: string[];
   secondaryCta?: HomeLink | null;
 };
-export type AdminPromoBanner = Omit<PromoBanner, 'description'> & { description?: string };
-export type AdminServiceBenefit = Omit<ServiceBenefit, 'description'> & { description?: string };
+export type AdminPromoBanner = Omit<PromoBanner, 'description'> & {
+  description?: string;
+};
+export interface AdminBanner {
+  id: string;
+  imageUrl: string;
+  linkUrl: string | null;
+  sortOrder: number;
+  visible: boolean;
+}
+export type AdminBannerCreateInput = Pick<AdminBanner, 'imageUrl'> &
+  Partial<Pick<AdminBanner, 'sortOrder' | 'visible'>> & { linkUrl?: string };
+export type AdminBannerUpdateInput = Partial<
+  Pick<AdminBanner, 'imageUrl' | 'sortOrder' | 'visible'>
+> & { linkUrl?: string };
+export type AdminServiceBenefit = Omit<ServiceBenefit, 'description'> & {
+  description?: string;
+};
 
 /** 푸터에 표시하는 사업자·고객센터 정보 */
 export interface CompanyInfo {
@@ -1036,16 +1052,29 @@ export interface ClaimSubmitInput {
   type: ClaimType;
   reason: string;
   description: string;
-  items: { productId: string; quantity: number; skuId?: string | null; orderItemId?: string }[];
+  items: {
+    productId: string;
+    quantity: number;
+    skuId?: string | null;
+    orderItemId?: string;
+  }[];
   returnMethod?: ClaimReturnMethod;
   returnAddress?: ClaimReturnAddress;
   attachments?: ClaimAttachmentMetadata[];
 }
 
 export interface AdminClaim extends Omit<Claim, 'status'> {
-  status: ClaimStatus;
+  status: BuyerClaimStatus;
   adminMemo: string;
-  statusHistory: { status: ClaimStatus; occurredAt: string; note: string }[];
+  returnCourier?: string | null;
+  returnTrackingNumber?: string | null;
+  exchangeCourier?: string | null;
+  exchangeTrackingNumber?: string | null;
+  statusHistory: {
+    status: BuyerClaimStatus;
+    occurredAt: string;
+    note: string;
+  }[];
 }
 
 /** Swagger AdminClaimResponse wire enum. */
@@ -1115,6 +1144,18 @@ export interface AdminClaimResponse {
   statusHistory?: AdminClaimResponseStatusHistory[] | null;
 }
 
+export interface AdminClaimRefundPreview {
+  refundAmount: number;
+  refundPoints: number;
+  pointsShare: number;
+  couponDiscountShare: number;
+  returnShippingFee: number;
+  shippingFeeRefund: number;
+  couponRestored: boolean;
+  refundAccountRequired: boolean;
+  refundAccountSaved: boolean;
+}
+
 /** Swagger AdminClaimUpdateRequest wire DTO; not the internal Admin UI mutation model. */
 export type AdminClaimUpdateRequestStatus = 'PROCESSING' | 'REJECTED';
 
@@ -1164,7 +1205,7 @@ export interface AdminCoupon {
   code: string;
   benefitType: 'rate' | 'amount';
   benefitValue: number;
-  maxDiscountAmount: number;
+  maxDiscountAmount: number | null;
   minimumOrderAmount: number;
   target: 'all' | 'business' | 'personal';
   issueMethod: 'automatic' | 'download' | 'code';
@@ -1178,7 +1219,7 @@ export interface AdminCoupon {
   issuedCount: number;
   usedCount: number;
   status: AdminCouponStatus;
-  notice: string;
+  notice: string | null;
 }
 
 /** 적립금 내역 한 줄 */
@@ -1192,9 +1233,11 @@ export interface Point {
 }
 
 /** 운영에서 조정한 적립금 원장 행. 회원 식별자는 관리자 전용 응답에만 포함됩니다. */
-export interface AdminPoint extends Point {
+export interface AdminPoint extends Omit<Point, 'description'> {
   memberId: string;
   reason: string;
+  orderId?: string | null;
+  description: string | null;
 }
 
 /** 일반 회원 */
@@ -1244,7 +1287,12 @@ export interface Notice {
   /** Figma 상세 샘플의 본문 이미지 영역. 이미지가 아직 없으면 자리표시자를 표시합니다. */
   bodyImage?: { src: string | null; alt: string };
   /** Figma 상세 샘플의 첨부 행. URL이 없으면 파일 정보만 표시합니다. */
-  attachments?: { id: string; fileName: string; sizeBytes: number; downloadUrl?: string }[];
+  attachments?: {
+    id: string;
+    fileName: string;
+    sizeBytes: number;
+    downloadUrl?: string;
+  }[];
 }
 
 export interface AdminNotice extends Omit<Notice, 'publishedAt'> {

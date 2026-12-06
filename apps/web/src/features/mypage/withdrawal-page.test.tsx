@@ -1,9 +1,13 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { acceptedOrderNoticeStorageKey } from '@/features/checkout/accepted-order-notice';
 import { orderRetryStorageKey } from '@/features/checkout/order-idempotency-storage';
+import { getMemberAuth } from '@/lib/member-auth';
 import { WithdrawalPage } from './withdrawal-page';
+
+const authMock = vi.hoisted(() => ({ checkWithdrawal: vi.fn(), withdraw: vi.fn() }));
 
 const sessionMock = vi.hoisted(() => ({
   member: { id: 'member-a' } as { id: string } | null,
@@ -14,10 +18,20 @@ const sessionMock = vi.hoisted(() => ({
 const routerMock = vi.hoisted(() => ({ replace: vi.fn() }));
 
 vi.mock('@/features/auth/member-session', () => ({ useMemberSession: () => sessionMock }));
+vi.mock('@/lib/member-auth', () => ({ getMemberAuth: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => routerMock }));
 vi.mock('./mypage-shell', () => ({
   MyPageShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
 }));
+
+function renderWithdrawalPage() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <WithdrawalPage />
+    </QueryClientProvider>,
+  );
+}
 
 beforeEach(() => {
   sessionMock.member = { id: 'member-a' };
@@ -25,12 +39,19 @@ beforeEach(() => {
   sessionMock.clearMember.mockReset().mockResolvedValue(undefined);
   sessionMock.refreshMember.mockReset();
   routerMock.replace.mockReset();
+  authMock.checkWithdrawal.mockReset().mockResolvedValue({
+    withdrawable: true,
+    activeOrderCount: 0,
+    passwordRequired: false,
+  });
+  authMock.withdraw.mockReset();
+  vi.mocked(getMemberAuth).mockResolvedValue(authMock as never);
 });
 
 describe('회원 탈퇴 화면', () => {
   it('세션이 없으면 신청 폼 대신 로그인 경로를 안내합니다', () => {
     sessionMock.member = null;
-    render(<WithdrawalPage />);
+    renderWithdrawalPage();
 
     expect(screen.getByText('로그인 후 회원 탈퇴 안내를 확인할 수 있습니다.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '로그인' })).toHaveAttribute(
@@ -40,22 +61,21 @@ describe('회원 탈퇴 화면', () => {
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
   });
 
-  it('탈퇴 API 미지원 상태에서는 사유만 확인하고 세션을 유지합니다', async () => {
+  it('탈퇴 가능 여부를 서버에서 확인한 뒤 최종 안내로 이동하고 세션을 유지합니다', async () => {
     const user = userEvent.setup();
-    render(<WithdrawalPage />);
+    renderWithdrawalPage();
 
     await user.click(screen.getByRole('radio', { name: '서비스 이용이 불편함' }));
     await user.click(screen.getByRole('button', { name: '다음' }));
-    expect(
-      screen.getByText(/계정 탈퇴 기능은 현재 서버에서 제공하지 않습니다/),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '탈퇴 기능 준비 중' })).toBeDisabled();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '탈퇴 안내를 확인해 주세요.' })).toBeInTheDocument();
+    expect(authMock.checkWithdrawal).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: '회원 탈퇴' })).toBeEnabled();
+    expect(authMock.withdraw).not.toHaveBeenCalled();
     expect(sessionMock.clearMember).not.toHaveBeenCalled();
     expect(routerMock.replace).not.toHaveBeenCalled();
   });
 
-  it('탈퇴 API 미지원 상태에서 주문 표식과 주문 알림을 유지합니다', async () => {
+  it('최종 탈퇴 전까지 주문 표식과 주문 알림을 유지합니다', async () => {
     const user = userEvent.setup();
     const attemptedAt = '2026-12-01T10:00:00.000Z';
     const unknownRecord = { memberId: 'member-a', state: 'unknown', attemptedAt, inFlight: false };
@@ -69,11 +89,12 @@ describe('회원 탈퇴 화면', () => {
         createdAt: attemptedAt,
       }),
     );
-    render(<WithdrawalPage />);
+    renderWithdrawalPage();
 
     await user.click(screen.getByRole('radio', { name: '서비스 이용이 불편함' }));
     await user.click(screen.getByRole('button', { name: '다음' }));
-    expect(screen.getByRole('button', { name: '탈퇴 기능 준비 중' })).toBeDisabled();
+    expect(await screen.findByRole('heading', { name: '탈퇴 안내를 확인해 주세요.' })).toBeInTheDocument();
+    expect(authMock.withdraw).not.toHaveBeenCalled();
     expect(
       JSON.parse(window.localStorage.getItem(orderRetryStorageKey('member-a')) ?? 'null'),
     ).toEqual(unknownRecord);
@@ -87,7 +108,7 @@ describe('회원 탈퇴 화면', () => {
   it('회원 조회 실패에서는 다시 시도를 제공합니다', () => {
     sessionMock.status = 'error';
     sessionMock.member = null;
-    render(<WithdrawalPage />);
+    renderWithdrawalPage();
 
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     expect(sessionMock.refreshMember).toHaveBeenCalledOnce();

@@ -10,6 +10,7 @@ import type { ApiConfig } from './config';
 import { ApiError } from './errors';
 import { createApiClient } from './http-client';
 import type { AdminUser, BuyerSessionMember } from './types';
+import type { WithdrawalCheck } from './shop-api';
 
 export const HOME_SERVICE_BENEFITS_STORAGE_KEY = 'eum.mock.home.service-benefits.v1';
 
@@ -178,6 +179,11 @@ export interface AdminAuthRequestOptions {
 
 /** 이메일 중복 확인과 회원가입을 포함한 일반 회원 인증 클라이언트. */
 export interface MemberAuthClientWithSignup extends MemberAuthClient {
+  checkWithdrawal?(options?: MemberAuthRequestOptions): Promise<WithdrawalCheck>;
+  withdraw?(
+    input: { reason?: string; reasonDetail?: string; password?: string },
+    options?: MemberAuthRequestOptions,
+  ): Promise<void>;
   isEmailAvailable(email: string): Promise<boolean>;
   /** 실연결은 가입 뒤 같은 계정으로 자동 로그인하고 /me 결과를 돌려줍니다. 목은 목 회원을 돌려줍니다. */
   signup(input: MemberSignupInput): Promise<MemberSignupResult>;
@@ -931,6 +937,54 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
       })();
     },
     getCurrentUser,
+    checkWithdrawal: async (options) =>
+      withAuthorization(async (authorization) => {
+        const value = await client.request('/api/v1/me/withdrawal-check', {
+          headers: { Authorization: authorization },
+          credentials: 'omit',
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
+        if (typeof value !== 'object' || value === null || Array.isArray(value))
+          throw new ApiError('INVALID_RESPONSE', '탈퇴 가능 여부 응답 형식이 올바르지 않습니다.');
+        const record = value as Record<string, unknown>;
+        if (
+          typeof record.withdrawable !== 'boolean' ||
+          typeof record.passwordRequired !== 'boolean' ||
+          !Number.isSafeInteger(record.activeOrderCount) ||
+          Number(record.activeOrderCount) < 0
+        )
+          throw new ApiError('INVALID_RESPONSE', '탈퇴 가능 여부 응답 형식이 올바르지 않습니다.');
+        return {
+          withdrawable: record.withdrawable,
+          activeOrderCount: Number(record.activeOrderCount),
+          passwordRequired: record.passwordRequired,
+        };
+      }, options),
+    withdraw: async (input, options) => {
+      if (
+        (input.reason !== undefined && input.reason.length > 50) ||
+        (input.reasonDetail !== undefined && input.reasonDetail.length > 500) ||
+        (input.password !== undefined && input.password.length > 64)
+      )
+        throw new ApiError('VALIDATION', '탈퇴 입력 길이를 확인해 주세요.');
+      const body: Record<string, string> = {};
+      if (input.reason !== undefined) body.reason = input.reason;
+      if (input.reasonDetail !== undefined) body.reasonDetail = input.reasonDetail;
+      if (input.password !== undefined) body.password = input.password;
+      await withAuthorization(async (authorization) => {
+        await client.request('/api/v1/me', {
+          method: 'DELETE',
+          headers: { Authorization: authorization },
+          json: body,
+          credentials: 'omit',
+          signal: options?.signal,
+          requireEnvelope: true,
+          allowVoidEnvelope: true,
+        });
+      }, options);
+      clearLocalSession();
+    },
     getAuthorizationHeader,
     getAccessTokenSnapshot: () => accessToken,
     getMemberForAccessToken: async (token) => {
