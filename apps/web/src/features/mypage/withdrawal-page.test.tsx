@@ -67,7 +67,9 @@ describe('회원 탈퇴 화면', () => {
 
     await user.click(screen.getByRole('radio', { name: '서비스 이용이 불편함' }));
     await user.click(screen.getByRole('button', { name: '다음' }));
-    expect(await screen.findByRole('heading', { name: '탈퇴 안내를 확인해 주세요.' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: '탈퇴 안내를 확인해 주세요.' }),
+    ).toBeInTheDocument();
     expect(authMock.checkWithdrawal).toHaveBeenCalledOnce();
     expect(screen.getByRole('button', { name: '회원 탈퇴' })).toBeEnabled();
     expect(authMock.withdraw).not.toHaveBeenCalled();
@@ -93,7 +95,9 @@ describe('회원 탈퇴 화면', () => {
 
     await user.click(screen.getByRole('radio', { name: '서비스 이용이 불편함' }));
     await user.click(screen.getByRole('button', { name: '다음' }));
-    expect(await screen.findByRole('heading', { name: '탈퇴 안내를 확인해 주세요.' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: '탈퇴 안내를 확인해 주세요.' }),
+    ).toBeInTheDocument();
     expect(authMock.withdraw).not.toHaveBeenCalled();
     expect(
       JSON.parse(window.localStorage.getItem(orderRetryStorageKey('member-a')) ?? 'null'),
