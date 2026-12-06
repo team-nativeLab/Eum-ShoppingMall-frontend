@@ -1,8 +1,11 @@
 import { ApiError } from '@eum/api/errors';
 import type { Product, ProductReview, ProductReviewSummary } from '@eum/api/types';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { AnchorHTMLAttributes } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getMemberAuth } from '@/lib/member-auth';
+import { MemberSessionProvider } from '@/features/auth/member-session';
 import { ProductReviewsPage } from './product-reviews-page';
 
 const reviewMocks = vi.hoisted(() => ({
@@ -19,6 +22,7 @@ vi.mock('./use-product-review-summary-query', () => ({
 vi.mock('./use-product-reviews-query', () => ({
   useProductReviewsQuery: reviewMocks.useReviewsQuery,
 }));
+vi.mock('@/lib/member-auth', () => ({ getMemberAuth: vi.fn() }));
 vi.mock('next/link', () => ({
   default: ({
     children,
@@ -63,8 +67,23 @@ const summary: ProductReviewSummary = {
 };
 const reviews: ProductReview[] = [];
 
+function renderReviewsPage() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemberSessionProvider>
+        <ProductReviewsPage productId={product.id} />
+      </MemberSessionProvider>
+    </QueryClientProvider>,
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getMemberAuth).mockResolvedValue({
+    getCurrentUser: vi.fn().mockResolvedValue(null),
+    logout: vi.fn().mockResolvedValue(undefined),
+  } as never);
   reviewMocks.useProductQuery.mockReturnValue({ data: product, isPending: false, isError: false });
   reviewMocks.useSummaryQuery.mockReturnValue({
     data: summary,
@@ -84,7 +103,7 @@ beforeEach(() => {
 
 describe('전체 상품 리뷰 화면', () => {
   it('사진 미디어 계약이 없는 동안 포토 리뷰 필터를 비활성화하고 안내합니다', () => {
-    render(<ProductReviewsPage productId={product.id} />);
+    renderReviewsPage();
 
     const photoFilter = screen.getByRole('button', { name: '포토 리뷰' });
     expect(photoFilter).toBeDisabled();
@@ -102,7 +121,7 @@ describe('전체 상품 리뷰 화면', () => {
       error: new ApiError('NETWORK', 'temporary failure'),
       refetch: reviewMocks.refetchSummary,
     });
-    render(<ProductReviewsPage productId={product.id} />);
+    renderReviewsPage();
 
     expect(screen.getByRole('alert')).toHaveTextContent('리뷰 요약을 불러오지 못했습니다.');
     expect(screen.queryByRole('region', { name: '리뷰 통계' })).not.toBeInTheDocument();
@@ -120,7 +139,7 @@ describe('전체 상품 리뷰 화면', () => {
       error: new ApiError('NOT_IMPLEMENTED', 'not connected'),
       refetch: reviewMocks.refetchSummary,
     });
-    render(<ProductReviewsPage productId={product.id} />);
+    renderReviewsPage();
 
     expect(screen.getByRole('alert')).toHaveTextContent('전체 리뷰 요약은 준비 중입니다.');
     expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();

@@ -18,18 +18,20 @@ import { Button } from '@eum/ui/components/Button';
 import { EmptyState } from '@eum/ui/components/EmptyState';
 import { Icon, type IconSize } from '@eum/ui/components/Icon';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
+import { Modal } from '@eum/ui/components/Modal';
 import { QuantityStepper } from '@eum/ui/components/QuantityStepper';
 import { SelectField } from '@eum/ui/components/TextField';
 import { cx } from '@eum/ui/lib/cx';
 import { Heart, PackageOpen, SearchX, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState, type UIEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type UIEvent } from 'react';
 import { PageContainer } from '@/components/page-container';
 import { useCartActions, useCartStatus } from '@/features/cart/cart-context';
 import { useMemberSession } from '@/features/auth/member-session';
 import { useCheckout } from '@/features/checkout/checkout-context';
 import { getMemberAuth } from '@/lib/member-auth';
+import { getShopApi } from '@/lib/shop-api';
 import { buildProductInquiryHref } from '@/features/company-pages/product-inquiry-link';
 import {
   DESKTOP_QUERY,
@@ -68,7 +70,6 @@ const API_CART_NOTICE = '장바구니 연동은 준비 중입니다.';
 const API_CHECKOUT_NOTICE = '주문 기능은 준비 중입니다.';
 const API_PURCHASE_NOTICE = '상품별 구매 안내는 준비 중입니다.';
 const API_SHIPPING_NOTICE = '상품별 배송·교환·반품 안내는 준비 중입니다.';
-const API_QUESTIONS_NOTICE = '상품 문의 기능은 준비 중입니다.';
 /** 상세 탭 순서(스크롤 위치에 따라 현재 탭을 고를 때도 이 순서를 씁니다) */
 const DETAIL_TAB_IDS = ['description', 'shipping', 'reviews', 'questions'] as const;
 
@@ -170,7 +171,14 @@ function ApiProductDetailContent({
   const { wishlistIds, toggleWishlist } = useLocalCollections();
   const [actionNotice, setActionNotice] = useState('');
   const [shippingNotice, setShippingNotice] = useState('');
-  const [questionsNotice, setQuestionsNotice] = useState('');
+  const [isQuestionModalOpen, setIsQuestionModalOpen] = useState(false);
+  const [questionTitle, setQuestionTitle] = useState('');
+  const [questionContent, setQuestionContent] = useState('');
+  const [questionPrivate, setQuestionPrivate] = useState(false);
+  const [questionSubmitting, setQuestionSubmitting] = useState(false);
+  const [questionError, setQuestionError] = useState('');
+  const questionSubmitLock = useRef(false);
+  const { member } = useMemberSession();
   const questionsQuery = useProductQuestionsQuery(product.id);
   const [activeTab, setActiveTab] = useActiveDetailTab(
     useMediaQuery(DESKTOP_QUERY) ? DESKTOP_STICKY_OFFSET_PX : MOBILE_STICKY_OFFSET_PX,
@@ -196,6 +204,32 @@ function ApiProductDetailContent({
       .getElementById('product-tab-' + tabId)
       ?.scrollIntoView({ behavior: getScrollBehavior(prefersReducedMotion), block: 'start' });
   };
+
+  async function submitProductQuestion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!member || questionSubmitLock.current) return;
+    questionSubmitLock.current = true;
+    setQuestionSubmitting(true);
+    setQuestionError('');
+    try {
+      const api = await getShopApi();
+      await api.products.createQuestion(product.id, {
+        title: questionTitle.trim(),
+        content: questionContent.trim(),
+        isPrivate: questionPrivate,
+      });
+      setIsQuestionModalOpen(false);
+      setQuestionTitle('');
+      setQuestionContent('');
+      setQuestionPrivate(false);
+      await questionsQuery.refetch();
+    } catch {
+      setQuestionError('상품 문의를 등록하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.');
+    } finally {
+      questionSubmitLock.current = false;
+      setQuestionSubmitting(false);
+    }
+  }
 
   return (
     <>
@@ -463,13 +497,26 @@ function ApiProductDetailContent({
               <h2 id="questions-heading" className="text-h3">
                 상품 문의
               </h2>
-              <Button
-                variant="secondary"
-                size="s"
-                onClick={() => setQuestionsNotice(API_QUESTIONS_NOTICE)}
-              >
-                문의 기능 확인
-              </Button>
+              {questionsQuery.sessionStatus === 'ready' && !member ? (
+                <Link
+                  href={`/login?redirect=${encodeURIComponent(`/products/${product.id}`)}`}
+                  className="inline-flex min-h-40 items-center rounded-8 border border-line-strong px-12 text-label-s focus-ring"
+                >
+                  로그인 후 문의하기
+                </Link>
+              ) : (
+                <Button
+                  variant="secondary"
+                  size="s"
+                  disabled={questionsQuery.sessionStatus !== 'ready'}
+                  onClick={() => {
+                    setQuestionError('');
+                    setIsQuestionModalOpen(true);
+                  }}
+                >
+                  문의 작성
+                </Button>
+              )}
             </div>
             {questionsQuery.sessionStatus === 'loading' ? (
               <p role="status" className="mt-16 text-body-s text-text-3">
@@ -544,9 +591,7 @@ function ApiProductDetailContent({
               aria-live="polite"
               aria-atomic="true"
               className="mt-8 text-body-s text-text-2"
-            >
-              {questionsNotice}
-            </p>
+            ></p>
           </section>
         </div>
 
@@ -559,6 +604,76 @@ function ApiProductDetailContent({
           className="mt-80 lg:mt-120"
         />
       </PageContainer>
+
+      <Modal
+        isOpen={isQuestionModalOpen}
+        onClose={() => {
+          if (!questionSubmitting) setIsQuestionModalOpen(false);
+        }}
+        title="상품 문의 작성"
+        description="주문이나 상품에 관한 문의를 작성해 주세요."
+        showCloseButton
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              disabled={questionSubmitting}
+              onClick={() => setIsQuestionModalOpen(false)}
+            >
+              취소
+            </Button>
+            <Button
+              type="submit"
+              form="product-question-form"
+              disabled={questionSubmitting || !questionTitle.trim() || !questionContent.trim()}
+            >
+              {questionSubmitting ? '등록 중…' : '문의 등록'}
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="product-question-form"
+          onSubmit={(event) => void submitProductQuestion(event)}
+          className="mt-20 space-y-16"
+        >
+          <label className="block text-body-s">
+            제목
+            <input
+              required
+              maxLength={100}
+              value={questionTitle}
+              onChange={(event) => setQuestionTitle(event.target.value)}
+              className="mt-8 min-h-44 w-full rounded-8 border border-line-strong px-12 focus-ring"
+            />
+          </label>
+          <label className="block text-body-s">
+            내용
+            <textarea
+              required
+              maxLength={2000}
+              rows={6}
+              value={questionContent}
+              onChange={(event) => setQuestionContent(event.target.value)}
+              className="mt-8 w-full rounded-8 border border-line-strong p-12 focus-ring"
+            />
+          </label>
+          <label className="flex items-center gap-8 text-body-s">
+            <input
+              type="checkbox"
+              checked={questionPrivate}
+              onChange={(event) => setQuestionPrivate(event.target.checked)}
+              className="size-16 accent-text-1"
+            />
+            비밀 문의로 등록
+          </label>
+          {questionError ? (
+            <p role="alert" className="text-body-s text-danger">
+              {questionError}
+            </p>
+          ) : null}
+        </form>
+      </Modal>
 
       <div className="sticky bottom-0 z-30 bg-bg lg:hidden">
         {priceDisplay.isPriceVisible ? (

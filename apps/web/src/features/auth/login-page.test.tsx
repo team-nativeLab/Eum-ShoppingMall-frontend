@@ -266,7 +266,7 @@ describe('W-09 login form validation', () => {
     expect(authMock.socialLogin).not.toHaveBeenCalled();
   });
 
-  it('centers the Kakao label and uses a 32px icon', () => {
+  it('uses a compact Kakao icon in the aligned social-login icon slot', () => {
     renderLoginPage();
 
     const kakaoButton = screen.getByRole('button', { name: '카카오로 로그인' });
@@ -274,11 +274,11 @@ describe('W-09 login form validation', () => {
     const kakaoLabel = kakaoButton.querySelector('span span');
     const kakaoContent = kakaoButton.querySelector('span');
 
-    expect(kakaoIcon).toHaveAttribute('width', '32');
-    expect(kakaoIcon).toHaveAttribute('height', '32');
-    expect(kakaoIcon).toHaveClass('absolute', 'left-0');
-    expect(kakaoLabel).toHaveClass('w-full', 'text-center');
-    expect(kakaoContent).toHaveClass('relative', 'w-[224px]', 'justify-center');
+    expect(kakaoIcon).toHaveAttribute('width', '24');
+    expect(kakaoIcon).toHaveAttribute('height', '24');
+    expect(kakaoIcon?.parentElement).toHaveClass('flex', 'h-40', 'w-40', 'items-center');
+    expect(kakaoLabel).not.toHaveClass('w-full', 'text-center');
+    expect(kakaoContent).toHaveClass('grid', 'w-[224px]', 'grid-cols-[40px_1fr]', 'items-center');
   });
 
   it.each([false, true])(
@@ -326,24 +326,26 @@ describe('W-09 login form validation', () => {
     expect(screen.getByTestId('member-session')).toHaveTextContent('로그아웃');
   });
 
-  it('routes an admin MFA response through verification before entering admin', async () => {
+  it('fails closed when the server still requires admin MFA', async () => {
     unifiedAuthMock.login.mockResolvedValueOnce({
       role: 'admin-mfa',
       mfaToken: 'one-time-admin-mfa-token',
       setupRequired: false,
     });
     const user = userEvent.setup();
-    renderLoginPage('/admin/settings');
+    renderLoginPage('/admin/settings', true);
     await user.type(screen.getByRole('textbox', { name: '이메일' }), 'admin@example.com');
     await user.type(screen.getByLabelText('비밀번호'), 'password123');
     await user.click(screen.getByRole('button', { name: '로그인' }));
-    await user.type(await screen.findByLabelText('인증 코드'), '123456');
-    await user.click(screen.getByRole('button', { name: '인증하고 계속' }));
 
-    await waitFor(() =>
-      expect(unifiedAuthMock.verifyMfa).toHaveBeenCalledWith('one-time-admin-mfa-token', '123456'),
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '관리자 2단계 인증이 아직 요구되고 있습니다.',
     );
-    expect(routerMock.replace).toHaveBeenLastCalledWith('/admin/settings');
+    expect(screen.queryByLabelText('인증 코드')).not.toBeInTheDocument();
+    expect(unifiedAuthMock.setupMfa).not.toHaveBeenCalled();
+    expect(unifiedAuthMock.verifyMfa).not.toHaveBeenCalled();
+    expect(routerMock.replace).not.toHaveBeenCalled();
+    expect(screen.getByTestId('member-session')).toHaveTextContent('로그아웃');
   });
 
   it('allows OAuth when provider security is ready even if shop APIs use mock mode', () => {

@@ -40,8 +40,8 @@ const SUBMIT_TERMS_MESSAGE = '이용약관과 개인정보 수집·이용에 동
 const VERIFICATION_CODE_LENGTH = 6;
 // 실연결 재발송 대기는 서버 Retry-After가 아니라 화면의 고정 쿨다운입니다(Retry-After 노출은 보류).
 const RESEND_COOLDOWN_MS = 60_000;
-// 인증 요청·확인 버튼은 한 폭으로 고정합니다. 글자 길이에 맡기면 '확인'만 좁아집니다. 높이는 size="m"(h-48)로 함께 맞춥니다.
-const VERIFICATION_BUTTON_CLASS_NAME = 'w-140';
+// 인증 요청·확인 버튼은 같은 폭으로 유지하면서 입력 옆 공간을 줄입니다.
+const VERIFICATION_BUTTON_CLASS_NAME = 'w-120 !px-12';
 
 // 서버 회원가입 schema와 맞춘 입력 규칙입니다.
 const REAL_PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d)[\x21-\x7E]{8,64}$/;

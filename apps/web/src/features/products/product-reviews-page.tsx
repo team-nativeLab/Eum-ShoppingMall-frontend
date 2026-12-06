@@ -5,13 +5,17 @@ import { Button } from '@eum/ui/components/Button';
 import { EmptyState } from '@eum/ui/components/EmptyState';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { PageContainer } from '@/components/page-container';
-import { useState } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { SearchX, Star } from 'lucide-react';
 import { useProductQuery } from './use-product-query';
 import { useProductReviewsQuery } from './use-product-reviews-query';
 import { useProductReviewSummaryQuery } from './use-product-review-summary-query';
 import { ProductRatingStars } from './product-rating-stars';
+import { useMemberSession } from '@/features/auth/member-session';
+import { getShopApi } from '@/lib/shop-api';
+import { queryKeys } from '@eum/api/query-keys';
 
 const PAGE_SIZE = 5;
 const REVIEW_RATINGS = [5, 4, 3, 2, 1] as const;
@@ -44,6 +48,37 @@ function Failure({ onRetry, message }: { onRetry?: () => void; message: string }
 
 export function ProductReviewsPage({ productId }: { productId: string }) {
   const [page, setPage] = useState(1);
+  const [orderItemId, setOrderItemId] = useState('');
+  const [rating, setRating] = useState('5');
+  const [reviewContent, setReviewContent] = useState('');
+  const [reviewNotice, setReviewNotice] = useState('');
+  const reviewSubmitLock = useRef(false);
+  const { member, status: memberStatus } = useMemberSession();
+  const queryClient = useQueryClient();
+  const reviewableItems = useQuery({
+    queryKey: ['reviewable-items', member?.id ?? 'anonymous'],
+    enabled: memberStatus === 'ready' && Boolean(member),
+    queryFn: async ({ signal }) => (await getShopApi()).products.listReviewableItems({ signal }),
+  });
+  const createReview = useMutation({
+    mutationFn: async (input: { orderItemId: number; rating: number; content: string }) =>
+      (await getShopApi()).products.createReview(productId, input),
+    onSuccess: async () => {
+      setReviewContent('');
+      setOrderItemId('');
+      setReviewNotice('리뷰를 등록했습니다.');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.products.reviews(productId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.products.reviewSummary(productId) }),
+        queryClient.invalidateQueries({
+          queryKey: ['reviewable-items', member?.id ?? 'anonymous'],
+        }),
+      ]);
+    },
+    onSettled: () => {
+      reviewSubmitLock.current = false;
+    },
+  });
   const productQuery = useProductQuery(productId);
   const summaryQuery = useProductReviewSummaryQuery(productId);
   const reviewsQuery = useProductReviewsQuery(productId, { page, pageSize: PAGE_SIZE });
@@ -81,6 +116,20 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
   const totalCount = reviewsQuery.data?.totalCount ?? product.reviewCount;
   const pageCount = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
   const reviews = reviewsQuery.data?.items ?? [];
+  const eligibleItems =
+    reviewableItems.data?.filter((item) => String(item.productId) === product.id) ?? [];
+
+  function submitReview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!orderItemId || !reviewContent.trim() || reviewSubmitLock.current) return;
+    reviewSubmitLock.current = true;
+    setReviewNotice('');
+    createReview.mutate({
+      orderItemId: Number(orderItemId),
+      rating: Number(rating),
+      content: reviewContent.trim(),
+    });
+  }
 
   return (
     <PageContainer className="px-16 pt-24 pb-64 sm:px-20 lg:pt-40 lg:pb-80">
@@ -97,6 +146,106 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
         <p className="text-caption text-text-3">{product.brand}</p>
         <h1 className="mt-8 text-h1">{product.name} 리뷰</h1>
       </header>
+      {memberStatus === 'ready' && !member ? (
+        <NoticeInline tone="neutral" className="mt-20">
+          <Link
+            href={`/login?redirect=${encodeURIComponent(`/products/${product.id}/reviews`)}`}
+            className="underline focus-ring"
+          >
+            로그인 후 구매한 상품의 리뷰를 작성할 수 있습니다.
+          </Link>
+        </NoticeInline>
+      ) : null}
+      {member ? (
+        <section
+          aria-labelledby="write-review-heading"
+          className="mt-24 rounded-12 border border-line p-16 sm:p-24"
+        >
+          <h2 id="write-review-heading" className="text-h3">
+            구매 리뷰 작성
+          </h2>
+          {reviewableItems.isPending ? (
+            <p role="status" className="mt-12 text-body-s text-text-3">
+              작성 가능한 구매 내역을 확인하는 중입니다.
+            </p>
+          ) : null}
+          {reviewableItems.isError ? (
+            <Failure
+              message="작성 가능한 구매 내역을 불러오지 못했습니다."
+              onRetry={() => void reviewableItems.refetch()}
+            />
+          ) : null}
+          {reviewableItems.isSuccess && eligibleItems.length === 0 ? (
+            <p className="mt-12 text-body-s text-text-3">
+              이 상품에 작성할 수 있는 리뷰가 없습니다.
+            </p>
+          ) : null}
+          {eligibleItems.length > 0 ? (
+            <form onSubmit={submitReview} className="mt-16 grid gap-12 sm:grid-cols-2">
+              <label className="text-body-s">
+                구매 상품
+                <select
+                  required
+                  value={orderItemId}
+                  onChange={(event) => setOrderItemId(event.target.value)}
+                  className="mt-8 min-h-44 w-full rounded-8 border border-line-strong px-12 focus-ring"
+                >
+                  <option value="">구매 내역 선택</option>
+                  {eligibleItems.map((item) => (
+                    <option key={item.orderItemId} value={item.orderItemId}>
+                      {item.productName}
+                      {item.optionLabel ? ` · ${item.optionLabel}` : ''} · 주문 {item.orderNo}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-body-s">
+                평점
+                <select
+                  value={rating}
+                  onChange={(event) => setRating(event.target.value)}
+                  className="mt-8 min-h-44 w-full rounded-8 border border-line-strong px-12 focus-ring"
+                >
+                  {[5, 4, 3, 2, 1].map((value) => (
+                    <option key={value} value={value}>
+                      {value}점
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-body-s sm:col-span-2">
+                리뷰 내용
+                <textarea
+                  required
+                  maxLength={2000}
+                  rows={4}
+                  value={reviewContent}
+                  onChange={(event) => setReviewContent(event.target.value)}
+                  className="mt-8 w-full rounded-8 border border-line-strong p-12 focus-ring"
+                />
+              </label>
+              {createReview.isError ? (
+                <p role="alert" className="text-body-s text-danger sm:col-span-2">
+                  리뷰를 등록하지 못했습니다. 구매 내역과 입력 내용을 확인해 주세요.
+                </p>
+              ) : null}
+              {reviewNotice ? (
+                <p role="status" className="text-body-s text-text-2 sm:col-span-2">
+                  {reviewNotice}
+                </p>
+              ) : null}
+              <div className="sm:col-span-2 sm:justify-self-end">
+                <Button
+                  type="submit"
+                  disabled={!orderItemId || !reviewContent.trim() || createReview.isPending}
+                >
+                  {createReview.isPending ? '등록 중…' : '리뷰 등록'}
+                </Button>
+              </div>
+            </form>
+          ) : null}
+        </section>
+      ) : null}
       {summaryQuery.isSuccess ? (
         <section
           aria-label="리뷰 통계"
