@@ -21,8 +21,6 @@ const authMock = vi.hoisted(() => ({
 }));
 const unifiedAuthMock = vi.hoisted(() => ({
   login: vi.fn(),
-  setupMfa: vi.fn(),
-  verifyMfa: vi.fn(),
 }));
 
 const routerMock = vi.hoisted(() => ({ replace: vi.fn() }));
@@ -90,11 +88,6 @@ beforeEach(() => {
     expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
   });
   unifiedAuthMock.login.mockResolvedValue({ role: 'member', user: member });
-  unifiedAuthMock.setupMfa.mockResolvedValue({
-    secret: 'test-secret',
-    otpauthUri: 'otpauth://totp/admin?secret=test-secret',
-  });
-  unifiedAuthMock.verifyMfa.mockResolvedValue(undefined);
   oauthMock.start.mockResolvedValue(
     'https://accounts.example.test/authorize?state=valid-social-state-token',
   );
@@ -326,7 +319,7 @@ describe('W-09 login form validation', () => {
     expect(screen.getByTestId('member-session')).toHaveTextContent('로그아웃');
   });
 
-  it('fails closed when the server still requires admin MFA', async () => {
+  it('does not expose an MFA step when the server requires admin MFA', async () => {
     unifiedAuthMock.login.mockResolvedValueOnce({
       role: 'admin-mfa',
       mfaToken: 'one-time-admin-mfa-token',
@@ -339,11 +332,10 @@ describe('W-09 login form validation', () => {
     await user.click(screen.getByRole('button', { name: '로그인' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      '관리자 2단계 인증이 아직 요구되고 있습니다.',
+      '로그인 서비스를 사용할 수 없습니다.',
     );
+    expect(screen.queryByText(/2단계 인증|MFA/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText('인증 코드')).not.toBeInTheDocument();
-    expect(unifiedAuthMock.setupMfa).not.toHaveBeenCalled();
-    expect(unifiedAuthMock.verifyMfa).not.toHaveBeenCalled();
     expect(routerMock.replace).not.toHaveBeenCalled();
     expect(screen.getByTestId('member-session')).toHaveTextContent('로그아웃');
   });

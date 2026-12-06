@@ -2332,7 +2332,7 @@ function mapAdminClaim(input: unknown): AdminClaim {
   } as const;
   if (
     !(type === 'CANCEL' || type === 'RETURN' || type === 'EXCHANGE') ||
-    !(status in statusMap) ||
+    !Object.hasOwn(statusMap, status) ||
     Number.isNaN(Date.parse(requestedAt)) ||
     !Array.isArray(row.items) ||
     !(
@@ -2365,7 +2365,7 @@ function mapAdminClaim(input: unknown): AdminClaim {
     const item = asRecord(entry, '신청 상태 이력');
     const itemStatus = asString(item.status, '신청 상태');
     const occurredAt = asString(item.occurredAt, '상태 변경 시각');
-    if (!(itemStatus in statusMap) || Number.isNaN(Date.parse(occurredAt)))
+    if (!Object.hasOwn(statusMap, itemStatus) || Number.isNaN(Date.parse(occurredAt)))
       throw new ApiError('INVALID_RESPONSE', '신청 상태 이력 형식이 올바르지 않습니다.');
     return {
       status: statusMap[itemStatus as keyof typeof statusMap],
