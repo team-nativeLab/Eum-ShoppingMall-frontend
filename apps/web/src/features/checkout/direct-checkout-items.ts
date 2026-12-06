@@ -30,6 +30,18 @@ export function resolveDirectCheckoutItems(
       return { isValid: false, reason: 'productUnavailable' };
     }
 
+    if (directLine.skuId) {
+      const selectedSku = product.skus?.find((sku) => sku.id === directLine.skuId);
+      if (
+        !selectedSku ||
+        !selectedSku.isAvailable ||
+        product.skus?.length !== 1 ||
+        directLine.optionId !== null
+      ) {
+        return { isValid: false, reason: 'optionUnavailable' };
+      }
+    }
+
     const option = resolveCartOption(product, directLine.optionId);
     if (!option.isAvailable) {
       return { isValid: false, reason: 'optionUnavailable' };

@@ -70,4 +70,19 @@ describe('SelectField', () => {
     expect(orderSelect).not.toBeRequired();
     expect(label.querySelector('span[aria-hidden="true"]')).toBeNull();
   });
+
+  it('disabled 옵션은 네이티브 선택 목록에서 선택할 수 없게 표시합니다', () => {
+    render(
+      <SelectField
+        label="상품 SKU"
+        options={[
+          { value: 'sku-a', label: '판매 중' },
+          { value: 'sku-b', label: '품절', disabled: true },
+        ]}
+      />,
+    );
+
+    expect(screen.getByRole('option', { name: '판매 중' })).toBeEnabled();
+    expect(screen.getByRole('option', { name: '품절' })).toBeDisabled();
+  });
 });

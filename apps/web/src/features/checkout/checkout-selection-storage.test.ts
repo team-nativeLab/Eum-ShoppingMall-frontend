@@ -90,6 +90,18 @@ describe('checkout selection tab storage', () => {
     });
   });
 
+  it('persists the selected SKU ID with a direct checkout line', () => {
+    const selection = {
+      cartItemIds: [],
+      directLines: [{ productId: 'product-a', optionId: null, skuId: '12001', quantity: 2 }],
+      selectionMode: 'explicit' as const,
+      selectionSource: 'direct' as const,
+      checkoutStarted: true,
+    };
+
+    expect(parseCheckoutSelection(serializeCheckoutSelection(selection))).toEqual(selection);
+  });
+
   it('round trips a default-all cart selection alongside a direct checkout intent', () => {
     const selection = {
       cartItemIds: [],
@@ -147,5 +159,13 @@ describe('checkout selection tab storage', () => {
 
     expect(parseCheckoutSelection(JSON.stringify(malformedSelection))).toEqual(failedClosed);
     expect(parseCheckoutSelection(JSON.stringify(duplicateSelection))).toEqual(failedClosed);
+    expect(
+      parseCheckoutSelection(
+        JSON.stringify({
+          ...malformedSelection,
+          directLines: [{ productId: 'product-a', optionId: null, skuId: '0', quantity: 1 }],
+        }),
+      ),
+    ).toEqual(failedClosed);
   });
 });

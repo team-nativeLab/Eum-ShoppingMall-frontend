@@ -133,6 +133,7 @@ export function TextField({
 export interface SelectFieldOption {
   value: string;
   label: string;
+  disabled?: boolean;
 }
 
 export interface SelectFieldProps
@@ -187,7 +188,7 @@ export function SelectField({
         >
           {placeholder !== undefined ? <option value="">{placeholder}</option> : null}
           {options.map((option) => (
-            <option key={option.value} value={option.value}>
+            <option key={option.value} value={option.value} disabled={option.disabled}>
               {option.label}
             </option>
           ))}

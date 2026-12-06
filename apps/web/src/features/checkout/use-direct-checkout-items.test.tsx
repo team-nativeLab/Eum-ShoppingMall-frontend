@@ -60,8 +60,8 @@ const apiProductDetail: ApiProductDetail = {
   modelName: null,
   images: [],
   skus: [
-    { id: 'sku-large', optionName: '대형', price: 20000, soldOut: false },
-    { id: 'sku-small', optionName: '소형', price: 18000, soldOut: false },
+    { id: '12001', optionName: '대형', price: 20000, soldOut: false },
+    { id: '12003', optionName: '소형', price: 18000, soldOut: false },
   ],
   specifications: [],
   certifications: [],
@@ -213,7 +213,7 @@ describe('useDirectCheckoutItems', () => {
     expect(result.current.data).toMatchObject({ isValid: true });
   });
 
-  it('rejects a real SKU with unresolved option labels instead of inventing a selection mapping', async () => {
+  it('revalidates the exact selected SKU from the latest multi-SKU detail response', async () => {
     apiMocks.getDetailById.mockResolvedValue(apiProductDetail);
     const { result } = renderHook(
       () =>
@@ -221,7 +221,8 @@ describe('useDirectCheckoutItems', () => {
           [
             {
               productId: apiProductDetail.id,
-              optionId: 'server-sku:sku-large',
+              optionId: null,
+              skuId: '12001',
               quantity: 1,
             },
           ],
@@ -232,6 +233,31 @@ describe('useDirectCheckoutItems', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
+    expect(result.current.data).toMatchObject({ isValid: true });
+    if (result.current.data?.isValid) {
+      expect(result.current.data.items[0]?.product.price).toBe(20000);
+      expect(result.current.data.items[0]?.product.listPrice).toBeNull();
+      expect(buildCheckoutOrderLines(result.current.data.items)).toEqual([
+        { productId: apiProductDetail.id, quantity: 1, optionId: null, skuId: '12001' },
+      ]);
+    }
+  });
+
+  it('rejects a selected SKU removed or sold out since product detail selection', async () => {
+    apiMocks.getDetailById.mockResolvedValue({
+      ...apiProductDetail,
+      skus: [{ id: '12003', optionName: '소형', price: 18000, soldOut: true }],
+    });
+    const { result } = renderHook(
+      () =>
+        useDirectCheckoutItems(
+          [{ productId: apiProductDetail.id, optionId: null, skuId: '12001', quantity: 1 }],
+          true,
+        ),
+      { wrapper: createWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toEqual({ isValid: false, reason: 'productUnavailable' });
   });
 
@@ -243,7 +269,7 @@ describe('useDirectCheckoutItems', () => {
     const { result } = renderHook(
       () =>
         useDirectCheckoutItems(
-          [{ productId: apiProductDetail.id, optionId: null, quantity: 1 }],
+          [{ productId: apiProductDetail.id, optionId: null, skuId: 'sku-only', quantity: 1 }],
           true,
         ),
       { wrapper: createWrapper() },
@@ -297,6 +323,6 @@ describe('useDirectCheckoutItems', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(result.current.data).toEqual({ isValid: false, reason: 'optionUnavailable' });
+    expect(result.current.data).toEqual({ isValid: false, reason: 'productUnavailable' });
   });
 });

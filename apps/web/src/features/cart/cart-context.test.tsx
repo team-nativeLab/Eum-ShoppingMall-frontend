@@ -118,6 +118,18 @@ const numericSkuProduct: Product = {
     },
   ],
 };
+const otherNumericSkuProduct: Product = {
+  ...numericSkuProduct,
+  skus: [
+    {
+      id: '124',
+      optionLabels: [],
+      priceDelta: 0,
+      isAvailable: true,
+      imageUrl: null,
+    },
+  ],
+};
 function CartProbe() {
   const {
     cartGroups,
@@ -162,6 +174,24 @@ function CartProbe() {
         }
       >
         서버 SKU 담기
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          void addToCart(otherNumericSkuProduct).then((result) => setAddResult(result.status))
+        }
+      >
+        다른 서버 SKU 담기
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          void Promise.all([addToCart(numericSkuProduct), addToCart(numericSkuProduct)]).then(
+            (results) => setAddResult(results.map((result) => result.status).join(',')),
+          )
+        }
+      >
+        같은 SKU 두 번 담기
       </button>
       <button type="button" onClick={() => addToCart(visibleProduct, 2)}>
         표시 상품 담기
@@ -368,6 +398,121 @@ describe('CartProvider', () => {
 
     await act(async () => resolveAdd?.());
     await waitFor(() => expect(screen.getByTestId('add-result')).toHaveTextContent('added'));
+  });
+
+  it('keeps simultaneous adds for different SKUs of one product as separate requests', async () => {
+    const user = userEvent.setup();
+    cartTestMocks.mode = 'real';
+    cartTestMocks.member = { id: 'member-different-skus' };
+    cartTestMocks.getCart.mockResolvedValue({
+      items: [],
+      orderableCount: 0,
+      itemAmount: 0,
+      shippingFee: 0,
+      paymentAmount: 0,
+      totalAmount: 0,
+    });
+    const resolveAdds = new Map<number, (cart: unknown) => void>();
+    cartTestMocks.addCartItem.mockImplementation(
+      ({ skuId }: { skuId: number }) =>
+        new Promise<unknown>((resolve) => resolveAdds.set(skuId, resolve)),
+    );
+    renderCart();
+    await screen.findByText('복원 완료');
+
+    await user.click(screen.getByRole('button', { name: '서버 SKU 담기' }));
+    await user.click(screen.getByRole('button', { name: '다른 서버 SKU 담기' }));
+    await waitFor(() => expect(cartTestMocks.addCartItem).toHaveBeenCalledTimes(2));
+    expect(cartTestMocks.addCartItem).toHaveBeenNthCalledWith(
+      1,
+      { skuId: 123, quantity: 1 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(cartTestMocks.addCartItem).toHaveBeenNthCalledWith(
+      2,
+      { skuId: 124, quantity: 1 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    const makeAddedCart = (skuId: number) => ({
+      items: [
+        {
+          skuId,
+          productId: 1,
+          productName: '서버 상품',
+          optionName: '',
+          imageUrl: null,
+          priceVisible: true,
+          price: 10_000,
+          quantity: 1,
+          amount: 10_000,
+          selected: true,
+          status: 'ORDERABLE' as const,
+        },
+      ],
+      orderableCount: 1,
+      itemAmount: 10_000,
+      shippingFee: 0,
+      paymentAmount: 10_000,
+      totalAmount: 10_000,
+    });
+    await act(async () => {
+      resolveAdds.get(123)?.(makeAddedCart(123));
+      resolveAdds.get(124)?.(makeAddedCart(124));
+    });
+    await waitFor(() => expect(screen.getByTestId('add-result')).toHaveTextContent('added'));
+  });
+
+  it('coalesces simultaneous adds for the same SKU', async () => {
+    const user = userEvent.setup();
+    cartTestMocks.mode = 'real';
+    cartTestMocks.member = { id: 'member-same-sku' };
+    cartTestMocks.getCart.mockResolvedValue({
+      items: [],
+      orderableCount: 0,
+      itemAmount: 0,
+      shippingFee: 0,
+      paymentAmount: 0,
+      totalAmount: 0,
+    });
+    let resolveAdd: ((cart: unknown) => void) | undefined;
+    cartTestMocks.addCartItem.mockImplementation(
+      () => new Promise<unknown>((resolve) => (resolveAdd = resolve)),
+    );
+    renderCart();
+    await screen.findByText('복원 완료');
+
+    await user.click(screen.getByRole('button', { name: '같은 SKU 두 번 담기' }));
+    await waitFor(() => expect(cartTestMocks.addCartItem).toHaveBeenCalledTimes(1));
+    expect(cartTestMocks.addCartItem).toHaveBeenCalledWith(
+      { skuId: 123, quantity: 1 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    await act(async () =>
+      resolveAdd?.({
+        items: [
+          {
+            skuId: 123,
+            productId: 1,
+            productName: '서버 상품',
+            optionName: '',
+            imageUrl: null,
+            priceVisible: true,
+            price: 10_000,
+            quantity: 1,
+            amount: 10_000,
+            selected: true,
+            status: 'ORDERABLE',
+          },
+        ],
+        orderableCount: 1,
+        itemAmount: 10_000,
+        shippingFee: 0,
+        paymentAmount: 10_000,
+        totalAmount: 10_000,
+      }),
+    );
+    await waitFor(() => expect(screen.getByTestId('add-result')).toHaveTextContent('added,added'));
   });
 
   it('removes the previous member cart query when the session changes', async () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { getApiFailureKind } from '@eum/api/errors';
+import { ApiError, getApiFailureKind } from '@eum/api/errors';
 import { canAddToCart, canBuyNow, formatKrw, getPriceDisplay } from '@eum/api/price';
 import { sanitizeRedirectPath } from '@eum/api/redirect';
 import type {
@@ -22,6 +22,7 @@ import { Modal } from '@eum/ui/components/Modal';
 import { QuantityStepper } from '@eum/ui/components/QuantityStepper';
 import { SelectField } from '@eum/ui/components/TextField';
 import { cx } from '@eum/ui/lib/cx';
+import { useQuery } from '@tanstack/react-query';
 import { Heart, PackageOpen, SearchX, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -65,11 +66,6 @@ import { useProductQuestionsQuery } from './use-product-questions-query';
 const RELATED_PRODUCT_LIMIT = 10;
 /** 금액 미표시 상품 안내(데스크톱 구매 영역·모바일 하단 바 공통) */
 const PRICE_HIDDEN_NOTICE = '금액이 표시되지 않는 상품입니다. 고객센터에 문의해 주세요.';
-const API_OPTION_NOTICE = '상품 옵션 정보는 준비 중입니다.';
-const API_CART_NOTICE = '장바구니 연동은 준비 중입니다.';
-const API_CHECKOUT_NOTICE = '주문 기능은 준비 중입니다.';
-const API_PURCHASE_NOTICE = '상품별 구매 안내는 준비 중입니다.';
-const API_SHIPPING_NOTICE = '상품별 배송·교환·반품 안내는 준비 중입니다.';
 /** 상세 탭 순서(스크롤 위치에 따라 현재 탭을 고를 때도 이 순서를 씁니다) */
 const DETAIL_TAB_IDS = ['description', 'shipping', 'reviews', 'questions'] as const;
 
@@ -84,6 +80,52 @@ const DETAIL_TABS: { id: DetailTab; label: string; mobileLabel: string }[] = [
 
 function isApiProductDetail(product: ProductDetailItem): product is ApiProductDetail {
   return 'kind' in product && product.kind === 'api-detail';
+}
+
+function toSelectedSkuProduct(
+  detail: ApiProductDetail,
+  sku: ApiProductDetail['skus'][number],
+): Product {
+  return {
+    id: detail.id,
+    name: detail.name,
+    brand: detail.brand ?? '',
+    categoryId: detail.categoryId ?? '',
+    price: sku.price,
+    listPrice: null,
+    priceVisible: detail.priceVisible && sku.price !== null,
+    stockStatus: sku.soldOut ? 'soldOut' : detail.stockStatus,
+    thumbnailUrl: detail.thumbnailUrl,
+    summary: detail.summary ?? '',
+    detailDescription: detail.detailDescription,
+    detailDescriptionFormat: detail.detailDescriptionFormat,
+    modelName: detail.modelName,
+    images: detail.images,
+    options: [],
+    skus: [
+      {
+        id: sku.id,
+        optionLabels: [],
+        priceDelta: 0,
+        isAvailable: !sku.soldOut,
+        imageUrl: null,
+      },
+    ],
+    specifications: detail.specifications,
+    certifications: detail.certifications,
+    shipping: {
+      method: '',
+      estimate: detail.shippingEstimate ?? '',
+      fee: 0,
+      countryOfOrigin: detail.countryOfOrigin ?? '',
+      policy: '',
+    },
+    purchaseNotices: [],
+    rating: detail.rating,
+    reviewCount: detail.reviewCount,
+    createdAt: '',
+    isFeatured: detail.isFeatured,
+  };
 }
 
 /** 상세 갤러리 이미지 한 장(서버 이미지가 없으면 대표 이미지로 대체) */
@@ -141,6 +183,7 @@ export function ProductDetailView({ productId }: { productId: string }) {
   if (isApiProductDetail(productQuery.data)) {
     return (
       <ApiProductDetailContent
+        key={productQuery.data.id}
         product={productQuery.data}
         categories={categoriesQuery.data ?? []}
         relatedProducts={relatedQuery.data ?? []}
@@ -169,8 +212,17 @@ function ApiProductDetailContent({
   relatedProducts: ProductListItem[];
 }) {
   const { wishlistIds, toggleWishlist } = useLocalCollections();
-  const [actionNotice, setActionNotice] = useState('');
-  const [shippingNotice, setShippingNotice] = useState('');
+  const [actionNotice, setActionNotice] = useState<{
+    tone: 'success' | 'danger' | 'neutral';
+    message: string;
+  } | null>(null);
+  const [selectedSkuId, setSelectedSkuId] = useState(() =>
+    product.skus.length === 1 ? (product.skus[0]?.id ?? '') : '',
+  );
+  const [quantity, setQuantity] = useState(1);
+  const [isAddingToCart, setIsAddingToCart] = useState(false);
+  const [isBuyingNow, setIsBuyingNow] = useState(false);
+  const isBuyingNowRef = useRef(false);
   const [isQuestionModalOpen, setIsQuestionModalOpen] = useState(false);
   const [questionTitle, setQuestionTitle] = useState('');
   const [questionContent, setQuestionContent] = useState('');
@@ -178,18 +230,56 @@ function ApiProductDetailContent({
   const [questionSubmitting, setQuestionSubmitting] = useState(false);
   const [questionError, setQuestionError] = useState('');
   const questionSubmitLock = useRef(false);
-  const { member } = useMemberSession();
+  const { member, status: memberStatus } = useMemberSession();
+  const router = useRouter();
+  const { addToCart } = useCartActions();
+  const { isOrderPending } = useCartStatus();
+  const { beginDirectCheckout } = useCheckout();
   const questionsQuery = useProductQuestionsQuery(product.id);
+  const shippingPolicyQuery = useQuery({
+    queryKey: ['shipping-policy'],
+    queryFn: async ({ signal }) => {
+      const api = await getShopApi();
+      if (!api.shippingPolicy) throw new Error('배송비 정책 API를 사용할 수 없습니다.');
+      return api.shippingPolicy.get({ signal });
+    },
+  });
+  const shippingDocumentQuery = useQuery({
+    queryKey: ['legal-document', 'shipping'],
+    queryFn: async ({ signal }) =>
+      (await getShopApi()).legalDocuments.getPublished('shipping', { signal }),
+  });
   const [activeTab, setActiveTab] = useActiveDetailTab(
     useMediaQuery(DESKTOP_QUERY) ? DESKTOP_STICKY_OFFSET_PX : MOBILE_STICKY_OFFSET_PX,
   );
   const prefersReducedMotion = usePrefersReducedMotion();
-  const priceDisplay = getPriceDisplay(product);
+  const selectedSku =
+    product.skus.length === 1
+      ? product.skus[0]
+      : product.skus.find((sku) => sku.id === selectedSkuId && !sku.soldOut);
+  const effectiveSelectedSkuId = selectedSku?.id ?? '';
+  const priceDisplay = selectedSku
+    ? getPriceDisplay({
+        ...product,
+        price: selectedSku.price,
+        listPrice: null,
+        priceVisible: product.priceVisible && selectedSku.price !== null,
+      })
+    : null;
   const category = product.categoryId
     ? categories.find((categoryItem) => categoryItem.id === product.categoryId)
     : undefined;
   const isWishlisted = wishlistIds.includes(product.id);
-  const isSoldOut = product.stockStatus === 'soldOut';
+  const isSoldOut =
+    product.stockStatus === 'soldOut' ||
+    (product.skus.length > 0 && product.skus.every((sku) => sku.soldOut));
+  const hasPurchasableSku =
+    Boolean(selectedSku) &&
+    product.priceVisible &&
+    selectedSku?.price !== null &&
+    selectedSku?.soldOut === false &&
+    product.stockStatus === 'inStock';
+  const isPurchaseActionDisabled = !hasPurchasableSku || isOrderPending;
   const galleryImages: GalleryImage[] =
     product.images.length > 0
       ? product.images
@@ -197,7 +287,63 @@ function ApiProductDetailContent({
         ? [{ id: 'thumbnail', url: product.thumbnailUrl, alt: product.name }]
         : [];
   const certificationText = product.certifications.join(', ');
-  const showUnavailableAction = (message: string) => setActionNotice(message);
+  const handleApiAddToCart = async () => {
+    if (!selectedSku || !hasPurchasableSku || isAddingToCart || isOrderPending) return;
+    if (memberStatus === 'loading') return;
+    if (!member) {
+      router.push('/login?redirect=' + encodeURIComponent(`/products/${product.id}`));
+      return;
+    }
+
+    setIsAddingToCart(true);
+    try {
+      const result = await addToCart(toSelectedSkuProduct(product, selectedSku), quantity);
+      setActionNotice(
+        result.status === 'added'
+          ? { tone: 'success', message: '장바구니에 담았습니다.' }
+          : result.status === 'unknown'
+            ? {
+                tone: 'neutral',
+                message: '장바구니 반영 여부를 확인하지 못했습니다. 장바구니에서 확인해 주세요.',
+              }
+            : { tone: 'danger', message: '장바구니에 추가하지 못했습니다. 다시 시도해 주세요.' },
+      );
+    } catch {
+      setActionNotice({
+        tone: 'danger',
+        message: '장바구니에 추가하지 못했습니다. 다시 시도해 주세요.',
+      });
+    } finally {
+      setIsAddingToCart(false);
+    }
+  };
+  const handleApiBuyNow = async () => {
+    if (!selectedSku || !hasPurchasableSku || isBuyingNowRef.current || isOrderPending) {
+      return;
+    }
+    if (
+      !beginDirectCheckout([
+        { productId: product.id, optionId: null, skuId: selectedSku.id, quantity },
+      ])
+    ) {
+      return;
+    }
+
+    isBuyingNowRef.current = true;
+    setIsBuyingNow(true);
+    const checkoutPath = sanitizeRedirectPath('/checkout/shipping');
+    try {
+      const currentMember = await (await getMemberAuth()).getCurrentUser();
+      router.push(
+        currentMember ? checkoutPath : '/login?redirect=' + encodeURIComponent(checkoutPath),
+      );
+    } catch {
+      router.push('/login?redirect=' + encodeURIComponent(checkoutPath));
+    } finally {
+      isBuyingNowRef.current = false;
+      setIsBuyingNow(false);
+    }
+  };
   const selectApiTab = (tabId: DetailTab) => {
     setActiveTab(tabId);
     document
@@ -260,7 +406,9 @@ function ApiProductDetailContent({
               {product.brand ? (
                 <p className="text-caption-medium text-text-3">{product.brand}</p>
               ) : null}
-              {!priceDisplay.isPriceVisible ? <Badge tone="outline">금액 미표시</Badge> : null}
+              {!product.priceVisible || selectedSku?.price === null ? (
+                <Badge tone="outline">금액 미표시</Badge>
+              ) : null}
               {isSoldOut ? <Badge tone="soldout">품절</Badge> : null}
             </div>
             <h1 id="product-title" className="mt-6 text-h2 lg:mt-8 lg:text-web-h2">
@@ -273,13 +421,20 @@ function ApiProductDetailContent({
               </span>
             </div>
             <div className="mt-12 lg:mt-20">
-              {priceDisplay.listPriceText ? (
+              {priceDisplay?.listPriceText ? (
                 <p className="text-body-s text-text-3 line-through">
                   <span className="sr-only">정가 </span>
                   {priceDisplay.listPriceText}
                 </p>
               ) : null}
-              <p className="mt-4 text-price-l lg:text-web-price-xl">{priceDisplay.text}</p>
+              <p className="mt-4 text-price-l lg:text-web-price-xl">
+                {priceDisplay?.text ??
+                  (product.priceVisible
+                    ? product.skus.length > 0
+                      ? 'SKU를 선택해 주세요.'
+                      : '구매할 수 없는 상품입니다.'
+                    : '구매 불가')}
+              </p>
             </div>
             <dl className="mt-20 flex flex-col gap-8 rounded-12 border border-line bg-bg-subtle p-16 text-body-s lg:mt-24">
               {product.modelName ? (
@@ -295,16 +450,35 @@ function ApiProductDetailContent({
                 <InfoRow label="배송 예정" labelClassName="w-96" value={product.shippingEstimate} />
               ) : null}
             </dl>
-            {priceDisplay.isPriceVisible ? (
+            {product.priceVisible ? (
               <div className="mt-24 flex flex-col gap-12">
-                {product.skus.length > 0 ? (
-                  <Button
-                    variant="secondary"
-                    size="m"
-                    onClick={() => showUnavailableAction(API_OPTION_NOTICE)}
-                  >
-                    옵션 선택
-                  </Button>
+                {product.skus.length > 1 ? (
+                  <SelectField
+                    label="상품 옵션"
+                    value={effectiveSelectedSkuId}
+                    onChange={(event) => {
+                      setSelectedSkuId(event.target.value);
+                      setActionNotice(null);
+                    }}
+                    options={product.skus.map((sku) => ({
+                      value: sku.id,
+                      label: `${sku.optionName} · ${sku.price === null ? '구매 불가' : formatKrw(sku.price)}${sku.soldOut ? ' · 품절' : ''}`,
+                      disabled: sku.soldOut,
+                    }))}
+                    placeholder="SKU를 선택해 주세요."
+                  />
+                ) : null}
+                <QuantityStepper
+                  value={quantity}
+                  onValueChange={setQuantity}
+                  max={CART_MAX_QUANTITY}
+                  isDisabled={isPurchaseActionDisabled}
+                  label={`${product.name} 수량`}
+                />
+                {selectedSku?.price !== null && selectedSku ? (
+                  <p className="text-body-s text-text-2">
+                    상품 금액: {formatKrw(selectedSku.price * quantity)}
+                  </p>
                 ) : null}
                 <div className="hidden grid-cols-[56px_minmax(0,1fr)_minmax(0,1fr)] gap-8 lg:grid">
                   <WishButton
@@ -316,16 +490,16 @@ function ApiProductDetailContent({
                   <Button
                     variant="primary"
                     size="l"
-                    disabled={isSoldOut}
-                    onClick={() => showUnavailableAction(API_CART_NOTICE)}
+                    disabled={isPurchaseActionDisabled || isAddingToCart}
+                    onClick={() => void handleApiAddToCart()}
                   >
                     장바구니 담기
                   </Button>
                   <Button
                     variant="secondary"
                     size="l"
-                    disabled={isSoldOut}
-                    onClick={() => showUnavailableAction(API_CHECKOUT_NOTICE)}
+                    disabled={isPurchaseActionDisabled || isBuyingNow}
+                    onClick={() => void handleApiBuyNow()}
                   >
                     바로 구매
                   </Button>
@@ -343,29 +517,29 @@ function ApiProductDetailContent({
               </div>
             )}
             <div className="mt-12 flex flex-wrap items-center gap-12">
-              <Button
-                variant="secondary"
-                size="s"
-                onClick={() => showUnavailableAction(API_PURCHASE_NOTICE)}
-              >
-                구매 전 안내 확인
-              </Button>
               <p
-                role="status"
+                role={actionNotice?.tone === 'danger' ? 'alert' : 'status'}
                 aria-live="polite"
                 aria-atomic="true"
                 className={cx(
-                  'text-body-s text-text-2',
+                  'text-body-s',
+                  actionNotice?.tone === 'success' && 'text-success',
+                  actionNotice?.tone === 'danger' && 'text-danger',
+                  actionNotice?.tone === 'neutral' && 'text-text-2',
                   actionNotice && 'shadow-lg fixed inset-x-20 bottom-80 z-40 rounded-8 bg-bg p-12',
                   'lg:static lg:z-auto lg:bg-transparent lg:p-0 lg:shadow-none',
                 )}
               >
-                {actionNotice}
+                {actionNotice?.message}
               </p>
             </div>
             {isSoldOut ? (
               <NoticeInline tone="neutral" className="mt-12">
                 현재 품절된 상품입니다.
+              </NoticeInline>
+            ) : product.skus.length === 0 ? (
+              <NoticeInline tone="neutral" className="mt-12">
+                구매 가능한 SKU가 없습니다.
               </NoticeInline>
             ) : null}
           </div>
@@ -463,22 +637,41 @@ function ApiProductDetailContent({
             {product.countryOfOrigin ? (
               <p className="text-body-s text-text-3">원산지: {product.countryOfOrigin}</p>
             ) : null}
-            <Button
-              variant="secondary"
-              size="s"
-              onClick={() => setShippingNotice(API_SHIPPING_NOTICE)}
-              className="self-start"
-            >
-              배송·교환·반품 상세 안내 확인
-            </Button>
-            <p
-              role="status"
-              aria-live="polite"
-              aria-atomic="true"
-              className="text-body-s text-text-2"
-            >
-              {shippingNotice}
-            </p>
+            {shippingPolicyQuery.data ? (
+              <dl className="flex flex-col gap-8 text-body-s text-text-2">
+                <InfoRow
+                  label="기본 배송비"
+                  labelClassName="w-96"
+                  value={formatKrw(shippingPolicyQuery.data.shippingFee)}
+                />
+                {shippingPolicyQuery.data.freeShippingThreshold !== null ? (
+                  <InfoRow
+                    label="무료 배송 기준"
+                    labelClassName="w-96"
+                    value={formatKrw(shippingPolicyQuery.data.freeShippingThreshold)}
+                  />
+                ) : null}
+              </dl>
+            ) : shippingPolicyQuery.isPending ? (
+              <p role="status" className="text-body-s text-text-3">
+                배송 정책을 불러오고 있습니다.
+              </p>
+            ) : shippingPolicyQuery.isError ? (
+              <p role="status" className="text-body-s text-text-3">
+                배송비 정책을 불러오지 못했습니다.
+              </p>
+            ) : null}
+            {shippingDocumentQuery.data ? (
+              <section aria-label="공통 배송·교환·반품 안내">
+                <h3 className="text-body-m-medium">{shippingDocumentQuery.data.title}</h3>
+                <p className="mt-8 text-body-s whitespace-pre-line text-text-2">
+                  {shippingDocumentQuery.data.body}
+                </p>
+              </section>
+            ) : shippingDocumentQuery.isError &&
+              !isMissingShippingDocument(shippingDocumentQuery.error) ? (
+              <NoticeInline tone="danger">배송 안내를 불러오지 못했습니다.</NoticeInline>
+            ) : null}
           </section>
 
           <ProductReviewsSection
@@ -676,7 +869,7 @@ function ApiProductDetailContent({
       </Modal>
 
       <div className="sticky bottom-0 z-30 bg-bg lg:hidden">
-        {priceDisplay.isPriceVisible ? (
+        {product.priceVisible ? (
           <div className="grid grid-cols-[56px_minmax(0,1fr)_minmax(0,1fr)] gap-8 border-t border-line px-20 py-12 pb-[max(env(safe-area-inset-bottom),12px)] max-mweb:gap-6 max-mweb:px-16">
             <WishButton
               isWishlisted={isWishlisted}
@@ -689,8 +882,8 @@ function ApiProductDetailContent({
               variant="primary"
               size="l"
               isFullWidth
-              disabled={isSoldOut}
-              onClick={() => showUnavailableAction(API_CART_NOTICE)}
+              disabled={isPurchaseActionDisabled || isAddingToCart}
+              onClick={() => void handleApiAddToCart()}
               className="px-8"
             >
               <span className="min-w-0 truncate">장바구니 담기</span>
@@ -699,8 +892,8 @@ function ApiProductDetailContent({
               variant="secondary"
               size="l"
               isFullWidth
-              disabled={isSoldOut}
-              onClick={() => showUnavailableAction(API_CHECKOUT_NOTICE)}
+              disabled={isPurchaseActionDisabled || isBuyingNow}
+              onClick={() => void handleApiBuyNow()}
               className="px-8"
             >
               <span className="min-w-0 truncate">바로 구매</span>
@@ -719,6 +912,14 @@ function ApiProductDetailContent({
         )}
       </div>
     </>
+  );
+}
+
+function isMissingShippingDocument(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 404 &&
+    error.serverCode === 'LEGAL_DOCUMENT_NOT_FOUND'
   );
 }
 

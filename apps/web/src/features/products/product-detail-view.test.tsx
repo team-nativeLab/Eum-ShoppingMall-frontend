@@ -1,10 +1,15 @@
+import { ApiError } from '@eum/api/errors';
 import type { ApiProductDetail, Product, ProductOption } from '@eum/api/types';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render as renderWithoutProviders, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CheckoutProvider } from '@/features/checkout/checkout-context';
-import { CHECKOUT_SELECTION_STORAGE_KEY } from '@/features/checkout/checkout-selection-storage';
+import {
+  CHECKOUT_SELECTION_STORAGE_KEY,
+  parseCheckoutSelection,
+} from '@/features/checkout/checkout-selection-storage';
 import { ProductDetailView } from './product-detail-view';
 
 const detailMocks = vi.hoisted(() => ({
@@ -23,6 +28,8 @@ const detailMocks = vi.hoisted(() => ({
   apiMode: 'mock',
   member: null as null | { id: string },
   memberStatus: 'ready',
+  getShippingPolicy: vi.fn(),
+  getShippingDocument: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: detailMocks.routerPush }) }));
@@ -55,6 +62,12 @@ vi.mock('@/features/auth/member-session', () => ({
 vi.mock('@/lib/api-config', () => ({ getWebApiConfig: () => ({ mode: detailMocks.apiMode }) }));
 vi.mock('@/lib/member-auth', () => ({
   getMemberAuth: async () => ({ getCurrentUser: detailMocks.getCurrentUser }),
+}));
+vi.mock('@/lib/shop-api', () => ({
+  getShopApi: async () => ({
+    shippingPolicy: { get: detailMocks.getShippingPolicy },
+    legalDocuments: { getPublished: detailMocks.getShippingDocument },
+  }),
 }));
 vi.mock('@/lib/use-media-query', () => ({
   DESKTOP_QUERY: '(min-width: 64rem)',
@@ -191,13 +204,39 @@ function getButtonAt(buttons: HTMLElement[], index: number): HTMLElement {
 const originalIntersectionObserver = globalThis.IntersectionObserver;
 
 function render(ui: ReactNode) {
-  return renderWithoutProviders(<CheckoutProvider>{ui}</CheckoutProvider>);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 0 } },
+  });
+  function ProviderWrapper({ children }: { children: ReactNode }) {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <CheckoutProvider>{children}</CheckoutProvider>
+      </QueryClientProvider>
+    );
+  }
+  return renderWithoutProviders(ui, { wrapper: ProviderWrapper });
 }
 
 beforeEach(() => {
+  window.sessionStorage.clear();
   detailMocks.apiMode = 'mock';
   detailMocks.member = null;
   detailMocks.memberStatus = 'ready';
+  detailMocks.getShippingPolicy.mockReset();
+  detailMocks.getShippingPolicy.mockResolvedValue({
+    shippingFee: 3000,
+    freeShippingThreshold: 50000,
+    updatedAt: null,
+  });
+  detailMocks.getShippingDocument.mockReset();
+  detailMocks.getShippingDocument.mockResolvedValue({
+    id: 'shipping',
+    title: '배송·교환·반품 공통 정책',
+    version: '1',
+    effectiveAt: '2026-01-01',
+    body: '공통 배송 안내 본문',
+    isPublished: true,
+  });
   detailMocks.productQuery.mockReturnValue({
     data: testProduct,
     isPending: false,
@@ -663,7 +702,9 @@ describe('ProductDetailView API detail', () => {
     expect(screen.getByText('서버 상세 설명')).toBeInTheDocument();
     expect(screen.getByText('강화 플라스틱')).toBeInTheDocument();
     expect(screen.getByText('배송 예정: 3일 이내 출고')).toBeInTheDocument();
-    expect(screen.queryByText(/배송비/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('공통 배송 안내 본문')).toBeInTheDocument());
+    expect(screen.getByText('₩3,000')).toBeInTheDocument();
+    expect(screen.getAllByText('₩50,000')).toHaveLength(1);
     expect(screen.queryByText(/구매 안내/)).not.toBeInTheDocument();
 
     const reviewsTab = within(screen.getByRole('navigation', { name: '상품 상세 탭' })).getByRole(
@@ -673,44 +714,309 @@ describe('ProductDetailView API detail', () => {
     await user.click(reviewsTab);
     expect(reviewsTab).toHaveAttribute('aria-current', 'location');
 
-    await user.click(screen.getByRole('button', { name: '옵션 선택' }));
-    expect(
-      screen
-        .getAllByRole('status')
-        .some((status) => status.textContent === '상품 옵션 정보는 준비 중입니다.'),
-    ).toBe(true);
-    await user.click(getButtonAt(screen.getAllByRole('button', { name: '장바구니 담기' }), 0));
-    expect(
-      screen
-        .getAllByRole('status')
-        .some((status) => status.textContent === '장바구니 연동은 준비 중입니다.'),
-    ).toBe(true);
-    await user.click(getButtonAt(screen.getAllByRole('button', { name: '바로 구매' }), 0));
-    expect(
-      screen
-        .getAllByRole('status')
-        .some((status) => status.textContent === '주문 기능은 준비 중입니다.'),
-    ).toBe(true);
-    await user.click(screen.getByRole('button', { name: '구매 전 안내 확인' }));
-    expect(
-      screen
-        .getAllByRole('status')
-        .some((status) => status.textContent === '상품별 구매 안내는 준비 중입니다.'),
-    ).toBe(true);
-    await user.click(screen.getByRole('button', { name: '배송·교환·반품 상세 안내 확인' }));
-    expect(
-      screen
-        .getAllByRole('status')
-        .some((status) => status.textContent === '상품별 배송·교환·반품 안내는 준비 중입니다.'),
-    ).toBe(true);
     expect(screen.getByRole('heading', { name: '상품 문의' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '로그인 후 문의하기' })).toHaveAttribute(
       'href',
       '/login?redirect=%2Fproducts%2F12',
     );
     expect(screen.queryByRole('button', { name: '문의 기능 확인' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: '상품 옵션' })).not.toBeInTheDocument();
+    expect(screen.getAllByText('₩42,000')).toHaveLength(1);
     expect(detailMocks.addToCart).not.toHaveBeenCalled();
     expect(detailMocks.routerPush).not.toHaveBeenCalled();
+  });
+
+  it('selects an exact SKU, uses its final price, and passes its ID to cart and direct checkout', async () => {
+    const user = userEvent.setup();
+    const member = { id: 'member-1' };
+    detailMocks.member = member;
+    detailMocks.getCurrentUser.mockResolvedValue(member);
+    detailMocks.productQuery.mockReturnValue({
+      data: {
+        ...apiProductDetail,
+        price: 18000,
+        listPrice: 25000,
+        skus: [
+          { id: '12001', optionName: '대형', price: 22000, soldOut: false },
+          { id: '12002', optionName: '소형', price: 18000, soldOut: true },
+        ],
+      },
+      isPending: false,
+      isError: false,
+    });
+
+    render(<ProductDetailView productId="12" />);
+
+    const skuSelect = screen.getByRole('combobox', { name: '상품 옵션' });
+    expect(screen.getByRole('option', { name: /소형.*품절/ })).toBeDisabled();
+    await user.selectOptions(skuSelect, '12001');
+    expect(screen.getByText('₩22,000')).toBeInTheDocument();
+    expect(screen.queryByText('₩18,000')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '수량 늘리기' }));
+    expect(screen.getByText('상품 금액: ₩44,000')).toBeInTheDocument();
+    await user.click(getButtonAt(screen.getAllByRole('button', { name: '장바구니 담기' }), 0));
+    await waitFor(() => expect(detailMocks.addToCart).toHaveBeenCalledOnce());
+    expect(detailMocks.addToCart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        price: 22000,
+        listPrice: null,
+        skus: [expect.objectContaining({ id: '12001' })],
+      }),
+      2,
+    );
+    expect(
+      screen
+        .getAllByRole('status')
+        .find((status) => status.textContent?.includes('장바구니에 담았습니다.')),
+    ).toBeInTheDocument();
+
+    await user.click(getButtonAt(screen.getAllByRole('button', { name: '바로 구매' }), 0));
+    await waitFor(() => expect(detailMocks.routerPush).toHaveBeenCalledWith('/checkout/shipping'));
+    expect(
+      parseCheckoutSelection(window.sessionStorage.getItem(CHECKOUT_SELECTION_STORAGE_KEY)),
+    ).toMatchObject({
+      selectionSource: 'direct',
+      directLines: [{ productId: '12', optionId: null, skuId: '12001', quantity: 2 }],
+    });
+  });
+
+  it('does not claim cart success when the server result is unknown', async () => {
+    const user = userEvent.setup();
+    detailMocks.member = { id: 'member-1' };
+    detailMocks.addToCart.mockResolvedValue({ status: 'unknown' });
+    detailMocks.productQuery.mockReturnValue({
+      data: apiProductDetail,
+      isPending: false,
+      isError: false,
+    });
+
+    render(<ProductDetailView productId="12" />);
+    await user.click(getButtonAt(screen.getAllByRole('button', { name: '장바구니 담기' }), 0));
+
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole('status')
+          .some((status) =>
+            status.textContent?.includes('장바구니 반영 여부를 확인하지 못했습니다.'),
+          ),
+      ).toBe(true),
+    );
+    expect(screen.queryByText('장바구니에 담았습니다.')).not.toBeInTheDocument();
+  });
+
+  it('announces a confirmed cart rejection as an error', async () => {
+    const user = userEvent.setup();
+    detailMocks.member = { id: 'member-1' };
+    detailMocks.addToCart.mockResolvedValue({ status: 'rejected' });
+    detailMocks.productQuery.mockReturnValue({
+      data: apiProductDetail,
+      isPending: false,
+      isError: false,
+    });
+
+    render(<ProductDetailView productId="12" />);
+    await user.click(getButtonAt(screen.getAllByRole('button', { name: '장바구니 담기' }), 0));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('장바구니에 추가하지 못했습니다.');
+    expect(screen.queryByText('장바구니에 담았습니다.')).not.toBeInTheDocument();
+  });
+
+  it('blocks purchase when the API detail has no orderable SKU', () => {
+    detailMocks.productQuery.mockReturnValue({
+      data: {
+        ...apiProductDetail,
+        price: 18000,
+        skus: [
+          { id: '12001', optionName: '대형', price: 22000, soldOut: true },
+          { id: '12002', optionName: '소형', price: null, soldOut: true },
+        ],
+      },
+      isPending: false,
+      isError: false,
+    });
+
+    render(<ProductDetailView productId="12" />);
+
+    expect(
+      screen
+        .getAllByRole('button', { name: '장바구니 담기' })
+        .every((button) => button.hasAttribute('disabled')),
+    ).toBe(true);
+    expect(
+      screen
+        .getAllByRole('button', { name: '바로 구매' })
+        .every((button) => button.hasAttribute('disabled')),
+    ).toBe(true);
+    expect(screen.queryByText('₩18,000')).not.toBeInTheDocument();
+  });
+
+  it('blocks purchase when the API detail contains no SKU', () => {
+    detailMocks.productQuery.mockReturnValue({
+      data: { ...apiProductDetail, price: 18000, skus: [] },
+      isPending: false,
+      isError: false,
+    });
+
+    render(<ProductDetailView productId="12" />);
+
+    expect(
+      screen
+        .getAllByRole('button', { name: '장바구니 담기' })
+        .every((button) => button.hasAttribute('disabled')),
+    ).toBe(true);
+    expect(
+      screen
+        .getAllByRole('button', { name: '바로 구매' })
+        .every((button) => button.hasAttribute('disabled')),
+    ).toBe(true);
+    expect(screen.queryByText('₩18,000')).not.toBeInTheDocument();
+  });
+
+  it('blocks a selected SKU whose final price is null instead of showing the product price', () => {
+    detailMocks.productQuery.mockReturnValue({
+      data: {
+        ...apiProductDetail,
+        price: 18000,
+        skus: [{ id: '12001', optionName: '기본형', price: null, soldOut: false }],
+      },
+      isPending: false,
+      isError: false,
+    });
+
+    render(<ProductDetailView productId="12" />);
+
+    expect(screen.queryByRole('combobox', { name: '상품 옵션' })).not.toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole('button', { name: '장바구니 담기' })
+        .every((button) => button.hasAttribute('disabled')),
+    ).toBe(true);
+    expect(
+      screen
+        .getAllByRole('button', { name: '바로 구매' })
+        .every((button) => button.hasAttribute('disabled')),
+    ).toBe(true);
+    expect(screen.getByText('구매 불가')).toBeInTheDocument();
+    expect(screen.queryByText('₩18,000')).not.toBeInTheDocument();
+  });
+
+  it('resets a selected SKU when navigation changes to a different product', async () => {
+    const user = userEvent.setup();
+    const firstProduct = {
+      ...apiProductDetail,
+      skus: [
+        { id: '12001', optionName: '대형', price: 22000, soldOut: false },
+        { id: '12002', optionName: '소형', price: 18000, soldOut: false },
+      ],
+    };
+    detailMocks.productQuery.mockReturnValue({
+      data: firstProduct,
+      isPending: false,
+      isError: false,
+    });
+    const rendered = render(<ProductDetailView productId="12" />);
+    const firstSelector = screen.getByRole('combobox', { name: '상품 옵션' });
+    await user.selectOptions(firstSelector, '12001');
+    expect(firstSelector).toHaveValue('12001');
+
+    detailMocks.productQuery.mockReturnValue({
+      data: { ...firstProduct, id: '13', name: '다른 상품' },
+      isPending: false,
+      isError: false,
+    });
+    rendered.rerender(<ProductDetailView productId="13" />);
+
+    expect(screen.getByRole('combobox', { name: '상품 옵션' })).toHaveValue('');
+  });
+
+  it('synchronizes selection when the same product SKU list changes and auto-selects a sole SKU', async () => {
+    const user = userEvent.setup();
+    const multiSkuProduct = {
+      ...apiProductDetail,
+      skus: [
+        { id: '12001', optionName: '대형', price: 22000, soldOut: false },
+        { id: '12002', optionName: '소형', price: 18000, soldOut: false },
+      ],
+    };
+    detailMocks.productQuery.mockReturnValue({
+      data: multiSkuProduct,
+      isPending: false,
+      isError: false,
+    });
+    const rendered = render(<ProductDetailView productId="12" />);
+    await user.selectOptions(screen.getByRole('combobox', { name: '상품 옵션' }), '12001');
+
+    detailMocks.productQuery.mockReturnValue({
+      data: {
+        ...multiSkuProduct,
+        skus: [{ id: '12003', optionName: '기본형', price: 30000, soldOut: false }],
+      },
+      isPending: false,
+      isError: false,
+    });
+    rendered.rerender(<ProductDetailView productId="12" />);
+
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: '상품 옵션' })).toBeNull());
+    expect(screen.getByText('₩30,000')).toBeInTheDocument();
+
+    detailMocks.productQuery.mockReturnValue({
+      data: {
+        ...multiSkuProduct,
+        skus: [
+          { id: '12004', optionName: '신규 대형', price: 34000, soldOut: false },
+          { id: '12005', optionName: '신규 소형', price: 32000, soldOut: false },
+        ],
+      },
+      isPending: false,
+      isError: false,
+    });
+    rendered.rerender(<ProductDetailView productId="12" />);
+
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: '상품 옵션' })).toHaveValue(''),
+    );
+    expect(screen.getByRole('option', { name: 'SKU를 선택해 주세요.' })).toBeInTheDocument();
+  });
+
+  it('hides the common shipping document section only for LEGAL_DOCUMENT_NOT_FOUND', async () => {
+    detailMocks.productQuery.mockReturnValue({
+      data: apiProductDetail,
+      isPending: false,
+      isError: false,
+    });
+    detailMocks.getShippingDocument.mockRejectedValue(
+      new ApiError('NOT_FOUND', 'not published', {
+        status: 404,
+        serverCode: 'LEGAL_DOCUMENT_NOT_FOUND',
+      }),
+    );
+
+    render(<ProductDetailView productId="12" />);
+
+    await waitFor(() =>
+      expect(detailMocks.getShippingDocument).toHaveBeenCalledWith('shipping', expect.anything()),
+    );
+    expect(screen.queryByText('공통 배송·교환·반품 안내')).not.toBeInTheDocument();
+    expect(screen.queryByText('공통 배송 안내 본문')).not.toBeInTheDocument();
+  });
+
+  it('shows a short failure status when the common shipping policy query fails', async () => {
+    detailMocks.productQuery.mockReturnValue({
+      data: apiProductDetail,
+      isPending: false,
+      isError: false,
+    });
+    detailMocks.getShippingPolicy.mockRejectedValue(new Error('shipping policy unavailable'));
+
+    render(<ProductDetailView productId="12" />);
+
+    expect(await screen.findByText('배송비 정책을 불러오지 못했습니다.')).toHaveAttribute(
+      'role',
+      'status',
+    );
+    expect(screen.getByText('공통 배송 안내 본문')).toBeInTheDocument();
   });
 
   it('redacts hidden prices and keeps the customer inquiry path without purchase controls', () => {
