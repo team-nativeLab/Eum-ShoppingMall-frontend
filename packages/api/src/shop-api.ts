@@ -5,6 +5,9 @@ import type {
   AdminProductStatus,
   AdminProductSummaryResponse,
   AdminBrand,
+  AdminBanner,
+  AdminBannerCreateInput,
+  AdminBannerUpdateInput,
   AdminHomeContentInput,
   AdminDashboardPeriod,
   AdminDashboardSummary,
@@ -18,10 +21,13 @@ import type {
   AdminMemberSummaryDto,
   AdminMemberDetailDto,
   AdminClaim,
+  AdminClaimRefundPreview,
+  AdminClaimResponseStatus,
   Brand,
   BrandSummary,
   Category,
   Claim,
+  ClaimType,
   ClaimStatus,
   ClaimSubmitInput,
   CompanyInfo,
@@ -146,6 +152,46 @@ export interface AdminApiPageParams {
   orderNo?: string;
 }
 
+export interface AdminClaimListParams {
+  type?: 'CANCEL' | 'RETURN' | 'EXCHANGE';
+  status?: AdminClaimResponseStatus;
+  orderNo?: string;
+  memberId?: string;
+  page?: number;
+  size?: number;
+  sort?: string;
+}
+
+export interface AdminLedgerPageParams {
+  memberId?: string;
+  page?: number;
+  size?: number;
+  sort?: string;
+}
+
+export interface ReviewableItem {
+  orderItemId: number;
+  orderNo: string;
+  orderedAt: string;
+  productId: string;
+  productName: string;
+  optionLabel: string | null;
+  imageUrl: string | null;
+}
+
+export interface FixedContent {
+  code: string;
+  title: string;
+  body: string;
+  updatedAt?: string;
+}
+
+export interface WithdrawalCheck {
+  withdrawable: boolean;
+  activeOrderCount: number;
+  passwordRequired: boolean;
+}
+
 export interface AdminInquiryListParams extends PageParams {
   status?: InquiryStatus;
 }
@@ -231,7 +277,9 @@ export interface PurchaseMarkSentResult {
   updated: number;
   skipped: number;
 }
-export type AdminBrandInput = Omit<AdminBrand, 'id' | 'productCount'> & { id?: string };
+export type AdminBrandInput = Omit<AdminBrand, 'id' | 'productCount'> & {
+  id?: string;
+};
 export type AdminShopEventInput = Omit<AdminShopEvent, 'id'> & { id?: string };
 export type AdminOrderUpdate = Partial<
   Pick<AdminOrder, 'status' | 'trackingCarrier' | 'trackingNumber' | 'adminMemo'>
@@ -241,9 +289,19 @@ export interface AdminOrderMemoUpdate {
 }
 export type AdminClaimUpdate = Partial<Pick<AdminClaim, 'adminMemo'>> & {
   status?: ClaimStatus;
+  returnCourier?: string;
+  returnTrackingNumber?: string;
+  exchangeCourier?: string;
+  exchangeTrackingNumber?: string;
 };
-export type AdminCouponInput = Omit<AdminCoupon, 'id' | 'issuedCount' | 'usedCount'> & {
+export type AdminCouponInput = Omit<
+  AdminCoupon,
+  'id' | 'issuedCount' | 'usedCount' | 'target' | 'productScope' | 'allowStacking'
+> & {
   id?: string;
+  target?: AdminCoupon['target'];
+  productScope?: AdminCoupon['productScope'];
+  allowStacking?: AdminCoupon['allowStacking'];
 };
 export type AdminNoticeInput = Omit<AdminNotice, 'id'> & { id?: string };
 export type AdminPopupInput = Omit<AdminPopup, 'id'> & { id?: string };
@@ -280,7 +338,9 @@ export interface ClaimCreateItemInput {
 }
 
 /** 접수 결과. 비회원 접수는 memberId를 돌려받지 않습니다. */
-export type InquirySubmitResult = Omit<Inquiry, 'memberId'> & { memberId?: string };
+export type InquirySubmitResult = Omit<Inquiry, 'memberId'> & {
+  memberId?: string;
+};
 export type AdminProductReviewUpdate = Partial<
   Pick<AdminProductReview, 'isVisible' | 'adminReply' | 'adminMemo'>
 >;
@@ -413,6 +473,20 @@ export interface ShopApi {
       update: AdminProductQuestionUpdate,
       options?: RequestOptions,
     ): Promise<AdminProductQuestion>;
+    createQuestion(
+      productId: string,
+      input: { title: string; content: string; isPrivate?: boolean },
+      options?: RequestOptions,
+    ): Promise<void>;
+    listReviewableItems(options?: RequestOptions): Promise<ReviewableItem[]>;
+    createReview(
+      productId: string,
+      input: { orderItemId: number; rating: number; content: string },
+      options?: RequestOptions,
+    ): Promise<void>;
+  };
+  contents: {
+    get(code: string, options?: RequestOptions): Promise<FixedContent>;
   };
   /** 구매자에게 노출하는 브랜드. 비노출 브랜드는 목록에서 빠지고 상세는 NOT_FOUND입니다. */
   brands: {
@@ -424,7 +498,24 @@ export interface ShopApi {
     deleteAdmin(brandId: string, options?: RequestOptions): Promise<void>;
   };
   /** 검색 결과가 없을 때 보여 줄 추천 검색어 */
-  search: { recommendedKeywords(options?: RequestOptions): Promise<string[]> };
+  search: {
+    recommendedKeywords(options?: RequestOptions): Promise<string[]>;
+    getAdminRecommendedKeywords(options?: RequestOptions): Promise<string[]>;
+    saveAdminRecommendedKeywords(keywords: string[], options?: RequestOptions): Promise<string[]>;
+  };
+  adminBanners: {
+    list(options?: RequestOptions): Promise<AdminBanner[]>;
+    create(input: AdminBannerCreateInput, options?: RequestOptions): Promise<AdminBanner>;
+    update(
+      bannerId: string,
+      input: AdminBannerUpdateInput,
+      options?: RequestOptions,
+    ): Promise<AdminBanner>;
+    delete(bannerId: string, options?: RequestOptions): Promise<void>;
+  };
+  adminUploads: {
+    uploadImage(file: File, options?: RequestOptions): Promise<string>;
+  };
   /** 주문서의 mock 배송·결제 선택지. real API 미연결 상태에서는 NOT_IMPLEMENTED입니다. */
   checkout: {
     getOptions(options?: RequestOptions): Promise<CheckoutOptions>;
@@ -527,16 +618,37 @@ export interface ShopApi {
     getById(orderId: string, options?: RequestOptions): Promise<AdminOrderDetailDto>;
     update(
       orderId: string,
-      update: AdminOrderMemoUpdate,
+      update: AdminOrderUpdate,
       options?: RequestOptions,
     ): Promise<AdminOrderDetailDto>;
     cancel(orderId: string, reason: string, options?: RequestOptions): Promise<AdminOrderDetailDto>;
   };
   claims: {
     adminList(options?: RequestOptions): Promise<AdminClaim[]>;
+    adminListPage(
+      params?: AdminClaimListParams,
+      options?: RequestOptions,
+    ): Promise<AdminApiPage<AdminClaim>>;
+    adminGetById(claimId: string, options?: RequestOptions): Promise<AdminClaim>;
+    getAdminRefundPreview(
+      claimId: string,
+      buyerPaysShipping?: boolean,
+      options?: RequestOptions,
+    ): Promise<AdminClaimRefundPreview>;
     updateAdmin(
       claimId: string,
       update: AdminClaimUpdate,
+      options?: RequestOptions,
+    ): Promise<AdminClaim>;
+    completeAdmin(
+      claimId: string,
+      input: {
+        claimType: ClaimType;
+        buyerPaysShipping?: boolean;
+        restock?: boolean;
+        reason?: string;
+        refundAccount?: RefundAccountInput;
+      },
       options?: RequestOptions,
     ): Promise<AdminClaim>;
     submit(input: ClaimSubmitInput, options?: RequestOptions): Promise<Claim>;
@@ -560,6 +672,12 @@ export interface ShopApi {
       refundAccount?: RefundAccountInput,
       options?: RequestOptions,
     ): Promise<Claim>;
+    withdrawBuyer(claimId: string, options?: RequestOptions): Promise<void>;
+    submitReturnInvoice(
+      claimId: string,
+      input: { courier: string; trackingNumber: string },
+      options?: RequestOptions,
+    ): Promise<void>;
   };
   coupons: {
     /** Coupons currently eligible for checkout. */
@@ -570,6 +688,10 @@ export interface ShopApi {
     acquire(couponId: string, options?: RequestOptions): Promise<Coupon>;
     redeemCode(code: string, options?: RequestOptions): Promise<Coupon>;
     adminList(options?: RequestOptions): Promise<AdminCoupon[]>;
+    adminListPage(
+      params?: Omit<AdminLedgerPageParams, 'memberId'>,
+      options?: RequestOptions,
+    ): Promise<AdminApiPage<AdminCoupon>>;
     saveAdmin(input: AdminCouponInput, options?: RequestOptions): Promise<AdminCoupon>;
     deleteAdmin(couponId: string, options?: RequestOptions): Promise<void>;
   };
@@ -586,8 +708,18 @@ export interface ShopApi {
     ): Promise<PagedResult<Point>>;
     getBuyerBalance?(options?: RequestOptions): Promise<number>;
     adminList(options?: RequestOptions): Promise<AdminPoint[]>;
+    adminListPage(
+      params?: AdminLedgerPageParams,
+      options?: RequestOptions,
+    ): Promise<AdminApiPage<AdminPoint>>;
     adjustAdmin(
-      input: { memberId: string; amount: number; reason: string; expiresAt: string | null },
+      input: {
+        memberId: string;
+        amount: number;
+        reason: string;
+        description?: string | null;
+        expiresAt?: string | null;
+      },
       options?: RequestOptions,
     ): Promise<AdminPoint>;
   };
@@ -667,5 +799,6 @@ export interface ShopApi {
       reason?: string,
       options?: RequestOptions,
     ): Promise<AdminMemberDetailDto>;
+    resetMfa(userId: string, options?: RequestOptions): Promise<void>;
   };
 }

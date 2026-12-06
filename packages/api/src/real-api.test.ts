@@ -106,7 +106,10 @@ function homeResponse(overrides: Record<string, unknown> = {}) {
         imageUrl: 'https://images.example.test/hero.jpg',
         destination: '/about',
         ctaLabel: '보기',
-        secondaryCta: { label: '안내', destination: 'https://evil.example/path' },
+        secondaryCta: {
+          label: '안내',
+          destination: 'https://evil.example/path',
+        },
       },
     ],
     promoBanners: [
@@ -158,7 +161,10 @@ function adminHomeLayoutResponse(overrides: Record<string, unknown> = {}) {
         imageUrl: '/assets/hero.jpg',
         destination: 'https://shop.example.test/safety',
         ctaLabel: '둘러보기',
-        secondaryCta: { label: '안내', destination: 'https://shop.example.test/guide' },
+        secondaryCta: {
+          label: '안내',
+          destination: 'https://shop.example.test/guide',
+        },
       },
     ],
     promoBanners: [
@@ -172,7 +178,12 @@ function adminHomeLayoutResponse(overrides: Record<string, unknown> = {}) {
       },
     ],
     serviceBenefits: [
-      { id: 'shipping-benefit', title: '배송 안내', description: '서비스 설명', visible: false },
+      {
+        id: 'shipping-benefit',
+        title: '배송 안내',
+        description: '서비스 설명',
+        visible: false,
+      },
     ],
     featuredProductIds: [12, 34],
     ...overrides,
@@ -281,7 +292,13 @@ describe('real ShopApi stubs', () => {
       if (url.pathname === '/api/v1/refund-banks') data = [{ code: '88', name: '신한은행' }];
       if (url.pathname.endsWith('/refund-account/verify')) data = { valid: false };
       if (url.pathname === '/api/v1/me/claims')
-        data = { content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 };
+        data = {
+          content: [],
+          page: 0,
+          size: 20,
+          totalElements: 0,
+          totalPages: 0,
+        };
       if (url.pathname === '/api/v1/me/coupons') data = [coupon];
       if (url.pathname === '/api/v1/me/coupons/offers')
         data = [
@@ -300,12 +317,26 @@ describe('real ShopApi stubs', () => {
       if (url.pathname === '/api/v1/me/points')
         data = {
           balance: 2500,
-          history: { content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 },
+          history: {
+            content: [],
+            page: 0,
+            size: 20,
+            totalElements: 0,
+            totalPages: 0,
+          },
         };
       if (url.pathname === '/api/v1/events') data = [event];
-      return new Response(JSON.stringify({ success: true, code: 'SUCCESS', message: 'OK', data }), {
-        status: 200,
-      });
+      return new Response(
+        JSON.stringify({
+          success: true,
+          code: 'SUCCESS',
+          message: 'OK',
+          data,
+        }),
+        {
+          status: 200,
+        },
+      );
     });
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
@@ -322,7 +353,10 @@ describe('real ShopApi stubs', () => {
         holderName: '홍길동',
       }),
     ).resolves.toBe(false);
-    await expect(api.claims.listBuyerPage?.()).resolves.toMatchObject({ items: [], page: 0 });
+    await expect(api.claims.listBuyerPage?.()).resolves.toMatchObject({
+      items: [],
+      page: 0,
+    });
     await expect(api.coupons.historyList()).resolves.toMatchObject([
       { id: '3', status: 'available' },
     ]);
@@ -352,7 +386,13 @@ describe('real ShopApi stubs', () => {
               totalPages: Math.ceil(27 / size),
             },
           }
-        : { content: [], page, size, totalElements: 27, totalPages: Math.ceil(27 / size) };
+        : {
+            content: [],
+            page,
+            size,
+            totalElements: 27,
+            totalPages: Math.ceil(27 / size),
+          };
       return rawJsonResponse({ success: true, code: 'SUCCESS', message: 'OK', data }, 200);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -521,7 +561,9 @@ describe('real ShopApi stubs', () => {
               totalElements: 1,
               totalPages: 1,
             };
-      return new Response(JSON.stringify({ success: true, data: response }), { status: 200 });
+      return new Response(JSON.stringify({ success: true, data: response }), {
+        status: 200,
+      });
     });
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
@@ -670,7 +712,10 @@ describe('real ShopApi stubs', () => {
       },
     );
     const reviews = await api.products.listReviews('12');
-    expect(reviews.items[0]).toMatchObject({ productId: '12', content: '좋아요' });
+    expect(reviews.items[0]).toMatchObject({
+      productId: '12',
+      content: '좋아요',
+    });
     expect(reviews.items[0]).not.toHaveProperty('adminReply');
     await expect(api.products.getReviewSummary('12')).resolves.toMatchObject({
       productId: '12',
@@ -679,7 +724,13 @@ describe('real ShopApi stubs', () => {
     });
     await expect(api.products.listQuestions('12')).resolves.toMatchObject({
       items: [
-        { productId: '12', isPrivate: true, title: '비밀 문의입니다.', body: '', answer: null },
+        {
+          productId: '12',
+          isPrivate: true,
+          title: '비밀 문의입니다.',
+          body: '',
+          answer: null,
+        },
       ],
       page: 0,
       pageSize: 20,
@@ -779,7 +830,14 @@ describe('real ShopApi stubs', () => {
       },
     );
     await expect(api.products.listQuestions('2')).resolves.toMatchObject({
-      items: [{ title: '내 문의', body: '내 비밀 내용', answer: '내 답변', isPrivate: true }],
+      items: [
+        {
+          title: '내 문의',
+          body: '내 비밀 내용',
+          answer: '내 답변',
+          isPrivate: true,
+        },
+      ],
     });
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('authorization')).toBe(
       'Bearer optional-member',
@@ -802,7 +860,9 @@ describe('real ShopApi stubs', () => {
       const method = init?.method;
       const data =
         method === 'DELETE' ? null : { ...savedAddress, label: method === 'PUT' ? '회사' : '집' };
-      return new Response(JSON.stringify({ success: true, data }), { status: 200 });
+      return new Response(JSON.stringify({ success: true, data }), {
+        status: 200,
+      });
     });
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
@@ -846,7 +906,10 @@ describe('real ShopApi stubs', () => {
     const fetchMock = vi.fn<typeof fetch>(
       async () =>
         new Response(
-          JSON.stringify({ success: true, data: { id: 7, name: '이름', phone: '01012345678' } }),
+          JSON.stringify({
+            success: true,
+            data: { id: 7, name: '이름', phone: '01012345678' },
+          }),
           { status: 200 },
         ),
     );
@@ -873,7 +936,10 @@ describe('real ShopApi stubs', () => {
     const fetchMock = vi.fn<typeof fetch>(
       async () =>
         new Response(
-          JSON.stringify({ success: true, data: { id: 7, name: '이름', phone: '01012345678' } }),
+          JSON.stringify({
+            success: true,
+            data: { id: 7, name: '이름', phone: '01012345678' },
+          }),
           { status: 200 },
         ),
     );
@@ -987,7 +1053,9 @@ describe('real ShopApi stubs', () => {
               pointBalance: 0,
               maxUsablePoints: 2400,
             };
-      return new Response(JSON.stringify({ success: true, data }), { status: 200 });
+      return new Response(JSON.stringify({ success: true, data }), {
+        status: 200,
+      });
     });
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
@@ -999,7 +1067,10 @@ describe('real ShopApi stubs', () => {
       items: [{ skuId: 15 }],
     });
     await expect(
-      api.checkout.preview?.({ items: [{ skuId: 15, quantity: 2 }], pointsToUse: 0 }),
+      api.checkout.preview?.({
+        items: [{ skuId: 15, quantity: 2 }],
+        pointsToUse: 0,
+      }),
     ).resolves.toMatchObject({ totalAmount: 5400 });
     await expect(api.coupons.listCheckoutAvailable?.()).resolves.toMatchObject([
       { id: 12, status: 'AVAILABLE' },
@@ -1040,7 +1111,11 @@ describe('real ShopApi stubs', () => {
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('authorization')).toBe(
       'Bearer member-access',
     );
-    const remoteFetch = stubApiResponse({ zipCode: '12345', area: 'JEJU', extraFee: 5000 });
+    const remoteFetch = stubApiResponse({
+      zipCode: '12345',
+      area: 'JEJU',
+      extraFee: 5000,
+    });
     const remoteApi = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
       { getAuthorizationHeader: async () => 'Bearer member-access' },
@@ -1055,7 +1130,15 @@ describe('real ShopApi stubs', () => {
 
   it('maps buyer FAQs, notices, address lists, and published legal documents', async () => {
     const responses: unknown[] = [
-      [{ id: 1, category: '배송', question: '질문', answer: '답변', sortOrder: 0 }],
+      [
+        {
+          id: 1,
+          category: '배송',
+          question: '질문',
+          answer: '답변',
+          sortOrder: 0,
+        },
+      ],
       {
         content: [
           {
@@ -1133,7 +1216,9 @@ describe('real ShopApi stubs', () => {
     await expect(api.members.getCurrent({ signal: controller.signal })).resolves.toBe(
       currentMember,
     );
-    expect(getCurrentMember).toHaveBeenCalledWith({ signal: controller.signal });
+    expect(getCurrentMember).toHaveBeenCalledWith({
+      signal: controller.signal,
+    });
   });
 
   it('requests admin dashboard metrics for the selected period and forwards AbortSignal', async () => {
@@ -1298,7 +1383,11 @@ describe('real ShopApi stubs', () => {
     const fetchMock = vi.fn<typeof fetch>(
       async () =>
         new Response(
-          JSON.stringify({ success: false, code: 'LEGAL_DOCUMENT_LOCKED', message: 'locked' }),
+          JSON.stringify({
+            success: false,
+            code: 'LEGAL_DOCUMENT_LOCKED',
+            message: 'locked',
+          }),
           { status: 409 },
         ),
     );
@@ -1316,7 +1405,10 @@ describe('real ShopApi stubs', () => {
         body: '문서 본문',
         isPublished: true,
       }),
-    ).rejects.toMatchObject({ status: 409, serverCode: 'LEGAL_DOCUMENT_LOCKED' });
+    ).rejects.toMatchObject({
+      status: 409,
+      serverCode: 'LEGAL_DOCUMENT_LOCKED',
+    });
   });
 
   it.each([
@@ -1376,7 +1468,9 @@ describe('real ShopApi stubs', () => {
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
 
-    await expect(invoke(api)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(invoke(api)).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
   });
 
   it.each([
@@ -1470,7 +1564,9 @@ describe('real ShopApi stubs', () => {
 
     for (const summary of invalidSummaries) {
       fetchMock.mockResolvedValueOnce(
-        new Response(JSON.stringify({ success: true, data: summary }), { status: 200 }),
+        new Response(JSON.stringify({ success: true, data: summary }), {
+          status: 200,
+        }),
       );
       await expect(api.dashboard.getAdminSummary('WEEK')).rejects.toMatchObject({
         code: 'INVALID_RESPONSE',
@@ -1503,7 +1599,10 @@ describe('real ShopApi stubs', () => {
 
     const home = await api.home.getContent({ signal: abortController.signal });
 
-    expect(home.heroSlides[0]).toMatchObject({ id: '1', destination: '/about' });
+    expect(home.heroSlides[0]).toMatchObject({
+      id: '1',
+      destination: '/about',
+    });
     expect(home.heroSlides[0]?.secondaryCta).toBeUndefined();
     expect(home.promoBanners[0]?.destination).toBe('');
     expect(home.serviceBenefits[0]?.isVisible).toBe(true);
@@ -1568,14 +1667,20 @@ describe('real ShopApi stubs', () => {
 
     for (const body of invalidResponses) {
       fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(body), { status: 200 }));
-      await expect(api.home.getContent()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+      await expect(api.home.getContent()).rejects.toMatchObject({
+        code: 'INVALID_RESPONSE',
+      });
     }
   });
 
   it('preserves success:false server errors on strict home requests', async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(
-        JSON.stringify({ success: false, code: 'HOME_UNAVAILABLE', message: '일시 오류' }),
+        JSON.stringify({
+          success: false,
+          code: 'HOME_UNAVAILABLE',
+          message: '일시 오류',
+        }),
         {
           status: 503,
         },
@@ -1626,7 +1731,9 @@ describe('real ShopApi stubs', () => {
     );
     const abortController = new AbortController();
 
-    const content = await api.home.getAdminContent({ signal: abortController.signal });
+    const content = await api.home.getAdminContent({
+      signal: abortController.signal,
+    });
 
     expect(content).toEqual({
       heroSlides: [
@@ -1668,7 +1775,10 @@ describe('real ShopApi stubs', () => {
           imageUrl: '/assets/hero.jpg',
           destination: 'HTTPS://shop.example.test/safety',
           ctaLabel: '둘러보기',
-          secondaryCta: { label: '안내', destination: 'HTTPS://shop.example.test/guide' },
+          secondaryCta: {
+            label: '안내',
+            destination: 'HTTPS://shop.example.test/guide',
+          },
         },
       ],
       promoBanners: [
@@ -1692,7 +1802,9 @@ describe('real ShopApi stubs', () => {
       featuredProductIds: ['12', '34'],
     };
 
-    await api.home.saveAdminContent(content, { signal: abortController.signal });
+    await api.home.saveAdminContent(content, {
+      signal: abortController.signal,
+    });
 
     const requestUrl = new URL(fetchMock.mock.calls[0]?.[0] as string);
     const requestOptions = fetchMock.mock.calls[0]?.[1];
@@ -1723,7 +1835,9 @@ describe('real ShopApi stubs', () => {
     );
     const invalidLayouts = [
       adminHomeLayoutResponse({ heroSlides: null }),
-      adminHomeLayoutResponse({ featuredProductIds: [Number.MAX_SAFE_INTEGER + 1] }),
+      adminHomeLayoutResponse({
+        featuredProductIds: [Number.MAX_SAFE_INTEGER + 1],
+      }),
       adminHomeLayoutResponse({ featuredProductIds: [-1] }),
       adminHomeLayoutResponse({ featuredProductIds: [1.5] }),
       adminHomeLayoutResponse({
@@ -1731,12 +1845,18 @@ describe('real ShopApi stubs', () => {
       }),
       adminHomeLayoutResponse({
         heroSlides: [
-          { ...adminHomeLayoutResponse().heroSlides[0], destination: 'javascript:alert(1)' },
+          {
+            ...adminHomeLayoutResponse().heroSlides[0],
+            destination: 'javascript:alert(1)',
+          },
         ],
       }),
       adminHomeLayoutResponse({
         promoBanners: [
-          { ...adminHomeLayoutResponse().promoBanners[0], destination: '//evil.example.test' },
+          {
+            ...adminHomeLayoutResponse().promoBanners[0],
+            destination: '//evil.example.test',
+          },
         ],
       }),
       adminHomeLayoutResponse({
@@ -1747,14 +1867,20 @@ describe('real ShopApi stubs', () => {
           },
         ],
       }),
-      adminHomeLayoutResponse({ serviceBenefits: [{ id: 'benefit', title: 12 }] }),
+      adminHomeLayoutResponse({
+        serviceBenefits: [{ id: 'benefit', title: 12 }],
+      }),
     ];
 
     for (const layout of invalidLayouts) {
       fetchMock.mockResolvedValueOnce(
-        new Response(JSON.stringify({ success: true, data: layout }), { status: 200 }),
+        new Response(JSON.stringify({ success: true, data: layout }), {
+          status: 200,
+        }),
       );
-      await expect(api.home.getAdminContent()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+      await expect(api.home.getAdminContent()).rejects.toMatchObject({
+        code: 'INVALID_RESPONSE',
+      });
     }
 
     expect(fetchMock).toHaveBeenCalledTimes(invalidLayouts.length);
@@ -1770,9 +1896,15 @@ describe('real ShopApi stubs', () => {
     const promo = adminHomeLayoutResponse().promoBanners[0];
     const benefit = adminHomeLayoutResponse().serviceBenefits[0];
     const invalidLayouts = [
-      adminHomeLayoutResponse({ heroSlides: Array.from({ length: 6 }, () => hero) }),
-      adminHomeLayoutResponse({ promoBanners: Array.from({ length: 7 }, () => promo) }),
-      adminHomeLayoutResponse({ serviceBenefits: Array.from({ length: 9 }, () => benefit) }),
+      adminHomeLayoutResponse({
+        heroSlides: Array.from({ length: 6 }, () => hero),
+      }),
+      adminHomeLayoutResponse({
+        promoBanners: Array.from({ length: 7 }, () => promo),
+      }),
+      adminHomeLayoutResponse({
+        serviceBenefits: Array.from({ length: 9 }, () => benefit),
+      }),
       adminHomeLayoutResponse({
         featuredProductIds: Array.from({ length: 101 }, (_, index) => index),
       }),
@@ -1780,9 +1912,13 @@ describe('real ShopApi stubs', () => {
 
     for (const layout of invalidLayouts) {
       fetchMock.mockResolvedValueOnce(
-        new Response(JSON.stringify({ success: true, data: layout }), { status: 200 }),
+        new Response(JSON.stringify({ success: true, data: layout }), {
+          status: 200,
+        }),
       );
-      await expect(api.home.getAdminContent()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+      await expect(api.home.getAdminContent()).rejects.toMatchObject({
+        code: 'INVALID_RESPONSE',
+      });
     }
   });
 
@@ -1802,7 +1938,9 @@ describe('real ShopApi stubs', () => {
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify(adminHomeLayoutResponse()), { status: 200 }),
     );
-    await expect(api.home.getAdminContent()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.home.getAdminContent()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
 
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify(adminHomeLayoutResponse()), { status: 200 }),
@@ -1820,7 +1958,11 @@ describe('real ShopApi stubs', () => {
     );
     fetchMock.mockResolvedValueOnce(
       new Response(
-        JSON.stringify({ success: false, code: 'FORBIDDEN', message: '권한이 없습니다.' }),
+        JSON.stringify({
+          success: false,
+          code: 'FORBIDDEN',
+          message: '권한이 없습니다.',
+        }),
         {
           status: 403,
         },
@@ -1850,7 +1992,11 @@ describe('real ShopApi stubs', () => {
         serviceBenefits: [],
         featuredProductIds: [],
       }),
-    ).rejects.toMatchObject({ code: 'HTTP', status: 400, serverCode: 'INVALID_HOME' });
+    ).rejects.toMatchObject({
+      code: 'HTTP',
+      status: 400,
+      serverCode: 'INVALID_HOME',
+    });
   });
 
   it('requires a success/data envelope for popups and rejects raw, missing, and malformed envelopes', async () => {
@@ -1863,7 +2009,9 @@ describe('real ShopApi stubs', () => {
 
     for (const body of invalidResponses) {
       fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(body), { status: 200 }));
-      await expect(api.popups.list()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+      await expect(api.popups.list()).rejects.toMatchObject({
+        code: 'INVALID_RESPONSE',
+      });
     }
   });
 
@@ -1909,12 +2057,16 @@ describe('real ShopApi stubs', () => {
 
   it('rejects malformed home arrays, unknown enum values, and unsafe product status', async () => {
     const fetchMock = stubApiResponse(
-      homeResponse({ promoBanners: [{ ...homeResponse().promoBanners[0], tone: 'bright' }] }),
+      homeResponse({
+        promoBanners: [{ ...homeResponse().promoBanners[0], tone: 'bright' }],
+      }),
     );
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
-    await expect(api.home.getContent()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.home.getContent()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
     fetchMock.mockImplementation(
       async () =>
         new Response(
@@ -1927,15 +2079,22 @@ describe('real ShopApi stubs', () => {
           { status: 200 },
         ),
     );
-    await expect(api.home.getContent()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.home.getContent()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
     fetchMock.mockImplementation(
       async () =>
         new Response(
-          JSON.stringify({ success: true, data: homeResponse({ serviceBenefits: null }) }),
+          JSON.stringify({
+            success: true,
+            data: homeResponse({ serviceBenefits: null }),
+          }),
           { status: 200 },
         ),
     );
-    await expect(api.home.getContent()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.home.getContent()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
   });
 
   it('maps popup order and nullable images while forwarding AbortSignal', async () => {
@@ -1961,7 +2120,9 @@ describe('real ShopApi stubs', () => {
     );
     const abortController = new AbortController();
 
-    const product = await api.products.getDetailById('12', { signal: abortController.signal });
+    const product = await api.products.getDetailById('12', {
+      signal: abortController.signal,
+    });
 
     expect(product).toMatchObject({
       kind: 'api-detail',
@@ -2074,7 +2235,9 @@ describe('real ShopApi stubs', () => {
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
 
-    await expect(api.products.getDetailById('12')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(api.products.getDetailById('12')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
   });
 
   it('rejects unknown status, sold-out mismatch, and visible products without a price', async () => {
@@ -2104,7 +2267,10 @@ describe('real ShopApi stubs', () => {
     fetchMock.mockImplementation(
       async () =>
         new Response(
-          JSON.stringify({ success: true, data: productDetailResponse({ price: null }) }),
+          JSON.stringify({
+            success: true,
+            data: productDetailResponse({ price: null }),
+          }),
           {
             status: 200,
           },
@@ -2130,7 +2296,10 @@ describe('real ShopApi stubs', () => {
         new Response(
           JSON.stringify({
             success: true,
-            data: productDetailResponse({ imageUrl: 'javascript:alert(1)', images: [] }),
+            data: productDetailResponse({
+              imageUrl: 'javascript:alert(1)',
+              images: [],
+            }),
           }),
           { status: 200 },
         ),
@@ -2256,7 +2425,9 @@ describe('real ShopApi stubs', () => {
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
 
-    await expect(api.products.listCatalog()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.products.listCatalog()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
   });
 
   it('caps discovery recommendation limits at the Swagger maximum', async () => {
@@ -2351,7 +2522,9 @@ describe('real ShopApi stubs', () => {
 
     const notFoundFetch = vi.fn(
       async () =>
-        new Response(JSON.stringify({ success: false, code: 'NOT_FOUND' }), { status: 404 }),
+        new Response(JSON.stringify({ success: false, code: 'NOT_FOUND' }), {
+          status: 404,
+        }),
     );
     vi.stubGlobal('fetch', notFoundFetch);
     const notFoundApi = createRealApi(
@@ -2412,7 +2585,9 @@ describe('real ShopApi stubs', () => {
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
-    await expect(api.products.listCatalog()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.products.listCatalog()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
 
     stubApiResponse({
       content: [{ id: 1, categoryId: 1, status: 'HIDDEN' }],
@@ -2465,7 +2640,9 @@ describe('real ShopApi stubs', () => {
                   brands: [],
                   certifications: [],
                 };
-      return new Response(JSON.stringify({ success: true, data }), { status: 200 });
+      return new Response(JSON.stringify({ success: true, data }), {
+        status: 200,
+      });
     });
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
@@ -2504,7 +2681,10 @@ describe('real ShopApi stubs', () => {
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL) =>
         new Response(
-          JSON.stringify({ success: true, data: String(input).endsWith('/4') ? event : [event] }),
+          JSON.stringify({
+            success: true,
+            data: String(input).endsWith('/4') ? event : [event],
+          }),
           { status: 200 },
         ),
     );
@@ -2514,7 +2694,10 @@ describe('real ShopApi stubs', () => {
     );
 
     await expect(api.events.list()).resolves.toMatchObject([{ id: '4', status: 'ongoing' }]);
-    await expect(api.events.getById('4')).resolves.toMatchObject({ id: '4', title: '이벤트' });
+    await expect(api.events.getById('4')).resolves.toMatchObject({
+      id: '4',
+      title: '이벤트',
+    });
   });
 
   it('maps Admin events from server status and omits status from write payloads', async () => {
@@ -2540,7 +2723,9 @@ describe('real ShopApi stubs', () => {
     );
     await expect(api.events.adminList()).resolves.toMatchObject([{ id: '17', status: 'ongoing' }]);
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ success: true, data: event }), { status: 200 }),
+      new Response(JSON.stringify({ success: true, data: event }), {
+        status: 200,
+      }),
     );
     const eventInput: AdminShopEventInput = {
       id: '17',
@@ -2566,7 +2751,11 @@ describe('real ShopApi stubs', () => {
     expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT');
     expect(new URL(String(fetchMock.mock.calls[1]?.[0])).pathname).toBe('/api/v1/admin/events/17');
     expect(request).not.toHaveProperty('status');
-    expect(request).toMatchObject({ title: '안전 주간', visible: true, sortOrder: 4 });
+    expect(request).toMatchObject({
+      title: '안전 주간',
+      visible: true,
+      sortOrder: 4,
+    });
   });
 
   it('rejects unknown Admin event status and preserves server error codes', async () => {
@@ -2574,7 +2763,9 @@ describe('real ShopApi stubs', () => {
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
-    await expect(api.events.adminList()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.events.adminList()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -2610,7 +2801,10 @@ describe('real ShopApi stubs', () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
         new Response(
-          JSON.stringify({ success: true, data: { url: 'https://cdn.example.test/popup.png' } }),
+          JSON.stringify({
+            success: true,
+            data: { url: 'https://cdn.example.test/popup.png' },
+          }),
           { status: 200 },
         ),
       )
@@ -2677,7 +2871,9 @@ describe('real ShopApi stubs', () => {
       customerCenterTel: null,
     });
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ success: true, data: company }), { status: 200 }),
+      new Response(JSON.stringify({ success: true, data: company }), {
+        status: 200,
+      }),
     );
     const abortController = new AbortController();
     await api.company.saveAdminInfo(
@@ -2723,7 +2919,9 @@ describe('real ShopApi stubs', () => {
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
 
-    await expect(api.popups.adminList()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.popups.adminList()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
   });
 
   it('rejects Admin event responses missing a screen-required field', async () => {
@@ -2748,7 +2946,9 @@ describe('real ShopApi stubs', () => {
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
 
-    await expect(api.events.adminList()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.events.adminList()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
   });
 
   it('rejects company responses missing a screen-required field', async () => {
@@ -2768,7 +2968,9 @@ describe('real ShopApi stubs', () => {
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
 
-    await expect(api.company.getAdminInfo()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.company.getAdminInfo()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
   });
 
   it('rejects Admin legal document responses missing a screen-required field', async () => {
@@ -2874,7 +3076,9 @@ describe('real ShopApi stubs', () => {
       const api = createRealApi(
         buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
       );
-      await expect(api.brands.getById('12')).resolves.toMatchObject({ story: null });
+      await expect(api.brands.getById('12')).resolves.toMatchObject({
+        story: null,
+      });
     }
   });
 
@@ -2895,7 +3099,9 @@ describe('real ShopApi stubs', () => {
 
     const unsafeFetch = stubApiResponse(brandDetailResponse());
     for (const brandId of ['', 'abc', '1.5', '-1', '01', '9007199254740993']) {
-      await expect(api.brands.getById(brandId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      await expect(api.brands.getById(brandId)).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+      });
     }
     expect(unsafeFetch).not.toHaveBeenCalled();
   });
@@ -2909,7 +3115,9 @@ describe('real ShopApi stubs', () => {
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
 
-    await expect(api.brands.getById('12')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.brands.getById('12')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
   });
 
   it('keeps member submit failures from withAuthorization and never sends them anonymously', async () => {
@@ -2961,7 +3169,10 @@ describe('real ShopApi stubs', () => {
   });
 
   it('maps brand detail 5xx, 401, and network failures without attaching a token', async () => {
-    const config = buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' });
+    const config = buildMockConfig({
+      mode: 'real',
+      baseUrl: 'https://api.example.test',
+    });
     const serverErrorFetch = vi.fn<typeof fetch>(async () =>
       rawJsonResponse({ success: false, code: 'INTERNAL', message: '서버 오류' }, 500),
     );
@@ -2997,13 +3208,17 @@ describe('real ShopApi stubs', () => {
 
   it('rejects brand cover settings with an unknown fit as INVALID_RESPONSE', async () => {
     stubApiResponse(
-      brandDetailResponse({ coverSettings: { fit: 'stretch', width: 1200, height: 704 } }),
+      brandDetailResponse({
+        coverSettings: { fit: 'stretch', width: 1200, height: 704 },
+      }),
     );
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
 
-    await expect(api.brands.getById('12')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.brands.getById('12')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
   });
 
   it('blocks real guest inquiries before any request until the consent text is confirmed', async () => {
@@ -3043,12 +3258,20 @@ describe('real ShopApi stubs', () => {
       privacyAgreed: true,
     });
 
-    expect(result).toMatchObject({ id: '77', status: 'answered', answer: '출고 안내드립니다.' });
+    expect(result).toMatchObject({
+      id: '77',
+      status: 'answered',
+      answer: '출고 안내드립니다.',
+    });
     expect('memberId' in result).toBe(false);
     const [, init] = fetchMock.mock.calls[0] ?? [];
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer member-access');
     const sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
-    expect(sent).toEqual({ inquiryType: '상품', title: '문의', content: '내용' });
+    expect(sent).toEqual({
+      inquiryType: '상품',
+      title: '문의',
+      content: '내용',
+    });
     expect(sent).not.toHaveProperty('privacyAgreed');
     expect(sent).not.toHaveProperty('contactEmail');
     expect(sent).not.toHaveProperty('memberId');
@@ -3159,7 +3382,12 @@ describe('real ShopApi stubs', () => {
       );
 
       const error = await api.inquiries
-        .submit({ memberId: 'mem-001', title: '문의', body: '내용', inquiryType: '배송' })
+        .submit({
+          memberId: 'mem-001',
+          title: '문의',
+          body: '내용',
+          inquiryType: '배송',
+        })
         .catch((reason: unknown) => reason);
       expect(error, String(status)).toMatchObject({ code, message, status });
       expect(error, String(status)).not.toBeInstanceOf(InquirySubmitUnconfirmedError);
@@ -3172,7 +3400,12 @@ describe('real ShopApi stubs', () => {
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
-    const validMember = { memberId: 'mem-001', title: '문의', body: '내용', inquiryType: '배송' };
+    const validMember = {
+      memberId: 'mem-001',
+      title: '문의',
+      body: '내용',
+      inquiryType: '배송',
+    };
     const invalidInputs = [
       { ...validMember, inquiryType: '' },
       { ...validMember, title: '   ' },
@@ -3181,7 +3414,9 @@ describe('real ShopApi stubs', () => {
       { ...validMember, body: 'x'.repeat(5001) },
     ];
     for (const input of invalidInputs) {
-      await expect(api.inquiries.submit(input)).rejects.toMatchObject({ code: 'VALIDATION' });
+      await expect(api.inquiries.submit(input)).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
     }
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -3206,7 +3441,10 @@ describe('real ShopApi stubs', () => {
   });
 
   it('reports a received inquiry whose response cannot be mapped as unconfirmed', async () => {
-    const fetchMock = stubApiResponse({ ...inquiryResponse(), id: 'not-a-number' });
+    const fetchMock = stubApiResponse({
+      ...inquiryResponse(),
+      id: 'not-a-number',
+    });
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
       { getAuthorizationHeader: async () => 'Bearer member-access' },
@@ -3287,7 +3525,10 @@ describe('real ShopApi stubs', () => {
       inquiryType: '배송',
       privacyAgreed: true,
     };
-    const config = buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' });
+    const config = buildMockConfig({
+      mode: 'real',
+      baseUrl: 'https://api.example.test',
+    });
 
     // 요청 전 검증 실패와 인증 없음: fetch 없이 재시도 허용
     const untouchedFetch = vi.fn<typeof fetch>(async () => rawJsonResponse({}, 200));
@@ -3331,7 +3572,11 @@ describe('real ShopApi stubs', () => {
         requestUrl.pathname === '/api/v1/admin/categories' && method === 'GET'
           ? [adminCategoryResponse({ sortOrder: -2_147_483_648 })]
           : requestUrl.pathname === '/api/v1/admin/categories' && method === 'POST'
-            ? adminCategoryResponse({ id: 41, slug: 'head-protection', parentId: 9 })
+            ? adminCategoryResponse({
+                id: 41,
+                slug: 'head-protection',
+                parentId: 9,
+              })
             : adminCategoryResponse({ sortOrder: -7 });
       return new Response(JSON.stringify({ success: true, data: responseData }), {
         status: 200,
@@ -3355,7 +3600,11 @@ describe('real ShopApi stubs', () => {
         sortOrder: -7,
         isVisible: false,
       }),
-    ).resolves.toMatchObject({ id: '41', parentId: '9', slug: 'head-protection' });
+    ).resolves.toMatchObject({
+      id: '41',
+      parentId: '9',
+      slug: 'head-protection',
+    });
     await api.categories.save({
       id: '17',
       name: '안전용품',
@@ -3462,7 +3711,9 @@ describe('real ShopApi stubs', () => {
               orderEmail: null,
               orderFax: '02-9876-5432',
             });
-      return new Response(JSON.stringify({ success: true, data }), { status: 200 });
+      return new Response(JSON.stringify({ success: true, data }), {
+        status: 200,
+      });
     });
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
@@ -3481,14 +3732,23 @@ describe('real ShopApi stubs', () => {
     };
 
     await expect(api.suppliers.adminList()).resolves.toMatchObject([
-      { id: '39', orderChannel: 'email', orderEmail: 'orders@example.test', orderFax: null },
+      {
+        id: '39',
+        orderChannel: 'email',
+        orderEmail: 'orders@example.test',
+        orderFax: null,
+      },
     ]);
     await expect(api.suppliers.saveAdmin(faxSupplier)).resolves.toMatchObject({
       orderChannel: 'fax',
       orderEmail: null,
       orderFax: '02-9876-5432',
     });
-    await api.suppliers.saveAdmin({ ...faxSupplier, id: '39', orderChannel: 'email' });
+    await api.suppliers.saveAdmin({
+      ...faxSupplier,
+      id: '39',
+      orderChannel: 'email',
+    });
     await api.suppliers.deleteAdmin('39');
 
     expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST');
@@ -3512,7 +3772,9 @@ describe('real ShopApi stubs', () => {
         requestUrl.pathname === '/api/v1/admin/brands'
           ? [existingBrand]
           : adminBrandResponse({ coverImageUrl: null });
-      return new Response(JSON.stringify({ success: true, data }), { status: 200 });
+      return new Response(JSON.stringify({ success: true, data }), {
+        status: 200,
+      });
     });
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
@@ -3613,7 +3875,10 @@ describe('real ShopApi stubs', () => {
     const invalidFetch = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', invalidFetch);
     await expect(
-      api.brands.saveAdmin({ ...createInput, logoUrl: 'https://other.example.test/logo.png' }),
+      api.brands.saveAdmin({
+        ...createInput,
+        logoUrl: 'https://other.example.test/logo.png',
+      }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
     expect(invalidFetch).not.toHaveBeenCalled();
   });
@@ -3625,7 +3890,9 @@ describe('real ShopApi stubs', () => {
         requestUrl.pathname === '/api/v1/uploads'
           ? { url: 'https://cdn.example.test/brand-image.png' }
           : adminBrandResponse();
-      return new Response(JSON.stringify({ success: true, data }), { status: 200 });
+      return new Response(JSON.stringify({ success: true, data }), {
+        status: 200,
+      });
     });
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
@@ -3665,7 +3932,10 @@ describe('real ShopApi stubs', () => {
 
     const requestsBeforeRejectedFiles = fetchMock.mock.calls.length;
     await expect(
-      api.brands.saveAdmin({ ...createInput, logoUrl: 'data:image/svg+xml;base64,PHN2Zz4=' }),
+      api.brands.saveAdmin({
+        ...createInput,
+        logoUrl: 'data:image/svg+xml;base64,PHN2Zz4=',
+      }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
     const sixMegabytes = btoa('x'.repeat(5 * 1024 * 1024 + 1));
     await expect(
@@ -3679,7 +3949,9 @@ describe('real ShopApi stubs', () => {
 
   it('accepts signed int32 brand response sort order and validates request values from 0 to 9999', async () => {
     const fetchMock = vi.fn<typeof fetch>(async (_input, options) => {
-      const body = JSON.parse(String(options?.body ?? '{}')) as { sortOrder?: number };
+      const body = JSON.parse(String(options?.body ?? '{}')) as {
+        sortOrder?: number;
+      };
       return new Response(
         JSON.stringify({
           success: true,
@@ -3711,9 +3983,15 @@ describe('real ShopApi stubs', () => {
 
     for (const sortOrder of [-2_147_483_648, 2_147_483_647]) {
       fetchMock.mockResolvedValueOnce(
-        new Response(JSON.stringify({ success: true, data: [adminBrandResponse({ sortOrder })] }), {
-          status: 200,
-        }),
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: [adminBrandResponse({ sortOrder })],
+          }),
+          {
+            status: 200,
+          },
+        ),
       );
       await expect(api.brands.adminList()).resolves.toMatchObject([{ sortOrder }]);
     }
@@ -3740,9 +4018,14 @@ describe('real ShopApi stubs', () => {
           status: 200,
         });
       }
-      const body = JSON.parse(String(options?.body ?? '{}')) as { sortOrder?: number };
+      const body = JSON.parse(String(options?.body ?? '{}')) as {
+        sortOrder?: number;
+      };
       return new Response(
-        JSON.stringify({ success: true, data: adminBrandResponse({ sortOrder: body.sortOrder }) }),
+        JSON.stringify({
+          success: true,
+          data: adminBrandResponse({ sortOrder: body.sortOrder }),
+        }),
         { status: 200 },
       );
     });
@@ -3777,11 +4060,19 @@ describe('real ShopApi stubs', () => {
 
     for (const sortOrder of [-2_147_483_649, 2_147_483_648, 1.5]) {
       fetchMock.mockResolvedValueOnce(
-        new Response(JSON.stringify({ success: true, data: [adminBrandResponse({ sortOrder })] }), {
-          status: 200,
-        }),
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: [adminBrandResponse({ sortOrder })],
+          }),
+          {
+            status: 200,
+          },
+        ),
       );
-      await expect(api.brands.adminList()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+      await expect(api.brands.adminList()).rejects.toMatchObject({
+        code: 'INVALID_RESPONSE',
+      });
     }
   });
 
@@ -3850,9 +4141,17 @@ describe('real ShopApi stubs', () => {
         method === 'POST'
           ? detail
           : url.includes('/admin/products?')
-            ? { content: [summary], page: 1, size: 10, totalElements: 31, totalPages: 4 }
+            ? {
+                content: [summary],
+                page: 1,
+                size: 10,
+                totalElements: 31,
+                totalPages: 4,
+              }
             : detail;
-      return new Response(JSON.stringify({ success: true, data }), { status: 200 });
+      return new Response(JSON.stringify({ success: true, data }), {
+        status: 200,
+      });
     });
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
@@ -3928,18 +4227,28 @@ describe('real ShopApi stubs', () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(callsBeforeInvalidStatus);
 
-    await api.products.createAdminSku('12', { optionName: '대형', price: 18000, stock: 6 });
+    await api.products.createAdminSku('12', {
+      optionName: '대형',
+      price: 18000,
+      stock: 6,
+    });
     expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('POST');
     expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
       optionName: '대형',
       price: 18000,
       stock: 6,
     });
-    await api.products.updateAdminSku('12', '1201', { optionName: '표준', price: 14000 });
+    await api.products.updateAdminSku('12', '1201', {
+      optionName: '표준',
+      price: 14000,
+    });
     expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('PATCH');
     await api.products.deactivateAdminSku('12', '1201');
     expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('DELETE');
-    await api.products.adjustAdminSkuStock('12', '1201', { delta: -2, reason: '실사 차이' });
+    await api.products.adjustAdminSkuStock('12', '1201', {
+      delta: -2,
+      reason: '실사 차이',
+    });
     expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('POST');
     expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain('/stock-adjustments');
     expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
@@ -3997,12 +4306,19 @@ describe('real ShopApi stubs', () => {
     {
       name: 'SKU creation',
       invoke: (api: ReturnType<typeof createRealApi>) =>
-        api.products.createAdminSku('12', { optionName: '기본', price: 100, stock: 1 }),
+        api.products.createAdminSku('12', {
+          optionName: '기본',
+          price: 100,
+          stock: 1,
+        }),
     },
     {
       name: 'SKU update',
       invoke: (api: ReturnType<typeof createRealApi>) =>
-        api.products.updateAdminSku('12', '1201', { optionName: '기본', price: 100 }),
+        api.products.updateAdminSku('12', '1201', {
+          optionName: '기본',
+          price: 100,
+        }),
     },
     {
       name: 'SKU deactivation',
@@ -4040,7 +4356,9 @@ describe('real ShopApi stubs', () => {
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
 
-    await expect(invoke(api)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(invoke(api)).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -4069,7 +4387,9 @@ describe('real ShopApi stubs', () => {
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
-    await expect(api.products.adminPage()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.products.adminPage()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -4088,7 +4408,15 @@ describe('real ShopApi stubs', () => {
             productCode: null,
             supplierId: null,
             description: '',
-            skus: [{ id: 1, optionName: '기본', price: 100, stock: -1, active: true }],
+            skus: [
+              {
+                id: 1,
+                optionName: '기본',
+                price: 100,
+                stock: -1,
+                active: true,
+              },
+            ],
             updatedAt: '2026-11-02T00:00:00Z',
             modelName: null,
             summary: null,
@@ -4123,7 +4451,11 @@ describe('real ShopApi stubs', () => {
       }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
     await expect(
-      api.products.createAdminSku('12', { optionName: '기본', price: 100, stock: 1_000_000_001 }),
+      api.products.createAdminSku('12', {
+        optionName: '기본',
+        price: 100,
+        stock: 1_000_000_001,
+      }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
     await expect(
       api.products.adjustAdminSkuStock('12', '1201', { delta: 1_000_001 }),
@@ -4173,19 +4505,30 @@ describe('real ShopApi stubs', () => {
         return new Response(
           JSON.stringify({
             success: true,
-            data: { ...inquiry, answer: '답변', status: 'ANSWERED', adminMemo: '내부 메모' },
+            data: {
+              ...inquiry,
+              answer: '답변',
+              status: 'ANSWERED',
+              adminMemo: '내부 메모',
+            },
           }),
           { status: 200 },
         );
       }
-      return new Response(JSON.stringify({ success: true, data: inquiry }), { status: 200 });
+      return new Response(JSON.stringify({ success: true, data: inquiry }), {
+        status: 200,
+      });
     });
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
 
-    const page = await api.inquiries.adminListPage({ page: 1, pageSize: 20, status: 'waiting' });
+    const page = await api.inquiries.adminListPage({
+      page: 1,
+      pageSize: 20,
+      status: 'waiting',
+    });
     expect(page).toMatchObject({
       page: 1,
       pageSize: 20,
@@ -4274,7 +4617,11 @@ describe('real ShopApi stubs', () => {
       answer: '답변',
       adminMemo: '내부 메모',
       statusHistory: [
-        { status: 'ANSWERED', occurredAt: '2026-11-02T00:00:00Z', note: '답변 등록' },
+        {
+          status: 'ANSWERED',
+          occurredAt: '2026-11-02T00:00:00Z',
+          note: '답변 등록',
+        },
       ],
     };
     let responseQuestion: Record<string, unknown> = question;
@@ -4347,7 +4694,10 @@ describe('real ShopApi stubs', () => {
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
 
-    const page = await api.products.adminListReviewsPage({ page: 3, pageSize: 20 });
+    const page = await api.products.adminListReviewsPage({
+      page: 3,
+      pageSize: 20,
+    });
     const requestUrl = new URL(String(fetchMock.mock.calls[0]?.[0]));
     expect(requestUrl.pathname).toBe('/api/v1/admin/reviews');
     expect(Object.fromEntries(requestUrl.searchParams)).toEqual({
@@ -4358,7 +4708,14 @@ describe('real ShopApi stubs', () => {
     expect(page).toMatchObject({
       page: 3,
       totalCount: 41,
-      items: [{ id: '8', isVisible: false, adminReply: '확인했습니다.', adminMemo: '검토 완료' }],
+      items: [
+        {
+          id: '8',
+          isVisible: false,
+          adminReply: '확인했습니다.',
+          adminMemo: '검토 완료',
+        },
+      ],
     });
     const updateWithUnsupportedField = {
       isVisible: false,
@@ -4389,12 +4746,16 @@ describe('real ShopApi stubs', () => {
     };
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, options?: RequestInit) => {
       if (options?.method === 'PATCH')
-        return new Response(JSON.stringify({ success: true, data: faq }), { status: 200 });
+        return new Response(JSON.stringify({ success: true, data: faq }), {
+          status: 200,
+        });
       if (options?.method === 'DELETE')
         return new Response(JSON.stringify({ success: false, message: '삭제할 수 없습니다.' }), {
           status: 500,
         });
-      return new Response(JSON.stringify({ success: true, data: [faq] }), { status: 200 });
+      return new Response(JSON.stringify({ success: true, data: [faq] }), {
+        status: 200,
+      });
     });
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
@@ -4402,7 +4763,13 @@ describe('real ShopApi stubs', () => {
     );
 
     await expect(api.faqs.adminList()).resolves.toMatchObject([
-      { id: '5', category: '배송', question: '질문', answer: '답변', isVisible: true },
+      {
+        id: '5',
+        category: '배송',
+        question: '질문',
+        answer: '답변',
+        isVisible: true,
+      },
     ]);
     await api.faqs.saveAdmin({
       id: '5',
@@ -4423,7 +4790,10 @@ describe('real ShopApi stubs', () => {
       sortOrder: 2,
       visible: true,
     });
-    await expect(api.faqs.deleteAdmin('5')).rejects.toMatchObject({ code: 'HTTP', status: 500 });
+    await expect(api.faqs.deleteAdmin('5')).rejects.toMatchObject({
+      code: 'HTTP',
+      status: 500,
+    });
 
     fetchMock.mockImplementation(
       async (_input: RequestInfo | URL, options?: RequestInit) =>
@@ -4440,14 +4810,18 @@ describe('real ShopApi stubs', () => {
           { status: 200 },
         ),
     );
-    await expect(api.faqs.adminList()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.faqs.adminList()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
   });
 
   it('accepts void success envelopes without data only for FAQ and notice deletes', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
       const requestUrl = new URL(String(input));
       if (options?.method !== 'DELETE')
-        return new Response(JSON.stringify({ success: true, data: [] }), { status: 200 });
+        return new Response(JSON.stringify({ success: true, data: [] }), {
+          status: 200,
+        });
       if (requestUrl.pathname === '/api/v1/admin/faqs/5')
         return new Response(JSON.stringify({ success: true, code: 'SUCCESS', message: 'OK' }), {
           status: 200,
@@ -4486,7 +4860,9 @@ describe('real ShopApi stubs', () => {
       async () =>
         new Response(JSON.stringify({ success: false, code: 'NOTICE_NOT_FOUND' }), { status: 404 }),
     );
-    await expect(api.notices.deleteAdmin('9')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(api.notices.deleteAdmin('9')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
   });
 
   it('uses Admin order and member page contracts without coercing buyer models', async () => {
@@ -4549,7 +4925,11 @@ describe('real ShopApi stubs', () => {
         { status: 200 },
       ),
     );
-    const members = await api.adminMembers.list({ page: 0, size: 20, keyword: '회원' });
+    const members = await api.adminMembers.list({
+      page: 0,
+      size: 20,
+      keyword: '회원',
+    });
     expect(members.content[0]).toMatchObject({
       id: '11',
       role: 'SUPER_ADMIN',
@@ -4612,7 +4992,13 @@ describe('real ShopApi stubs', () => {
       new Response(
         JSON.stringify({
           success: true,
-          data: { content: [], page: -1, size: 20, totalElements: 0, totalPages: 0 },
+          data: {
+            content: [],
+            page: -1,
+            size: 20,
+            totalElements: 0,
+            totalPages: 0,
+          },
         }),
         { status: 200 },
       ),
@@ -4684,20 +5070,28 @@ describe('real ShopApi stubs', () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/admin/orders/7');
     await api.adminOrders.update('7', { adminMemo: '' });
     expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PATCH');
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ adminMemo: '' });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      adminMemo: '',
+    });
     expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).not.toHaveProperty('status');
     const memberReadsBefore = fetchMock.mock.calls.length;
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ success: true, data: memberDetail }), { status: 200 }),
+      new Response(JSON.stringify({ success: true, data: memberDetail }), {
+        status: 200,
+      }),
     );
     const loadedMember = await api.adminMembers.getById('4');
     expect(loadedMember.phone).toBeNull();
     expect(loadedMember.recentOrders).toEqual([]);
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ success: true, data: memberDetail }), { status: 200 }),
+      new Response(JSON.stringify({ success: true, data: memberDetail }), {
+        status: 200,
+      }),
     );
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ success: true, data: memberDetail }), { status: 200 }),
+      new Response(JSON.stringify({ success: true, data: memberDetail }), {
+        status: 200,
+      }),
     );
     await api.adminMembers.updateStatus('4', 'SUSPENDED', '정책 위반');
     expect(String(fetchMock.mock.calls[memberReadsBefore + 1]?.[0])).toContain(
@@ -4844,7 +5238,9 @@ describe('real ShopApi stubs', () => {
       createdAt: '2026-01-01T00:00:00Z',
     };
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ success: true, data: baseOrder }), { status: 200 }),
+      new Response(JSON.stringify({ success: true, data: baseOrder }), {
+        status: 200,
+      }),
     );
     const missing = await api.adminOrders.getById('7');
     expect(missing.paidAt).toBeUndefined();
@@ -4906,7 +5302,9 @@ describe('real ShopApi stubs', () => {
     const explicitNulls = await api.adminOrders.getById('7');
     expect(explicitNulls.paidAt).toBeNull();
     expect(explicitNulls.shippingAddress).toBeNull();
-    expect(explicitNulls.payment?.virtualAccount).toEqual({ bankCode: 'BANK_X' });
+    expect(explicitNulls.payment?.virtualAccount).toEqual({
+      bankCode: 'BANK_X',
+    });
     expect(explicitNulls.items?.[0]).toMatchObject({ productName: '안전모' });
     expect(explicitNulls.items?.[0]?.id).toBeUndefined();
     expect(explicitNulls.statusHistory?.[0]).toMatchObject({ status: 'PAID' });
@@ -4919,11 +5317,19 @@ describe('real ShopApi stubs', () => {
     expect(explicitNulls.totalAmount).toBe(12000);
 
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ success: true, data: { ...baseOrder, itemAmount: null } }), {
-        status: 200,
-      }),
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: { ...baseOrder, itemAmount: null },
+        }),
+        {
+          status: 200,
+        },
+      ),
     );
-    await expect(api.adminOrders.getById('7')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.adminOrders.getById('7')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
 
     fetchMock.mockResolvedValueOnce(
       new Response(
@@ -4993,7 +5399,9 @@ describe('real ShopApi stubs', () => {
         status: 200,
       }),
     );
-    await expect(api.adminMembers.getById('4')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(api.adminMembers.getById('4')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
   });
 
   it('rejects unsupported Admin enum values and surfaces server errors', async () => {
@@ -5045,7 +5453,9 @@ describe('real ShopApi stubs', () => {
     await expect(updateWithUntrustedInput('7', { status: 'SHIPPED' })).rejects.toMatchObject({
       code: 'NOT_IMPLEMENTED',
     });
-    await expect(updateWithUntrustedInput('7', { courier: '한진택배' })).rejects.toMatchObject({
+    await expect(
+      updateWithUntrustedInput('7', { trackingCarrier: '한진택배' }),
+    ).rejects.toMatchObject({
       code: 'NOT_IMPLEMENTED',
     });
     await expect(
@@ -5055,6 +5465,281 @@ describe('real ShopApi stubs', () => {
       code: 'NOT_IMPLEMENTED',
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('connects Admin banners, recommended keywords, and MFA reset to the documented routes', async () => {
+    const fetchMock = stubApiResponse([
+      {
+        id: 17,
+        imageUrl: '/uploads/banner.webp',
+        linkUrl: null,
+        sortOrder: 1,
+        visible: true,
+      },
+    ]);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.adminBanners.list()).resolves.toMatchObject([{ id: '17', visible: true }]);
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            id: 18,
+            imageUrl: '/uploads/banner.webp',
+            linkUrl: null,
+            sortOrder: 0,
+            visible: true,
+          },
+        }),
+        { status: 201 },
+      ),
+    );
+    await api.adminBanners.create({ imageUrl: '/uploads/banner.webp' });
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      imageUrl: '/uploads/banner.webp',
+    });
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            id: 17,
+            imageUrl: '/uploads/banner.webp',
+            linkUrl: '',
+            sortOrder: 2,
+            visible: false,
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    await api.adminBanners.update('17', { linkUrl: '' });
+    expect(String(fetchMock.mock.calls[2]?.[0])).toContain('/api/v1/admin/banners/17');
+    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe('PATCH');
+    await api.adminBanners.delete('17');
+    expect(fetchMock.mock.calls[3]?.[1]?.method).toBe('DELETE');
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: { keywords: ['안전모'] } }), {
+        status: 200,
+      }),
+    );
+    await expect(api.search.getAdminRecommendedKeywords()).resolves.toEqual(['안전모']);
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: { keywords: ['보안경'] } }), {
+        status: 200,
+      }),
+    );
+    await expect(api.search.saveAdminRecommendedKeywords(['보안경'])).resolves.toEqual(['보안경']);
+    expect(fetchMock.mock.calls[5]?.[1]?.method).toBe('PUT');
+    expect(JSON.parse(String(fetchMock.mock.calls[5]?.[1]?.body))).toEqual({
+      keywords: ['보안경'],
+    });
+
+    await api.adminMembers.resetMfa('17');
+    expect(String(fetchMock.mock.calls[6]?.[0])).toContain('/api/v1/admin/users/17/mfa');
+    expect(fetchMock.mock.calls[6]?.[1]?.method).toBe('DELETE');
+  });
+
+  it.each([
+    '/uploads/banner.webp',
+    'http://images.example.test/banner.webp',
+    'https://images.example.test/banner.webp',
+    '//cdn.example.test/banner.webp',
+  ])('accepts Swagger image URL form %s on both request and response', async (imageUrl) => {
+    const fetchMock = stubApiResponse({
+      id: 20,
+      imageUrl,
+      linkUrl: null,
+      sortOrder: 0,
+      visible: true,
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.adminBanners.create({ imageUrl })).resolves.toMatchObject({ imageUrl });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({ imageUrl });
+  });
+
+  it.each([
+    'https://user:password@images.example.test/banner.webp',
+    '//user:password@images.example.test/banner.webp',
+    '/uploads/banner with space.webp',
+    'javascript:alert(1)',
+  ])(
+    'rejects unsafe Admin banner image URL %s on both sides of the API boundary',
+    async (imageUrl) => {
+      const fetchMock = stubApiResponse({
+        id: 20,
+        imageUrl,
+        linkUrl: null,
+        sortOrder: 0,
+        visible: true,
+      });
+      const api = createRealApi(
+        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      );
+
+      await expect(api.adminBanners.create({ imageUrl })).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              id: 20,
+              imageUrl,
+              linkUrl: null,
+              sortOrder: 0,
+              visible: true,
+            },
+          }),
+          { status: 201 },
+        ),
+      );
+      await expect(
+        api.adminBanners.create({ imageUrl: '/uploads/banner.webp' }),
+      ).rejects.toMatchObject({
+        code: 'INVALID_RESPONSE',
+      });
+    },
+  );
+
+  it('validates recommended keyword count and length and accepts empty and maximum-size lists', async () => {
+    const fetchMock = stubApiResponse({ keywords: [] });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.search.saveAdminRecommendedKeywords([])).resolves.toEqual([]);
+    await expect(
+      api.search.saveAdminRecommendedKeywords(Array.from({ length: 10 }, () => '가'.repeat(30))),
+    ).resolves.toEqual([]);
+    await expect(
+      api.search.saveAdminRecommendedKeywords(Array.from({ length: 11 }, () => '검색어')),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(api.search.saveAdminRecommendedKeywords(['가'.repeat(31)])).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([401, 403])(
+    'preserves Admin authorization errors (%i) for Admin keyword reads',
+    async (status) => {
+      const fetchMock = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              success: false,
+              code: status === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN',
+              message: '관리자 권한이 없습니다.',
+            }),
+            { status },
+          ),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createRealApi(
+        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      );
+
+      await expect(api.search.getAdminRecommendedKeywords()).rejects.toMatchObject({
+        code: 'HTTP',
+        status,
+        serverCode: status === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN',
+      });
+    },
+  );
+
+  it('requires the documented void envelope for Admin MFA reset', async () => {
+    const fetchMock = stubApiResponse(null);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.adminMembers.resetMfa('20')).resolves.toBeUndefined();
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('DELETE');
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true }), { status: 200 }),
+    );
+    await expect(api.adminMembers.resetMfa('20')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+
+  it('uploads Admin images as multipart with Bearer auth and preserves the returned URL', async () => {
+    const uploadedUrl = 'https://cdn.example.test/banner.png';
+    const fetchMock = stubApiResponse({ url: uploadedUrl });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const file = new File(['png'], 'banner.png', { type: 'image/png' });
+
+    await expect(api.adminUploads.uploadImage(file)).resolves.toBe(uploadedUrl);
+    const [requestUrl, requestInit] = fetchMock.mock.calls[0] ?? [];
+    expect(new URL(String(requestUrl)).pathname).toBe('/api/v1/uploads');
+    expect(requestInit?.method).toBe('POST');
+    expect(new Headers(requestInit?.headers).get('authorization')).toBe('Bearer test-admin-token');
+    expect(new Headers(requestInit?.headers).has('content-type')).toBe(false);
+    expect(requestInit?.body).toBeInstanceOf(FormData);
+    expect((requestInit?.body as FormData).get('file')).toMatchObject({
+      name: 'banner.png',
+      type: 'image/png',
+    });
+  });
+
+  it('accepts Swagger image types and the 5MB upload boundary', async () => {
+    const fetchMock = stubApiResponse({ url: '/uploads/banner.webp' });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const acceptedFiles = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'].map(
+      (mimeType, index) => new File(['img'], `banner-${index}`, { type: mimeType }),
+    );
+    for (const imageFile of acceptedFiles) await api.adminUploads.uploadImage(imageFile);
+    const fiveMegabyteFile = new File([new Uint8Array(5 * 1024 * 1024)], 'large.webp', {
+      type: 'image/webp',
+    });
+    await api.adminUploads.uploadImage(fiveMegabyteFile);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+
+    await expect(
+      api.adminUploads.uploadImage(
+        new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'too-large.webp', {
+          type: 'image/webp',
+        }),
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.adminUploads.uploadImage(new File(['svg'], 'icon.svg', { type: 'image/svg+xml' })),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it.each([401, 403])('preserves Admin upload authorization failures (%i)', async (status) => {
+    const serverCode = status === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN';
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ success: false, code: serverCode, message: '권한 오류' }), {
+          status,
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(
+      api.adminUploads.uploadImage(new File(['png'], 'banner.png', { type: 'image/png' })),
+    ).rejects.toMatchObject({ code: 'HTTP', status, serverCode });
   });
 
   it('rejects oversized Admin memo and reasons before sending requests', async () => {
@@ -5244,7 +5929,12 @@ describe('real ShopApi orders.create', () => {
       postAttempt += 1;
       if (postAttempt === 1)
         return jsonResponse(
-          { success: false, code: 'TOKEN_EXPIRED', message: '만료', data: null },
+          {
+            success: false,
+            code: 'TOKEN_EXPIRED',
+            message: '만료',
+            data: null,
+          },
           401,
         );
       return jsonResponse(envelope(createdOrder), 201);
@@ -5313,19 +6003,40 @@ describe('real ShopApi orders.create', () => {
         ],
       },
     ],
-    ['수량 0', { lines: [{ productId: '12', quantity: 0, optionId: null, skuId: '1201' }] }],
+    [
+      '수량 0',
+      {
+        lines: [{ productId: '12', quantity: 0, optionId: null, skuId: '1201' }],
+      },
+    ],
     [
       '수량 1000000001',
-      { lines: [{ productId: '12', quantity: 1000000001, optionId: null, skuId: '1201' }] },
+      {
+        lines: [
+          {
+            productId: '12',
+            quantity: 1000000001,
+            optionId: null,
+            skuId: '1201',
+          },
+        ],
+      },
     ],
-    ['skuId 누락', { lines: [{ productId: '12', quantity: 1, optionId: null, skuId: undefined }] }],
+    [
+      'skuId 누락',
+      {
+        lines: [{ productId: '12', quantity: 1, optionId: null, skuId: undefined }],
+      },
+    ],
     [
       'skuId가 양의 정수가 아님',
       { lines: [{ productId: '12', quantity: 1, optionId: null, skuId: '0' }] },
     ],
     [
       'skuId가 숫자가 아닌 문자열',
-      { lines: [{ productId: '12', quantity: 1, optionId: null, skuId: 'size:m' }] },
+      {
+        lines: [{ productId: '12', quantity: 1, optionId: null, skuId: 'size:m' }],
+      },
     ],
   ])(
     'fails with VALIDATION and makes no request for line problem: %s',
@@ -5370,7 +6081,9 @@ describe('real ShopApi orders.create', () => {
 
       await expect(
         api.orders.create(
-          createInput({ shippingAddress: { ...shippingAddress, ...addressOverrides } }),
+          createInput({
+            shippingAddress: { ...shippingAddress, ...addressOverrides },
+          }),
         ),
       ).rejects.toMatchObject({
         code: 'VALIDATION',
@@ -5416,7 +6129,12 @@ describe('real ShopApi orders.create', () => {
           code: 'INVALID_INPUT',
           message: '입력값이 올바르지 않습니다.',
           data: null,
-          errors: [{ field: 'delivery.zipCode', reason: '우편번호 형식이 올바르지 않습니다.' }],
+          errors: [
+            {
+              field: 'delivery.zipCode',
+              reason: '우편번호 형식이 올바르지 않습니다.',
+            },
+          ],
         },
         400,
       ),
@@ -5427,7 +6145,12 @@ describe('real ShopApi orders.create', () => {
     await expect(api.orders.create(createInput())).rejects.toMatchObject({
       code: 'HTTP',
       status: 400,
-      fieldErrors: [{ field: 'delivery.zipCode', reason: '우편번호 형식이 올바르지 않습니다.' }],
+      fieldErrors: [
+        {
+          field: 'delivery.zipCode',
+          reason: '우편번호 형식이 올바르지 않습니다.',
+        },
+      ],
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -5437,14 +6160,27 @@ describe('real ShopApi orders.create', () => {
       '429',
       () =>
         jsonResponse(
-          { success: false, code: 'TOO_MANY_REQUESTS', message: '요청이 많습니다.', data: null },
+          {
+            success: false,
+            code: 'TOO_MANY_REQUESTS',
+            message: '요청이 많습니다.',
+            data: null,
+          },
           429,
         ),
     ],
     [
       '500',
       () =>
-        jsonResponse({ success: false, code: 'INTERNAL', message: '서버 오류', data: null }, 500),
+        jsonResponse(
+          {
+            success: false,
+            code: 'INTERNAL',
+            message: '서버 오류',
+            data: null,
+          },
+          500,
+        ),
     ],
     [
       '네트워크 실패',
@@ -5497,7 +6233,15 @@ describe('real ShopApi orders.create', () => {
     [
       '상세 조회 500',
       () =>
-        jsonResponse({ success: false, code: 'INTERNAL', message: '서버 오류', data: null }, 500),
+        jsonResponse(
+          {
+            success: false,
+            code: 'INTERNAL',
+            message: '서버 오류',
+            data: null,
+          },
+          500,
+        ),
     ],
     ['상세 금액 불일치', () => jsonResponse(envelope(orderDetail({ totalAmount: 15001 })))],
   ])(
@@ -5596,7 +6340,9 @@ describe('real ShopApi buyer order paths', () => {
   it('상세 조회와 취소는 주문번호를 encodeURIComponent한 기존 경로로 요청한다', async () => {
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL, _options?: RequestInit) =>
-        new Response(JSON.stringify({ success: true, data: {} }), { status: 200 }),
+        new Response(JSON.stringify({ success: true, data: {} }), {
+          status: 200,
+        }),
     );
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(
@@ -5619,7 +6365,9 @@ describe('real ShopApi buyer order paths', () => {
   it('주문번호가 "." 또는 ".."이면 상세와 취소 모두 fetch 전에 VALIDATION으로 막는다', async () => {
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL, _options?: RequestInit) =>
-        new Response(JSON.stringify({ success: true, data: {} }), { status: 200 }),
+        new Response(JSON.stringify({ success: true, data: {} }), {
+          status: 200,
+        }),
     );
     vi.stubGlobal('fetch', fetchMock);
     const api = createRealApi(

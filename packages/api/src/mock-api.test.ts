@@ -46,6 +46,20 @@ function countBuyerVisibleMockProducts(brandName?: string): number {
 }
 
 describe('목 API 시나리오', () => {
+  it('관리자 배너 이미지 업로드는 목 URL을 반환하고 형식·크기를 검증합니다', async () => {
+    const api = createMockApi(testConfig);
+    const imageFile = new File(['image'], 'banner.png', { type: 'image/png' });
+    await expect(api.adminUploads.uploadImage(imageFile)).resolves.toMatch(/^\/mock\/uploads\//);
+    await expect(
+      api.adminUploads.uploadImage(new File(['image'], 'banner.svg', { type: 'image/svg+xml' })),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.adminUploads.uploadImage(
+        new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'large.png', { type: 'image/png' }),
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+  });
+
   it('서버 장바구니 계약의 mock 응답과 배송 우편번호 검증을 제공합니다', async () => {
     const api = createMockApi(testConfig);
     await expect(api.cart?.get()).resolves.toMatchObject({
@@ -2114,7 +2128,7 @@ describe('운영 쿠폰 목 API', () => {
     await expect(api.coupons.deleteAdmin(catalog.id)).rejects.toMatchObject({ code: 'VALIDATION' });
   });
 
-  it('paused·타겟 제한·기간 밖인 카탈로그 쿠폰은 buyer에게 발급된 쿠폰으로 보여도 사용을 거절합니다', async () => {
+  it('중지되거나 기간이 지난 카탈로그 쿠폰은 보유 이력에 남고 사용 가능 목록에서 제외됩니다', async () => {
     const api = createMockApi(testConfig);
     const product = (await api.products.adminList()).find((item) => item.id === 'prd-1001');
     if (!product) throw new Error('쿠폰 테스트 상품이 필요합니다.');
@@ -2125,16 +2139,15 @@ describe('운영 쿠폰 목 API', () => {
     if (!catalog) throw new Error('운영 쿠폰 카탈로그 데이터가 필요합니다.');
     for (const update of [
       { status: 'paused' as const },
-      { status: 'active' as const, target: 'personal' as const },
-      { status: 'active' as const, target: 'all' as const, productScope: 'products' as const },
       {
         status: 'active' as const,
-        target: 'all' as const,
-        productScope: 'all' as const,
         endsAt: '2020-01-01',
       },
     ]) {
       await api.coupons.saveAdmin({ ...catalog, ...update });
+      expect(await api.coupons.historyList()).toContainEqual(
+        expect.objectContaining({ id: 'cpn-001', isUsed: false }),
+      );
       expect(await api.coupons.list()).not.toContainEqual(
         expect.objectContaining({ id: 'cpn-001' }),
       );

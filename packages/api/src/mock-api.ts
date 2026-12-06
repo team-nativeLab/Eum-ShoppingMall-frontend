@@ -57,6 +57,9 @@ import type {
   ShopApi,
 } from './shop-api';
 import type {
+  AdminBanner,
+  AdminBannerCreateInput,
+  AdminBannerUpdateInput,
   AdminProduct,
   AdminProductDetailResponse,
   AdminProductStatus,
@@ -198,8 +201,16 @@ function isValidPopupImageUrl(imageUrl: string | null): boolean {
   return decodedBytes <= MAX_POPUP_IMAGE_BYTES;
 }
 
-const DEFAULT_BRAND_LOGO_SETTINGS: BrandImageSettings = { fit: 'contain', width: 240, height: 96 };
-const DEFAULT_BRAND_COVER_SETTINGS: BrandImageSettings = { fit: 'cover', width: 1200, height: 704 };
+const DEFAULT_BRAND_LOGO_SETTINGS: BrandImageSettings = {
+  fit: 'contain',
+  width: 240,
+  height: 96,
+};
+const DEFAULT_BRAND_COVER_SETTINGS: BrandImageSettings = {
+  fit: 'cover',
+  width: 1200,
+  height: 704,
+};
 const BRAND_ACCENT_COLOR_PATTERN = /^#[0-9A-F]{6}$/i;
 
 function isValidBrandImageSettings(
@@ -559,6 +570,10 @@ export function createMockApi(
 ): ShopApi {
   assertMockAllowed(config);
   let orderSequence = 0;
+  let bannerSequence = 1;
+  let uploadedImageSequence = 1;
+  const adminBanners: AdminBanner[] = [];
+  const adminRecommendedKeywords = [...mockRecommendedKeywords];
   const products = structuredClone(mockProducts);
   const checkoutCart = new Map<string, ServerCart['items']>();
   const suppliers = structuredClone(mockSuppliers);
@@ -614,7 +629,13 @@ export function createMockApi(
   const seededInquiries: AdminInquiry[] = structuredClone(mockInquiries).map((inquiry) => ({
     ...inquiry,
     adminMemo: '',
-    statusHistory: [{ status: inquiry.status, occurredAt: inquiry.createdAt, note: '문의 접수' }],
+    statusHistory: [
+      {
+        status: inquiry.status,
+        occurredAt: inquiry.createdAt,
+        note: '문의 접수',
+      },
+    ],
   }));
   const inquiryStorageKey = 'eum.mock.inquiries.v1';
   const inquiryRecordKeyPrefix = `${inquiryStorageKey}:record:`;
@@ -629,10 +650,18 @@ export function createMockApi(
       let legacyInquiries: AdminInquiry[] = [];
       if (rawInquiries !== null) {
         if (typeof rawInquiries !== 'string')
-          return { isReadable: false, supportsRecordKeys: false, inquiries: [] };
+          return {
+            isReadable: false,
+            supportsRecordKeys: false,
+            inquiries: [],
+          };
         const parsedInquiries: unknown = JSON.parse(rawInquiries);
         if (!Array.isArray(parsedInquiries) || !parsedInquiries.every(isAdminInquiry))
-          return { isReadable: false, supportsRecordKeys: false, inquiries: [] };
+          return {
+            isReadable: false,
+            supportsRecordKeys: false,
+            inquiries: [],
+          };
         legacyInquiries = parsedInquiries;
       }
       if (!options.store.keys)
@@ -778,7 +807,13 @@ export function createMockApi(
     .map((claim) => ({
       ...claim,
       adminMemo: '',
-      statusHistory: [{ status: claim.status, occurredAt: claim.requestedAt, note: '요청 접수' }],
+      statusHistory: [
+        {
+          status: claim.status,
+          occurredAt: claim.requestedAt,
+          note: '요청 접수',
+        },
+      ],
     }));
   const withdrawnBuyerClaims = structuredClone(
     mockClaims.filter((claim) => claim.status === 'withdrawn'),
@@ -891,7 +926,7 @@ export function createMockApi(
       name: coupon.name,
       discountType: coupon.benefitType,
       discountValue: coupon.benefitValue,
-      maxDiscountAmount: coupon.maxDiscountAmount,
+      maxDiscountAmount: coupon.maxDiscountAmount ?? undefined,
       minOrderAmount: coupon.minimumOrderAmount,
       expiresAt: couponExpiry(coupon),
       isUsed: false,
@@ -914,7 +949,9 @@ export function createMockApi(
       name: catalogCoupon.name,
       discountType: catalogCoupon.benefitType,
       discountValue: catalogCoupon.benefitValue,
-      maxDiscountAmount: catalogCoupon.maxDiscountAmount,
+      ...(catalogCoupon.maxDiscountAmount === null
+        ? {}
+        : { maxDiscountAmount: catalogCoupon.maxDiscountAmount }),
       minOrderAmount: catalogCoupon.minimumOrderAmount,
       expiresAt: couponExpiry(catalogCoupon),
     };
@@ -959,7 +996,9 @@ export function createMockApi(
         name: coupon.name,
         discountType: coupon.benefitType,
         discountValue: coupon.benefitValue,
-        maxDiscountAmount: coupon.maxDiscountAmount,
+        ...(coupon.maxDiscountAmount === null
+          ? {}
+          : { maxDiscountAmount: coupon.maxDiscountAmount }),
         minOrderAmount: coupon.minimumOrderAmount,
         expiresAt: couponExpiry(coupon),
         issueMethod: coupon.issueMethod,
@@ -1566,6 +1605,96 @@ export function createMockApi(
           options,
         );
       },
+      async createQuestion(productId, input, options) {
+        await prepareMutation(options, '상품 문의');
+        const product = products.find((item) => item.id === productId);
+        if (!product) throw new ApiError('NOT_FOUND', '상품을 찾을 수 없습니다.');
+        if (!input.title.trim() || !input.content.trim())
+          throw new ApiError('VALIDATION', '문의 제목과 내용을 입력해 주세요.');
+        const question: AdminProductQuestion = {
+          id: `question-${productQuestions.length + 1}`,
+          productId,
+          productName: product.name,
+          authorName: (await getCurrentMember()).name,
+          title: input.title.trim(),
+          body: input.content.trim(),
+          isPrivate: input.isPrivate ?? false,
+          status: 'waiting',
+          createdAt: new Date().toISOString(),
+          answer: null,
+          adminMemo: '',
+          statusHistory: [
+            {
+              status: 'waiting',
+              occurredAt: new Date().toISOString(),
+              note: '문의 접수',
+            },
+          ],
+        };
+        productQuestions.unshift(question);
+      },
+      async listReviewableItems(options) {
+        const member = await getCurrentMember();
+        const result = await respondList(
+          orders
+            .filter((order) => order.memberId === member.id && order.status === 'delivered')
+            .flatMap((order) =>
+              order.lines
+                .filter((line) => line.orderItemId)
+                .map((line) => ({
+                  orderItemId: Number(line.orderItemId),
+                  orderNo: order.orderNumber,
+                  orderedAt: order.orderedAt,
+                  productId: line.productId,
+                  productName: line.productName,
+                  optionLabel: line.optionLabel ?? null,
+                  imageUrl:
+                    products.find((product) => product.id === line.productId)?.thumbnailUrl ?? null,
+                })),
+            ),
+          options,
+        );
+        return result.filter(
+          (item) => Number.isSafeInteger(item.orderItemId) && item.orderItemId > 0,
+        );
+      },
+      async createReview(productId, input, options) {
+        await prepareMutation(options, '상품 리뷰');
+        const member = await getCurrentMember();
+        if (!products.some((product) => product.id === productId))
+          throw new ApiError('NOT_FOUND', '상품을 찾을 수 없습니다.');
+        if (
+          !Number.isInteger(input.rating) ||
+          input.rating < 1 ||
+          input.rating > 5 ||
+          !input.content.trim()
+        )
+          throw new ApiError('VALIDATION', '평점과 리뷰 내용을 확인해 주세요.');
+        const reviewableLines = orders
+          .filter((order) => order.memberId === member.id && order.status === 'delivered')
+          .flatMap((order) => order.lines);
+        if (
+          !reviewableLines.some(
+            (line) =>
+              line.orderItemId === String(input.orderItemId) && line.productId === productId,
+          )
+        )
+          throw new ApiError('VALIDATION', '리뷰를 작성할 수 있는 주문 상품이 아닙니다.');
+        const review: AdminProductReview = {
+          id: `review-${productReviews.length + 1}`,
+          productId,
+          productName: products.find((product) => product.id === productId)?.name,
+          authorName: member.name,
+          rating: input.rating,
+          content: input.content.trim(),
+          optionLabel: null,
+          createdAt: new Date().toISOString(),
+          isVisible: true,
+          adminReply: '',
+          adminMemo: '',
+        };
+        productReviews.unshift(review);
+      },
       adminListQuestions(options) {
         return respondList(
           [...productQuestions].sort((left, right) =>
@@ -1668,6 +1797,25 @@ export function createMockApi(
         );
       },
     },
+    contents: {
+      async get(code, options) {
+        const company =
+          code === 'company' ? (await respondList([companyInfo], options))[0] : undefined;
+        if (code === 'company' && company)
+          return { code, title: '회사 소개', body: JSON.stringify(company) };
+        if (code === 'terms' || code === 'privacy-policy') {
+          const document = legalDocuments.find((item) => item.id === code && item.isPublished);
+          const publishedDocument = await respondOne(document, '공개 콘텐츠', options);
+          return {
+            code,
+            title: publishedDocument.title,
+            body: publishedDocument.body,
+            updatedAt: publishedDocument.effectiveAt,
+          };
+        }
+        throw new ApiError('NOT_FOUND', '공개 콘텐츠를 찾을 수 없습니다.');
+      },
+    },
     brands: {
       list: (options) =>
         respondList(
@@ -1755,7 +1903,64 @@ export function createMockApi(
       },
     },
     search: {
-      recommendedKeywords: (options) => respondList(mockRecommendedKeywords, options),
+      recommendedKeywords: (options) => respondList(adminRecommendedKeywords, options),
+      getAdminRecommendedKeywords: (options) =>
+        respondOne(adminRecommendedKeywords, '추천 검색어', options),
+      async saveAdminRecommendedKeywords(keywords, options) {
+        await prepareMutation(options, '추천 검색어');
+        if (
+          !Array.isArray(keywords) ||
+          keywords.length > 10 ||
+          keywords.some((word) => typeof word !== 'string' || word.length > 30)
+        )
+          throw new ApiError(
+            'VALIDATION',
+            '추천 검색어는 30자 이하로 최대 10개까지 등록할 수 있습니다.',
+          );
+        const uniqueKeywords = [...new Set(keywords.map((word) => word.trim()))];
+        adminRecommendedKeywords.splice(0, adminRecommendedKeywords.length, ...uniqueKeywords);
+        return structuredClone(adminRecommendedKeywords);
+      },
+    },
+    adminBanners: {
+      list: (options) => respondList(adminBanners, options),
+      async create(input: AdminBannerCreateInput, options) {
+        await prepareMutation(options, '배너');
+        if (!input.imageUrl?.trim())
+          throw new ApiError('VALIDATION', '배너 이미지 주소를 입력해 주세요.');
+        const banner: AdminBanner = {
+          id: String(bannerSequence++),
+          imageUrl: input.imageUrl,
+          linkUrl: input.linkUrl ?? null,
+          sortOrder: input.sortOrder ?? 0,
+          visible: input.visible ?? true,
+        };
+        adminBanners.push(banner);
+        return structuredClone(banner);
+      },
+      async update(bannerId: string, input: AdminBannerUpdateInput, options) {
+        await prepareMutation(options, '배너');
+        const banner = adminBanners.find((item) => item.id === bannerId);
+        if (!banner) throw new ApiError('NOT_FOUND', '배너를 찾을 수 없습니다.');
+        Object.assign(banner, input);
+        return structuredClone(banner);
+      },
+      async delete(bannerId: string, options) {
+        await prepareMutation(options, '배너');
+        const index = adminBanners.findIndex((item) => item.id === bannerId);
+        if (index < 0) throw new ApiError('NOT_FOUND', '배너를 찾을 수 없습니다.');
+        adminBanners.splice(index, 1);
+      },
+    },
+    adminUploads: {
+      async uploadImage(file, options) {
+        await prepareMutation(options, '이미지 업로드');
+        if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type))
+          throw new ApiError('VALIDATION', 'JPG, PNG, GIF, WEBP 이미지 파일만 올릴 수 있습니다.');
+        if (file.size > 5 * 1024 * 1024)
+          throw new ApiError('VALIDATION', '5MB 이하의 이미지만 올릴 수 있습니다.');
+        return `/mock/uploads/${uploadedImageSequence++}-${encodeURIComponent(file.name)}`;
+      },
     },
     checkout: {
       async getOptions(options): Promise<CheckoutOptions> {
@@ -2350,7 +2555,11 @@ export function createMockApi(
             trackingNumber: null,
             adminMemo: '',
             statusHistory: [
-              { status: 'paymentPending', occurredAt: now.toISOString(), note: '주문 접수' },
+              {
+                status: 'paymentPending',
+                occurredAt: now.toISOString(),
+                note: '주문 접수',
+              },
             ],
             usedCouponId: ownedCoupon && couponEligible ? ownedCoupon.id : null,
           };
@@ -2401,10 +2610,16 @@ export function createMockApi(
         };
         if (!scopedKey) return createOrder();
         const operation = createOrder();
-        inFlightOrdersByIdempotencyKey.set(scopedKey, { fingerprint, promise: operation });
+        inFlightOrdersByIdempotencyKey.set(scopedKey, {
+          fingerprint,
+          promise: operation,
+        });
         try {
           const receipt = await operation;
-          orderReceiptsByIdempotencyKey.set(scopedKey, { fingerprint, receipt });
+          orderReceiptsByIdempotencyKey.set(scopedKey, {
+            fingerprint,
+            receipt,
+          });
           return structuredClone(receipt);
         } finally {
           inFlightOrdersByIdempotencyKey.delete(scopedKey);
@@ -2465,6 +2680,47 @@ export function createMockApi(
     },
     claims: {
       adminList: (options) => respondList(claims, options),
+      async adminListPage(params = {}, options) {
+        const rows = await respondList(
+          claims.filter(
+            (claim) =>
+              (!params.type || claim.type.toUpperCase() === params.type) &&
+              (!params.status || claim.status.toUpperCase() === params.status) &&
+              (!params.orderNo || claim.orderId.includes(params.orderNo)) &&
+              (!params.memberId ||
+                orders.find((order) => order.id === claim.orderId)?.memberId === params.memberId),
+          ),
+          options,
+        );
+        const page = params.page ?? 0;
+        const size = params.size ?? 20;
+        if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(size) || size < 1)
+          throw new ApiError('VALIDATION', '페이지 번호와 크기를 확인해 주세요.');
+        const start = page * size;
+        return {
+          content: rows.slice(start, start + size),
+          page,
+          size,
+          totalElements: rows.length,
+          totalPages: Math.ceil(rows.length / size),
+        };
+      },
+      adminGetById(claimId, options) {
+        return respondOne(
+          claims.find((claim) => claim.id === claimId),
+          '신청',
+          options,
+        );
+      },
+      async getAdminRefundPreview() {
+        throw new ApiError('NOT_IMPLEMENTED', '환불 계산은 실제 서버에서 확인해 주세요.');
+      },
+      async completeAdmin() {
+        throw new ApiError(
+          'NOT_IMPLEMENTED',
+          '환불·재고 처리는 실제 서버에서만 실행할 수 있습니다.',
+        );
+      },
       async submit(input: ClaimSubmitInput, options) {
         await prepareMutation(options, '클레임');
         const member = await getCurrentMember();
@@ -2587,7 +2843,11 @@ export function createMockApi(
           requestedAt,
           adminMemo: '',
           statusHistory: [
-            { status: 'requested', occurredAt: requestedAt, note: '구매자 신청 접수' },
+            {
+              status: 'requested',
+              occurredAt: requestedAt,
+              note: '구매자 신청 접수',
+            },
           ],
         };
         claims.unshift(claim);
@@ -2610,6 +2870,13 @@ export function createMockApi(
           claim.status = update.status;
         }
         if (update.adminMemo !== undefined) claim.adminMemo = update.adminMemo.trim();
+        if (update.returnCourier !== undefined) claim.returnCourier = update.returnCourier.trim();
+        if (update.returnTrackingNumber !== undefined)
+          claim.returnTrackingNumber = update.returnTrackingNumber.trim();
+        if (update.exchangeCourier !== undefined)
+          claim.exchangeCourier = update.exchangeCourier.trim();
+        if (update.exchangeTrackingNumber !== undefined)
+          claim.exchangeTrackingNumber = update.exchangeTrackingNumber.trim();
         return structuredClone(claim);
       },
       async completeOrderCancellation(orderId, claimId, reason, options) {
@@ -2621,7 +2888,10 @@ export function createMockApi(
         }
         if (!reason.trim()) throw new ApiError('VALIDATION', '취소 사유를 입력해 주세요.');
         if (order.status === 'canceled' && claim.status === 'completed') {
-          return { order: structuredClone(order), claim: structuredClone(claim) };
+          return {
+            order: structuredClone(order),
+            claim: structuredClone(claim),
+          };
         }
         if (
           claim.status !== 'requested' ||
@@ -2699,7 +2969,11 @@ export function createMockApi(
         }
         order.status = 'canceled';
         order.adminMemo = reason.trim();
-        order.statusHistory.push({ status: 'canceled', occurredAt, note: '취소 요청 처리' });
+        order.statusHistory.push({
+          status: 'canceled',
+          occurredAt,
+          note: '취소 요청 처리',
+        });
         claim.status = 'completed';
         claim.adminMemo = reason.trim();
         claim.statusHistory.push({
@@ -2721,6 +2995,34 @@ export function createMockApi(
           ...withdrawnBuyerClaims.filter((claim) => memberOrderIds.has(claim.orderId)),
         ];
         return respondList(buyerClaims, options);
+      },
+      async withdrawBuyer(claimId, options) {
+        await prepareMutation(options, '신청 철회');
+        const member = await getCurrentMember();
+        const claim = claims.find(
+          (item) =>
+            item.id === claimId &&
+            orders.some((order) => order.id === item.orderId && order.memberId === member.id),
+        );
+        if (!claim || claim.status !== 'requested')
+          throw new ApiError('VALIDATION', '접수 상태인 신청만 철회할 수 있습니다.');
+        claims.splice(claims.indexOf(claim), 1);
+        withdrawnBuyerClaims.push({ ...claim, status: 'withdrawn' });
+      },
+      async submitReturnInvoice(claimId, input, options) {
+        await prepareMutation(options, '반품 운송장');
+        const member = await getCurrentMember();
+        const claim = claims.find(
+          (item) =>
+            item.id === claimId &&
+            item.type === 'return' &&
+            orders.some((order) => order.id === item.orderId && order.memberId === member.id),
+        );
+        if (!claim) throw new ApiError('NOT_FOUND', '반품 신청을 찾을 수 없습니다.');
+        if (!input.courier.trim() || !input.trackingNumber.trim())
+          throw new ApiError('VALIDATION', '택배사와 운송장 번호를 입력해 주세요.');
+        claim.returnCourier = input.courier.trim();
+        claim.returnTrackingNumber = input.trackingNumber.trim();
       },
     },
     coupons: {
@@ -2773,6 +3075,20 @@ export function createMockApi(
         return structuredClone(toBuyerCoupon(issueOwnedCoupon(coupon, member.id), coupon));
       },
       adminList: (options) => respondList(adminCoupons, options),
+      async adminListPage(params = {}, options) {
+        const rows = await respondList(adminCoupons, options);
+        const page = params.page ?? 0;
+        const size = params.size ?? 20;
+        if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(size) || size < 1)
+          throw new ApiError('VALIDATION', '페이지 번호와 크기를 확인해 주세요.');
+        return {
+          content: rows.slice(page * size, (page + 1) * size),
+          page,
+          size,
+          totalElements: rows.length,
+          totalPages: Math.ceil(rows.length / size),
+        };
+      },
       async saveAdmin(input: AdminCouponInput, options) {
         await prepareMutation(options, '운영 쿠폰');
         if (!input.name.trim() || !input.code.trim())
@@ -2798,11 +3114,21 @@ export function createMockApi(
           if (index < 0) throw new ApiError('NOT_FOUND', '운영 쿠폰을 찾을 수 없습니다.');
           const existingCoupon = adminCoupons[index];
           if (!existingCoupon) throw new ApiError('NOT_FOUND', '운영 쿠폰을 찾을 수 없습니다.');
-          coupon = { ...existingCoupon, ...input, id: input.id };
+          coupon = {
+            ...existingCoupon,
+            ...input,
+            target: 'all',
+            productScope: 'all',
+            allowStacking: false,
+            id: input.id,
+          };
           adminCoupons[index] = coupon;
         } else {
           coupon = {
             ...input,
+            target: 'all',
+            productScope: 'all',
+            allowStacking: false,
             id: `coupon-admin-${adminCouponSequence++}`,
             issuedCount: 0,
             usedCount: 0,
@@ -2831,11 +3157,31 @@ export function createMockApi(
         return respondList(
           adminPoints
             .filter((point) => point.memberId === member.id)
-            .map(({ memberId: _memberId, reason: _reason, ...point }) => point),
+            .map(({ memberId: _memberId, reason: _reason, ...point }) => ({
+              ...point,
+              description: point.description ?? '',
+            })),
           options,
         );
       },
       adminList: (options) => respondList(adminPoints, options),
+      async adminListPage(params = {}, options) {
+        const rows = await respondList(
+          adminPoints.filter((point) => !params.memberId || point.memberId === params.memberId),
+          options,
+        );
+        const page = params.page ?? 0;
+        const size = params.size ?? 20;
+        if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(size) || size < 1)
+          throw new ApiError('VALIDATION', '페이지 번호와 크기를 확인해 주세요.');
+        return {
+          content: rows.slice(page * size, (page + 1) * size),
+          page,
+          size,
+          totalElements: rows.length,
+          totalPages: Math.ceil(rows.length / size),
+        };
+      },
       async adjustAdmin(input, options) {
         await prepareMutation(options, '적립금');
         const member = members.find((item) => item.id === input.memberId);
@@ -2847,11 +3193,11 @@ export function createMockApi(
         const point: AdminPoint = {
           id: `pt-admin-${adminPoints.length + 1}`,
           memberId: input.memberId,
-          description: input.reason.trim(),
+          description: input.description?.trim() || input.reason.trim(),
           reason: input.reason.trim(),
           amount: input.amount,
           occurredAt: new Date().toISOString(),
-          expiresAt: input.expiresAt,
+          expiresAt: input.expiresAt ?? null,
         };
         adminPoints.unshift(point);
         member.pointBalance += input.amount;
@@ -3169,6 +3515,12 @@ export function createMockApi(
       },
       updateStatus: async () => {
         throw new ApiError('NOT_IMPLEMENTED', '관리자 계약 API는 real 모드에서만 사용합니다.');
+      },
+      resetMfa: async () => {
+        throw new ApiError(
+          'NOT_IMPLEMENTED',
+          '관리자 OTP 초기화는 실제 서버에서만 실행할 수 있습니다.',
+        );
       },
     },
     members: {
