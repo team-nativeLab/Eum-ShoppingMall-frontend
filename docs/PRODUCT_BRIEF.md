@@ -65,6 +65,7 @@
 - 이렇게 한 이유: API에 없는 검색·정렬·상태·회원 데이터를 만들어 전체 결과처럼 보이게 하지 않고, 각 동작의 실제 영향과 지원 범위를 분명히 하기 위함 (출처: 사용자 확인, 2026-11-29)
 - 회원 role: 조회만 연결하고 변경은 보류함. role endpoint가 최고 관리자 전용이라고 명시하지만 `SUPER_ADMIN` 의미와 서버 권한 강제는 불명확함 (출처: 사용자 확인, 2026-11-29; Swagger `PATCH /api/v1/admin/users/{userId}/role`)
 - 탈퇴 회원: `WITHDRAWN` 상태의 상태·역할 변경은 비활성화함. 탈퇴 회원 전용 목록은 이 범위에서 연결하지 않고 추후 작업으로 남김 (출처: 사용자 확인, 2026-11-29; Swagger `GET /api/v1/admin/users`)
+- 회원 상태 필터: 2026-12-06 사용자 답변 “WITHDRAWN도 포함”에 따라 실제 API 목록에서 `ACTIVE`·`SUSPENDED`·`WITHDRAWN` 상태 필터를 제공함. 기존 탈퇴 회원 전용 목록 보류는 이 필터 범위에 한해 대체하며 탈퇴 회원 상태·역할 변경 보류는 유지함 (출처: 사용자 답변, 2026-12-06; Swagger `GET /api/v1/admin/users`).
 - 주문 상태와 검색: `WAITING_DEPOSIT`, `PAYMENT_PROCESSING`, `CANCEL_REQUESTED`, `EXPIRED`를 기존 화면에서 별도 값으로 표시함. 회원 검색은 이름·이메일, 주문 검색은 주문번호만 지원함. 연락처 검색을 제공하는 것처럼 보이지 않음 (출처: 사용자 확인, 2026-11-29; Swagger `GET /api/v1/admin/orders`, `GET /api/v1/admin/users`)
 - 날짜·정렬: API에 날짜 query와 정렬 가능한 필드 목록이 없어 real 모드 날짜 필터·정렬 선택을 비활성화함. 목록은 서버 기본 `id,DESC` 정렬을 사용함. mock 필터·정렬 동작은 유지함 (출처: 사용자 확인, 2026-11-29; Swagger 목록 query)
 - 주문 취소: Swagger 취소 API는 결제 환불 또는 대기 주문 만료를 일으킬 수 있지만, 허용 상태 matrix가 계약에 없어 상태/허용 조건 확인 전 real 취소는 UI와 adapter에서 미연결 상태로 둠. mock 취소 동작은 유지함 (출처: 사용자 확인, 2026-11-29; Swagger `POST /api/v1/admin/orders/{orderId}/cancel`)

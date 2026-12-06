@@ -13,17 +13,29 @@ import {
   formatAdminDate,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
+import type { AdminMemberSummaryDto } from '@eum/api/types';
+
+type MemberStatusFilter = 'ALL' | AdminMemberSummaryDto['status'];
 
 function RealAdminMembersPage() {
   const [input, setInput] = useState('');
   const [keyword, setKeyword] = useState('');
+  const [memberStatus, setMemberStatus] = useState<MemberStatusFilter>('ALL');
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(20);
   const query = useQuery({
-    queryKey: ['admin', 'members', 'contract-list', page, size, keyword],
+    queryKey: ['admin', 'members', 'contract-list', page, size, keyword, memberStatus],
     queryFn: ({ signal }) =>
       getShopApi().then((api) =>
-        api.adminMembers.list({ page: page - 1, size, keyword: keyword || undefined }, { signal }),
+        api.adminMembers.list(
+          {
+            page: page - 1,
+            size,
+            keyword: keyword || undefined,
+            status: memberStatus === 'ALL' ? undefined : memberStatus,
+          },
+          { signal },
+        ),
       ),
   });
   if (query.isPending) return <AdminLoading label="회원 목록을 불러오고 있습니다." />;
@@ -44,8 +56,7 @@ function RealAdminMembersPage() {
         descriptionPlacement="inline"
       />
       <AdminNotice tone="warning" className="mb-16">
-        탈퇴 회원 전용 목록은 상태별 API 필터가 없어 연결되지 않았습니다. 목록은 현재 페이지이며
-        전체 명단을 의미하지 않습니다.
+        목록은 서버에서 받은 현재 페이지이며 전체 명단을 의미하지 않습니다.
       </AdminNotice>
       <form
         className="mb-16 flex items-center gap-8"
@@ -66,6 +77,23 @@ function RealAdminMembersPage() {
           className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
         />
         <Button type="submit">검색</Button>
+        <label className="flex shrink-0 items-center gap-8 text-body-s text-text-2">
+          회원 상태
+          <AdminSelect
+            wrapperClassName="w-132"
+            className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
+            value={memberStatus}
+            onChange={(event) => {
+              setMemberStatus(event.target.value as MemberStatusFilter);
+              setPage(1);
+            }}
+          >
+            <option value="ALL">전체</option>
+            <option value="ACTIVE">정상</option>
+            <option value="SUSPENDED">정지</option>
+            <option value="WITHDRAWN">탈퇴</option>
+          </AdminSelect>
+        </label>
         <label className="flex shrink-0 items-center gap-8 text-body-s text-text-2">
           페이지 크기
           <AdminSelect

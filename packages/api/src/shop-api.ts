@@ -789,7 +789,9 @@ export interface ShopApi {
   };
   adminMembers: {
     list(
-      params: Pick<AdminApiPageParams, 'page' | 'size' | 'keyword'>,
+      params: Pick<AdminApiPageParams, 'page' | 'size' | 'keyword'> & {
+        status?: AdminMemberSummaryDto['status'];
+      },
       options?: RequestOptions,
     ): Promise<AdminApiPage<AdminMemberSummaryDto>>;
     getById(memberId: string, options?: RequestOptions): Promise<AdminMemberDetailDto>;

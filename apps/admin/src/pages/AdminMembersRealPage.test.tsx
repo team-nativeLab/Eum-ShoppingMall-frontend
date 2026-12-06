@@ -83,13 +83,58 @@ describe('Admin members real mode', () => {
     renderMember('/members');
     expect(await screen.findByText('한 회원')).toBeInTheDocument();
     expect(screen.getByText('현재 조건 전체 61명')).toBeInTheDocument();
-    expect(screen.getByText(/탈퇴 회원 전용 목록은 상태별 API 필터가 없어/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/서버에서 받은 현재 페이지이며 전체 명단을 의미하지 않습니다/),
+    ).toBeInTheDocument();
     expect(screen.queryByText('010-0000-0000')).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByRole('combobox', { name: '회원 상태' }), 'SUSPENDED');
     await user.type(screen.getByLabelText('회원 이름 또는 이메일 검색'), 'member@example.test');
     await user.click(screen.getByRole('button', { name: '검색' }));
     await waitFor(() =>
       expect(mocks.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ page: 0, size: 20, keyword: 'member@example.test' }),
+        expect.objectContaining({
+          page: 0,
+          size: 20,
+          keyword: 'member@example.test',
+          status: 'SUSPENDED',
+        }),
+        expect.anything(),
+      ),
+    );
+  });
+  it('filters through the API and resets to the first page when status changes', async () => {
+    const user = userEvent.setup();
+    mocks.list.mockResolvedValue({
+      content: [
+        {
+          id: '21',
+          email: member.email,
+          name: member.name,
+          role: 'USER',
+          status: 'WITHDRAWN',
+          createdAt: member.createdAt,
+        },
+      ],
+      page: 0,
+      size: 20,
+      totalElements: 61,
+      totalPages: 4,
+    });
+    renderMember('/members');
+    expect(await screen.findByText('한 회원')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '2페이지' }));
+    await waitFor(() =>
+      expect(mocks.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, size: 20 }),
+        expect.anything(),
+      ),
+    );
+
+    await user.selectOptions(screen.getByRole('combobox', { name: '회원 상태' }), 'WITHDRAWN');
+    await waitFor(() =>
+      expect(mocks.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 0, size: 20, status: 'WITHDRAWN' }),
         expect.anything(),
       ),
     );
