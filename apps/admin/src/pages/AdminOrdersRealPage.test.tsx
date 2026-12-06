@@ -192,10 +192,10 @@ describe('Admin orders real mode', () => {
     mocks.getById.mockResolvedValue(detail);
     renderAt('/orders/7');
     await screen.findByText('작업 장갑');
-    expect(screen.getByText(/상태 전이 규칙이 확인될 때까지/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '상품 준비중 저장' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '송장 등록 및 발송' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '배송 완료 저장' })).toBeDisabled();
+    expect(screen.getByText(/상태 전이표가 확인될 때까지/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '상품 준비중 저장' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '송장 등록 및 발송' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '배송 완료 저장' })).not.toBeInTheDocument();
     expect(mocks.update).not.toHaveBeenCalled();
   });
 

@@ -9,7 +9,9 @@ const expectedGroups = {
   '주문 관리': ['주문 관리', '발주 관리', '취소·반품·교환'],
   '회원 관리': ['회원 관리'],
   콘텐츠: [
+    '배너 관리',
     '팝업 관리',
+    '공지사항',
     'FAQ 관리',
     '회사·정책 정보',
     '1:1 문의',
@@ -18,7 +20,7 @@ const expectedGroups = {
     '홈 편성',
     '이벤트 관리',
   ],
-  '운영 설정': ['배송·할인 설정', '쿠폰 관리', '적립금 관리'],
+  '운영 설정': ['배송·할인 설정', '쿠폰 관리', '적립금 관리', '추천 검색어'],
 } as const;
 
 function CurrentPath() {
@@ -37,7 +39,7 @@ function renderSidebar(path = '/') {
 }
 
 describe('관리자 사이드바 그룹 탐색', () => {
-  it('대시보드를 단독으로 두고 19개 업무 메뉴를 Figma 그룹으로 나눈다', () => {
+  it('대시보드를 단독으로 두고 업무 메뉴를 Figma 그룹으로 나눈다', () => {
     renderSidebar();
 
     const dashboardGroup = screen.getByRole('region', { name: '대시보드' });
@@ -58,7 +60,7 @@ describe('관리자 사이드바 그룹 탐색', () => {
       }
     }
 
-    expect(screen.getAllByRole('link')).toHaveLength(19);
+    expect(screen.getAllByRole('link')).toHaveLength(22);
   });
 
   it('발주 관리 링크는 /purchase-orders로 이동하고 주문 관리 메뉴와 따로 활성화된다', () => {
@@ -150,7 +152,7 @@ describe('관리자 사이드바 그룹 탐색', () => {
     renderSidebar('/');
 
     expect(screen.getByRole('link', { name: '대시보드' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getAllByRole('link')).toHaveLength(19);
+    expect(screen.getAllByRole('link')).toHaveLength(22);
   });
 
   it('Tab으로 링크에 초점을 이동하고 Enter로 라우트를 연다', async () => {

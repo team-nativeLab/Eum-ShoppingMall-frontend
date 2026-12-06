@@ -67,8 +67,21 @@ const AdminPointsPage = lazy(() =>
 const AdminFaqsPage = lazy(() =>
   import('./pages/AdminSupportContentPage').then((module) => ({ default: module.AdminFaqsPage })),
 );
+const AdminNoticesPage = lazy(() =>
+  import('./pages/AdminSupportContentPage').then((module) => ({
+    default: module.AdminNoticesPage,
+  })),
+);
 const AdminPopupsPage = lazy(() =>
   import('./pages/AdminPopupsPage').then((module) => ({ default: module.AdminPopupsPage })),
+);
+const AdminBannersPage = lazy(() =>
+  import('./pages/AdminBannersPage').then((module) => ({ default: module.AdminBannersPage })),
+);
+const AdminRecommendedKeywordsPage = lazy(() =>
+  import('./pages/AdminRecommendedKeywordsPage').then((module) => ({
+    default: module.AdminRecommendedKeywordsPage,
+  })),
 );
 const AdminInquiriesPage = lazy(() =>
   import('./pages/AdminInquiriesPage').then((module) => ({ default: module.AdminInquiriesPage })),
@@ -269,6 +282,24 @@ export const adminRoutes: RouteObject[] = [
           ),
         },
         {
+          path: 'content/banners',
+          handle: { title: '배너 관리', section: '콘텐츠' },
+          element: (
+            <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
+              <AdminBannersPage />
+            </Suspense>
+          ),
+        },
+        {
+          path: 'content/notices',
+          handle: { title: '공지사항 관리', section: '고객 응대' },
+          element: (
+            <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
+              <AdminNoticesPage />
+            </Suspense>
+          ),
+        },
+        {
           path: 'content/faqs',
           handle: { title: 'FAQ 관리', section: '고객 응대' },
           element: (
@@ -382,6 +413,15 @@ export const adminRoutes: RouteObject[] = [
           element: (
             <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
               <AdminCouponsPage />
+            </Suspense>
+          ),
+        },
+        {
+          path: 'settings/recommended-keywords',
+          handle: { title: '추천 검색어 관리', section: '운영 설정' },
+          element: (
+            <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
+              <AdminRecommendedKeywordsPage />
             </Suspense>
           ),
         },

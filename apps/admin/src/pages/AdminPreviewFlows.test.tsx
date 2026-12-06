@@ -110,14 +110,45 @@ describe('Admin real API 경계', () => {
     expect(screen.getByText('안전모')).toBeInTheDocument();
     expect(getById).toHaveBeenCalledWith('order-1', expect.anything());
     expect(screen.queryByRole('button', { name: /상태 저장|송장 저장/ })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/주문 상태 변경과 송장 등록은 서버의 상태 전이표가 확인될 때까지/),
+    ).toBeInTheDocument();
   });
 
-  it('쿠폰 저장 API 미지원 안내를 표시한다', () => {
+  it('전이표가 없는 동안 상태·송장 mutation을 숨기고 내부 메모 저장은 유지한다', async () => {
+    const user = userEvent.setup();
+    const update = vi.fn().mockResolvedValue({ ...order, adminMemo: '재고 확인 완료' });
+    mocks.getShopApi.mockResolvedValue({
+      adminOrders: {
+        getById: vi.fn().mockResolvedValue({ ...order, adminMemo: '기존 메모' }),
+        update,
+      },
+    });
+    renderRoute('/orders/order-1');
+
+    expect(await screen.findByDisplayValue('기존 메모')).toBeInTheDocument();
+    expect(screen.queryByLabelText('택배사')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('송장번호')).not.toBeInTheDocument();
+    await user.clear(screen.getByLabelText('내부 메모'));
+    await user.type(screen.getByLabelText('내부 메모'), '재고 확인 완료');
+    await user.click(screen.getByRole('button', { name: '내부 메모 저장' }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith('order-1', { adminMemo: '재고 확인 완료' }),
+    );
+  });
+
+  it('관리자 쿠폰 API에서 빈 목록을 받아 등록 가능한 상태를 표시한다', async () => {
+    const adminListPage = vi.fn().mockResolvedValue({
+      content: [],
+      page: 0,
+      size: 20,
+      totalElements: 0,
+      totalPages: 0,
+    });
+    mocks.getShopApi.mockResolvedValue({ coupons: { adminListPage } });
     const couponRouter = renderRoute('/coupons');
-    expect(
-      screen.getByText(/쿠폰 생성·수정·발급 API와 운영 정책이 확정되지 않아 사용할 수 없습니다/),
-    ).toBeInTheDocument();
-    expect(mocks.getShopApi).not.toHaveBeenCalled();
+    expect(await screen.findByText('등록된 쿠폰이 없습니다')).toBeInTheDocument();
+    expect(adminListPage).toHaveBeenCalledWith({ page: 0, size: 20 }, expect.anything());
     couponRouter.dispose();
   });
 
