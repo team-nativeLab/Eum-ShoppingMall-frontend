@@ -64,7 +64,7 @@ describe('AdminDashboardPage real API', () => {
     renderDashboard();
 
     const paidOrderTile = await screen.findByRole('link', { name: /결제 완료 주문/ });
-    expect(paidOrderTile).toHaveTextContent('12');
+    await waitFor(() => expect(paidOrderTile).toHaveTextContent('12'));
     expect(screen.getByRole('link', { name: /매출/ })).toHaveTextContent('345,000');
     expect(screen.getByRole('link', { name: /신규 회원/ })).toHaveTextContent('4');
     expect(screen.getByRole('link', { name: /대기 문의/ })).toHaveTextContent('3');
@@ -84,6 +84,39 @@ describe('AdminDashboardPage real API', () => {
       'WEEK',
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
+  });
+
+  it('keeps the dashboard structure visible with placeholders while the request is pending', () => {
+    dashboardMocks.getAdminSummary.mockReturnValue(new Promise(() => {}));
+    renderDashboard();
+
+    expect(screen.getByRole('heading', { name: '대시보드' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '조회 기간' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /결제 완료 주문/ })).toHaveTextContent('—');
+    expect(screen.getByRole('link', { name: /매출/ })).toHaveTextContent('—');
+    expect(screen.getByRole('link', { name: /신규 회원/ })).toHaveTextContent('—');
+    expect(screen.getByRole('link', { name: /대기 문의/ })).toHaveTextContent('—');
+    expect(screen.getByText('대시보드 현황을 불러오고 있습니다.')).toBeInTheDocument();
+  });
+
+  it('shows placeholders for missing metrics and start date while preserving real zero values', async () => {
+    dashboardMocks.getAdminSummary.mockResolvedValueOnce({
+      ...defaultSummary,
+      from: null,
+      paidOrderCount: 0,
+      salesAmount: null,
+      newMemberCount: null,
+      pendingInquiryCount: null,
+      pendingQuoteCount: null,
+    });
+    renderDashboard();
+
+    const paidOrderTile = screen.getByRole('link', { name: /결제 완료 주문/ });
+    await waitFor(() => expect(paidOrderTile).toHaveTextContent('0'));
+    expect(screen.getByRole('link', { name: /매출/ })).toHaveTextContent('—');
+    expect(screen.getByRole('link', { name: /신규 회원/ })).toHaveTextContent('—');
+    expect(screen.getByRole('link', { name: /대기 문의/ })).toHaveTextContent('—');
+    expect(screen.getByText('기간 시작 —')).toBeInTheDocument();
   });
 
   it('reloads the server aggregate when the selected period changes', async () => {
@@ -110,11 +143,21 @@ describe('AdminDashboardPage real API', () => {
     expect(screen.getByRole('link', { name: /대기 문의/ })).toHaveTextContent('현재 대기');
   });
 
-  it('offers a retry action when the protected dashboard request fails', async () => {
+  it('keeps the dashboard structure and retries after the protected request fails', async () => {
+    const user = userEvent.setup();
     dashboardMocks.getAdminSummary.mockRejectedValueOnce(new Error('Unauthorized'));
     renderDashboard();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('정보를 불러오지 못했습니다');
+    expect(screen.getByRole('heading', { name: '대시보드' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '조회 기간' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /결제 완료 주문/ })).toHaveTextContent('—');
     expect(screen.getByRole('button', { name: '다시 불러오기' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: '다시 불러오기' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: /결제 완료 주문/ })).toHaveTextContent('12');
+    });
   });
 });

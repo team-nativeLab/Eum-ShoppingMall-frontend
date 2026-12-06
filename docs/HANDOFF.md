@@ -114,3 +114,44 @@
 - 병합 후 이슈 #50 종료와 CI 상태를 확인하고 전용 worktree를 정리합니다.
 
 현재 구현 관련 미해결 질문은 없습니다.
+
+---
+
+# Admin 대시보드 누락 값 UI — 작업 인계
+
+기준일: 2026-12-06
+
+## 현재 상태
+
+- 이슈: [#194 Admin 대시보드 API 연동](https://github.com/team-nativeLab/Eum-ShoppingMall-frontend/issues/194) — OPEN
+- PR: [#263 대시보드 누락 값 기본 UI 표시](https://github.com/team-nativeLab/Eum-ShoppingMall-frontend/pull/263) — OPEN / Draft, base `dev`
+- 브랜치: `feature/#194-admin-dashboard-empty-state`
+- 최신 커밋: `eedd788234e0bd175ddb9212bab0a0e3f0d06b02` (`style: [#194] 대시보드 포맷 수정`), 앞선 기능 커밋 `f103208c5935f27a63c7ae2760330f69915cab69`
+- Worktree: `/Users/bagjiseong/.codex/worktrees/admin-dashboard-empty-state/Eum-ShoppingMall-frontend`
+- 원래 checkout의 `feature/#200-admin-member-status-filter`에 있던 staged·unstaged 변경은 보존했습니다.
+
+## 완료 내용
+
+- 로딩·요청 실패·응답 필드 누락에도 제목, 기간 선택기, KPI 카드 구조를 표시합니다.
+- 누락된 KPI와 `from`은 `—`, 실제 0은 `0`으로 표시합니다. 요청 실패에는 기존 오류 안내와 재시도를 제공합니다.
+- API adapter는 누락값을 `null`로 나타내고 잘못된 값·기간·날짜 검증을 유지합니다.
+- `docs/PRODUCT_BRIEF.md`에 결정과 출처를 기록했습니다. 제품 의도 브리프는 2026-12-06 사용자가 “그대로 맞음 (추천)”으로 재확인했습니다.
+
+## 검증 및 리뷰
+
+- 관련 테스트: `npx vitest run apps/admin/src/pages/AdminDashboardPage.test.tsx packages/api/src/real-api.test.ts` — PASS, 2 files / 212 tests.
+- `npm run typecheck --workspace @eum/admin` — PASS.
+- `npm run typecheck --workspace @eum/api` — PASS.
+- 대상 파일 Prettier 검사와 `git diff --check` — PASS.
+- reviewer 사후 검토 — CLEAN.
+- user_reviewer 브라우저 실행 판정 — INCONCLUSIVE. 브라우저 도구·인증된 세션이 없어 런타임 화면과 흐름은 확인하지 못했습니다.
+- PR 최신 외부 상태 확인 시각: `2026-12-06T14:38:53Z`. PR #263은 OPEN/Draft, `mergeStateStatus=UNSTABLE`. 최신 체크의 `typecheck · lint · test · build`, `Web real-mode build`, `Vercel Preview Comments`는 PASS; Web E2E는 skipped. `Vercel – eum-shopping-mall-frontend`는 FAIL, 다른 Vercel 체크는 ignored build step으로 취소됐습니다. CI 진단에서 최초 Actions 실패는 두 파일의 format 오류로 확인됐고, 포맷 수정 후 최신 필수 체크는 통과했습니다. Vercel 실패 원인은 미확인입니다.
+- PR 생성 전 sync-check는 보호 API 조회 `UNKNOWN` 때문에 exit 2였고, 최신 `dev`가 브랜치 기준보다 2개 커밋 앞서 있었습니다. merge/rebase하지 않았습니다.
+
+## 남은 작업
+
+- PR #263의 최신 CI 상태를 확인합니다. Vercel 실패가 지속되면 `ci_cd`/Vercel 진단 절차로 원인을 확인합니다.
+- 사용자 별도 요청 전에는 PR을 Draft에서 Ready로 바꾸거나 병합하지 않습니다.
+- UI 런타임 점검이 필요하면 브라우저 도구와 인증된 테스트 세션을 준비한 뒤 다시 판정합니다.
+
+현재 코드 검토상 남은 Critical·Warning은 없습니다.
