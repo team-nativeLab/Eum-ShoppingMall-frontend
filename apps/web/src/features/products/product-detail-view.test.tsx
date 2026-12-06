@@ -643,7 +643,7 @@ describe('ProductDetailView API detail', () => {
     expect(screen.queryByText('회원 A 답변')).not.toBeInTheDocument();
   });
 
-  it('shows server detail values and guides clicks for unavailable API actions', async () => {
+  it('shows server detail values and keeps unavailable purchase actions separate from product inquiries', async () => {
     const user = userEvent.setup();
     detailMocks.productQuery.mockReturnValue({
       data: apiProductDetail,
@@ -703,12 +703,12 @@ describe('ProductDetailView API detail', () => {
         .getAllByRole('status')
         .some((status) => status.textContent === '상품별 배송·교환·반품 안내는 준비 중입니다.'),
     ).toBe(true);
-    await user.click(screen.getByRole('button', { name: '문의 기능 확인' }));
-    expect(
-      screen
-        .getAllByRole('status')
-        .some((status) => status.textContent === '상품 문의 기능은 준비 중입니다.'),
-    ).toBe(true);
+    expect(screen.getByRole('heading', { name: '상품 문의' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '로그인 후 문의하기' })).toHaveAttribute(
+      'href',
+      '/login?redirect=%2Fproducts%2F12',
+    );
+    expect(screen.queryByRole('button', { name: '문의 기능 확인' })).not.toBeInTheDocument();
     expect(detailMocks.addToCart).not.toHaveBeenCalled();
     expect(detailMocks.routerPush).not.toHaveBeenCalled();
   });

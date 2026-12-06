@@ -274,14 +274,14 @@ describe('SignupPageView', () => {
 
     // 요청 전 두 버튼 규격과 인증 확인 비활성 상태를 확인합니다.
     for (const buttonName of ['인증 번호 받기', '인증 확인']) {
-      expect(screen.getByRole('button', { name: buttonName })).toHaveClass('w-140', 'h-48');
+      expect(screen.getByRole('button', { name: buttonName })).toHaveClass('w-120', 'h-48');
     }
     expect(screen.getByRole('button', { name: '인증 확인' })).toBeDisabled();
     await user.type(screen.getByRole('textbox', { name: '이메일' }), 'member@example.com');
     await user.click(screen.getByRole('button', { name: '인증 번호 받기' }));
     await screen.findByText(SEND_DONE_MESSAGE, { selector: '[role="status"]' });
-    expect(screen.getByRole('button', { name: '60초 후 재발송' })).toHaveClass('w-140', 'h-48');
-    expect(screen.getByRole('button', { name: '인증 확인' })).toHaveClass('w-140', 'h-48');
+    expect(screen.getByRole('button', { name: '60초 후 재발송' })).toHaveClass('w-120', 'h-48');
+    expect(screen.getByRole('button', { name: '인증 확인' })).toHaveClass('w-120', 'h-48');
   });
 
   it('links back to /login from the standalone signup route', () => {
