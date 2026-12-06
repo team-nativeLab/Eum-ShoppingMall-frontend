@@ -1314,6 +1314,23 @@ describe('real ShopApi stubs', () => {
     });
   });
 
+  it('maps an explicit null dashboard metric while preserving the remaining response values', async () => {
+    stubApiResponse(adminDashboardResponse({ salesAmount: null }));
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.dashboard.getAdminSummary('WEEK')).resolves.toEqual({
+      period: 'WEEK',
+      from: '2026-11-23T00:00:00.000Z',
+      paidOrderCount: 12,
+      salesAmount: null,
+      newMemberCount: 4,
+      pendingInquiryCount: 3,
+      pendingQuoteCount: 2,
+    });
+  });
+
   it('adds the Admin bearer to protected dashboard requests when Admin auth is configured', async () => {
     const fetchMock = stubApiResponse(adminDashboardResponse({ period: 'TODAY' }));
     const api = createRealApi(
