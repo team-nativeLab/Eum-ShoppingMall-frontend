@@ -171,9 +171,7 @@ function mapAdminDashboardSummary(
   const period = asString(summary.period, '대시보드 기간');
   const fromInput = summary.from;
   const from =
-    fromInput === undefined || fromInput === null
-      ? null
-      : asString(fromInput, '대시보드 시작일');
+    fromInput === undefined || fromInput === null ? null : asString(fromInput, '대시보드 시작일');
   if (
     !isAdminDashboardPeriod(period) ||
     period !== requestedPeriod ||
@@ -191,7 +189,10 @@ function mapAdminDashboardSummary(
     paidOrderCount: asOptionalNonNegativeSafeInteger(summary.paidOrderCount, '결제 완료 주문 수'),
     salesAmount: asOptionalNonNegativeSafeInteger(summary.salesAmount, '매출'),
     newMemberCount: asOptionalNonNegativeSafeInteger(summary.newMemberCount, '신규 회원 수'),
-    pendingInquiryCount: asOptionalNonNegativeSafeInteger(summary.pendingInquiryCount, '대기 문의 수'),
+    pendingInquiryCount: asOptionalNonNegativeSafeInteger(
+      summary.pendingInquiryCount,
+      '대기 문의 수',
+    ),
     pendingQuoteCount: asOptionalNonNegativeSafeInteger(summary.pendingQuoteCount, '대기 견적 수'),
   };
 }

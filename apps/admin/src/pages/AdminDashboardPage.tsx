@@ -111,9 +111,7 @@ export function AdminDashboardPage() {
         }
       />
       <AdminDashboardSummaryCards summary={summaryQuery.data} periodLabel={periodLabel} />
-      {summaryQuery.isPending ? (
-        <AdminLoading label="대시보드 현황을 불러오고 있습니다." />
-      ) : null}
+      {summaryQuery.isPending ? <AdminLoading label="대시보드 현황을 불러오고 있습니다." /> : null}
       {summaryQuery.isError || (!summaryQuery.isPending && !summaryQuery.data) ? (
         <AdminError onRetry={() => void summaryQuery.refetch()} />
       ) : null}
