@@ -18,6 +18,50 @@ function createRealApi(
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe('Admin claim response mapping', () => {
+  const validAdminClaim = {
+    id: 12,
+    orderNo: 'EUM-12',
+    type: 'RETURN',
+    status: 'PROCESSING',
+    requestedAt: '2026-12-01T00:00:00Z',
+    items: [],
+    statusHistory: [],
+  };
+
+  it.each(['toString', '__proto__'])('rejects inherited status key %s', (status) => {
+    const maliciousClaim = JSON.parse(JSON.stringify({ ...validAdminClaim, status })) as unknown;
+    stubApiResponse(maliciousClaim);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    return expect(api.claims.adminGetById('12')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+
+  it.each(['toString', '__proto__'])('rejects inherited status history key %s', (status) => {
+    const maliciousClaim = {
+      ...validAdminClaim,
+      statusHistory: [
+        {
+          status,
+          occurredAt: '2026-12-01T00:00:00Z',
+        },
+      ],
+    };
+    stubApiResponse(maliciousClaim);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    return expect(api.claims.adminGetById('12')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+});
+
 function stubApiResponse(data: unknown) {
   const fetchMock = vi.fn(
     async (_input: RequestInfo | URL, _options?: RequestInit) =>

@@ -473,9 +473,7 @@ export function LoginPageView({ rawRedirect }: { rawRedirect?: string }) {
       }
       if (loginResult.role === 'admin-mfa') {
         setPassword('');
-        setError(
-          '관리자 2단계 인증이 아직 요구되고 있습니다. 서버 설정을 확인한 뒤 다시 로그인해 주세요.',
-        );
+        setError('로그인 서비스를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.');
         return;
       }
       setMember(loginResult.user);
