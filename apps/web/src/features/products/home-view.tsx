@@ -310,7 +310,7 @@ function HomeHero({ slides }: { slides: HomeContent['heroSlides'] }) {
                     </span>
                   ))}
                 </h2>
-                <p className="mt-12 text-body-m text-text-2 lg:mt-16 lg:text-web-body-xl">
+                <p className="mt-12 text-body-m text-text-2 lg:mt-16 lg:min-h-[calc(var(--text-web-body-xl--line-height)_+_var(--text-web-body-xl--line-height))] lg:text-web-body-xl">
                   <span className="block">{firstDescriptionLine}</span>
                   {restDescriptionLines.map((descriptionLine, lineIndex) => (
                     <span key={descriptionLine + lineIndex} className="hidden lg:block">
