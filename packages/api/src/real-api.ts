@@ -5281,6 +5281,7 @@ export function createRealApi(
           sort: 'id,DESC',
         });
         if (params.keyword?.trim()) query.set('keyword', params.keyword.trim());
+        if (params.status) query.set('status', params.status);
         return mapAdminApiPage(
           await get(`/api/v1/admin/users?${query}`, options?.signal, true),
           '관리자 회원 목록',

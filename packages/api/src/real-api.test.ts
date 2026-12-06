@@ -4982,6 +4982,38 @@ describe('real ShopApi stubs', () => {
     expect(String(fetchMock.mock.calls[1]?.[0])).toContain(
       '/api/v1/admin/users?page=0&size=20&sort=id%2CDESC&keyword=',
     );
+    expect(new URL(String(fetchMock.mock.calls[1]?.[0])).searchParams.has('status')).toBe(false);
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            ...page,
+            content: [
+              {
+                id: 11,
+                email: 'a@example.test',
+                name: '회원',
+                role: 'SUPER_ADMIN',
+                status: 'WITHDRAWN',
+                createdAt: '2026-01-01T00:00:00Z',
+              },
+            ],
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const withdrawnMembers = await api.adminMembers.list({
+      page: 0,
+      size: 20,
+      status: 'WITHDRAWN',
+    });
+    expect(withdrawnMembers.content[0]?.status).toBe('WITHDRAWN');
+    expect(String(fetchMock.mock.calls[2]?.[0])).toContain(
+      '/api/v1/admin/users?page=0&size=20&sort=id%2CDESC&status=WITHDRAWN',
+    );
   });
 
   it('accepts nullable Admin detail fields and leaves cancellation unconnected', async () => {
