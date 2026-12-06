@@ -19,17 +19,26 @@ import type {
   AddressInput,
   InquirySubmitInput,
   InquirySubmitResult,
+  AdminClaimListParams,
+  AdminLedgerPageParams,
 } from './shop-api';
 import type {
+  AdminBannerCreateInput,
+  AdminBannerUpdateInput,
   Address,
   AdminFaq,
   AdminInquiry,
   AdminInquirySummary,
+  AdminClaim,
+  AdminCoupon,
+  AdminCouponStatus,
+  AdminPoint,
   Inquiry,
   AdminNotice,
   AdminProductQuestion,
   AdminProductReview,
   AdminBrand,
+  AdminBanner,
   AdminHomeContentInput,
   AdminPopup,
   AdminShopEvent,
@@ -215,7 +224,10 @@ function mapCheckoutOptions(input: unknown): CheckoutOptions {
     if (!allowedPayments.some((payment) => payment === option.id)) {
       throw new ApiError('INVALID_RESPONSE', '실제 API 응답(결제 수단)을 처리할 수 없습니다.');
     }
-    return { ...option, id: option.id as CheckoutOptions['paymentMethods'][number]['id'] };
+    return {
+      ...option,
+      id: option.id as CheckoutOptions['paymentMethods'][number]['id'],
+    };
   });
   const shippingMethods = options.shippingMethods.map((entry) => {
     const method = asRecord(entry, '배송 방법');
@@ -528,7 +540,10 @@ function toInquirySubmitError(error: unknown): unknown {
     return new ApiError('VALIDATION', '입력 내용을 확인해 주세요.', {
       status: 400,
       serverCode: error.serverCode,
-      fieldErrors: error.fieldErrors?.map(({ field }) => ({ field, reason: '' })),
+      fieldErrors: error.fieldErrors?.map(({ field }) => ({
+        field,
+        reason: '',
+      })),
     });
   }
   if (error.status === 401) {
@@ -749,7 +764,9 @@ function mapBuyerClaim(input: unknown): Claim {
               : { optionName: asString(item.optionName, '신청 옵션명') }),
             ...(item.orderPrice === undefined
               ? {}
-              : { unitPrice: asNonNegativeSafeInteger(item.orderPrice, '신청 단가') }),
+              : {
+                  unitPrice: asNonNegativeSafeInteger(item.orderPrice, '신청 단가'),
+                }),
           };
         })
       : [],
@@ -985,7 +1002,9 @@ interface OrderCreateResult {
 
 /** 서버 호출 전 검증 실패. 메시지와 필드 사유에는 주소·연락처·서버 응답 본문을 넣지 않습니다. */
 function orderValidationError(field: string, message: string): ApiError {
-  return new ApiError('VALIDATION', message, { fieldErrors: [{ field, reason: message }] });
+  return new ApiError('VALIDATION', message, {
+    fieldErrors: [{ field, reason: message }],
+  });
 }
 
 /**
@@ -1368,9 +1387,8 @@ function asImageUrl(input: unknown, field: string): string {
     !imageUrl ||
     imageUrl.includes('\\') ||
     Array.from(imageUrl).some((character) => (character.codePointAt(0) ?? 0) < 32)
-  ) {
+  )
     throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) URL 형식이 올바르지 않습니다.`);
-  }
   if (imageUrl.startsWith('/') && !imageUrl.startsWith('//')) return imageUrl;
   try {
     const parsedUrl = new URL(imageUrl);
@@ -1378,11 +1396,10 @@ function asImageUrl(input: unknown, field: string): string {
       (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') &&
       !parsedUrl.username &&
       !parsedUrl.password
-    ) {
+    )
       return imageUrl;
-    }
   } catch {
-    // API 경계에서는 브라우저가 해석할 수 없는 이미지 주소를 허용하지 않습니다.
+    // API 경계에서 브라우저가 처리할 수 없는 이미지 주소를 거부합니다.
   }
   throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) URL 형식이 올바르지 않습니다.`);
 }
@@ -1797,7 +1814,12 @@ function mapAdminHomeLayout(input: unknown): AdminHomeContentInput {
     }
     return String(id);
   });
-  return { heroSlides, promoBanners, serviceBenefits, featuredProductIds: featuredIds };
+  return {
+    heroSlides,
+    promoBanners,
+    serviceBenefits,
+    featuredProductIds: featuredIds,
+  };
 }
 
 function serializeAdminHomeLayout(input: AdminHomeContentInput): JsonRecord {
@@ -2117,7 +2139,9 @@ const ADMIN_PRODUCT_IMAGE_URL_PATTERN = /^(https?:\/\/|\/)\S+$/;
 const ADMIN_PRODUCT_CODE_PATTERN = /^[0-9A-Za-z][0-9A-Za-z_-]{0,49}$/;
 
 function productValidationError(field: string, message: string): ApiError {
-  return new ApiError('VALIDATION', message, { fieldErrors: [{ field, reason: message }] });
+  return new ApiError('VALIDATION', message, {
+    fieldErrors: [{ field, reason: message }],
+  });
 }
 
 function validateAdminProductWriteInput(
@@ -2294,13 +2318,247 @@ function mapAdminPage<TItem>(
   };
 }
 
+function mapAdminClaim(input: unknown): AdminClaim {
+  const row = asRecord(input, '관리자 신청');
+  const type = asString(row.type, '신청 종류');
+  const status = asString(row.status, '신청 상태');
+  const requestedAt = asString(row.requestedAt, '신청 시각');
+  const statusMap = {
+    REQUESTED: 'requested',
+    PROCESSING: 'processing',
+    COMPLETED: 'completed',
+    REJECTED: 'rejected',
+    WITHDRAWN: 'withdrawn',
+  } as const;
+  if (
+    !(type === 'CANCEL' || type === 'RETURN' || type === 'EXCHANGE') ||
+    !(status in statusMap) ||
+    Number.isNaN(Date.parse(requestedAt)) ||
+    !Array.isArray(row.items) ||
+    !(
+      Array.isArray(row.statusHistory) ||
+      row.statusHistory === null ||
+      row.statusHistory === undefined
+    )
+  )
+    throw new ApiError('INVALID_RESPONSE', '관리자 신청 응답 형식이 올바르지 않습니다.');
+  const claimItems = row.items.map((entry) => {
+    const item = asRecord(entry, '신청 품목');
+    return {
+      productId: String(asPositiveSafeInteger(item.productId, '상품 ID')),
+      quantity: asPositiveSafeInteger(item.quantity, '신청 수량'),
+      skuId: item.skuId == null ? null : String(asPositiveSafeInteger(item.skuId, 'SKU ID')),
+      orderItemId:
+        item.orderItemId === undefined
+          ? undefined
+          : String(asPositiveSafeInteger(item.orderItemId, '주문 품목 ID')),
+      productName:
+        item.productName === undefined ? undefined : asString(item.productName, '상품명'),
+      optionName: item.optionName === undefined ? undefined : asString(item.optionName, '옵션명'),
+      unitPrice:
+        item.orderPrice === undefined
+          ? undefined
+          : asNonNegativeSafeInteger(item.orderPrice, '주문 단가'),
+    };
+  });
+  const history = (row.statusHistory ?? []).map((entry) => {
+    const item = asRecord(entry, '신청 상태 이력');
+    const itemStatus = asString(item.status, '신청 상태');
+    const occurredAt = asString(item.occurredAt, '상태 변경 시각');
+    if (!(itemStatus in statusMap) || Number.isNaN(Date.parse(occurredAt)))
+      throw new ApiError('INVALID_RESPONSE', '신청 상태 이력 형식이 올바르지 않습니다.');
+    return {
+      status: statusMap[itemStatus as keyof typeof statusMap],
+      occurredAt,
+      note: item.note === undefined ? '' : asString(item.note, '상태 변경 메모'),
+    };
+  });
+  const address =
+    row.returnAddress == null
+      ? undefined
+      : (() => {
+          const value = asRecord(row.returnAddress, '회수 주소');
+          return {
+            recipientName: value.recipient === undefined ? '' : asString(value.recipient, '수령인'),
+            phone:
+              value.recipientPhone === undefined ? '' : asString(value.recipientPhone, '연락처'),
+            postalCode: value.zipCode === undefined ? '' : asString(value.zipCode, '우편번호'),
+            address1: value.address === undefined ? '' : asString(value.address, '주소'),
+            address2: value.addressDetail == null ? '' : asString(value.addressDetail, '상세 주소'),
+          };
+        })();
+  const attachments =
+    row.attachments === undefined
+      ? []
+      : Array.isArray(row.attachments)
+        ? row.attachments.map((entry) => {
+            const item = asRecord(entry, '첨부 파일');
+            return {
+              fileName: asString(item.fileName, '첨부 파일명'),
+              mimeType: asString(item.mimeType, '첨부 파일 형식'),
+              sizeBytes: asNonNegativeSafeInteger(item.sizeBytes, '첨부 파일 크기'),
+            };
+          })
+        : (() => {
+            throw new ApiError('INVALID_RESPONSE', '첨부 파일 목록 형식이 올바르지 않습니다.');
+          })();
+  return {
+    id: asSafeId(row.id, '신청'),
+    orderId: asString(row.orderNo, '주문번호'),
+    type: type === 'CANCEL' ? 'cancel' : type === 'RETURN' ? 'return' : 'exchange',
+    status: statusMap[status as keyof typeof statusMap],
+    reason: asString(row.reason, '신청 사유'),
+    description: row.description === undefined ? '' : asString(row.description, '신청 설명'),
+    items: claimItems,
+    ...(row.returnMethod === 'PICKUP' || row.returnMethod === 'DIRECT'
+      ? {
+          returnMethod: row.returnMethod === 'PICKUP' ? ('pickup' as const) : ('direct' as const),
+        }
+      : {}),
+    ...(address === undefined ? {} : { returnAddress: address }),
+    attachments,
+    requestedAt,
+    adminMemo: row.adminMemo === undefined ? '' : asString(row.adminMemo, '관리자 메모'),
+    ...(row.returnCourier === undefined
+      ? {}
+      : { returnCourier: asNullableString(row.returnCourier, '회수 택배사') }),
+    ...(row.returnTrackingNumber === undefined
+      ? {}
+      : {
+          returnTrackingNumber: asNullableString(row.returnTrackingNumber, '회수 운송장'),
+        }),
+    ...(row.exchangeCourier === undefined
+      ? {}
+      : {
+          exchangeCourier: asNullableString(row.exchangeCourier, '교환 택배사'),
+        }),
+    ...(row.exchangeTrackingNumber === undefined
+      ? {}
+      : {
+          exchangeTrackingNumber: asNullableString(row.exchangeTrackingNumber, '교환 운송장'),
+        }),
+    statusHistory: history,
+  };
+}
+
+function mapAdminCoupon(input: unknown): AdminCoupon {
+  const row = asRecord(input, '관리자 쿠폰');
+  const benefit = asString(row.benefitType, '쿠폰 할인 방식');
+  const issue = asString(row.issueMethod, '쿠폰 발급 방식');
+  const validity = asString(row.validityMode, '쿠폰 유효기간 방식');
+  const status = asString(row.status, '쿠폰 상태');
+  if (
+    !['RATE', 'AMOUNT'].includes(benefit) ||
+    !['AUTOMATIC', 'DOWNLOAD', 'CODE'].includes(issue) ||
+    !['PERIOD', 'ISSUE_DAYS'].includes(validity) ||
+    !['ACTIVE', 'SCHEDULED', 'PAUSED', 'ENDED'].includes(status)
+  )
+    throw new ApiError('INVALID_RESPONSE', '관리자 쿠폰 응답 형식이 올바르지 않습니다.');
+  const maxDiscount =
+    row.maxDiscountAmount === null
+      ? null
+      : asNonNegativeSafeInteger(row.maxDiscountAmount, '최대 할인 금액');
+  const limit =
+    row.issueLimit === null
+      ? null
+      : row.issueLimit === undefined
+        ? null
+        : asNonNegativeSafeInteger(row.issueLimit, '발급 한도');
+  const days =
+    row.validityDays === null || row.validityDays === undefined
+      ? null
+      : asNonNegativeSafeInteger(row.validityDays, '유효 기간');
+  const startsAt = asString(row.startsAt, '시작일');
+  const endsAt = asString(row.endsAt, '종료일');
+  if (Number.isNaN(Date.parse(startsAt)) || Number.isNaN(Date.parse(endsAt)))
+    throw new ApiError('INVALID_RESPONSE', '쿠폰 기간 형식이 올바르지 않습니다.');
+  return {
+    id: asSafeId(row.id, '쿠폰'),
+    name: asString(row.name, '쿠폰 이름'),
+    code: asString(row.code, '쿠폰 코드'),
+    benefitType: benefit === 'RATE' ? 'rate' : 'amount',
+    benefitValue: asNonNegativeSafeInteger(row.benefitValue, '할인 값'),
+    maxDiscountAmount: maxDiscount,
+    minimumOrderAmount: asNonNegativeSafeInteger(row.minimumOrderAmount, '최소 주문 금액'),
+    target: 'all',
+    issueMethod: issue === 'AUTOMATIC' ? 'automatic' : issue === 'DOWNLOAD' ? 'download' : 'code',
+    productScope: 'all',
+    issueLimit: limit,
+    allowStacking: false,
+    validityMode: validity === 'PERIOD' ? 'period' : 'issueDays',
+    validityDays: days,
+    startsAt,
+    endsAt,
+    issuedCount: asNonNegativeSafeInteger(row.issuedCount, '발급 수'),
+    usedCount: asNonNegativeSafeInteger(row.usedCount, '사용 수'),
+    status: status.toLowerCase() as AdminCouponStatus,
+    notice: row.notice == null ? null : asString(row.notice, '안내 문구'),
+  };
+}
+
+function mapAdminPoint(input: unknown): AdminPoint {
+  const row = asRecord(input, '관리자 적립금');
+  const occurredAt = asString(row.occurredAt, '적립금 시각');
+  const expiresAt = row.expiresAt === null ? null : asString(row.expiresAt, '적립금 만료 시각');
+  if (
+    Number.isNaN(Date.parse(occurredAt)) ||
+    (expiresAt !== null && Number.isNaN(Date.parse(expiresAt)))
+  )
+    throw new ApiError('INVALID_RESPONSE', '적립금 시각 형식이 올바르지 않습니다.');
+  const amount = asNumber(row.amount, '적립금 금액');
+  if (!Number.isSafeInteger(amount))
+    throw new ApiError('INVALID_RESPONSE', '적립금 금액 형식이 올바르지 않습니다.');
+  return {
+    id: asSafeId(row.id, '적립금'),
+    memberId: String(asPositiveSafeInteger(row.memberId, '회원 ID')),
+    amount,
+    description: row.description === null ? null : asString(row.description, '적립금 설명'),
+    occurredAt,
+    expiresAt,
+    reason: asString(row.reason, '조정 사유'),
+    orderId: row.orderId == null ? null : String(asPositiveSafeInteger(row.orderId, '주문 ID')),
+  };
+}
+
+function mapAdminResponsePage<T>(
+  input: unknown,
+  field: string,
+  mapItem: (item: unknown) => T,
+): AdminApiPage<T> {
+  const row = asRecord(input, field);
+  if (!Array.isArray(row.content))
+    throw new ApiError(
+      'INVALID_RESPONSE',
+      `실제 API 응답(${field}) 목록 형식이 올바르지 않습니다.`,
+    );
+  const page = asNonNegativeSafeInteger(row.page, `${field} 페이지`);
+  const size = asPositiveSafeInteger(row.size, `${field} 페이지 크기`);
+  const totalElements = asNonNegativeSafeInteger(row.totalElements, `${field} 전체 개수`);
+  const totalPages = asNonNegativeSafeInteger(row.totalPages, `${field} 전체 페이지`);
+  if (row.content.length > size || (totalElements === 0 ? totalPages !== 0 : totalPages < 1))
+    throw new ApiError(
+      'INVALID_RESPONSE',
+      `실제 API 응답(${field}) 페이지 정보가 올바르지 않습니다.`,
+    );
+  return {
+    content: row.content.map(mapItem),
+    page,
+    size,
+    totalElements,
+    totalPages,
+  };
+}
+
 function buildAdminPageQuery(params: { page?: number; pageSize?: number } = {}): URLSearchParams {
   const page = params.page ?? 1;
   const pageSize = params.pageSize ?? 20;
   if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1) {
     throw new ApiError('VALIDATION', '페이지 번호와 페이지 크기를 확인해 주세요.');
   }
-  return new URLSearchParams({ page: String(page - 1), size: String(pageSize) });
+  return new URLSearchParams({
+    page: String(page - 1),
+    size: String(pageSize),
+  });
 }
 
 function mapInquiryStatus(input: unknown, field: string): InquiryStatus {
@@ -2381,7 +2639,9 @@ function mapAdminProductQuestion(input: unknown, historyRequired: boolean): Admi
     adminMemo: asString(question.adminMemo, '내부 메모'),
     ...(statusHistory === null
       ? {}
-      : { statusHistory: mapAdminStatusHistory(statusHistory, '상품 문의 상태 이력') }),
+      : {
+          statusHistory: mapAdminStatusHistory(statusHistory, '상품 문의 상태 이력'),
+        }),
   };
   if (
     (historyRequired && !Array.isArray(statusHistory)) ||
@@ -2552,6 +2812,84 @@ function mapAdminBrand(input: unknown): AdminBrand {
   return mapped;
 }
 
+function mapAdminBanner(input: unknown): AdminBanner {
+  const banner = asRecord(input, '관리자 배너');
+  const imageUrl = asString(banner.imageUrl, '배너 이미지 주소');
+  if (!isSafeBannerImageUrl(imageUrl))
+    throw new ApiError(
+      'INVALID_RESPONSE',
+      '실제 API 응답(배너 이미지 주소) URL 형식이 올바르지 않습니다.',
+    );
+  return {
+    id: String(asPositiveSafeInteger(banner.id, '배너 ID')),
+    imageUrl,
+    linkUrl: asNullableString(banner.linkUrl, '배너 연결 주소'),
+    sortOrder: asInt32(banner.sortOrder, '배너 정렬 순서'),
+    visible: asBoolean(banner.visible, '배너 노출 상태'),
+  };
+}
+
+function validateRecommendedKeywords(keywords: string[]): void {
+  if (
+    !Array.isArray(keywords) ||
+    keywords.length > 10 ||
+    keywords.some((keyword) => typeof keyword !== 'string' || keyword.length > 30)
+  )
+    throw new ApiError('VALIDATION', '추천 검색어는 30자 이하로 최대 10개까지 등록할 수 있습니다.');
+}
+
+function validateBannerInput(
+  input: AdminBannerCreateInput | AdminBannerUpdateInput,
+  allowEmptyLink: boolean,
+): void {
+  const validUrl = (value: string): boolean => value.length <= 500 && isSafeBannerImageUrl(value);
+  if (!allowEmptyLink && (!('imageUrl' in input) || !input.imageUrl))
+    throw new ApiError('VALIDATION', '배너 이미지 주소를 입력해 주세요.');
+  if ('imageUrl' in input && input.imageUrl !== undefined && !validUrl(input.imageUrl))
+    throw new ApiError('VALIDATION', '배너 이미지 주소를 확인해 주세요.');
+  if (
+    'linkUrl' in input &&
+    input.linkUrl !== undefined &&
+    !(allowEmptyLink && input.linkUrl === '') &&
+    !validUrl(input.linkUrl)
+  )
+    throw new ApiError('VALIDATION', '배너 연결 주소를 확인해 주세요.');
+  if (input.sortOrder !== undefined && (!Number.isInteger(input.sortOrder) || input.sortOrder < 0))
+    throw new ApiError('VALIDATION', '배너 정렬 순서를 확인해 주세요.');
+  if ('visible' in input && input.visible !== undefined && typeof input.visible !== 'boolean')
+    throw new ApiError('VALIDATION', '배너 노출 상태를 확인해 주세요.');
+  if (!Object.keys(input).length) throw new ApiError('VALIDATION', '변경할 배너 정보가 없습니다.');
+}
+
+function isSafeBannerImageUrl(imageUrl: string): boolean {
+  if (
+    !imageUrl ||
+    imageUrl.includes('\\') ||
+    /\s/u.test(imageUrl) ||
+    Array.from(imageUrl).some((character) => (character.codePointAt(0) ?? 0) < 32)
+  )
+    return false;
+  if (imageUrl.startsWith('/') && !imageUrl.startsWith('//')) return true;
+  try {
+    const parsedUrl = new URL(imageUrl.startsWith('//') ? `https:${imageUrl}` : imageUrl);
+    return (
+      (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') &&
+      !parsedUrl.username &&
+      !parsedUrl.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+function validateAdminUploadFile(file: File): void {
+  const acceptedMimeTypes = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+  if (!acceptedMimeTypes.has(file.type))
+    throw new ApiError('VALIDATION', 'JPG, PNG, GIF, WEBP 이미지 파일만 올릴 수 있습니다.');
+  if (file.size > 5 * 1024 * 1024)
+    throw new ApiError('VALIDATION', '5MB 이하의 이미지만 올릴 수 있습니다.');
+}
+
 /** 상세 전용 이미지 설정. 값이 없으면 호출 측이 화면 기본값을 씁니다. */
 function asBrandImageSettings(input: unknown, label: string): BrandImageSettings {
   const settings = asRecord(input, label);
@@ -2591,7 +2929,9 @@ function mapBrandDetail(input: unknown): Brand {
         : asNullableImageUrl(brand.coverImageUrl, '브랜드 커버 이미지'),
     ...(brand.coverSettings === undefined || brand.coverSettings === null
       ? {}
-      : { coverSettings: asBrandImageSettings(brand.coverSettings, '브랜드 커버 설정') }),
+      : {
+          coverSettings: asBrandImageSettings(brand.coverSettings, '브랜드 커버 설정'),
+        }),
     mainField:
       brand.mainField === undefined ? null : asNullableString(brand.mainField, '브랜드 주력 분야'),
     originCountry:
@@ -2685,7 +3025,11 @@ async function uploadBrandImage(
   const form = new FormData();
   form.append('file', file, `brand-image.${mimeType.split('/')[1]}`);
   const uploaded = asRecord(
-    await client.request('/api/v1/uploads', { method: 'POST', body: form, signal }),
+    await client.request('/api/v1/uploads', {
+      method: 'POST',
+      body: form,
+      signal,
+    }),
     '이미지 업로드',
   );
   return asImageUrl(uploaded.url, '업로드 이미지 주소');
@@ -2840,7 +3184,7 @@ export function createRealApi(
       if (property !== 'request') return Reflect.get(target, property, receiver) as unknown;
       return async (path: string, init: Parameters<typeof rawClient.request>[1] = {}) => {
         if (
-          !path.startsWith('/api/v1/admin/') ||
+          (!path.startsWith('/api/v1/admin/') && path !== '/api/v1/uploads') ||
           adminAuthBypass.some((prefix) => path.startsWith(prefix))
         )
           return target.request(path, init);
@@ -2849,12 +3193,19 @@ export function createRealApi(
         const invoke = (authorization: string) =>
           target.request(path, {
             ...init,
-            headers: { ...new Headers(init.headers), Authorization: authorization },
+            headers: {
+              ...new Headers(init.headers),
+              Authorization: authorization,
+            },
             credentials: 'omit',
           });
         if (options.withAdminAuthorization)
-          return options.withAdminAuthorization(invoke, { signal: init.signal });
-        const authorization = await options.getAdminAuthorizationHeader?.({ signal: init.signal });
+          return options.withAdminAuthorization(invoke, {
+            signal: init.signal,
+          });
+        const authorization = await options.getAdminAuthorizationHeader?.({
+          signal: init.signal,
+        });
         if (!authorization)
           throw new ApiError('INVALID_CREDENTIALS', '관리자 로그인이 필요합니다.');
         return invoke(authorization);
@@ -2892,7 +3243,10 @@ export function createRealApi(
       (authorization) =>
         client.request(path, {
           ...init,
-          headers: { ...new Headers(init.headers), Authorization: authorization },
+          headers: {
+            ...new Headers(init.headers),
+            Authorization: authorization,
+          },
           credentials: 'omit',
         }),
       init.signal,
@@ -2990,6 +3344,68 @@ export function createRealApi(
     );
     assertBuyerPageRequest(result, page, size, '적립금');
     return result;
+  };
+  const listAdminClaimsPage = async (
+    params: AdminClaimListParams = {},
+    requestOptions?: RequestOptions,
+  ) => {
+    const page = params.page ?? 0;
+    const size = params.size ?? 20;
+    if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(size) || size < 1)
+      throw new ApiError('VALIDATION', '페이지 번호와 크기를 확인해 주세요.');
+    const query = new URLSearchParams({
+      page: String(page),
+      size: String(size),
+    });
+    if (params.type) query.set('type', params.type);
+    if (params.status) query.set('status', params.status);
+    if (params.orderNo?.trim()) query.set('orderNo', params.orderNo.trim());
+    if (params.memberId) query.set('memberId', encodeAdminId(params.memberId, '회원'));
+    if (params.sort) query.set('sort', params.sort);
+    return mapAdminResponsePage(
+      await get(`/api/v1/admin/claims?${query}`, requestOptions?.signal, true),
+      '관리자 신청 페이지',
+      mapAdminClaim,
+    );
+  };
+  const listAdminCouponsPage = async (
+    params: { page?: number; size?: number; sort?: string } = {},
+    requestOptions?: RequestOptions,
+  ) => {
+    const page = params.page ?? 0;
+    const size = params.size ?? 20;
+    if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(size) || size < 1)
+      throw new ApiError('VALIDATION', '페이지 번호와 크기를 확인해 주세요.');
+    const query = new URLSearchParams({
+      page: String(page),
+      size: String(size),
+    });
+    if (params.sort) query.set('sort', params.sort);
+    return mapAdminResponsePage(
+      await get(`/api/v1/admin/coupons?${query}`, requestOptions?.signal, true),
+      '관리자 쿠폰 페이지',
+      mapAdminCoupon,
+    );
+  };
+  const listAdminPointsPage = async (
+    params: AdminLedgerPageParams = {},
+    requestOptions?: RequestOptions,
+  ) => {
+    const page = params.page ?? 0;
+    const size = params.size ?? 20;
+    if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(size) || size < 1)
+      throw new ApiError('VALIDATION', '페이지 번호와 크기를 확인해 주세요.');
+    const query = new URLSearchParams({
+      page: String(page),
+      size: String(size),
+    });
+    if (params.memberId) query.set('memberId', encodeAdminId(params.memberId, '회원'));
+    if (params.sort) query.set('sort', params.sort);
+    return mapAdminResponsePage(
+      await get(`/api/v1/admin/points?${query}`, requestOptions?.signal, true),
+      '관리자 적립금 페이지',
+      mapAdminPoint,
+    );
   };
   return {
     dashboard: {
@@ -3133,12 +3549,21 @@ export function createRealApi(
         };
         const response = await client.request(
           `/api/v1/admin/reviews/${encodeAdminId(reviewId, '리뷰')}`,
-          { method: 'PATCH', json: body, signal: options?.signal, requireEnvelope: true },
+          {
+            method: 'PATCH',
+            json: body,
+            signal: options?.signal,
+            requireEnvelope: true,
+          },
         );
         return mapAdminProductReview(response);
       },
       listQuestions: async (productId, options) => {
-        const query = new URLSearchParams({ page: '0', size: '20', sort: 'createdAt,desc' });
+        const query = new URLSearchParams({
+          page: '0',
+          size: '20',
+          sort: 'createdAt,desc',
+        });
         return mapBuyerPage(
           await getOptionalAuthenticated(
             `/api/v1/products/${encodeAdminId(productId, '상품')}/questions?${query}`,
@@ -3148,6 +3573,72 @@ export function createRealApi(
           '상품 문의 목록',
           (entry) => mapBuyerProductQuestion(entry, productId),
         );
+      },
+      createQuestion: async (productId, input, options) => {
+        const title = input.title.trim();
+        const content = input.content.trim();
+        if (!title || title.length > 100 || !content || content.length > 2000)
+          throw new ApiError('VALIDATION', '문의 제목과 내용을 확인해 주세요.');
+        await requestAuthenticated(
+          `/api/v1/products/${encodeAdminId(productId, '상품')}/questions`,
+          {
+            method: 'POST',
+            json: { title, content, isPrivate: input.isPrivate ?? false },
+            signal: options?.signal,
+            requireEnvelope: true,
+            allowVoidEnvelope: true,
+          },
+        );
+      },
+      listReviewableItems: async (options) => {
+        const response = await getAuthenticated(
+          '/api/v1/me/reviewable-items',
+          options?.signal,
+          true,
+        );
+        if (!Array.isArray(response))
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '리뷰 작성 가능 상품 목록 형식이 올바르지 않습니다.',
+          );
+        return response.map((entry) => {
+          const row = asRecord(entry, '리뷰 작성 가능 상품');
+          const orderedAt = asString(row.orderedAt, '주문 시각');
+          if (Number.isNaN(Date.parse(orderedAt)))
+            throw new ApiError('INVALID_RESPONSE', '주문 시각 형식이 올바르지 않습니다.');
+          return {
+            orderItemId: asPositiveSafeInteger(row.orderItemId, '주문 품목 ID'),
+            orderNo: asString(row.orderNo, '주문번호'),
+            orderedAt,
+            productId: String(asPositiveSafeInteger(row.productId, '상품 ID')),
+            productName: asString(row.productName, '상품명'),
+            optionLabel: asNullableString(row.optionLabel, '옵션명'),
+            imageUrl: asNullableString(row.imageUrl, '상품 이미지'),
+          };
+        });
+      },
+      createReview: async (productId, input, options) => {
+        if (
+          !Number.isSafeInteger(input.orderItemId) ||
+          input.orderItemId < 1 ||
+          !Number.isInteger(input.rating) ||
+          input.rating < 1 ||
+          input.rating > 5 ||
+          !input.content.trim() ||
+          input.content.length > 2000
+        )
+          throw new ApiError('VALIDATION', '리뷰 내용을 확인해 주세요.');
+        await requestAuthenticated(`/api/v1/products/${encodeAdminId(productId, '상품')}/reviews`, {
+          method: 'POST',
+          json: {
+            orderItemId: input.orderItemId,
+            rating: input.rating,
+            content: input.content.trim(),
+          },
+          signal: options?.signal,
+          requireEnvelope: true,
+          allowVoidEnvelope: true,
+        });
       },
       adminListQuestions: notImplemented('products.adminListQuestions'),
       adminListQuestionsPage: async (
@@ -3183,13 +3674,20 @@ export function createRealApi(
         return mapAdminProductQuestion(
           await client.request(
             `/api/v1/admin/product-questions/${encodeAdminId(questionId, '상품 문의')}`,
-            { method: 'PATCH', json: body, signal: options?.signal, requireEnvelope: true },
+            {
+              method: 'PATCH',
+              json: body,
+              signal: options?.signal,
+              requireEnvelope: true,
+            },
           ),
           true,
         );
       },
       listRelated: async (productId, params, options): Promise<ProductListItem[]> => {
-        const query = new URLSearchParams({ limit: String(buildProductLimit(params)) });
+        const query = new URLSearchParams({
+          limit: String(buildProductLimit(params)),
+        });
         const response = await get(
           `/api/v1/products/${encodeProductId(productId)}/related?${query}`,
           options?.signal,
@@ -3203,7 +3701,9 @@ export function createRealApi(
       },
       listRecommended: notImplemented('products.listRecommended'),
       listCatalogRecommended: async (params, options): Promise<ProductListItem[]> => {
-        const query = new URLSearchParams({ limit: String(buildProductLimit(params)) });
+        const query = new URLSearchParams({
+          limit: String(buildProductLimit(params)),
+        });
         const response = await get(`/api/v1/products/recommended?${query}`, options?.signal);
         if (!Array.isArray(response))
           throw new ApiError(
@@ -3294,7 +3794,12 @@ export function createRealApi(
         return mapAdminProductDetail(
           await client.request(
             `/api/v1/admin/products/${encodeProductId(productId)}/skus/${encodeProductId(skuId)}`,
-            { method: 'PATCH', json: input, signal: options?.signal, requireEnvelope: true },
+            {
+              method: 'PATCH',
+              json: input,
+              signal: options?.signal,
+              requireEnvelope: true,
+            },
           ),
           productId,
         );
@@ -3303,7 +3808,11 @@ export function createRealApi(
         mapAdminProductDetail(
           await client.request(
             `/api/v1/admin/products/${encodeProductId(productId)}/skus/${encodeProductId(skuId)}`,
-            { method: 'DELETE', signal: options?.signal, requireEnvelope: true },
+            {
+              method: 'DELETE',
+              signal: options?.signal,
+              requireEnvelope: true,
+            },
           ),
           productId,
         ),
@@ -3317,7 +3826,12 @@ export function createRealApi(
         return mapAdminProductDetail(
           await client.request(
             `/api/v1/admin/products/${encodeProductId(productId)}/skus/${encodeProductId(skuId)}/stock-adjustments`,
-            { method: 'POST', json: input, signal: options?.signal, requireEnvelope: true },
+            {
+              method: 'POST',
+              json: input,
+              signal: options?.signal,
+              requireEnvelope: true,
+            },
           ),
           productId,
         );
@@ -3330,6 +3844,27 @@ export function createRealApi(
           requireEnvelope: true,
           allowVoidEnvelope: true,
         });
+      },
+    },
+    contents: {
+      get: async (code, options) => {
+        const allowedCodes = new Set(['company', 'terms', 'privacy-policy']);
+        if (!allowedCodes.has(code))
+          throw new ApiError('VALIDATION', '지원하지 않는 콘텐츠 코드입니다.');
+        const row = asRecord(
+          await get(`/api/v1/contents/${encodeURIComponent(code)}`, options?.signal, true),
+          '고정 콘텐츠',
+        );
+        const updatedAt =
+          row.updatedAt === undefined ? undefined : asString(row.updatedAt, '수정 시각');
+        if (updatedAt !== undefined && Number.isNaN(Date.parse(updatedAt)))
+          throw new ApiError('INVALID_RESPONSE', '콘텐츠 수정 시각 형식이 올바르지 않습니다.');
+        return {
+          code: asString(row.code, '콘텐츠 코드'),
+          title: asString(row.title, '콘텐츠 제목'),
+          body: asString(row.body, '콘텐츠 본문'),
+          ...(updatedAt === undefined ? {} : { updatedAt }),
+        };
       },
     },
     brands: {
@@ -3422,6 +3957,101 @@ export function createRealApi(
             '실제 API 응답(추천 검색어) 형식이 올바르지 않습니다.',
           );
         return response;
+      },
+      getAdminRecommendedKeywords: async (options): Promise<string[]> => {
+        const response = asRecord(
+          await get('/api/v1/admin/search/recommended-keywords', options?.signal, true),
+          '관리자 추천 검색어',
+        );
+        if (
+          !Array.isArray(response.keywords) ||
+          response.keywords.some((item) => typeof item !== 'string')
+        )
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '실제 API 응답(관리자 추천 검색어) 형식이 올바르지 않습니다.',
+          );
+        validateRecommendedKeywords(response.keywords);
+        return response.keywords;
+      },
+      saveAdminRecommendedKeywords: async (keywords, options): Promise<string[]> => {
+        validateRecommendedKeywords(keywords);
+        const response = asRecord(
+          await client.request('/api/v1/admin/search/recommended-keywords', {
+            method: 'PUT',
+            json: { keywords },
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+          '관리자 추천 검색어',
+        );
+        if (
+          !Array.isArray(response.keywords) ||
+          response.keywords.some((item) => typeof item !== 'string')
+        )
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '실제 API 응답(관리자 추천 검색어) 형식이 올바르지 않습니다.',
+          );
+        validateRecommendedKeywords(response.keywords);
+        return response.keywords;
+      },
+    },
+    adminBanners: {
+      list: async (options): Promise<AdminBanner[]> => {
+        const response = await get('/api/v1/admin/banners', options?.signal, true);
+        if (!Array.isArray(response))
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '실제 API 응답(관리자 배너) 목록 형식이 올바르지 않습니다.',
+          );
+        return response.map(mapAdminBanner);
+      },
+      create: async (input: AdminBannerCreateInput, options): Promise<AdminBanner> => {
+        validateBannerInput(input, false);
+        return mapAdminBanner(
+          await client.request('/api/v1/admin/banners', {
+            method: 'POST',
+            json: input,
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        );
+      },
+      update: async (bannerId, input: AdminBannerUpdateInput, options): Promise<AdminBanner> => {
+        validateBannerInput(input, true);
+        return mapAdminBanner(
+          await client.request(`/api/v1/admin/banners/${encodeAdminId(bannerId, '배너')}`, {
+            method: 'PATCH',
+            json: input,
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        );
+      },
+      delete: async (bannerId, options): Promise<void> => {
+        await client.request(`/api/v1/admin/banners/${encodeAdminId(bannerId, '배너')}`, {
+          method: 'DELETE',
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
+      },
+    },
+    adminUploads: {
+      uploadImage: async (file, options): Promise<string> => {
+        validateAdminUploadFile(file);
+        const form = new FormData();
+        form.append('file', file, file.name);
+        const uploaded = asRecord(
+          await client.request('/api/v1/uploads', {
+            method: 'POST',
+            body: form,
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+          '배너 이미지 업로드',
+        );
+        return asImageUrl(uploaded.url, '업로드 이미지 주소');
       },
     },
     checkout: {
@@ -3614,7 +4244,9 @@ export function createRealApi(
             name: input.name,
             slug: input.slug,
             ...(input.parentId
-              ? { parentId: Number(encodeAdminId(input.parentId, '상위 카테고리')) }
+              ? {
+                  parentId: Number(encodeAdminId(input.parentId, '상위 카테고리')),
+                }
               : {}),
             description: input.description ?? '',
             iconKey: input.iconKey ?? '',
@@ -3674,7 +4306,9 @@ export function createRealApi(
               customerCenterHours: input.customerCenterHours,
               ...(input.customerCenterTel === undefined
                 ? {}
-                : { customerCenterTel: input.customerCenterTel?.trim() || null }),
+                : {
+                    customerCenterTel: input.customerCenterTel?.trim() || null,
+                  }),
               ...(input.quoteEmail === undefined
                 ? {}
                 : { quoteEmail: input.quoteEmail?.trim() || null }),
@@ -3741,23 +4375,26 @@ export function createRealApi(
           await get(`/api/v1/admin/orders/${encodeAdminId(id, '주문')}`, options?.signal, true),
         ),
       update: async (id, update, options) => {
-        const unsupportedFields = Object.keys(update).filter((field) => field !== 'adminMemo');
-        if (unsupportedFields.length > 0) {
+        if (
+          update.status !== undefined ||
+          update.trackingCarrier !== undefined ||
+          update.trackingNumber !== undefined
+        )
           throw new ApiError(
             'NOT_IMPLEMENTED',
-            '실제 주문 상태 변경과 송장 등록은 상태 전이 규칙 확인 전까지 연결되지 않았습니다.',
+            '주문 상태·송장 변경은 전이 규칙 확인 전까지 사용할 수 없습니다.',
           );
-        }
-        if (typeof update.adminMemo !== 'string') {
-          throw new ApiError('VALIDATION', '관리자 메모를 확인해 주세요.');
-        }
-        if (update.adminMemo.length > 2000) {
+        const body: JsonRecord = {};
+        if (update.adminMemo !== undefined && update.adminMemo.length > 2000) {
           throw new ApiError('VALIDATION', '관리자 메모는 2000자 이하로 입력해 주세요.');
         }
+        if (update.adminMemo !== undefined) body.adminMemo = update.adminMemo;
+        if (!Object.keys(body).length)
+          throw new ApiError('VALIDATION', '변경할 주문 정보가 없습니다.');
         return mapAdminOrderDetail(
           await client.request(`/api/v1/admin/orders/${encodeAdminId(id, '주문')}`, {
             method: 'PATCH',
-            json: { adminMemo: update.adminMemo },
+            json: body,
             signal: options?.signal,
             requireEnvelope: true,
           }),
@@ -3795,7 +4432,10 @@ export function createRealApi(
           const response = await client.request('/api/v1/orders', {
             method: 'POST',
             json: body,
-            headers: { Authorization: authorization, 'Idempotency-Key': idempotencyKey },
+            headers: {
+              Authorization: authorization,
+              'Idempotency-Key': idempotencyKey,
+            },
             credentials: 'omit',
             requireEnvelope: true,
             signal: options?.signal,
@@ -3855,7 +4495,10 @@ export function createRealApi(
             client.request('/api/v1/orders', {
               method: 'POST',
               json: input,
-              headers: { Authorization: authorization, 'Idempotency-Key': idempotencyKey },
+              headers: {
+                Authorization: authorization,
+                'Idempotency-Key': idempotencyKey,
+              },
               credentials: 'omit',
               requireEnvelope: true,
               signal: options?.signal,
@@ -3907,7 +4550,10 @@ export function createRealApi(
           throw new ApiError('INVALID_RESPONSE', '환불 은행 목록 형식이 올바르지 않습니다.');
         return result.map((entry) => {
           const bank = asRecord(entry, '환불 은행');
-          return { code: asString(bank.code, '은행 코드'), name: asString(bank.name, '은행 이름') };
+          return {
+            code: asString(bank.code, '은행 코드'),
+            name: asString(bank.name, '은행 이름'),
+          };
         });
       },
       verifyRefundAccount: async (orderNo, account, options) => {
@@ -3924,8 +4570,102 @@ export function createRealApi(
       },
     },
     claims: {
-      adminList: notImplemented('claims.adminList'),
-      updateAdmin: notImplemented('claims.updateAdmin'),
+      adminList: async (options) => (await listAdminClaimsPage({}, options)).content,
+      adminListPage: listAdminClaimsPage,
+      adminGetById: async (claimId, options) =>
+        mapAdminClaim(
+          await get(
+            `/api/v1/admin/claims/${encodeAdminId(claimId, '신청')}`,
+            options?.signal,
+            true,
+          ),
+        ),
+      getAdminRefundPreview: async (claimId, buyerPaysShipping = true, options) => {
+        const value = asRecord(
+          await get(
+            `/api/v1/admin/claims/${encodeAdminId(claimId, '신청')}/refund-preview?buyerPaysShipping=${String(buyerPaysShipping)}`,
+            options?.signal,
+            true,
+          ),
+          '환불 미리보기',
+        );
+        return {
+          refundAmount: asNonNegativeSafeInteger(value.refundAmount, '환불 금액'),
+          refundPoints: asNonNegativeSafeInteger(value.refundPoints, '환불 적립금'),
+          pointsShare: asNonNegativeSafeInteger(value.pointsShare, '적립금 배분'),
+          couponDiscountShare: asNonNegativeSafeInteger(
+            value.couponDiscountShare,
+            '쿠폰 할인 배분',
+          ),
+          returnShippingFee: asNonNegativeSafeInteger(value.returnShippingFee, '반품 배송비'),
+          shippingFeeRefund: asNonNegativeSafeInteger(value.shippingFeeRefund, '배송비 환불'),
+          couponRestored: asBoolean(value.couponRestored, '쿠폰 복원 여부'),
+          refundAccountRequired: asBoolean(value.refundAccountRequired, '환불 계좌 필요 여부'),
+          refundAccountSaved: asBoolean(value.refundAccountSaved, '환불 계좌 저장 여부'),
+        };
+      },
+      updateAdmin: async (claimId, update, options) => {
+        const body: JsonRecord = {};
+        if (update.status !== undefined)
+          body.status =
+            update.status === 'processing'
+              ? 'PROCESSING'
+              : update.status === 'rejected'
+                ? 'REJECTED'
+                : (() => {
+                    throw new ApiError('VALIDATION', '지원하지 않는 신청 상태입니다.');
+                  })();
+        for (const field of [
+          'adminMemo',
+          'returnCourier',
+          'returnTrackingNumber',
+          'exchangeCourier',
+          'exchangeTrackingNumber',
+        ] as const)
+          if (update[field] !== undefined) body[field] = update[field];
+        return mapAdminClaim(
+          await client.request(`/api/v1/admin/claims/${encodeAdminId(claimId, '신청')}`, {
+            method: 'PATCH',
+            json: body,
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        );
+      },
+      completeAdmin: async (claimId, input, options) => {
+        const encodedClaimId = encodeAdminId(claimId, '신청');
+        const currentClaim = mapAdminClaim(
+          await get(`/api/v1/admin/claims/${encodedClaimId}`, options?.signal, true),
+        );
+        if (currentClaim.type === 'cancel')
+          throw new ApiError(
+            'NOT_IMPLEMENTED',
+            '주문 취소는 허용 상태 조건이 확정될 때까지 연결 보류입니다.',
+          );
+        if (input.claimType !== currentClaim.type)
+          throw new ApiError(
+            'VALIDATION',
+            '신청 유형이 서버 응답과 일치하지 않습니다. 다시 확인해 주세요.',
+          );
+        const body: JsonRecord = {};
+        if (input.reason !== undefined) body.reason = input.reason;
+        if (input.buyerPaysShipping !== undefined) body.buyerPaysShipping = input.buyerPaysShipping;
+        if (input.restock !== undefined) body.restock = input.restock;
+        if (input.refundAccount) body.refundAccount = toRefundAccountRequest(input.refundAccount);
+        const result = await client.request(`/api/v1/admin/claims/${encodedClaimId}/complete`, {
+          method: 'POST',
+          json: body,
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
+        try {
+          return mapAdminClaim(result);
+        } catch {
+          throw new ApiError('INVALID_RESPONSE', '처리 접수 여부를 확인할 수 없습니다.', {
+            serverCode: 'CLAIM_COMPLETION_UNVERIFIED',
+          });
+        }
+      },
       submit: notImplemented('claims.submit'),
       completeOrderCancellation: notImplemented('claims.completeOrderCancellation'),
       listByMember: async (_memberId, options) => (await listBuyerClaimPage(0, 20, options)).items,
@@ -3978,6 +4718,30 @@ export function createRealApi(
           });
         }
       },
+      withdrawBuyer: async (claimId, options) => {
+        await requestAuthenticated(`/api/v1/me/claims/${encodeAdminId(claimId, '신청')}/withdraw`, {
+          method: 'POST',
+          signal: options?.signal,
+          requireEnvelope: true,
+          allowVoidEnvelope: true,
+        });
+      },
+      submitReturnInvoice: async (claimId, input, options) => {
+        const courier = input.courier.trim();
+        const trackingNumber = input.trackingNumber.trim();
+        if (!courier || !trackingNumber || courier.length > 50 || trackingNumber.length > 50)
+          throw new ApiError('VALIDATION', '택배사와 운송장 번호를 입력해 주세요.');
+        await requestAuthenticated(
+          `/api/v1/me/claims/${encodeAdminId(claimId, '신청')}/return-invoice`,
+          {
+            method: 'PUT',
+            json: { courier, trackingNumber },
+            signal: options?.signal,
+            requireEnvelope: true,
+            allowVoidEnvelope: true,
+          },
+        );
+      },
     },
     coupons: {
       listCheckoutAvailable: async (options) => {
@@ -4028,9 +4792,60 @@ export function createRealApi(
             requireEnvelope: true,
           }),
         ),
-      adminList: notImplemented('coupons.adminList'),
-      saveAdmin: notImplemented('coupons.saveAdmin'),
-      deleteAdmin: notImplemented('coupons.deleteAdmin'),
+      adminList: async (options) => (await listAdminCouponsPage({}, options)).content,
+      adminListPage: listAdminCouponsPage,
+      saveAdmin: async (input, options) => {
+        if (
+          ('target' in input && input.target !== 'all') ||
+          ('productScope' in input && input.productScope !== 'all') ||
+          ('allowStacking' in input && input.allowStacking !== false)
+        )
+          throw new ApiError(
+            'VALIDATION',
+            '쿠폰 대상·상품 범위·중복 사용은 Swagger 계약에서 지원하지 않습니다.',
+          );
+        const body = {
+          name: input.name,
+          code: input.code,
+          benefitType: input.benefitType === 'rate' ? 'RATE' : 'AMOUNT',
+          benefitValue: input.benefitValue,
+          maxDiscountAmount: input.maxDiscountAmount,
+          minimumOrderAmount: input.minimumOrderAmount,
+          issueMethod:
+            input.issueMethod === 'automatic'
+              ? 'AUTOMATIC'
+              : input.issueMethod === 'download'
+                ? 'DOWNLOAD'
+                : 'CODE',
+          issueLimit: input.issueLimit,
+          validityMode: input.validityMode === 'period' ? 'PERIOD' : 'ISSUE_DAYS',
+          validityDays: input.validityDays,
+          startsAt: input.startsAt.slice(0, 10),
+          endsAt: input.endsAt.slice(0, 10),
+          paused: input.status === 'paused',
+          notice: input.notice || null,
+        };
+        const response = await client.request(
+          input.id
+            ? `/api/v1/admin/coupons/${encodeAdminId(input.id, '쿠폰')}`
+            : '/api/v1/admin/coupons',
+          {
+            method: input.id ? 'PUT' : 'POST',
+            json: body,
+            signal: options?.signal,
+            requireEnvelope: true,
+          },
+        );
+        return mapAdminCoupon(response);
+      },
+      deleteAdmin: async (couponId, options) => {
+        await client.request(`/api/v1/admin/coupons/${encodeAdminId(couponId, '쿠폰')}`, {
+          method: 'DELETE',
+          signal: options?.signal,
+          requireEnvelope: true,
+          allowVoidEnvelope: true,
+        });
+      },
     },
     points: {
       list: async (options) => (await listBuyerPointPage(0, 20, options)).items,
@@ -4043,8 +4858,35 @@ export function createRealApi(
           ).balance,
           '적립금 잔액',
         ),
-      adminList: notImplemented('points.adminList'),
-      adjustAdmin: notImplemented('points.adjustAdmin'),
+      adminList: async (options) => (await listAdminPointsPage({}, options)).content,
+      adminListPage: listAdminPointsPage,
+      adjustAdmin: async (input, options) => {
+        if (
+          !Number.isSafeInteger(Number(input.memberId)) ||
+          Number(input.memberId) < 1 ||
+          !Number.isSafeInteger(input.amount) ||
+          input.amount === 0 ||
+          Math.abs(input.amount) > 1_000_000_000 ||
+          !input.reason.trim() ||
+          input.reason.length > 200 ||
+          (input.description != null && input.description.length > 100) ||
+          (input.expiresAt != null && Number.isNaN(Date.parse(input.expiresAt)))
+        )
+          throw new ApiError('VALIDATION', '회원과 조정 금액을 확인해 주세요.');
+        const result = await client.request('/api/v1/admin/points', {
+          method: 'POST',
+          json: {
+            memberId: Number(input.memberId),
+            amount: input.amount,
+            reason: input.reason,
+            ...(input.description === undefined ? {} : { description: input.description }),
+            ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
+          },
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
+        return mapAdminPoint(result);
+      },
     },
     addresses: {
       list: async (options) => {
@@ -4421,7 +5263,12 @@ export function createRealApi(
         };
         const response = await client.request(
           `/api/v1/admin/inquiries/${encodeAdminId(inquiryId, '1:1 문의')}`,
-          { method: 'PATCH', json: body, signal: options?.signal, requireEnvelope: true },
+          {
+            method: 'PATCH',
+            json: body,
+            signal: options?.signal,
+            requireEnvelope: true,
+          },
         );
         return mapAdminInquiry(response, inquiryId);
       },
@@ -4477,6 +5324,13 @@ export function createRealApi(
             requireEnvelope: true,
           }),
         );
+      },
+      resetMfa: async (id, options): Promise<void> => {
+        await client.request(`/api/v1/admin/users/${encodeAdminId(id, '회원')}/mfa`, {
+          method: 'DELETE',
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
       },
     },
     members: {
