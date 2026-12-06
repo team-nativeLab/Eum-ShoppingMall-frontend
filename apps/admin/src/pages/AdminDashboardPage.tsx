@@ -32,7 +32,7 @@ function AdminDashboardSummaryCards({
   summary,
   periodLabel,
 }: {
-  summary: AdminDashboardSummary;
+  summary: AdminDashboardSummary | undefined;
   periodLabel: string;
 }) {
   return (
@@ -42,25 +42,25 @@ function AdminDashboardSummaryCards({
     >
       <AdminCountTile
         label="결제 완료 주문"
-        value={summary.paidOrderCount}
+        value={summary?.paidOrderCount ?? '—'}
         href="/orders"
         hint={periodLabel}
       />
       <AdminCountTile
         label="매출"
-        value={formatAdminCurrency(summary.salesAmount)}
+        value={summary?.salesAmount == null ? '—' : formatAdminCurrency(summary.salesAmount)}
         href="/orders"
         hint={periodLabel}
       />
       <AdminCountTile
         label="신규 회원"
-        value={summary.newMemberCount}
+        value={summary?.newMemberCount ?? '—'}
         href="/members"
         hint={periodLabel}
       />
       <AdminCountTile
         label="대기 문의"
-        value={summary.pendingInquiryCount}
+        value={summary?.pendingInquiryCount ?? '—'}
         href="/content/inquiries"
         hint="현재 대기"
       />
@@ -75,22 +75,18 @@ export function AdminDashboardPage() {
     queryFn: ({ signal }) => loadAdminDashboardSummary(selectedPeriod, signal),
   });
 
-  if (summaryQuery.isPending) {
-    return <AdminLoading label="대시보드 현황을 불러오고 있습니다." />;
-  }
-  if (summaryQuery.isError || !summaryQuery.data) {
-    return <AdminError onRetry={() => void summaryQuery.refetch()} />;
-  }
-
   const periodLabel =
     ADMIN_DASHBOARD_PERIOD_OPTIONS.find((option) => option.value === selectedPeriod)?.label ??
     '최근 7일';
+  const periodStartLabel = summaryQuery.data?.from
+    ? formatAdminDateTime(summaryQuery.data.from)
+    : '—';
 
   return (
     <section>
       <AdminPageHeader
         title="대시보드"
-        description={`기간 시작 ${formatAdminDateTime(summaryQuery.data.from)}`}
+        description={`기간 시작 ${periodStartLabel}`}
         action={
           <label className="flex items-center gap-8 text-label-m">
             조회 기간
@@ -115,6 +111,12 @@ export function AdminDashboardPage() {
         }
       />
       <AdminDashboardSummaryCards summary={summaryQuery.data} periodLabel={periodLabel} />
+      {summaryQuery.isPending ? (
+        <AdminLoading label="대시보드 현황을 불러오고 있습니다." />
+      ) : null}
+      {summaryQuery.isError || (!summaryQuery.isPending && !summaryQuery.data) ? (
+        <AdminError onRetry={() => void summaryQuery.refetch()} />
+      ) : null}
     </section>
   );
 }

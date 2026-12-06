@@ -1282,6 +1282,38 @@ describe('real ShopApi stubs', () => {
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(abortController.signal);
   });
 
+  it('maps omitted dashboard metrics and start date to null without changing zero values', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const responseWithoutOptionalFields = {
+      ...adminDashboardResponse(),
+      from: undefined,
+      paidOrderCount: undefined,
+      salesAmount: undefined,
+      newMemberCount: 0,
+      pendingInquiryCount: undefined,
+      pendingQuoteCount: undefined,
+    };
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: responseWithoutOptionalFields }), {
+        status: 200,
+      }),
+    );
+
+    await expect(api.dashboard.getAdminSummary('WEEK')).resolves.toEqual({
+      period: 'WEEK',
+      from: null,
+      paidOrderCount: null,
+      salesAmount: null,
+      newMemberCount: 0,
+      pendingInquiryCount: null,
+      pendingQuoteCount: null,
+    });
+  });
+
   it('adds the Admin bearer to protected dashboard requests when Admin auth is configured', async () => {
     const fetchMock = stubApiResponse(adminDashboardResponse({ period: 'TODAY' }));
     const api = createRealApi(
@@ -1603,7 +1635,7 @@ describe('real ShopApi stubs', () => {
       adminDashboardResponse({ paidOrderCount: -1 }),
       adminDashboardResponse({ newMemberCount: 1.5 }),
       adminDashboardResponse({ salesAmount: Number.MAX_SAFE_INTEGER + 1 }),
-      adminDashboardResponse({ pendingQuoteCount: null }),
+      adminDashboardResponse({ pendingQuoteCount: '2' }),
     ];
 
     for (const summary of invalidSummaries) {

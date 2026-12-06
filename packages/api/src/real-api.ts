@@ -141,6 +141,10 @@ function asNonNegativeSafeInteger(input: unknown, field: string): number {
   return value;
 }
 
+function asOptionalNonNegativeSafeInteger(input: unknown, field: string): number | null {
+  return input === undefined || input === null ? null : asNonNegativeSafeInteger(input, field);
+}
+
 function asPositiveSafeInteger(input: unknown, field: string): number {
   const value = asNonNegativeSafeInteger(input, field);
   if (value < 1) throw new ApiError('INVALID_RESPONSE', `${field} 응답 형식이 올바르지 않습니다.`);
@@ -165,11 +169,15 @@ function mapAdminDashboardSummary(
 ): AdminDashboardSummary {
   const summary = asRecord(input, '관리자 대시보드');
   const period = asString(summary.period, '대시보드 기간');
-  const from = asString(summary.from, '대시보드 시작일');
+  const fromInput = summary.from;
+  const from =
+    fromInput === undefined || fromInput === null
+      ? null
+      : asString(fromInput, '대시보드 시작일');
   if (
     !isAdminDashboardPeriod(period) ||
     period !== requestedPeriod ||
-    !Number.isFinite(Date.parse(from))
+    (from !== null && !Number.isFinite(Date.parse(from)))
   ) {
     throw new ApiError(
       'INVALID_RESPONSE',
@@ -180,11 +188,11 @@ function mapAdminDashboardSummary(
   return {
     period,
     from,
-    paidOrderCount: asNonNegativeSafeInteger(summary.paidOrderCount, '결제 완료 주문 수'),
-    salesAmount: asNonNegativeSafeInteger(summary.salesAmount, '매출'),
-    newMemberCount: asNonNegativeSafeInteger(summary.newMemberCount, '신규 회원 수'),
-    pendingInquiryCount: asNonNegativeSafeInteger(summary.pendingInquiryCount, '대기 문의 수'),
-    pendingQuoteCount: asNonNegativeSafeInteger(summary.pendingQuoteCount, '대기 견적 수'),
+    paidOrderCount: asOptionalNonNegativeSafeInteger(summary.paidOrderCount, '결제 완료 주문 수'),
+    salesAmount: asOptionalNonNegativeSafeInteger(summary.salesAmount, '매출'),
+    newMemberCount: asOptionalNonNegativeSafeInteger(summary.newMemberCount, '신규 회원 수'),
+    pendingInquiryCount: asOptionalNonNegativeSafeInteger(summary.pendingInquiryCount, '대기 문의 수'),
+    pendingQuoteCount: asOptionalNonNegativeSafeInteger(summary.pendingQuoteCount, '대기 견적 수'),
   };
 }
 
