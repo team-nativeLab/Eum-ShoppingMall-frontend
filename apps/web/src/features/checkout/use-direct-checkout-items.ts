@@ -6,16 +6,23 @@ import { getShopApi } from '@/lib/shop-api';
 import type { DirectCheckoutLine } from './checkout-selection-storage';
 import { resolveDirectCheckoutItems } from './direct-checkout-items';
 
-function mapApiProductDetailToProduct(detail: ApiProductDetail): Product {
+function mapApiProductDetailToProduct(detail: ApiProductDetail, skuId?: string): Product | null {
+  const selectedSku = skuId
+    ? detail.skus.find((sku) => sku.id === skuId)
+    : detail.skus.length === 1
+      ? detail.skus[0]
+      : undefined;
+  if (!selectedSku) return null;
+
   return {
     id: detail.id,
     name: detail.name,
     brand: detail.brand ?? '',
     categoryId: detail.categoryId ?? '',
-    price: detail.price,
-    listPrice: detail.listPrice,
-    priceVisible: detail.priceVisible,
-    stockStatus: detail.stockStatus,
+    price: selectedSku.price,
+    listPrice: null,
+    priceVisible: detail.priceVisible && selectedSku.price !== null,
+    stockStatus: selectedSku.soldOut ? 'soldOut' : detail.stockStatus,
     thumbnailUrl: detail.thumbnailUrl,
     summary: detail.summary ?? '',
     detailDescription: detail.detailDescription,
@@ -23,18 +30,15 @@ function mapApiProductDetailToProduct(detail: ApiProductDetail): Product {
     modelName: detail.modelName,
     images: detail.images,
     options: [],
-    skus:
-      detail.skus.length === 1
-        ? [
-            {
-              id: detail.skus[0]?.id ?? '',
-              optionLabels: [],
-              priceDelta: 0,
-              isAvailable: !detail.skus[0]?.soldOut,
-              imageUrl: null,
-            },
-          ]
-        : [],
+    skus: [
+      {
+        id: selectedSku.id,
+        optionLabels: [],
+        priceDelta: 0,
+        isAvailable: !selectedSku.soldOut,
+        imageUrl: null,
+      },
+    ],
     specifications: detail.specifications,
     certifications: detail.certifications,
     shipping: {
@@ -53,8 +57,8 @@ function mapApiProductDetailToProduct(detail: ApiProductDetail): Product {
   };
 }
 
-function toCheckoutProduct(detail: ProductDetailItem): Product {
-  return 'kind' in detail ? mapApiProductDetailToProduct(detail) : detail;
+function toCheckoutProduct(detail: ProductDetailItem, skuId?: string): Product | null {
+  return 'kind' in detail ? mapApiProductDetailToProduct(detail, skuId) : detail;
 }
 
 /** 직접 주문에 포함된 상품을 다시 조회해 가격·재고·옵션을 최신 응답으로 확인합니다. */
@@ -76,22 +80,12 @@ export function useDirectCheckoutItems(
           await api.products.getDetailById(productId, { signal }),
         ]),
       );
-      if (
-        productEntries.some(
-          ([, productDetail]) => 'kind' in productDetail && productDetail.skus.length !== 1,
-        ) ||
-        directLines.some((line) =>
-          productEntries.some(
-            ([productId, productDetail]) =>
-              productId === line.productId && 'kind' in productDetail && line.optionId !== null,
-          ),
-        )
-      ) {
-        return { isValid: false, reason: 'productUnavailable' } as const;
-      }
       const productsById = new Map<string, Product>();
       for (const [productId, productDetail] of productEntries) {
-        productsById.set(productId, toCheckoutProduct(productDetail));
+        const line = directLines.find((directLine) => directLine.productId === productId);
+        const product = toCheckoutProduct(productDetail, line?.skuId);
+        if (!product) return { isValid: false, reason: 'productUnavailable' } as const;
+        productsById.set(productId, product);
       }
       return resolveDirectCheckoutItems(directLines, productsById);
     },

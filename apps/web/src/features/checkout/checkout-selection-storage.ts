@@ -8,6 +8,7 @@ export type CheckoutSelectionSource = 'cart' | 'direct';
 export interface DirectCheckoutLine {
   productId: string;
   optionId: string | null;
+  skuId?: string;
   quantity: number;
 }
 
@@ -48,6 +49,14 @@ function isDirectCheckoutLine(value: unknown): value is DirectCheckoutLine {
     (typeof value.optionId !== 'string' ||
       value.optionId.length === 0 ||
       value.optionId.length > MAX_OPTION_ID_LENGTH)
+  ) {
+    return false;
+  }
+  if (
+    'skuId' in value &&
+    (typeof value.skuId !== 'string' ||
+      !/^[1-9]\d*$/.test(value.skuId) ||
+      !Number.isSafeInteger(Number(value.skuId)))
   ) {
     return false;
   }
@@ -113,7 +122,7 @@ export function parseCheckoutSelection(rawSelection: string | null): CheckoutSel
     }
     const directLineKeys = new Set<string>();
     for (const directLine of directLines) {
-      const lineKey = `${directLine.productId}\u0000${directLine.optionId ?? ''}`;
+      const lineKey = `${directLine.productId}\u0000${directLine.optionId ?? ''}\u0000${directLine.skuId ?? ''}`;
       if (directLineKeys.has(lineKey)) return FAILED_CLOSED_SELECTION;
       directLineKeys.add(lineKey);
     }
@@ -147,6 +156,7 @@ export function serializeCheckoutSelection(selection: CheckoutSelectionSnapshot)
     directLines: selection.directLines.map((line) => ({
       productId: line.productId,
       optionId: line.optionId,
+      ...(line.skuId ? { skuId: line.skuId } : {}),
       quantity: line.quantity,
     })),
     selectionMode: selection.selectionMode,

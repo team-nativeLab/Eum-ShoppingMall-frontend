@@ -946,7 +946,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
         return { status: 'rejected' };
       }
       setServerMutationError(null);
-      const requestKey = `${member.id}:${product.id}:${optionId ?? 'default'}`;
+      const requestSku = getSelectedCartSku(product, optionId);
+      const requestOptionKey = requestSku ? `sku:${requestSku.id}` : (optionId ?? 'default');
+      const requestKey = `${member.id}:${product.id}:${requestOptionKey}`;
       const existingRequest = inFlightAddRequests.current.get(requestKey);
       if (existingRequest) return existingRequest;
       const request = (async (): Promise<CartAddResult> => {
