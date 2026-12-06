@@ -26,6 +26,7 @@ const REAL_STATUS_LABEL: Record<string, string> = {
   CANCELED: '취소',
   EXPIRED: '결제 기한 만료',
 };
+
 function RealAdminOrderDetailPage() {
   const { orderId } = useParams();
   const client = useQueryClient();
@@ -33,7 +34,7 @@ function RealAdminOrderDetailPage() {
   const [error, setError] = useState('');
   const [memo, setMemo] = useState('');
   const [memoOrderId, setMemoOrderId] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+  const [isSavingMemo, setIsSavingMemo] = useState(false);
   const query = useQuery({
     queryKey: ['admin', 'orders', 'contract-detail', orderId],
     enabled: Boolean(orderId),
@@ -60,11 +61,11 @@ function RealAdminOrderDetailPage() {
       client.invalidateQueries({ queryKey: ['admin', 'orders', 'contract-detail', orderId] }),
     ]);
   const saveMemo = async () => {
-    if (orderIdForMemo === undefined) {
+    if (orderIdForMemo === undefined || isSavingMemo) {
       setError('주문 ID가 응답에 없어 내부 메모를 저장할 수 없습니다.');
       return;
     }
-    setPending(true);
+    setIsSavingMemo(true);
     setError('');
     try {
       const saved = await getShopApi().then((api) =>
@@ -78,7 +79,7 @@ function RealAdminOrderDetailPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : '주문 처리를 저장하지 못했습니다.');
     } finally {
-      setPending(false);
+      setIsSavingMemo(false);
     }
   };
   return (
@@ -97,7 +98,9 @@ function RealAdminOrderDetailPage() {
       />
       {order.status !== undefined || order.memberId !== undefined ? (
         <AdminNotice className="mb-16">
-          {order.status !== undefined ? `상태: ${REAL_STATUS_LABEL[order.status]}` : null}
+          {order.status !== undefined
+            ? `상태: ${REAL_STATUS_LABEL[order.status] ?? order.status}`
+            : null}
           {order.status !== undefined && order.memberId !== undefined ? ' · ' : null}
           {order.memberId !== undefined ? (
             <>
@@ -377,8 +380,7 @@ function RealAdminOrderDetailPage() {
       <AdminPanel title="주문 처리" className="mt-16">
         <div className="grid gap-12 p-20">
           <AdminNotice tone="warning">
-            주문 상태 전이 규칙이 확인될 때까지 real 모드의 상태 변경과 송장 등록은 사용할 수
-            없습니다.
+            주문 상태 변경과 송장 등록은 서버의 상태 전이표가 확인될 때까지 사용할 수 없습니다.
           </AdminNotice>
           {order.adminMemo !== undefined && orderIdForMemo !== undefined ? (
             <label>
@@ -396,14 +398,14 @@ function RealAdminOrderDetailPage() {
           ) : order.adminMemo !== undefined ? (
             <p>내부 메모: {order.adminMemo}</p>
           ) : null}
-          <div className="flex flex-wrap gap-8">
-            <Button disabled>상품 준비중 저장</Button>
-            <Button disabled>송장 등록 및 발송</Button>
-            <Button disabled>배송 완료 저장</Button>
-          </div>
           {order.adminMemo !== undefined && orderIdForMemo !== undefined ? (
-            <Button disabled={pending} onClick={() => void saveMemo()}>
-              내부 메모 저장
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={isSavingMemo}
+              onClick={() => void saveMemo()}
+            >
+              {isSavingMemo ? '내부 메모 저장 중…' : '내부 메모 저장'}
             </Button>
           ) : null}
           <AdminNotice tone="warning">

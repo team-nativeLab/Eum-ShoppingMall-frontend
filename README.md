@@ -23,13 +23,13 @@
 npm workspaces 모노레포로 구성되며, 두 앱이 디자인 토큰·공통 컴포넌트(`@eum/ui`)와 타입·API 레이어(`@eum/api`)를 함께 씁니다.
 
 - **Web** (`apps/web`): 구매자용 쇼핑몰. 데스크톱(1440) 디자인과, 모바일 디자인이 있는 일부 화면(메인, 상품 상세)의 모바일웹(390) 디자인을 함께 대응합니다. 스타일은 모바일 우선으로 작성합니다([디자인 토큰](#디자인-토큰) 참고).
-- **Admin** (`apps/admin`): 상품·카테고리·주문·회원·고객지원 문의와 홈 배송·서비스 혜택을 관리하는 관리자 SPA. 데스크톱만 대응합니다.
+- **Admin** (`apps/admin`): 상품·카테고리·배너·주문·회원·공지·FAQ·문의·추천 검색어와 홈 배송·서비스 혜택을 관리하는 관리자 SPA. 데스크톱만 대응합니다.
 
 Web은 실 API origin으로 데이터를 요청합니다. 연결된 홈·팝업·상품·검색 API와 구매자 로그인·회원가입·계정 복구 API는 서버 응답을 사용하며, 연결되지 않았거나 제품 규칙 확인이 보류된 기능은 `NOT_IMPLEMENTED`로 처리합니다. OAuth 흐름은 provider 키, redirect 등록, callback 보안 준비가 필요합니다. 상품명·가격·이름·전화번호처럼 서버에서 와야 할 값을 화면 코드에 하드코딩하지 않습니다.
 
-Admin은 실 API origin으로 로그인·MFA·세션·대시보드·홈 편성·고객지원·운영 정보 요청을 보냅니다. 관리자 Access token은 메모리에만 보관하고 refresh cookie로 갱신합니다. 보호 API 요청은 관리자 bearer token을 사용하며 회원 세션과 분리됩니다. 연결되지 않았거나 제품 규칙 확인이 보류된 기능은 `NOT_IMPLEMENTED`로 처리합니다. 실제 서버 연동 성공 여부는 배포 환경 smoke test가 필요합니다.
+Admin은 실 API origin으로 로그인·세션·대시보드·홈 편성·공지·고객지원·운영 정보 요청을 보냅니다. 관리자 Access token은 메모리에만 보관하고 refresh cookie로 갱신합니다. 보호 API 요청은 관리자 bearer token을 사용하며 회원 세션과 분리됩니다. Web 로그인 UI는 관리자 MFA 등록·OTP 화면을 제공하지 않으며, 서버가 아직 `admin-mfa` 응답을 반환하면 인증을 우회하지 않고 로그인을 중단합니다. 실제 서버 설정 변경과 연동 성공 여부는 배포 환경에서 확인해야 합니다.
 
-Admin은 서버 계약이 확인된 주문·회원 조회와 회원 상태 변경만 제공합니다. 주문 상태 변경·송장 등록과 취소 등 제품 규칙 확인이 보류된 동작은 활성화하지 않습니다.
+Admin은 서버 계약이 확인된 주문·회원 조회와 회원 상태 변경을 제공합니다. 주문 내부 메모는 수정할 수 있지만, 주문 상태 전이와 송장 변경은 현재→목표 상태 전이표가 확인될 때까지 비활성화합니다. 주문 취소도 허용 상태·조건이 확인될 때까지 연결하지 않습니다.
 
 Admin 운영 정보는 회사 정보·법률 문서·배송 정책의 서버 API를 사용합니다. UI에서 서버 계약에 없는 필드는 편집할 수 없습니다.
 
@@ -187,7 +187,7 @@ Web과 Admin의 앱 runtime callsite는 `createRealApi()`를 사용합니다. mo
   ```
 
 - Web은 `next build`, Admin은 `vite build` 시 같은 config validator로 API origin을 확인합니다. 앱 runtime은 `createRealApi()`만 사용합니다.
-- 연결된 실 API는 구매자 로그인·회원가입·계정 복구·OAuth 흐름, Admin 로그인/MFA·별도 세션, 구매자 홈·팝업·상품 조회와 Admin 대시보드·홈 편성·고객지원·회사 정보·법률 문서·배송 정책입니다. 미구현 API는 `NOT_IMPLEMENTED` 오류를 반환합니다. cookie 속성, CORS/Origin·CSRF 정책, MFA 운영 설정 및 실서버 smoke test는 배포 환경에서 확인이 필요합니다.
+- 연결된 실 API는 구매자 로그인·회원가입·계정 복구·OAuth adapter, Admin 로그인·별도 세션, 구매자 홈·팝업·상품 조회·장바구니·주문 생성·상품 문의·후기 작성·회원 탈퇴·클레임 철회/반품 송장 제출·회사 소개 콘텐츠와 Admin 대시보드·홈 편성·배너·공지·고객지원·회사 정보·법률 문서·배송 정책·추천 검색어·클레임·쿠폰·포인트 및 주문 조회·내부 메모 수정입니다. 이 목록은 현재 화면이 사용하는 계약 범위이며 Swagger 전체 경로의 완전한 구현을 뜻하지 않습니다. Web 로그인 UI는 `admin-mfa` 응답을 차단하고 MFA 설정·검증 API는 계약으로 유지됩니다. 결제 승인 API와 제품 규칙이 확정되지 않은 동작은 연결하지 않고 `NOT_IMPLEMENTED` 오류를 반환합니다. Production OAuth callback 왕복, cookie 속성, CORS/Origin·CSRF 정책 및 실서버 smoke test는 확인이 필요합니다.
 
 ### Mock adapter와 fixture
 `packages/api/src/mock-api.ts`, `mock-auth.ts`, `mock-unified-auth.ts`, `mock/`의 데이터와 adapter는 테스트용입니다. 패키지는 adapter를 `@eum/api/testing/mock-api`, `@eum/api/testing/mock-auth`, `@eum/api/testing/mock-unified-auth` 경로로만 export합니다. ESLint는 Web과 Admin의 앱 runtime source에서 `@eum/api/testing/*` import를 차단하고 테스트 파일에서는 허용합니다.
@@ -195,8 +195,18 @@ Web과 Admin의 앱 runtime callsite는 `createRealApi()`를 사용합니다. mo
 ### API가 아직 지원하지 않는 기능
 서버 계약이 없거나 제품 규칙 확인이 보류된 작업은 임의 데이터로 처리하지 않고 `NOT_IMPLEMENTED` 상태로 남깁니다.
 
+- Admin 주문 상태 변경·송장 수정은 현재→목표 상태 전이표가 확인될 때까지 비활성화합니다. 주문 내부 메모 수정은 별도 필드로 유지합니다. Admin 주문 취소는 Swagger 경로가 있어도 허용 상태·취소 조건이 확인될 때까지 연결하지 않습니다.
+- Admin 회원 역할 변경은 서버의 `SUPER_ADMIN` 권한 적용이 확인될 때까지 비활성화합니다.
+- Admin OTP 초기화(`DELETE /api/v1/admin/users/{id}/mfa`)는 UI 연결을 보류합니다. 서버의 `SUPER_ADMIN` 권한 적용과 감사 기록·세션 처리 확인이 필요합니다.
+- 구매 발주 주문 관리용 서버 경로가 없어 관련 기능을 연결하지 않습니다.
+- 상품 상세의 flat SKU를 기존 옵션 그룹 UI에 대응시키는 방법, SKU 가격이 최종 가격인지 추가금인지, 상품 재고 표시 방식은 확인 전 추정하지 않습니다.
+- 결제 승인은 주문 생성까지만 연결하며, 결제창 SDK와 client key 준비 전에는 결제 확인 API를 호출하지 않습니다. 클레임 완료처럼 환불·재고 복구를 일으킬 수 있는 관리 동작은 명시적인 확인 단계를 거칩니다.
+- 구매자 클레임 사진 업로드와 CAPTCHA는 현재 확인된 계약이 없어 연결하지 않습니다. Swagger의 업로드 경로는 관리자 업로드로 설명되어 있으므로 구매자 사진 업로드에 사용하지 않습니다.
+- 상품 문의 등록은 제목·내용과 공개/비공개 선택을 사용하며, 후기 작성은 서버가 제공하는 리뷰 가능 상품에서만 시작합니다. 후기 수정·삭제는 이 화면 범위에 포함되지 않습니다.
+- 회원 탈퇴 가능 여부 조회는 안내용이며, 실제 탈퇴는 서버의 삭제 요청이 최종 권한입니다. 서버가 활성 주문 등으로 거부하면 탈퇴를 완료한 것으로 처리하지 않습니다.
+
 ### 인증
-`@eum/api/auth`는 회원·관리자 인증 타입과 실 인증 adapter를 정의합니다. Web 공용 로그인 API(`POST /api/v1/auth/login`)는 서버 응답 역할에 따라 구매자 인증과 Admin MFA 흐름을 분기합니다. 구매자 인증은 `NEXT_PUBLIC_AUTH_API_BASE_URL`을 지정하면 해당 origin을 사용하고, 비어 있으면 공용 `NEXT_PUBLIC_API_BASE_URL`을 사용합니다. Admin MFA는 설정(`POST /api/v1/admin/auth/mfa/setup`) 또는 검증(`POST /api/v1/admin/auth/mfa/verify`)을 거쳐 Admin 전용 세션으로 이어지며 구매자 세션과 분리됩니다.
+`@eum/api/auth`는 회원·관리자 인증 타입과 실 인증 adapter를 정의합니다. Web 공용 로그인 API(`POST /api/v1/auth/login`)는 서버 응답 역할에 따라 구매자 인증과 관리자 인증을 구분합니다. 구매자 인증은 `NEXT_PUBLIC_AUTH_API_BASE_URL`을 지정하면 해당 origin을 사용하고, 비어 있으면 공용 `NEXT_PUBLIC_API_BASE_URL`을 사용합니다. 현재 Web 로그인 UI에는 관리자 MFA 등록·OTP 화면이 없습니다. 서버가 MFA가 필요하다고 응답하면 로그인은 실패 처리되며 세션을 만들지 않습니다. MFA 설정(`POST /api/v1/admin/auth/mfa/setup`)·검증(`POST /api/v1/admin/auth/mfa/verify`) API 계약은 유지되며, 관리자 서버에서 MFA 요구가 제거되었는지는 별도 확인이 필요합니다.
 
 - 구매자 이메일 로그인은 서버 응답의 Access token을 인증 클라이언트 인스턴스 메모리에 수용하고 `GET /api/v1/me`로 회원 정보를 확인합니다. refresh와 로그아웃은 회원 인증 API 및 HttpOnly refresh cookie를 사용합니다.
 - 회원가입은 서버에 이메일 인증번호를 요청하고 입력한 코드를 확인한 뒤, 서버가 발급한 인증 token을 `POST /api/v1/auth/signup`에 보냅니다. 가입 성공 뒤에는 회원 세션을 확인합니다. 이메일 중복 여부는 가입 요청의 서버 응답으로 안내하며 화면에서 가짜 중복 조회나 인증번호를 만들지 않습니다.
@@ -204,9 +214,9 @@ Web과 Admin의 앱 runtime callsite는 `createRealApi()`를 사용합니다. mo
 - `로그인 상태 유지` 선호도는 토큰이 아닌 `remember`/`session` 문자열로 브라우저 저장소에 기록되어 refresh 요청 여부를 정하며 API body에는 전송하지 않습니다. 체크를 해제해도 서버 HttpOnly refresh cookie가 바로 지워지지 않을 수 있습니다. `sessionStorage`는 브라우저 세션 복원 기능에 따라 복원될 수 있으므로 현재 세션에서만 refresh된다는 보장은 없습니다. 서버 refresh cookie의 만료 기간과 이 선호도의 관계는 공개 API 계약에 정의되어 있지 않습니다.
 - 브라우저가 Web Locks를 지원하면 로그인·refresh·로그아웃의 cookie 변경 요청을 탭 사이에서 직렬화합니다. 미지원 환경의 fallback은 같은 인증 클라이언트 인스턴스 안에서만 직렬화하므로, 별도 탭 사이의 동시 refresh 경합은 남습니다.
 - Web 구매자 인증의 `GET /api/v1/me` 응답에는 `joinedAt`과 `pointBalance`가 없으므로 값을 합성하지 않습니다. 회원가입일과 포인트 표시·사용은 현재 Web 실회원 인증에서 제공하지 않습니다.
-- Admin MFA 완료 뒤 cookie 발급·속성(`Secure`·`SameSite`·`Domain`), Admin refresh cookie 및 별도 Access token 동작, CORS 허용 출처와 Origin/CSRF 방어는 서버·배포 환경에서 확인해야 합니다. 공용 API 설정 검증(`packages/api/src/config.ts`)은 URL scheme을 제한하지 않지만 Web production build는 HTTPS auth origin을 요구합니다. CORS만으로 CSRF가 방지되지는 않습니다. 실제 브라우저 연동 성공 여부는 배포 환경에서 검증해야 합니다.
+- Admin refresh cookie 및 별도 Access token 동작, 서버 MFA 요구 정책, cookie 속성(`Secure`·`SameSite`·`Domain`), CORS 허용 출처와 Origin/CSRF 방어는 서버·배포 환경에서 확인해야 합니다. 공용 API 설정 검증(`packages/api/src/config.ts`)은 URL scheme을 제한하지 않지만 Web production build는 HTTPS auth origin을 요구합니다. CORS만으로 CSRF가 방지되지는 않습니다. 실제 브라우저 연동 성공 여부는 배포 환경에서 검증해야 합니다.
 - 로그인 UI는 `LOGIN_LOCKED`, `ACCOUNT_SUSPENDED` 등 서버 코드를 별도 안내로 연결합니다. 해당 코드가 자격 증명 검증 전 반환되는지 서버 계약에서 확인해야 계정 상태 노출 여부를 판단할 수 있습니다.
-- 관리자 인증은 회원 인증과 분리되어 있습니다. 공용 Web 로그인 응답 역할로 Admin 흐름에 진입하고, 별도의 MFA·refresh cookie·Access token을 사용합니다. 서버 배포에서 MFA 활성화 정책 및 cookie/CORS/Origin 속성이 계약대로 적용되는지는 확인 필요입니다.
+- 관리자 인증은 회원 인증과 분리되어 있습니다. 공용 Web 로그인 응답 역할로 Admin 흐름에 진입하고, 별도의 refresh cookie·Access token을 사용합니다. 서버가 MFA를 계속 요구하면 Web 로그인 UI는 세션을 발급하지 않고 중단합니다. 서버 MFA 설정과 cookie/CORS/Origin 속성은 확인 필요입니다.
 
 - mock 인증 adapter와 fixture는 테스트 전용입니다. 앱 runtime에서는 mock 인증을 선택하지 않습니다. 실제 역할 판정과 세션 인가는 서버가 담당하며, 화면 가드는 권한 경계가 아닙니다.
 - **화면의 로그인 확인·라우트 가드는 UX를 위한 것이며, 실제 인가는 서버가 한다는 전제입니다.** 실제 연동은 HttpOnly 쿠키 세션을 전제로 하며, 토큰을 `localStorage`처럼 스크립트가 읽는 저장소에 두지 않습니다.
@@ -274,7 +284,7 @@ Vercel Preview와 Production 모두 설정된 실 API origin을 사용합니다.
 | API 환경변수 | `NEXT_PUBLIC_API_BASE_URL`, `VITE_API_BASE_URL`에 HTTPS origin 설정 |
 
 - 연결되지 않은 API와 제품 규칙 확인이 보류된 동작은 명시적인 `NOT_IMPLEMENTED` 오류를 반환합니다. 테스트 fixture/mock adapter는 앱 runtime에서 선택되지 않습니다.
-- 상품 저장과 장바구니·주문·결제 등 아직 연결되지 않은 API는 `NOT_IMPLEMENTED` 상태입니다. Admin 로그인/MFA·별도 세션, 대시보드·홈 편성·고객지원·회사 정보·법률 문서·배송 정책과 Web 역할 로그인·회원 인증·이메일 회원가입·OAuth 및 구매자 홈·팝업·상품 조회(목록·검색·상세 등)는 real API에 연결되어 있습니다. 실서버 smoke test는 수행하지 않았으며 cookie 속성·CORS/Origin·CSRF 및 MFA 운영 설정은 배포 환경에서 확인이 필요합니다. 주문 완료 이메일/팩스 전송 및 발주처 직배송 처리는 서버 구현이 필요합니다.
+- 결제 확인과 제품 계약이 확인되지 않은 기능은 `NOT_IMPLEMENTED` 상태입니다. Admin 로그인·별도 세션, 대시보드·홈 편성·배너·공지·추천 검색어·고객지원·회사 정보·법률 문서·배송 정책과 Web 회원 인증·이메일 회원가입·OAuth, 구매자 홈·팝업·상품 조회·장바구니·주문 생성은 real API에 연결되어 있습니다. Admin OTP 초기화 UI는 서버 권한·감사·세션 처리 확인 전까지 보류합니다. Production OAuth callback과 실서버 smoke test는 확인하지 않았으며 cookie 속성·CORS/Origin·CSRF 정책도 검증이 필요합니다. 주문 완료 이메일/팩스 전송 및 발주처 직배송 처리는 서버 구현이 필요합니다.
 - Vercel Preview의 SSO 보호는 Preview 접근만 보호하며 앱 인증·인가를 대체하지 않습니다. 실제 운영 권한 검사는 서버가 담당해야 합니다.
 
 ## 테스트와 CI

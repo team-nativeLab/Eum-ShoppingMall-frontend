@@ -3,12 +3,14 @@ import { Icon } from '@eum/ui/components/Icon';
 import { cx } from '@eum/ui/lib/cx';
 import safetyMatjipLogoUrl from '@eum/ui/assets/safety-matjip-logo.png';
 import {
+  Bell,
   Building2,
   CalendarDays,
   CircleDollarSign,
   CircleHelp,
   ClipboardList,
   FolderTree,
+  Image,
   LayoutDashboard,
   Megaphone,
   MessageCircleQuestion,
@@ -17,6 +19,7 @@ import {
   PanelsTopLeft,
   Receipt,
   RotateCcw,
+  Search,
   Star,
   Tags,
   TicketPercent,
@@ -73,7 +76,9 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
     id: 'content',
     label: '콘텐츠',
     items: [
+      { label: '배너 관리', to: '/content/banners', icon: Image },
       { label: '팝업 관리', to: '/content/popups', icon: Megaphone },
+      { label: '공지사항', to: '/content/notices', icon: Bell },
       { label: 'FAQ 관리', to: '/content/faqs', icon: CircleHelp },
       { label: '회사·정책 정보', to: '/settings/company-policies', icon: Building2 },
       { label: '1:1 문의', to: '/content/inquiries', icon: MessagesSquare },
@@ -90,6 +95,7 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
       { label: '배송·할인 설정', to: '/settings/shipping-discount', icon: Truck },
       { label: '쿠폰 관리', to: '/coupons', icon: TicketPercent },
       { label: '적립금 관리', to: '/points', icon: CircleDollarSign },
+      { label: '추천 검색어', to: '/settings/recommended-keywords', icon: Search },
     ],
   },
 ];

@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
+import { createMemoryRouter, matchRoutes, Outlet, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { adminRoutes } from './routes';
 
@@ -23,6 +23,14 @@ vi.mock('./pages/AdminProductsPage', () => {
 });
 
 describe('관리자 페이지 로딩 실패', () => {
+  it('배너·추천 검색어 route를 각 화면 그룹에 연결한다', () => {
+    const banner = matchRoutes(adminRoutes, '/content/banners')?.at(-1);
+    const keywords = matchRoutes(adminRoutes, '/settings/recommended-keywords')?.at(-1);
+
+    expect(banner?.route.handle).toEqual({ title: '배너 관리', section: '콘텐츠' });
+    expect(keywords?.route.handle).toEqual({ title: '추천 검색어 관리', section: '운영 설정' });
+  });
+
   it('관리자 메뉴를 유지하며 새로고침 복구 방법을 보여줍니다', async () => {
     const router = createMemoryRouter(adminRoutes, { initialEntries: ['/products'] });
     render(<RouterProvider router={router} />);
