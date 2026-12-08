@@ -1,6 +1,11 @@
 import type { ApiConfig } from './config';
 import { ApiError, INQUIRY_EMAIL_PATTERN, InquirySubmitUnconfirmedError } from './errors';
-import { createApiClient, type ApiClient } from './http-client';
+import {
+  createApiClient,
+  withAuthorizationHeader,
+  type ApiClient,
+  type ApiRequestOptions,
+} from './http-client';
 import type {
   AdminBrandInput,
   AdminFaqInput,
@@ -22,6 +27,9 @@ import type {
   AdminClaimListParams,
   AdminLedgerPageParams,
   FixedContent,
+  AdminAuditLogListParams,
+  AdminOrderCancelInput,
+  PaymentConfirmInput,
 } from './shop-api';
 import type {
   AdminBannerCreateInput,
@@ -105,6 +113,10 @@ import type {
   InquiryStatus,
   ProductQuestionStatus,
   ShopPopup,
+  AdminAuditLog,
+  AdminLegalDocumentVersion,
+  LegalDocumentVersion,
+  PaymentConfirmResult,
 } from './types';
 import { isValidOrderNo } from './order-no';
 import { sanitizeRedirectPath } from './redirect';
@@ -720,6 +732,9 @@ function mapBuyerOrderDetail(input: unknown): BuyerOrderDetail {
     }),
   };
 }
+
+/** 관리자 회원 역할 변경에서 서버가 받는 값입니다. */
+const ADMIN_ASSIGNABLE_ROLES: readonly string[] = ['USER', 'ADMIN'];
 
 function toRefundAccountRequest(input: {
   bankCode: string;
@@ -2502,11 +2517,8 @@ function mapAdminCoupon(input: unknown): AdminCoupon {
     benefitValue: asNonNegativeSafeInteger(row.benefitValue, '할인 값'),
     maxDiscountAmount: maxDiscount,
     minimumOrderAmount: asNonNegativeSafeInteger(row.minimumOrderAmount, '최소 주문 금액'),
-    target: 'all',
     issueMethod: issue === 'AUTOMATIC' ? 'automatic' : issue === 'DOWNLOAD' ? 'download' : 'code',
-    productScope: 'all',
     issueLimit: limit,
-    allowStacking: false,
     validityMode: validity === 'PERIOD' ? 'period' : 'issueDays',
     validityDays: days,
     startsAt,
@@ -3191,6 +3203,73 @@ function encodeProductId(productId: string): string {
   return encodeURIComponent(productId);
 }
 
+const LEGAL_DOCUMENT_IDS: readonly LegalDocumentId[] = ['terms', 'privacy', 'guide', 'shipping'];
+
+/** 법률 문서 종류를 fetch 전에 허용 목록으로 검사합니다(경로에 임의 값이 들어가지 않게 합니다). */
+function assertLegalDocumentId(documentId: LegalDocumentId): void {
+  if (!LEGAL_DOCUMENT_IDS.includes(documentId))
+    throw new ApiError('VALIDATION', '문서 종류를 확인해 주세요.');
+}
+
+function mapResponseArray<T>(input: unknown, field: string, mapItem: (item: unknown) => T): T[] {
+  if (!Array.isArray(input))
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  return input.map((item) => mapItem(item));
+}
+
+function mapLegalDocumentVersion(input: unknown): LegalDocumentVersion {
+  const row = asRecord(input, '문서 버전');
+  const effectiveAt = asString(row.effectiveAt, '문서 시행일');
+  if (Number.isNaN(Date.parse(effectiveAt)))
+    throw new ApiError('INVALID_RESPONSE', '문서 시행일 형식이 올바르지 않습니다.');
+  return {
+    version: asString(row.version, '문서 버전'),
+    title: asString(row.title, '문서명'),
+    effectiveAt,
+    isCurrent: asBoolean(row.current, '문서 시행 여부'),
+  };
+}
+
+function mapAdminLegalDocumentVersion(
+  input: unknown,
+  expectedId: LegalDocumentId,
+): AdminLegalDocumentVersion {
+  const row = asRecord(input, '관리자 문서 버전');
+  if (asString(row.type, '문서 종류') !== expectedId)
+    throw new ApiError('INVALID_RESPONSE', '요청한 문서와 응답 문서가 다릅니다.');
+  const effectiveAt = asString(row.effectiveAt, '문서 시행일');
+  const updatedAt = asString(row.updatedAt, '문서 수정 시각');
+  if (Number.isNaN(Date.parse(effectiveAt)) || Number.isNaN(Date.parse(updatedAt)))
+    throw new ApiError('INVALID_RESPONSE', '문서 날짜 형식이 올바르지 않습니다.');
+  return {
+    id: asSafeId(row.id, '문서 버전'),
+    documentId: expectedId,
+    version: asString(row.version, '문서 버전'),
+    title: asString(row.title, '문서명'),
+    effectiveAt,
+    body: asString(row.body, '문서 본문'),
+    isPublished: asBoolean(row.published, '문서 공개 여부'),
+    locked: asBoolean(row.locked, '문서 잠금 여부'),
+    updatedAt,
+  };
+}
+
+function mapAdminAuditLog(input: unknown): AdminAuditLog {
+  const row = asRecord(input, '관리자 감사 로그');
+  return {
+    id: asSafeId(row.id, '감사 로그'),
+    actorMemberId: row.actorMemberId === null ? null : asSafeId(row.actorMemberId, '관리자 회원'),
+    createdAt: asString(row.createdAt, '기록 시각'),
+    ipAddress: asString(row.ipAddress, 'IP 주소'),
+    action: asString(row.action, '행위 값'),
+    targetType: asString(row.targetType, '대상 종류'),
+    targetId: asNullableString(row.targetId, '대상 ID'),
+    summary: asString(row.summary, '요약'),
+    details: asString(row.details, '상세'),
+    responseStatus: asNonNegativeSafeInteger(row.responseStatus, '응답 상태 코드'),
+  };
+}
+
 // 아직 연결되지 않은 엔드포인트를 호출하면 바로 실패시키는 함수
 function notImplemented(endpointName: string): () => Promise<never> {
   return () =>
@@ -3225,37 +3304,43 @@ export function createRealApi(
     '/api/v1/admin/auth/logout',
     '/api/v1/admin/auth/mfa/',
   ];
+  /** 관리자 경로에는 관리자 토큰을 붙이고, 호출자 헤더는 복사해 보존합니다(Headers 인스턴스는 spread하면 비어 버립니다). */
+  const sendWithAdminAuthorization = async <T>(
+    path: string,
+    init: ApiRequestOptions,
+    send: (path: string, init: ApiRequestOptions) => Promise<T>,
+  ): Promise<T> => {
+    if (
+      (!path.startsWith('/api/v1/admin/') && path !== '/api/v1/uploads') ||
+      adminAuthBypass.some((prefix) => path.startsWith(prefix))
+    )
+      return send(path, init);
+    if (!options.withAdminAuthorization && !options.getAdminAuthorizationHeader)
+      throw new ApiError('INVALID_CREDENTIALS', '관리자 인증 연결이 필요합니다.');
+    const invoke = (authorization: string) => {
+      const headers = new Headers(init.headers);
+      headers.set('Authorization', authorization);
+      return send(path, { ...init, headers, credentials: 'omit' });
+    };
+    if (options.withAdminAuthorization)
+      return options.withAdminAuthorization(invoke, { signal: init.signal });
+    const authorization = await options.getAdminAuthorizationHeader?.({ signal: init.signal });
+    if (!authorization) throw new ApiError('INVALID_CREDENTIALS', '관리자 로그인이 필요합니다.');
+    return invoke(authorization);
+  };
   const client = new Proxy(rawClient, {
     get(target, property, receiver) {
-      if (property !== 'request') return Reflect.get(target, property, receiver) as unknown;
-      return async (path: string, init: Parameters<typeof rawClient.request>[1] = {}) => {
-        if (
-          (!path.startsWith('/api/v1/admin/') && path !== '/api/v1/uploads') ||
-          adminAuthBypass.some((prefix) => path.startsWith(prefix))
-        )
-          return target.request(path, init);
-        if (!options.withAdminAuthorization && !options.getAdminAuthorizationHeader)
-          throw new ApiError('INVALID_CREDENTIALS', '관리자 인증 연결이 필요합니다.');
-        const invoke = (authorization: string) =>
-          target.request(path, {
-            ...init,
-            headers: {
-              ...new Headers(init.headers),
-              Authorization: authorization,
-            },
-            credentials: 'omit',
-          });
-        if (options.withAdminAuthorization)
-          return options.withAdminAuthorization(invoke, {
-            signal: init.signal,
-          });
-        const authorization = await options.getAdminAuthorizationHeader?.({
-          signal: init.signal,
-        });
-        if (!authorization)
-          throw new ApiError('INVALID_CREDENTIALS', '관리자 로그인이 필요합니다.');
-        return invoke(authorization);
-      };
+      if (property === 'request')
+        return (path: string, init: ApiRequestOptions = {}) =>
+          sendWithAdminAuthorization(path, init, (sendPath, sendInit) =>
+            target.request(sendPath, sendInit),
+          );
+      if (property === 'requestWithStatus')
+        return (path: string, init: ApiRequestOptions = {}) =>
+          sendWithAdminAuthorization(path, init, (sendPath, sendInit) =>
+            target.requestWithStatus(sendPath, sendInit),
+          );
+      return Reflect.get(target, property, receiver) as unknown;
     },
   });
   const get = (path: string, signal?: AbortSignal, requireEnvelope = false) =>
@@ -3289,10 +3374,7 @@ export function createRealApi(
       (authorization) =>
         client.request(path, {
           ...init,
-          headers: {
-            ...new Headers(init.headers),
-            Authorization: authorization,
-          },
+          headers: withAuthorizationHeader(init.headers, authorization),
           credentials: 'omit',
         }),
       init.signal,
@@ -4010,6 +4092,12 @@ export function createRealApi(
         );
         return mapBrandDetail(response);
       },
+      // 대표 브랜드는 data가 null일 수 있습니다(설정 없음). 토큰이 있으면 회원으로 처리됩니다.
+      featured: async (options): Promise<Brand | null> => {
+        // 공개 조회이므로 토큰을 붙이지 않습니다(getPublished와 같은 방식).
+        const response = await get('/api/v1/brands/featured', options?.signal, true);
+        return response === null ? null : mapBrandDetail(response);
+      },
       adminList: async (options): Promise<AdminBrand[]> => {
         const response = await get('/api/v1/admin/brands', options?.signal, true);
         if (!Array.isArray(response)) {
@@ -4441,6 +4529,30 @@ export function createRealApi(
       },
     },
     legalDocuments: {
+      listVersions: async (documentId, options) => {
+        assertLegalDocumentId(documentId);
+        return mapResponseArray(
+          await get(
+            `/api/v1/legal-documents/${encodeURIComponent(documentId)}/versions`,
+            options?.signal,
+            true,
+          ),
+          '공개 문서 버전 목록',
+          mapLegalDocumentVersion,
+        );
+      },
+      adminListVersions: async (documentId, options) => {
+        assertLegalDocumentId(documentId);
+        return mapResponseArray(
+          await get(
+            `/api/v1/admin/legal-documents/${encodeURIComponent(documentId)}/versions`,
+            options?.signal,
+            true,
+          ),
+          '관리자 문서 버전 목록',
+          (item) => mapAdminLegalDocumentVersion(item, documentId),
+        );
+      },
       getPublished: async (documentId, options) =>
         mapPublishedLegalDocument(
           await get(
@@ -4498,7 +4610,7 @@ export function createRealApi(
       update: async (id, update, options) => {
         if (
           update.status !== undefined ||
-          update.trackingCarrier !== undefined ||
+          update.courier !== undefined ||
           update.trackingNumber !== undefined
         )
           throw new ApiError(
@@ -4530,10 +4642,23 @@ export function createRealApi(
           }),
         );
       },
-      cancel: async () => {
-        throw new ApiError(
-          'NOT_IMPLEMENTED',
-          '실제 주문 취소는 상태별 허용 계약 확인 전까지 연결되지 않았습니다.',
+      cancel: async (orderId, input: AdminOrderCancelInput, options) => {
+        const reason = input.reason.trim();
+        if (!reason) throw new ApiError('VALIDATION', '취소 사유를 입력해 주세요.');
+        if (reason.length > 200)
+          throw new ApiError('VALIDATION', '취소 사유는 200자 이하로 입력해 주세요.');
+        // 금액·환불 가능 여부는 서버가 판단합니다. refundAccount는 가상계좌 입금 완료 주문에만 필요합니다.
+        const body: JsonRecord = { reason };
+        // 구매자 경로와 같은 검증·허용 필드 정리를 거칩니다(fetch 전에 거절).
+        if (input.refundAccount !== undefined)
+          body.refundAccount = toRefundAccountRequest(input.refundAccount);
+        return mapAdminOrderDetail(
+          await client.request(`/api/v1/admin/orders/${encodeAdminId(orderId, '주문')}/cancel`, {
+            method: 'POST',
+            json: body,
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
         );
       },
     },
@@ -4556,7 +4681,7 @@ export function createRealApi(
         if (typeof idempotencyKey !== 'string' || idempotencyKey.trim() === '')
           throw orderValidationError('idempotencyKey', '주문 재시도 키가 없어 주문할 수 없습니다.');
         const body = buildOrderCreateRequestBody(input);
-        // requestAuthenticated는 헤더를 버리므로 쓰지 않고, 인증 헤더와 Idempotency-Key를 직접 보냅니다.
+        // Idempotency-Key를 같은 요청에 직접 싣기 위해 client.request를 씁니다(401 재시도 시 같은 키 재사용).
         // 401 재시도 시 같은 클로저가 다시 실행되므로 같은 키가 전송됩니다. 자동 재시도는 하지 않습니다.
         const created = await requestWithAuthorization(async (authorization) => {
           const response = await client.request('/api/v1/orders', {
@@ -5455,11 +5580,26 @@ export function createRealApi(
           }),
         );
       },
-      // OTP 초기화는 서버의 SUPER_ADMIN 인가·대상 제한·감사 기록·세션 처리가 확인될 때까지 비활성입니다(2026-12-06 보류).
-      resetMfa: async (): Promise<void> => {
-        throw new ApiError(
-          'NOT_IMPLEMENTED',
-          '관리자 OTP 초기화는 서버 권한·감사 기록 확인 전까지 사용할 수 없습니다.',
+      // OTP 초기화는 서버에서 최고 관리자만 호출할 수 있습니다(403 FORBIDDEN). 응답 data는 null입니다.
+      resetMfa: async (userId, options): Promise<void> => {
+        await client.request(`/api/v1/admin/users/${encodeAdminId(userId, '회원')}/mfa`, {
+          method: 'DELETE',
+          signal: options?.signal,
+          requireEnvelope: true,
+          allowVoidEnvelope: true,
+        });
+      },
+      updateRole: async (memberId, role, options) => {
+        // 서버가 받는 권한은 USER·ADMIN뿐입니다. 그 밖의 값은 fetch 전에 거절합니다.
+        if (!ADMIN_ASSIGNABLE_ROLES.includes(role))
+          throw new ApiError('VALIDATION', '변경할 수 없는 권한입니다.');
+        return mapAdminMemberDetail(
+          await client.request(`/api/v1/admin/users/${encodeAdminId(memberId, '회원')}/role`, {
+            method: 'PATCH',
+            json: { role },
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
         );
       },
     },
@@ -5476,6 +5616,71 @@ export function createRealApi(
       },
       list: notImplemented('members.list'),
       adminList: notImplemented('members.adminList'),
+    },
+    adminAuditLogs: {
+      listPage: async (params: AdminAuditLogListParams = {}, options) => {
+        const page = params.page ?? 0;
+        const size = params.size ?? 20;
+        if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(size) || size < 1)
+          throw new ApiError('VALIDATION', '페이지 번호와 크기를 확인해 주세요.');
+        const query = new URLSearchParams({ page: String(page), size: String(size) });
+        if (params.actorMemberId !== undefined)
+          query.set('actorMemberId', encodeAdminId(params.actorMemberId, '관리자 회원'));
+        const targetType = params.targetType?.trim();
+        if (targetType) query.set('targetType', targetType);
+        if (params.kind) query.set('kind', params.kind);
+        const fromDate = params.fromDate?.trim();
+        if (fromDate) query.set('fromDate', fromDate);
+        const toDate = params.toDate?.trim();
+        if (toDate) query.set('toDate', toDate);
+        for (const criterion of params.sort ?? []) query.append('sort', criterion);
+        return mapAdminResponsePage(
+          await get(`/api/v1/admin/audit-logs?${query}`, options?.signal, true),
+          '관리자 감사 로그',
+          mapAdminAuditLog,
+        );
+      },
+    },
+    payments: {
+      // 자동 재시도는 하지 않습니다. 인증 만료에 따른 토큰 갱신 재시도만 기존 withAuthorization 규칙을 따릅니다.
+      confirm: async (input: PaymentConfirmInput, options): Promise<PaymentConfirmResult> => {
+        const paymentKey = input.paymentKey.trim();
+        const orderNo = input.orderId.trim();
+        if (!paymentKey || !orderNo)
+          throw new ApiError('VALIDATION', '결제 정보가 없어 승인할 수 없습니다.');
+        if (!Number.isSafeInteger(input.amount) || input.amount < 0)
+          throw new ApiError('VALIDATION', '결제 금액을 확인해 주세요.');
+        try {
+          const result = await requestWithAuthorization(
+            (authorization) =>
+              client.requestWithStatus('/api/v1/payments/confirm', {
+                method: 'POST',
+                // 금액은 서버 주문 금액과 비교하는 검증값입니다. 클라이언트에서 계산해 보내지 않습니다.
+                json: { paymentKey, orderId: orderNo, amount: input.amount },
+                headers: withAuthorizationHeader(undefined, authorization),
+                credentials: 'omit',
+                requireEnvelope: true,
+                signal: options?.signal,
+              }),
+            options?.signal,
+          );
+          // 202(PAYMENT_PENDING_CONFIRMATION): 결과 확인 중입니다. 주문 상세를 다시 조회해 상태를 확인합니다.
+          if (result.status === 202) return { state: 'pending', orderNo };
+          if (result.status !== 200)
+            throw new ApiError('INVALID_RESPONSE', '결제 승인 응답 상태가 올바르지 않습니다.', {
+              status: result.status,
+            });
+          return {
+            state: 'confirmed',
+            order: mapBuyerDetailToOrder(mapBuyerOrderDetail(result.data)),
+          };
+        } catch (error) {
+          // 202가 오류 envelope(success:false)로 오면 http-client가 ApiError로 던지므로 같은 202로 취급합니다.
+          if (error instanceof ApiError && error.status === 202)
+            return { state: 'pending', orderNo };
+          throw error;
+        }
+      },
     },
   };
 }

@@ -170,7 +170,11 @@ describe('고객지원 운영 화면', () => {
         }),
         saveAdminInfo: vi.fn(async (input) => input),
       },
-      legalDocuments: { adminList: async () => [], saveAdmin: vi.fn(async (input) => input) },
+      legalDocuments: {
+        adminList: async () => [],
+        adminListVersions: async () => [],
+        saveAdmin: vi.fn(async (input) => input),
+      },
       faqs: {
         adminList: async () => [],
         saveAdmin: vi.fn(async (input) => input),

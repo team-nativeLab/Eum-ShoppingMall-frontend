@@ -5131,8 +5131,8 @@ describe('real ShopApi stubs', () => {
     );
     const loadedDetail = await api.adminOrders.getById('7');
     expect(loadedDetail.payment?.virtualAccount?.accountNumber).toBe('00001234');
-    await expect(api.adminOrders.cancel('7', '취소 사유')).rejects.toMatchObject({
-      code: 'NOT_IMPLEMENTED',
+    await expect(api.adminOrders.cancel('7', { reason: ' ' })).rejects.toMatchObject({
+      code: 'VALIDATION',
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('GET');
@@ -5601,16 +5601,14 @@ describe('real ShopApi stubs', () => {
     await expect(updateWithUntrustedInput('7', { status: 'SHIPPED' })).rejects.toMatchObject({
       code: 'NOT_IMPLEMENTED',
     });
-    await expect(
-      updateWithUntrustedInput('7', { trackingCarrier: '한진택배' }),
-    ).rejects.toMatchObject({
+    await expect(updateWithUntrustedInput('7', { courier: '한진택배' })).rejects.toMatchObject({
       code: 'NOT_IMPLEMENTED',
     });
     await expect(
       updateWithUntrustedInput('7', { trackingNumber: '123456789' }),
     ).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
-    await expect(api.adminOrders.cancel('7', '취소 사유')).rejects.toMatchObject({
-      code: 'NOT_IMPLEMENTED',
+    await expect(api.adminOrders.cancel('7', { reason: '' })).rejects.toMatchObject({
+      code: 'VALIDATION',
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -5688,10 +5686,6 @@ describe('real ShopApi stubs', () => {
       keywords: ['보안경'],
     });
 
-    // OTP 초기화는 서버 권한 확인 전까지 요청 없이 막습니다.
-    await expect(api.adminMembers.resetMfa('17')).rejects.toMatchObject({
-      code: 'NOT_IMPLEMENTED',
-    });
     expect(fetchMock.mock.calls).toHaveLength(6);
   });
 
@@ -5808,18 +5802,6 @@ describe('real ShopApi stubs', () => {
       });
     },
   );
-
-  it('keeps Admin MFA reset disabled without sending a request', async () => {
-    const fetchMock = stubApiResponse(null);
-    const api = createRealApi(
-      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
-    );
-
-    await expect(api.adminMembers.resetMfa('20')).rejects.toMatchObject({
-      code: 'NOT_IMPLEMENTED',
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
 
   it('sends buyer review and question deletes and edits with the documented bodies', async () => {
     const fetchMock = stubApiResponse(null);
@@ -6004,7 +5986,7 @@ describe('real ShopApi stubs', () => {
     );
 
     await expect(
-      api.adminOrders.update('9', { courier: 'CJ' } as unknown as AdminOrderUpdate),
+      api.adminOrders.update('9', { carrierName: 'CJ' } as unknown as AdminOrderUpdate),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -6085,8 +6067,8 @@ describe('real ShopApi stubs', () => {
     await expect(
       api.adminOrders.update('7', { adminMemo: 'm'.repeat(2001) }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
-    await expect(api.adminOrders.cancel('7', '취소 사유')).rejects.toMatchObject({
-      code: 'NOT_IMPLEMENTED',
+    await expect(api.adminOrders.cancel('7', { reason: '' })).rejects.toMatchObject({
+      code: 'VALIDATION',
     });
     await expect(
       api.adminMembers.updateStatus('7', 'SUSPENDED', 'r'.repeat(201)),
@@ -6721,5 +6703,758 @@ describe('real ShopApi buyer order paths', () => {
     expect(errors).toHaveLength(4);
     for (const error of errors) expect(error).toMatchObject({ code: 'VALIDATION' });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('real ShopApi Swagger 신규 어댑터', () => {
+  const baseUrl = 'https://api.example.test';
+
+  function respondWith(body: unknown, status = 200) {
+    return vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+  }
+
+  function buyerOrderDetail(overrides: Record<string, unknown> = {}) {
+    return {
+      orderNo: 'EUM-ORDER-1',
+      status: 'PAID',
+      orderName: '안전모 외 1건',
+      totalAmount: 15000,
+      createdAt: '2026-12-01T10:00:00+09:00',
+      cancellable: false,
+      refundAccountRequired: false,
+      itemAmount: 12000,
+      discountAmount: 0,
+      pointsUsed: 0,
+      shippingFee: 3000,
+      shippingAddress: null,
+      courier: null,
+      trackingNumber: null,
+      items: [],
+      ...overrides,
+    };
+  }
+
+  function adminCancelledOrderDetail() {
+    return {
+      id: 7,
+      orderNo: 'O-7',
+      memberId: 4,
+      status: 'CANCELED',
+      orderName: '안전모',
+      totalAmount: 12000,
+      createdAt: '2026-01-01T00:00:00Z',
+      paidAt: null,
+      itemAmount: 12000,
+      discountAmount: 0,
+      shippingFee: 0,
+      shippingAddress: null,
+      courier: null,
+      trackingNumber: null,
+      items: [],
+      payment: null,
+      cancelReason: '입금 후 취소',
+      cancelledByMemberId: null,
+      cancelledAt: '2026-01-02T00:00:00Z',
+      adminMemo: null,
+      statusHistory: [],
+    };
+  }
+
+  function adminMemberDetail(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 4,
+      email: 'admin@example.test',
+      name: '관리자',
+      role: 'ADMIN',
+      status: 'ACTIVE',
+      createdAt: '2026-01-01T00:00:00Z',
+      ...overrides,
+    };
+  }
+
+  function createApi(options: Parameters<typeof createRealApi>[1] = {}) {
+    return createRealApi(buildMockConfig({ mode: 'real', baseUrl }), options);
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  describe('대표 브랜드 (GET /api/v1/brands/featured)', () => {
+    it('data가 null이면 null을 돌려주고 토큰 없이 요청합니다', async () => {
+      const fetchMock = respondWith({ success: true, code: 'SUCCESS', message: 'OK', data: null });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi();
+
+      await expect(api.brands.featured()).resolves.toBeNull();
+
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`${baseUrl}/api/v1/brands/featured`);
+      expect(init?.method).toBe('GET');
+      expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    });
+
+    it('토큰이 있어도 공개 조회이므로 Authorization 없이 브랜드 상세로 매핑합니다', async () => {
+      const fetchMock = respondWith({
+        success: true,
+        code: 'SUCCESS',
+        message: 'OK',
+        data: {
+          id: 12,
+          name: '이음 안전',
+          englishName: null,
+          logoUrl: null,
+          tagline: '현장 안전',
+          productCount: 3,
+          coverImageUrl: null,
+          mainField: '안전모',
+          originCountry: '대한민국',
+          certification: null,
+          story: null,
+          accentColor: '#1D4ED8',
+        },
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi({ getAuthorizationHeader: async () => 'Bearer member-access' });
+
+      const brand = await api.brands.featured();
+
+      expect(brand).toMatchObject({ id: '12', name: '이음 안전', productCount: 3 });
+      expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has('authorization')).toBe(false);
+    });
+
+    it('data 키가 없는 성공 envelope은 INVALID_RESPONSE로 거절합니다', async () => {
+      vi.stubGlobal('fetch', respondWith({ success: true, code: 'SUCCESS', message: 'OK' }));
+      await expect(createApi().brands.featured()).rejects.toMatchObject({
+        code: 'INVALID_RESPONSE',
+      });
+    });
+  });
+
+  describe('법률 문서 버전', () => {
+    it('공개 버전 목록은 선택 토큰 경로로 GET 하고 isCurrent로 매핑합니다', async () => {
+      const fetchMock = respondWith({
+        success: true,
+        code: 'SUCCESS',
+        message: 'OK',
+        data: [
+          { version: '2.0', title: '이용약관', effectiveAt: '2026-12-01', current: true },
+          { version: '3.0', title: '이용약관', effectiveAt: '2027-01-01', current: false },
+        ],
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi();
+
+      const versions = await api.legalDocuments.listVersions('terms');
+
+      expect(versions).toEqual([
+        { version: '2.0', title: '이용약관', effectiveAt: '2026-12-01', isCurrent: true },
+        { version: '3.0', title: '이용약관', effectiveAt: '2027-01-01', isCurrent: false },
+      ]);
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`${baseUrl}/api/v1/legal-documents/terms/versions`);
+      expect(init?.method).toBe('GET');
+    });
+
+    it('공개 버전 목록은 토큰이 있어도 Authorization 없이 요청합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: [] });
+      vi.stubGlobal('fetch', fetchMock);
+      await createApi({
+        getAuthorizationHeader: async () => 'Bearer member-access',
+      }).legalDocuments.listVersions('privacy');
+      expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has('authorization')).toBe(false);
+    });
+
+    it('공개 버전 목록의 data가 배열이 아니면 INVALID_RESPONSE입니다', async () => {
+      vi.stubGlobal('fetch', respondWith({ success: true, data: { version: '2.0' } }));
+      await expect(createApi().legalDocuments.listVersions('terms')).rejects.toMatchObject({
+        code: 'INVALID_RESPONSE',
+      });
+    });
+
+    it('공개 버전 목록의 실패 envelope은 HTTP 상태 기반 오류로 던집니다', async () => {
+      vi.stubGlobal(
+        'fetch',
+        respondWith({ success: false, code: 'NOT_FOUND', message: '문서 없음' }, 404),
+      );
+      await expect(createApi().legalDocuments.listVersions('terms')).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+        status: 404,
+      });
+    });
+
+    it('관리자 버전 목록은 관리자 토큰으로 요청하고 문서 종류를 검증합니다', async () => {
+      const adminVersion = {
+        id: 31,
+        type: 'privacy',
+        version: '2.0',
+        title: '개인정보 처리방침',
+        effectiveAt: '2026-12-01',
+        body: '본문',
+        published: true,
+        locked: true,
+        updatedAt: '2026-11-20T09:00:00+09:00',
+      };
+      const fetchMock = respondWith({ success: true, data: [adminVersion] });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi();
+
+      const versions = await api.legalDocuments.adminListVersions('privacy');
+
+      expect(versions).toEqual([
+        {
+          id: '31',
+          documentId: 'privacy',
+          version: '2.0',
+          title: '개인정보 처리방침',
+          effectiveAt: '2026-12-01',
+          body: '본문',
+          isPublished: true,
+          locked: true,
+          updatedAt: '2026-11-20T09:00:00+09:00',
+        },
+      ]);
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`${baseUrl}/api/v1/admin/legal-documents/privacy/versions`);
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-admin-token');
+    });
+
+    it('관리자 버전 응답의 문서 종류가 요청과 다르면 INVALID_RESPONSE입니다', async () => {
+      vi.stubGlobal(
+        'fetch',
+        respondWith({
+          success: true,
+          data: [
+            {
+              id: 1,
+              type: 'terms',
+              version: '1.0',
+              title: '약관',
+              effectiveAt: '2026-12-01',
+              body: '',
+              published: false,
+              locked: false,
+              updatedAt: '2026-11-20T09:00:00+09:00',
+            },
+          ],
+        }),
+      );
+      await expect(createApi().legalDocuments.adminListVersions('privacy')).rejects.toMatchObject({
+        code: 'INVALID_RESPONSE',
+      });
+    });
+  });
+
+  describe('관리자 감사 로그 (GET /api/v1/admin/audit-logs)', () => {
+    const auditPage = {
+      content: [
+        {
+          id: 901,
+          actorMemberId: null,
+          createdAt: '2026-12-02T10:00:00+09:00',
+          ipAddress: '203.0.113.5',
+          action: 'LOGIN',
+          targetType: 'auth',
+          targetId: null,
+          summary: '관리자 로그인 실패',
+          details: '',
+          responseStatus: 401,
+        },
+      ],
+      page: 1,
+      size: 10,
+      totalElements: 11,
+      totalPages: 2,
+    };
+
+    it('기본 쿼리(page 0, size 20)로 요청하고 페이지를 매핑합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: { ...auditPage, page: 0, size: 20 } });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const page = await createApi().adminAuditLogs.listPage();
+
+      expect(page.content[0]).toMatchObject({
+        id: '901',
+        actorMemberId: null,
+        responseStatus: 401,
+      });
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(new URL(String(url)).searchParams.get('page')).toBe('0');
+      expect(new URL(String(url)).searchParams.get('size')).toBe('20');
+      expect(init?.method).toBe('GET');
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-admin-token');
+    });
+
+    it('필터와 정렬 조건을 쿼리로 보냅니다', async () => {
+      const fetchMock = respondWith({ success: true, data: auditPage });
+      vi.stubGlobal('fetch', fetchMock);
+
+      await createApi().adminAuditLogs.listPage({
+        actorMemberId: '7',
+        targetType: ' orders ',
+        kind: 'CHANGE',
+        fromDate: '2026-10-01',
+        toDate: '2026-10-31T23:59:59',
+        page: 1,
+        size: 10,
+        sort: ['createdAt,desc', 'id,asc'],
+      });
+
+      const url = new URL(String(fetchMock.mock.calls[0]?.[0]));
+      expect(url.pathname).toBe('/api/v1/admin/audit-logs');
+      expect(url.searchParams.get('actorMemberId')).toBe('7');
+      expect(url.searchParams.get('targetType')).toBe('orders');
+      expect(url.searchParams.get('kind')).toBe('CHANGE');
+      expect(url.searchParams.get('fromDate')).toBe('2026-10-01');
+      expect(url.searchParams.get('toDate')).toBe('2026-10-31T23:59:59');
+      expect(url.searchParams.getAll('sort')).toEqual(['createdAt,desc', 'id,asc']);
+    });
+
+    it('잘못된 페이지 번호나 크기는 요청 없이 VALIDATION으로 거절합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: auditPage });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi();
+
+      await expect(api.adminAuditLogs.listPage({ page: -1 })).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      await expect(api.adminAuditLogs.listPage({ size: 0 })).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('content가 없는 페이지 응답은 INVALID_RESPONSE입니다', async () => {
+      vi.stubGlobal(
+        'fetch',
+        respondWith({
+          success: true,
+          data: { page: 0, size: 20, totalElements: 0, totalPages: 0 },
+        }),
+      );
+      await expect(createApi().adminAuditLogs.listPage()).rejects.toMatchObject({
+        code: 'INVALID_RESPONSE',
+      });
+    });
+  });
+
+  describe('결제 승인 (POST /api/v1/payments/confirm)', () => {
+    const confirmInput = { paymentKey: 'pay-key-1', orderId: 'EUM-ORDER-1', amount: 15000 };
+
+    it('200이면 주문 상세를 확정 주문으로 매핑하고 본문을 서버 필드만 보냅니다', async () => {
+      const fetchMock = respondWith({ success: true, data: buyerOrderDetail() });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi({ getAuthorizationHeader: async () => 'Bearer member-access' });
+
+      const result = await api.payments.confirm(confirmInput);
+
+      expect(result).toMatchObject({ state: 'confirmed', order: { orderNumber: 'EUM-ORDER-1' } });
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`${baseUrl}/api/v1/payments/confirm`);
+      expect(init?.method).toBe('POST');
+      expect(init?.credentials).toBe('omit');
+      expect(JSON.parse(String(init?.body))).toEqual(confirmInput);
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer member-access');
+    });
+
+    it('202(PAYMENT_PENDING_CONFIRMATION)는 pending으로 돌려주고 같은 요청을 다시 보내지 않습니다', async () => {
+      const fetchMock = respondWith(
+        { success: true, code: 'PAYMENT_PENDING_CONFIRMATION', message: '확인 중', data: null },
+        202,
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const result = await createApi({
+        getAuthorizationHeader: async () => 'Bearer member-access',
+      }).payments.confirm(confirmInput);
+
+      expect(result).toEqual({ state: 'pending', orderNo: 'EUM-ORDER-1' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('202가 오류 envelope으로 와도 pending으로 처리합니다', async () => {
+      const fetchMock = respondWith(
+        { success: false, code: 'PAYMENT_PENDING_CONFIRMATION', message: '확인 중' },
+        202,
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(
+        createApi({ getAuthorizationHeader: async () => 'Bearer member-access' }).payments.confirm(
+          confirmInput,
+        ),
+      ).resolves.toEqual({ state: 'pending', orderNo: 'EUM-ORDER-1' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('500 오류는 자동 재시도 없이 한 번만 보내고 던집니다', async () => {
+      const fetchMock = respondWith(
+        { success: false, code: 'INTERNAL', message: '서버 오류' },
+        500,
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(
+        createApi({ getAuthorizationHeader: async () => 'Bearer member-access' }).payments.confirm(
+          confirmInput,
+        ),
+      ).rejects.toMatchObject({ status: 500 });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('빈 결제 키·주문번호·잘못된 금액은 요청 없이 VALIDATION으로 거절합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: buyerOrderDetail() });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi({ getAuthorizationHeader: async () => 'Bearer member-access' });
+
+      await expect(
+        api.payments.confirm({ ...confirmInput, paymentKey: ' ' }),
+      ).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      await expect(api.payments.confirm({ ...confirmInput, orderId: '' })).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      await expect(api.payments.confirm({ ...confirmInput, amount: -1 })).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      await expect(api.payments.confirm({ ...confirmInput, amount: 1.5 })).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('관리자 주문 취소 (POST /api/v1/admin/orders/{orderId}/cancel)', () => {
+    it('사유를 trim해 보내고 관리자 토큰을 붙입니다', async () => {
+      const fetchMock = respondWith({
+        success: true,
+        data: {
+          id: 7,
+          orderNo: 'EUM-7',
+          memberId: 3,
+          status: 'CANCELED',
+          orderName: '안전모',
+          totalAmount: 1000,
+          createdAt: '2026-12-01T10:00:00+09:00',
+          shippingAddress: null,
+          payment: null,
+          items: [],
+          statusHistory: [],
+          adminMemo: '',
+          refundAccountRequired: false,
+        },
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      await createApi().adminOrders.cancel('7', { reason: '  고객 요청  ' });
+
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`${baseUrl}/api/v1/admin/orders/7/cancel`);
+      expect(init?.method).toBe('POST');
+      expect(JSON.parse(String(init?.body))).toEqual({ reason: '고객 요청' });
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-admin-token');
+    });
+
+    it('가상계좌 환불 계좌를 보내고 유효한 주문 상세 응답을 매핑합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: adminCancelledOrderDetail() });
+      vi.stubGlobal('fetch', fetchMock);
+      const refundAccount = { bankCode: '20', accountNumber: '1234-5678', holderName: '홍길동' };
+
+      const order = await createApi().adminOrders.cancel('7', {
+        reason: '입금 후 취소',
+        refundAccount,
+      });
+
+      expect(order).toMatchObject({ id: '7', orderNo: 'O-7', status: 'CANCELED' });
+      expect(String(fetchMock.mock.calls[0]?.[0])).toBe(`${baseUrl}/api/v1/admin/orders/7/cancel`);
+      expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+        reason: '입금 후 취소',
+        refundAccount,
+      });
+    });
+
+    it('빈 사유와 200자 초과 사유는 요청 없이 거절합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: null });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi();
+
+      await expect(api.adminOrders.cancel('7', { reason: '   ' })).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      await expect(api.adminOrders.cancel('7', { reason: 'r'.repeat(201) })).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('호출자 헤더 보존 (requestAuthenticated·관리자 Proxy)', () => {
+    it('관리자 Proxy 요청은 관리자 Authorization과 client가 붙인 헤더를 함께 보냅니다', async () => {
+      const fetchMock = respondWith({ success: true, data: adminCancelledOrderDetail() });
+      vi.stubGlobal('fetch', fetchMock);
+
+      await createApi().adminOrders.cancel('7', { reason: '헤더 확인' });
+
+      const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+      expect(headers.get('authorization')).toBe('Bearer test-admin-token');
+      expect(headers.get('content-type')).toBe('application/json');
+      expect(headers.get('accept')).toBe('application/json');
+      expect(fetchMock.mock.calls[0]?.[1]?.credentials).toBe('omit');
+    });
+
+    it('관리자 Proxy는 withAdminAuthorization이 준 토큰만 붙이고 다른 헤더를 지우지 않습니다', async () => {
+      const fetchMock = respondWith({ success: true, data: adminCancelledOrderDetail() });
+      vi.stubGlobal('fetch', fetchMock);
+      const withAdminAuthorization = vi.fn(
+        async (request: (authorization: string) => Promise<unknown>) =>
+          request('Bearer injected-admin'),
+      );
+
+      await createApi({ withAdminAuthorization } as Parameters<
+        typeof createRealApi
+      >[1]).adminOrders.cancel('7', { reason: '주입 토큰' });
+
+      expect(withAdminAuthorization).toHaveBeenCalledTimes(1);
+      expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('authorization')).toBe(
+        'Bearer injected-admin',
+      );
+    });
+
+    it('구매자 requestAuthenticated 요청은 회원 Authorization과 JSON 헤더를 함께 보냅니다', async () => {
+      const fetchMock = respondWith({
+        success: true,
+        data: { orderNo: 'EUM-1', status: 'CANCEL_REQUESTED' },
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi({ getAuthorizationHeader: async () => 'Bearer member-access' });
+
+      await api.orders.cancelBuyerOrder?.('EUM-1').catch(() => undefined);
+
+      const init = fetchMock.mock.calls[0]?.[1];
+      const headers = new Headers(init?.headers);
+      expect(headers.get('authorization')).toBe('Bearer member-access');
+      expect(headers.get('accept')).toBe('application/json');
+      expect(init?.credentials).toBe('omit');
+    });
+  });
+
+  describe('쿠폰 저장 가드', () => {
+    const couponInput = {
+      name: '운영 쿠폰',
+      code: 'EUM-RUN-10',
+      benefitType: 'rate' as const,
+      benefitValue: 10,
+      maxDiscountAmount: null,
+      minimumOrderAmount: 10000,
+      issueMethod: 'code' as const,
+      issueLimit: null,
+      validityMode: 'period' as const,
+      validityDays: null,
+      startsAt: '2026-10-18',
+      endsAt: '2026-12-31',
+      status: 'active' as const,
+      notice: '',
+    };
+
+    it('제거된 필드(target·productScope·allowStacking)가 없으면 저장 요청을 보냅니다', async () => {
+      const fetchMock = respondWith({
+        success: true,
+        data: {
+          id: 9,
+          name: '운영 쿠폰',
+          code: 'EUM-RUN-10',
+          benefitType: 'RATE',
+          benefitValue: 10,
+          maxDiscountAmount: null,
+          minimumOrderAmount: 10000,
+          issueMethod: 'CODE',
+          issueLimit: null,
+          validityMode: 'PERIOD',
+          validityDays: null,
+          startsAt: '2026-10-18',
+          endsAt: '2026-12-31',
+          issuedCount: 0,
+          usedCount: 0,
+          status: 'SCHEDULED',
+          notice: null,
+        },
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const coupon = await createApi().coupons.saveAdmin(couponInput);
+
+      expect(coupon).toMatchObject({ id: '9', code: 'EUM-RUN-10' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).not.toHaveProperty('target');
+    });
+
+    it('제거된 필드가 들어오면 fetch 전에 VALIDATION으로 거절합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: null });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi();
+
+      await expect(
+        api.coupons.saveAdmin({
+          ...couponInput,
+          target: 'business',
+        } as unknown as typeof couponInput),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      await expect(
+        api.coupons.saveAdmin({
+          ...couponInput,
+          productScope: 'category',
+        } as unknown as typeof couponInput),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      await expect(
+        api.coupons.saveAdmin({
+          ...couponInput,
+          allowStacking: true,
+        } as unknown as typeof couponInput),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('법률 문서 종류 허용 목록', () => {
+    it('허용되지 않은 문서 종류는 fetch 전에 VALIDATION으로 거절합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: [] });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi();
+
+      await expect(
+        api.legalDocuments.listVersions('../admin' as unknown as 'terms'),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      await expect(
+        api.legalDocuments.adminListVersions('unknown' as unknown as 'terms'),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('환불 계좌 검증과 역할 허용 목록', () => {
+    it('관리자 취소의 환불 계좌는 trim하고 허용 필드만 보냅니다', async () => {
+      const fetchMock = respondWith({ success: true, data: null });
+      vi.stubGlobal('fetch', fetchMock);
+      const refundAccount = {
+        bankCode: ' 20 ',
+        accountNumber: ' 1234-5678 ',
+        holderName: ' 홍길동 ',
+        ssn: '900101-1234567',
+      } as unknown as { bankCode: string; accountNumber: string; holderName: string };
+
+      await createApi()
+        .adminOrders.cancel('7', { reason: '사유', refundAccount })
+        .catch(() => undefined);
+
+      expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+        reason: '사유',
+        refundAccount: { bankCode: '20', accountNumber: '1234-5678', holderName: '홍길동' },
+      });
+    });
+
+    it('관리자 취소의 잘못된 환불 계좌는 fetch 전에 VALIDATION으로 거절합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: null });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi();
+      const base = { bankCode: '20', accountNumber: '1234-5678', holderName: '홍길동' };
+
+      await expect(
+        api.adminOrders.cancel('7', {
+          reason: '사유',
+          refundAccount: { ...base, accountNumber: 'abc' },
+        }),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      await expect(
+        api.adminOrders.cancel('7', { reason: '사유', refundAccount: { ...base, bankCode: ' ' } }),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      await expect(
+        api.adminOrders.cancel('7', {
+          reason: '사유',
+          refundAccount: { ...base, holderName: 'h'.repeat(51) },
+        }),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('역할은 USER·ADMIN만 허용하고 그 밖의 값은 fetch 전에 거절합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: adminMemberDetail() });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi();
+
+      await expect(
+        api.adminMembers.updateRole('4', 'SUPER_ADMIN' as unknown as 'ADMIN'),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      await expect(
+        api.adminMembers.updateRole('4', 'admin' as unknown as 'ADMIN'),
+      ).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+      await expect(api.adminMembers.updateRole('4', 'USER')).resolves.toMatchObject({ id: '4' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('관리자 회원 역할·OTP 초기화', () => {
+    it('역할 변경은 PATCH /role에 role 문자열을 그대로 보내고 회원 상세를 매핑합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: adminMemberDetail({ role: 'ADMIN' }) });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const member = await createApi().adminMembers.updateRole('4', 'ADMIN');
+
+      expect(member).toMatchObject({ id: '4', role: 'ADMIN' });
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`${baseUrl}/api/v1/admin/users/4/role`);
+      expect(init?.method).toBe('PATCH');
+      expect(JSON.parse(String(init?.body))).toEqual({ role: 'ADMIN' });
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-admin-token');
+    });
+
+    it('역할 변경 실패 envelope은 서버 상태 기반 오류로 던집니다', async () => {
+      vi.stubGlobal(
+        'fetch',
+        respondWith({ success: false, code: 'FORBIDDEN', message: '권한 없음' }, 403),
+      );
+      await expect(createApi().adminMembers.updateRole('4', 'ADMIN')).rejects.toMatchObject({
+        status: 403,
+      });
+    });
+
+    it('OTP 초기화는 DELETE /mfa를 보내고 data null 성공 envelope을 void로 받습니다', async () => {
+      const fetchMock = respondWith({ success: true, code: 'SUCCESS', message: 'OK', data: null });
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(createApi().adminMembers.resetMfa('4')).resolves.toBeUndefined();
+
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`${baseUrl}/api/v1/admin/users/4/mfa`);
+      expect(init?.method).toBe('DELETE');
+      expect(init?.body).toBeUndefined();
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-admin-token');
+    });
+
+    it('OTP 초기화 실패(403)는 오류로 던집니다', async () => {
+      vi.stubGlobal(
+        'fetch',
+        respondWith({ success: false, code: 'FORBIDDEN', message: '권한 없음' }, 403),
+      );
+      await expect(createApi().adminMembers.resetMfa('4')).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('잘못된 회원 ID는 요청 없이 VALIDATION으로 거절합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: null });
+      vi.stubGlobal('fetch', fetchMock);
+      await expect(createApi().adminMembers.resetMfa('1/2')).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      await expect(createApi().adminMembers.updateRole('-1', 'USER')).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
   });
 });

@@ -1,7 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { AdminLegalDocument, CompanyInfo } from '@eum/api/types';
+import type {
+  AdminLegalDocument,
+  AdminLegalDocumentVersion,
+  CompanyInfo,
+  LegalDocumentId,
+} from '@eum/api/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminCompanyPoliciesPage } from './AdminCompanyPoliciesPage';
 
@@ -65,14 +70,44 @@ function renderPage() {
   );
 }
 
+const versionRows: AdminLegalDocumentVersion[] = [
+  {
+    id: 'terms-1.0',
+    documentId: 'terms',
+    version: '1.0',
+    title: '이용약관',
+    effectiveAt: '2026-01-01T00:00:00+09:00',
+    body: '시행 중인 약관',
+    isPublished: true,
+    locked: true,
+    updatedAt: '2026-01-01T00:00:00+09:00',
+  },
+  {
+    id: 'terms-1.1',
+    documentId: 'terms',
+    version: '1.1',
+    title: '이용약관 개정안',
+    effectiveAt: '2026-12-20T00:00:00+09:00',
+    body: '예정 약관',
+    isPublished: false,
+    locked: false,
+    updatedAt: '2026-12-01T00:00:00+09:00',
+  },
+];
+
 describe('회사·정책 관리', () => {
   const saveLegal = vi.fn(async (input: AdminLegalDocument) => input);
   const saveCompany = vi.fn(async (input: CompanyInfo) => input);
+  const adminListVersions = vi.fn(
+    async (_documentId: LegalDocumentId) => [] as AdminLegalDocumentVersion[],
+  );
 
   beforeEach(() => {
     vi.unstubAllEnvs();
     saveLegal.mockClear();
     saveCompany.mockClear();
+    adminListVersions.mockReset();
+    adminListVersions.mockResolvedValue([]);
     mocks.getShopApi.mockResolvedValue({
       company: {
         getAdminInfo: vi.fn(async () => structuredClone(company)),
@@ -82,6 +117,7 @@ describe('회사·정책 관리', () => {
       legalDocuments: {
         adminList: vi.fn(async () => [structuredClone(lockedLegal)]),
         saveAdmin: saveLegal,
+        adminListVersions,
       },
     });
   });
@@ -119,6 +155,7 @@ describe('회사·정책 관리', () => {
       legalDocuments: {
         adminList: vi.fn(async () => [structuredClone(unlockedLegal)]),
         saveAdmin: saveLegal,
+        adminListVersions,
       },
     });
     renderPage();
@@ -177,5 +214,94 @@ describe('회사·정책 관리', () => {
       expect(screen.getByRole('button', { name: '회사 정보 저장' })).toBeEnabled(),
     );
     expect(phoneField).toBeEnabled();
+  });
+
+  it('선택한 문서 종류의 버전 이력을 읽기 전용 표로 보여 준다', async () => {
+    adminListVersions.mockResolvedValue(structuredClone(versionRows));
+    renderPage();
+
+    const table = await screen.findByRole('table', { name: '이용약관 버전 목록' });
+    expect(adminListVersions).toHaveBeenCalledWith('terms', expect.anything());
+    expect(screen.getByRole('columnheader', { name: '버전' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '제목' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '시행일' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '공개 여부' })).toBeInTheDocument();
+    expect(table).toHaveTextContent('1.0');
+    expect(table).toHaveTextContent('이용약관 개정안');
+    expect(table).toHaveTextContent('비공개');
+    expect(table).toHaveTextContent('수정 잠김');
+    expect(screen.queryByRole('button', { name: /버전 (추가|생성|수정|삭제)/ })).toBeNull();
+  });
+
+  it('버전이 없으면 빈 상태를 보여 준다', async () => {
+    renderPage();
+
+    expect(await screen.findByText('등록된 버전이 없습니다')).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: '이용약관 버전 목록' })).toBeNull();
+  });
+
+  it('버전 이력 조회에 실패하면 오류를 보여 주고 다시 불러올 수 있다', async () => {
+    const user = userEvent.setup();
+    adminListVersions.mockRejectedValueOnce(new Error('network'));
+    adminListVersions.mockResolvedValueOnce(structuredClone(versionRows));
+    renderPage();
+
+    expect(await screen.findByText('버전 이력을 불러오지 못했습니다')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '다시 불러오기' }));
+
+    expect(await screen.findByRole('table', { name: '이용약관 버전 목록' })).toBeInTheDocument();
+  });
+
+  it('버전 이력 조회가 실패해도 페이지 전역 오류 없이 편집 폼이 유지된다', async () => {
+    adminListVersions.mockRejectedValue(new Error('network'));
+    renderPage();
+
+    expect(await screen.findByText('버전 이력을 불러오지 못했습니다')).toBeInTheDocument();
+    expect(screen.queryByText('회사·정책 정보를 불러오지 못했습니다')).toBeNull();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByLabelText('문서 제목')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '회사 정보 저장' })).toBeInTheDocument();
+  });
+
+  it('정책 문서 저장에 성공하면 버전 이력을 다시 조회한다', async () => {
+    const user = userEvent.setup();
+    const unlocked = structuredClone(unlockedLegal);
+    mocks.getShopApi.mockResolvedValue({
+      company: {
+        getAdminInfo: vi.fn(async () => structuredClone(company)),
+        saveAdminInfo: saveCompany,
+      },
+      adminContents: adminContentsMock(),
+      legalDocuments: {
+        adminList: vi.fn(async () => [unlocked]),
+        adminListVersions,
+        saveAdmin: saveLegal,
+      },
+    });
+    adminListVersions.mockResolvedValue(structuredClone(versionRows));
+    renderPage();
+
+    await screen.findByRole('table', { name: '이용약관 버전 목록' });
+    const callsBeforeSave = adminListVersions.mock.calls.length;
+    await user.click(screen.getByRole('button', { name: '정책 문서 저장' }));
+
+    await waitFor(() =>
+      expect(adminListVersions.mock.calls.length).toBeGreaterThan(callsBeforeSave),
+    );
+    expect(adminListVersions).toHaveBeenLastCalledWith('terms', expect.anything());
+    expect(await screen.findByText('정책 문서를 서버 API에 저장했습니다.')).toBeInTheDocument();
+  });
+
+  it('문서 종류를 바꾸면 해당 종류의 버전 이력을 다시 조회한다', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText('등록된 버전이 없습니다');
+    await user.click(screen.getByRole('button', { name: '개인정보처리방침' }));
+
+    await waitFor(() =>
+      expect(adminListVersions).toHaveBeenLastCalledWith('privacy', expect.anything()),
+    );
+    expect(await screen.findByText('등록된 버전이 없습니다')).toBeInTheDocument();
   });
 });

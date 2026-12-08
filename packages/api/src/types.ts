@@ -536,6 +536,47 @@ export interface AdminLegalDocument {
   locked?: boolean;
 }
 
+/** 공개 버전 목록의 한 줄(본문 제외). 시행 예정 버전도 포함됩니다. */
+export interface LegalDocumentVersion {
+  version: string;
+  title: string;
+  effectiveAt: string;
+  /** 지금 시행 중인 버전이면 true입니다. 시행일이 뒤면 시행 예정입니다. */
+  isCurrent: boolean;
+}
+
+/** 관리자 화면의 문서 버전(공개하지 않은 버전 포함). */
+export interface AdminLegalDocumentVersion {
+  id: string;
+  documentId: LegalDocumentId;
+  version: string;
+  title: string;
+  effectiveAt: string;
+  body: string;
+  isPublished: boolean;
+  /** 시행 중이거나 지난 공개 버전이라 고칠 수 없으면 true입니다. */
+  locked: boolean;
+  updatedAt: string;
+}
+
+/** 관리자 감사 로그 한 건. 관리자의 변경·개인정보 조회·로그인을 남깁니다. */
+export interface AdminAuditLog {
+  id: string;
+  actorMemberId: string | null;
+  createdAt: string;
+  ipAddress: string;
+  action: string;
+  targetType: string;
+  targetId: string | null;
+  summary: string;
+  details: string;
+  responseStatus: number;
+}
+
+/** 결제 승인 결과. 202(결제 결과 확인 중)면 주문 상세를 다시 조회해야 합니다. */
+export type PaymentConfirmResult =
+  { state: 'confirmed'; order: Order } | { state: 'pending'; orderNo: string };
+
 export interface AdminShippingPolicy {
   shippingFee: number;
   freeShippingThreshold: number | null;
@@ -1215,11 +1256,8 @@ export interface AdminCoupon {
   benefitValue: number;
   maxDiscountAmount: number | null;
   minimumOrderAmount: number;
-  target: 'all' | 'business' | 'personal';
   issueMethod: 'automatic' | 'download' | 'code';
-  productScope: 'all' | 'category' | 'products';
   issueLimit: number | null;
-  allowStacking: boolean;
   validityMode: 'period' | 'issueDays';
   validityDays: number | null;
   startsAt: string;

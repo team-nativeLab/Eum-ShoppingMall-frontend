@@ -905,8 +905,6 @@ export function createMockApi(
     const today = couponToday();
     return (
       coupon.status === 'active' &&
-      coupon.target === 'all' &&
-      coupon.productScope === 'all' &&
       (coupon.validityMode === 'issueDays' || (coupon.startsAt <= today && coupon.endsAt >= today))
     );
   };
@@ -1895,6 +1893,11 @@ export function createMockApi(
         );
         return toBuyerBrand(brandRecord, products);
       },
+      // 목 데이터에는 대표 브랜드 설정이 없으므로 null(설정 없음)을 돌려줍니다. 실제 값은 real 모드 서버가 정합니다.
+      featured: async (options) => {
+        await wait(config.mockLatencyMs, options?.signal);
+        return null;
+      },
       adminList: (options) =>
         respondList(
           brands.map((brand) => ({
@@ -2367,6 +2370,35 @@ export function createMockApi(
         );
       },
       adminList: (options) => respondList(legalDocuments, options),
+      listVersions: async (documentId, options) => {
+        const today = new Date().toISOString().slice(0, 10);
+        const versions = legalDocuments
+          .filter((document) => document.id === documentId && document.isPublished)
+          .map((document) => ({
+            version: document.version,
+            title: document.title,
+            effectiveAt: document.effectiveAt,
+            isCurrent: document.effectiveAt.slice(0, 10) <= today,
+          }));
+        return respondList(versions, options);
+      },
+      adminListVersions: (documentId, options) =>
+        respondList(
+          legalDocuments
+            .filter((document) => document.id === documentId)
+            .map((document) => ({
+              id: `${document.id}-${document.version}`,
+              documentId,
+              version: document.version,
+              title: document.title,
+              effectiveAt: document.effectiveAt,
+              body: document.body,
+              isPublished: document.isPublished,
+              locked: document.locked ?? false,
+              updatedAt: document.effectiveAt,
+            })),
+          options,
+        ),
       async saveAdmin(input: AdminLegalDocument, options) {
         await prepareMutation(options, '약관·정책 문서');
         if (
@@ -2411,7 +2443,7 @@ export function createMockApi(
         await prepareMutation(options, '주문');
         const order = orders.find((item) => item.id === orderId);
         if (!order) throw new ApiError('NOT_FOUND', '주문을 찾을 수 없습니다.');
-        const nextCarrier = update.trackingCarrier?.trim() ?? order.trackingCarrier;
+        const nextCarrier = update.courier?.trim() ?? order.trackingCarrier;
         const nextTracking = update.trackingNumber?.trim() ?? order.trackingNumber;
         const nextStatus = update.status ?? order.status;
         if (nextStatus === 'shipping' && (!nextCarrier || !nextTracking)) {
@@ -2425,7 +2457,7 @@ export function createMockApi(
           });
           order.status = update.status;
         }
-        if (update.trackingCarrier !== undefined) order.trackingCarrier = nextCarrier;
+        if (update.courier !== undefined) order.trackingCarrier = nextCarrier;
         if (update.trackingNumber !== undefined) order.trackingNumber = nextTracking;
         if (update.adminMemo !== undefined) order.adminMemo = update.adminMemo.trim();
         return structuredClone(order);
@@ -2557,8 +2589,6 @@ export function createMockApi(
             !ownedCoupon.isUsed &&
             couponDefinition &&
             couponDefinition.status === 'active' &&
-            couponDefinition.target === 'all' &&
-            couponDefinition.productScope === 'all' &&
             couponDefinition.startsAt <= today &&
             couponDefinition.endsAt >= today &&
             productTotal >= couponDefinition.minimumOrderAmount,
@@ -3180,18 +3210,12 @@ export function createMockApi(
           coupon = {
             ...existingCoupon,
             ...input,
-            target: 'all',
-            productScope: 'all',
-            allowStacking: false,
             id: input.id,
           };
           adminCoupons[index] = coupon;
         } else {
           coupon = {
             ...input,
-            target: 'all',
-            productScope: 'all',
-            allowStacking: false,
             id: `coupon-admin-${adminCouponSequence++}`,
             issuedCount: 0,
             usedCount: 0,
@@ -3579,6 +3603,33 @@ export function createMockApi(
           'NOT_IMPLEMENTED',
           '관리자 OTP 초기화는 실제 서버에서만 실행할 수 있습니다.',
         );
+      },
+      updateRole: async () => {
+        throw new ApiError('NOT_IMPLEMENTED', '관리자 계약 API는 real 모드에서만 사용합니다.');
+      },
+    },
+    adminAuditLogs: {
+      listPage: async () => {
+        throw new ApiError('NOT_IMPLEMENTED', '관리자 계약 API는 real 모드에서만 사용합니다.');
+      },
+    },
+    payments: {
+      // 목 주문의 결제 대기 주문만 승인합니다. 금액은 목 주문 총액과 같아야 합니다.
+      async confirm(input, options) {
+        await prepareMutation(options, '결제');
+        const order = orders.find((item) => item.orderNumber === input.orderId);
+        if (!order) throw new ApiError('NOT_FOUND', '주문을 찾을 수 없습니다.');
+        if (input.amount !== order.paymentTotal)
+          throw new ApiError('VALIDATION', '결제 금액이 주문 금액과 다릅니다.');
+        if (order.status === 'paymentPending') {
+          order.status = 'paid';
+          order.statusHistory.push({
+            status: 'paid',
+            occurredAt: new Date().toISOString(),
+            note: '결제 승인',
+          });
+        }
+        return { state: 'confirmed', order: structuredClone(order) };
       },
     },
     members: {

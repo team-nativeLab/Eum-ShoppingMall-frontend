@@ -1,7 +1,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type FormEvent } from 'react';
 import { Button } from '@eum/ui/components/Button';
-import { AdminError, AdminLoading, AdminNotice, AdminPageHeader } from '@/components/AdminUI';
+import {
+  AdminEmpty,
+  AdminError,
+  AdminLoading,
+  AdminNotice,
+  AdminPageHeader,
+  adminPanelClassName,
+  formatAdminDate,
+} from '@/components/AdminUI';
+import { cx } from '@eum/ui/lib/cx';
 import { getShopApi } from '@/lib/shop-api';
 import { getAdminMutationErrorMessage } from '@/lib/admin-api-message';
 import { AdminCompanyIntroEditor } from './AdminCompanyIntroEditor';
@@ -36,6 +45,14 @@ const EMPTY_COMPANY: CompanyInfo = {
   customerCenterHours: '',
 };
 
+/** 공개 여부 배지의 클래스입니다. 문서 상단과 버전 표가 같은 시각을 씁니다. */
+function getPublishBadgeClassName(isPublished: boolean): string {
+  return cx(
+    'rounded-6 px-8 py-4 text-caption',
+    isPublished ? 'bg-success-tint text-success' : 'bg-surface text-text-3',
+  );
+}
+
 /** 회사 정보와 Web 공개 문서를 관리합니다. */
 export function AdminCompanyPoliciesPage() {
   const queryClient = useQueryClient();
@@ -55,6 +72,12 @@ export function AdminCompanyPoliciesPage() {
   const legalQuery = useQuery({
     queryKey: ['admin', 'legal-documents'],
     queryFn: async ({ signal }) => (await getShopApi()).legalDocuments.adminList({ signal }),
+  });
+  // 선택한 문서 종류별로 캐시하며, 이 목록은 읽기 전용입니다.
+  const versionsQuery = useQuery({
+    queryKey: ['admin', 'legal-document-versions', documentId],
+    queryFn: async ({ signal }) =>
+      (await getShopApi()).legalDocuments.adminListVersions(documentId, { signal }),
   });
 
   const companyValue = company ?? companyQuery.data ?? EMPTY_COMPANY;
@@ -118,6 +141,7 @@ export function AdminCompanyPoliciesPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin', 'legal-documents'] }),
         queryClient.invalidateQueries({ queryKey: ['legal-document', documentId] }),
+        queryClient.invalidateQueries({ queryKey: ['admin', 'legal-document-versions'] }),
       ]);
       setMessage('정책 문서를 서버 API에 저장했습니다.');
     } catch (error) {
@@ -212,9 +236,7 @@ export function AdminCompanyPoliciesPage() {
               <h2 className="text-h3">{option?.title}</h2>
               <p className="mt-4 text-caption text-text-3">{option?.route}</p>
             </div>
-            <span
-              className={`rounded-6 px-8 py-4 text-caption ${legal.isPublished ? 'bg-success-tint text-success' : 'bg-surface text-text-3'}`}
-            >
+            <span className={getPublishBadgeClassName(legal.isPublished)}>
               {legal.isPublished ? '공개 중' : '비공개'}
             </span>
           </div>
@@ -284,6 +306,73 @@ export function AdminCompanyPoliciesPage() {
             정책 문서 저장
           </Button>
         </form>
+        <section aria-labelledby="legal-version-history-title" className="xl:col-span-2">
+          <h2 id="legal-version-history-title" className="text-h3">
+            {`${option?.title ?? ''} 버전 이력`}
+          </h2>
+          <p className="mt-4 text-caption text-text-3">
+            버전 이력은 읽기 전용입니다. 여기서 버전을 만들거나 고치지 않습니다.
+          </p>
+          <div className="mt-12">
+            {/* AdminLoading·AdminError는 자체 테두리를 가지므로 한 겹만 남기려고 래퍼로 감싸지 않습니다. 목록과 빈 상태만 테두리 래퍼를 씁니다. */}
+            {versionsQuery.isPending ? (
+              <AdminLoading label="버전 이력을 불러오고 있습니다." />
+            ) : versionsQuery.isError ? (
+              <AdminError
+                title="버전 이력을 불러오지 못했습니다"
+                onRetry={() => void versionsQuery.refetch()}
+              />
+            ) : versionsQuery.data.length ? (
+              <div className={cx(adminPanelClassName, 'overflow-x-auto')}>
+                <table
+                  aria-label={`${option?.title ?? ''} 버전 목록`}
+                  className="w-full text-left text-body-s"
+                >
+                  <thead>
+                    <tr className="border-b border-line text-text-3">
+                      <th scope="col" className="p-12">
+                        버전
+                      </th>
+                      <th scope="col" className="p-12">
+                        제목
+                      </th>
+                      <th scope="col" className="p-12">
+                        시행일
+                      </th>
+                      <th scope="col" className="p-12">
+                        공개 여부
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {versionsQuery.data.map((version) => (
+                      <tr key={version.id} className="border-b border-line">
+                        <td className="p-12">{version.version}</td>
+                        <td className="p-12">{version.title}</td>
+                        <td className="p-12">{formatAdminDate(version.effectiveAt)}</td>
+                        <td className="p-12">
+                          <span className={getPublishBadgeClassName(version.isPublished)}>
+                            {version.isPublished ? '공개' : '비공개'}
+                          </span>
+                          {version.locked ? (
+                            <small className="block pt-4 text-caption text-text-3">수정 잠김</small>
+                          ) : null}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className={adminPanelClassName}>
+                <AdminEmpty
+                  title="등록된 버전이 없습니다"
+                  description="이 문서 종류의 버전이 생성되면 여기에 표시됩니다."
+                />
+              </div>
+            )}
+          </div>
+        </section>
       </div>
     </section>
   );

@@ -13,8 +13,16 @@ export interface ApiRequestOptions {
   allowVoidEnvelope?: boolean;
 }
 
+/** 상태 코드(예: 결제 승인 202)를 구분해야 하는 호출이 받는 결과입니다. */
+export interface ApiResultWithStatus {
+  status: number;
+  data: unknown;
+}
+
 export interface ApiClient {
   request(path: string, options?: ApiRequestOptions): Promise<unknown>;
+  /** request와 같은 검증을 하되 HTTP 상태를 함께 돌려줍니다. 자동 재시도는 하지 않습니다. */
+  requestWithStatus(path: string, options?: ApiRequestOptions): Promise<ApiResultWithStatus>;
 }
 
 type ErrorEnvelope = {
@@ -103,44 +111,68 @@ async function readResponseBody(response: Response): Promise<unknown> {
   }
 }
 
+async function executeRequest(
+  baseUrl: string,
+  fetcher: typeof fetch,
+  path: string,
+  options: ApiRequestOptions,
+): Promise<ApiResultWithStatus> {
+  const url = buildApiUrl(baseUrl, path);
+  const headers = new Headers(options.headers);
+  let body = options.body;
+  if (options.json !== undefined) {
+    if (options.body !== undefined)
+      throw new ApiError('INVALID_RESPONSE', 'json과 body를 함께 지정할 수 없습니다.');
+    body = JSON.stringify(options.json);
+    if (!headers.has('content-type')) headers.set('Content-Type', 'application/json');
+  }
+  if (!headers.has('accept')) headers.set('Accept', 'application/json');
+  let response: Response;
+  try {
+    response = await fetcher(url, {
+      method: options.method ?? (body === undefined ? 'GET' : 'POST'),
+      headers,
+      body,
+      signal: options.signal,
+      credentials: options.credentials ?? 'omit',
+      redirect: 'error',
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    throw new ApiError('NETWORK', '서버에 연결할 수 없습니다.');
+  }
+  const data = await readResponseBody(response);
+  if (!response.ok || (isRecord(data) && data.success === false))
+    throw toApiError(response.status, data);
+  if (isRecord(data) && data.success === true && 'data' in data)
+    return { status: response.status, data: data.data };
+  if (options.allowVoidEnvelope && isRecord(data) && data.success === true)
+    return { status: response.status, data: undefined };
+  if (options.requireEnvelope) {
+    throw new ApiError('INVALID_RESPONSE', '서버 응답 envelope 형식이 올바르지 않습니다.', {
+      status: response.status,
+    });
+  }
+  return { status: response.status, data };
+}
+
+/** 호출자가 넘긴 헤더(객체·배열·Headers)를 보존하고 Authorization만 덮어씁니다. */
+export function withAuthorizationHeader(
+  headers: HeadersInit | undefined,
+  authorization: string,
+): Headers {
+  const merged = new Headers(headers);
+  merged.set('Authorization', authorization);
+  return merged;
+}
+
 export function createApiClient(baseUrl: string, fetcher: typeof fetch = fetch): ApiClient {
   return {
     async request(path, options = {}) {
-      const url = buildApiUrl(baseUrl, path);
-      const headers = new Headers(options.headers);
-      let body = options.body;
-      if (options.json !== undefined) {
-        if (options.body !== undefined)
-          throw new ApiError('INVALID_RESPONSE', 'json과 body를 함께 지정할 수 없습니다.');
-        body = JSON.stringify(options.json);
-        if (!headers.has('content-type')) headers.set('Content-Type', 'application/json');
-      }
-      if (!headers.has('accept')) headers.set('Accept', 'application/json');
-      let response: Response;
-      try {
-        response = await fetcher(url, {
-          method: options.method ?? (body === undefined ? 'GET' : 'POST'),
-          headers,
-          body,
-          signal: options.signal,
-          credentials: options.credentials ?? 'omit',
-          redirect: 'error',
-        });
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') throw error;
-        throw new ApiError('NETWORK', '서버에 연결할 수 없습니다.');
-      }
-      const data = await readResponseBody(response);
-      if (!response.ok || (isRecord(data) && data.success === false))
-        throw toApiError(response.status, data);
-      if (isRecord(data) && data.success === true && 'data' in data) return data.data;
-      if (options.allowVoidEnvelope && isRecord(data) && data.success === true) return undefined;
-      if (options.requireEnvelope) {
-        throw new ApiError('INVALID_RESPONSE', '서버 응답 envelope 형식이 올바르지 않습니다.', {
-          status: response.status,
-        });
-      }
-      return data;
+      return (await executeRequest(baseUrl, fetcher, path, options)).data;
+    },
+    requestWithStatus(path, options = {}) {
+      return executeRequest(baseUrl, fetcher, path, options);
     },
   };
 }

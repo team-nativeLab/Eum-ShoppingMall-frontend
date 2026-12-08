@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError, isRetryableError } from './errors';
-import { createApiClient } from './http-client';
+import { createApiClient, withAuthorizationHeader } from './http-client';
 
 const origin = 'https://eum.https.gsmsv.site';
 
@@ -117,5 +117,120 @@ describe('createApiClient', () => {
     });
     const requestInit = fetcher.mock.calls[0]?.[1];
     expect(new Headers(requestInit?.headers).has('content-type')).toBe(false);
+  });
+});
+
+describe('createApiClient requestWithStatus', () => {
+  it('202 성공 응답을 상태 코드와 data와 함께 돌려주고 요청을 한 번만 보냅니다', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({ success: true, code: 'PAYMENT_PENDING_CONFIRMATION', data: null }),
+        {
+          status: 202,
+        },
+      ),
+    );
+    const result = await createApiClient(origin, fetchMock).requestWithStatus(
+      '/api/v1/payments/confirm',
+      {
+        method: 'POST',
+        json: { paymentKey: 'pk', orderId: 'EUM-1', amount: 1000 },
+        requireEnvelope: true,
+      },
+    );
+    expect(result).toEqual({ status: 202, data: null });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('200 성공 응답의 data를 돌려주고 request는 기존처럼 data만 반환합니다', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ success: true, data: { id: 1 } }), { status: 200 }),
+      );
+    const client = createApiClient(origin, fetchMock);
+    expect(await client.requestWithStatus('/api/v1/x', { requireEnvelope: true })).toEqual({
+      status: 200,
+      data: { id: 1 },
+    });
+    expect(await client.request('/api/v1/x', { requireEnvelope: true })).toEqual({ id: 1 });
+  });
+
+  it('오류 envelope(success:false)는 상태와 함께 ApiError로 던집니다', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          success: false,
+          code: 'PAYMENT_PENDING_CONFIRMATION',
+          message: '확인 중',
+        }),
+        {
+          status: 202,
+        },
+      ),
+    );
+    const error = await createApiClient(origin, fetchMock)
+      .requestWithStatus('/api/v1/payments/confirm', { method: 'POST', json: {} })
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({
+      code: 'HTTP',
+      status: 202,
+      serverCode: 'PAYMENT_PENDING_CONFIRMATION',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('500 응답은 자동 재시도하지 않습니다', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ success: false, code: 'INTERNAL', message: '서버 오류' }), {
+        status: 500,
+      }),
+    );
+    await expect(
+      createApiClient(origin, fetchMock).requestWithStatus('/api/v1/payments/confirm', {
+        method: 'POST',
+        json: {},
+      }),
+    ).rejects.toMatchObject({ code: 'HTTP', status: 500, serverCode: 'INTERNAL' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('allowVoidEnvelope는 data 없는 성공 envelope에서 data undefined를 돌려줍니다', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ success: true, data: null }), { status: 200 }),
+      );
+    expect(
+      await createApiClient(origin, fetchMock).requestWithStatus('/api/v1/admin/users/1/mfa', {
+        method: 'DELETE',
+        allowVoidEnvelope: true,
+        requireEnvelope: true,
+      }),
+    ).toEqual({ status: 200, data: null });
+  });
+});
+
+describe('withAuthorizationHeader', () => {
+  it('객체·배열·Headers로 넘긴 호출자 헤더를 모두 보존하고 Authorization만 덮어씁니다', () => {
+    const fromRecord = withAuthorizationHeader(
+      { 'X-Trace': 'abc', Authorization: 'old' },
+      'Bearer new',
+    );
+    expect(fromRecord.get('x-trace')).toBe('abc');
+    expect(fromRecord.get('authorization')).toBe('Bearer new');
+
+    const fromPairs = withAuthorizationHeader([['Idempotency-Key', 'k-1']], 'Bearer new');
+    expect(fromPairs.get('idempotency-key')).toBe('k-1');
+    expect(fromPairs.get('authorization')).toBe('Bearer new');
+
+    const fromHeaders = withAuthorizationHeader(new Headers({ 'X-Locale': 'ko-KR' }), 'Bearer new');
+    expect(fromHeaders.get('x-locale')).toBe('ko-KR');
+    expect(fromHeaders.get('authorization')).toBe('Bearer new');
+  });
+
+  it('호출자 헤더가 없으면 Authorization만 담습니다', () => {
+    expect(withAuthorizationHeader(undefined, 'Bearer t').get('authorization')).toBe('Bearer t');
   });
 });

@@ -40,11 +40,18 @@ test('데스크톱 GNB·모바일 전체 메뉴의 브랜드 링크에서 브랜
     ).toHaveAttribute('aria-current', 'page');
   }
 
-  // 목록은 브랜드 카드만 보여 줍니다. 「제품 보기」나 상품 섹션은 없습니다.
+  // 목록은 브랜드 카드만 보여 줍니다. 카드를 누르기 전에는 상품 목록이 없습니다.
   await expect(page.getByRole('link', { name: '제품 보기' })).toHaveCount(0);
-  await page.getByRole('link', { name: /^워크핏, 제품 \d+개$/ }).click();
+  const workfitCard = page.getByRole('button', { name: /^워크핏, 제품 \d+개$/ });
+  await workfitCard.click();
 
-  // 카드를 누르면 그 브랜드 페이지로 이동합니다.
+  // 카드를 누르면 같은 페이지 아래에 그 브랜드 상품이 펼쳐지고, 주소는 바뀌지 않습니다.
+  await expect(workfitCard).toHaveAttribute('aria-expanded', 'true');
+  await expect(page).toHaveURL(/\/brands$/);
+  await expect(page.locator(PRODUCT_CARD_LINK).first()).toBeVisible();
+
+  // 펼친 영역의 「전체 보기」로 브랜드 페이지에 갑니다.
+  await page.getByRole('link', { name: '전체 보기', exact: true }).click();
   await expect(page).toHaveURL(/\/brands\/brd-workfit$/);
   await expect(page.getByRole('heading', { level: 1, name: '워크핏', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: '제품 보기' })).toHaveCount(0);
@@ -54,14 +61,14 @@ test('데스크톱 GNB·모바일 전체 메뉴의 브랜드 링크에서 브랜
   // 「브랜드 목록」으로 돌아가면 목록이 다시 보입니다.
   await page.getByRole('link', { name: '브랜드 목록', exact: true }).click();
   await expect(page).toHaveURL(/\/brands$/);
-  await expect(page.getByRole('link', { name: /^워크핏, 제품 \d+개$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^워크핏, 제품 \d+개$/ })).toBeVisible();
 });
 
-test('키보드로 브랜드 카드에 포커스를 옮겨 Enter를 누르면 브랜드 페이지로 이동합니다', async ({
+test('키보드로 브랜드 카드에 포커스를 옮겨 Enter를 누르면 상품이 펼쳐지고 주소는 그대로입니다', async ({
   page,
 }) => {
   await page.goto('/brands');
-  const workfitCard = page.getByRole('link', { name: /^워크핏, 제품 \d+개$/ });
+  const workfitCard = page.getByRole('button', { name: /^워크핏, 제품 \d+개$/ });
   await expect(workfitCard).toBeVisible();
 
   // 탭 순서에는 앞 카드들이 끼어 있으므로, 워크핏 카드에 닿을 때까지 Tab을 누릅니다.
@@ -72,8 +79,9 @@ test('키보드로 브랜드 카드에 포커스를 옮겨 Enter를 누르면 �
   await expect(workfitCard).toBeFocused();
 
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/brands\/brd-workfit$/);
-  await expect(page.getByRole('heading', { level: 1, name: '워크핏', exact: true })).toBeVisible();
+  await expect(workfitCard).toHaveAttribute('aria-expanded', 'true');
+  await expect(page).toHaveURL(/\/brands$/);
+  await expect(page.locator(PRODUCT_CARD_LINK).first()).toBeVisible();
 });
 
 test('예전 상품 목록 주소(/brands/[brandId]/products)는 브랜드 페이지로 영구 이동합니다', async ({
@@ -191,13 +199,12 @@ test('브랜드 목록 화면은 가로로 넘치지 않습니다', async ({ pag
   expect(hasHorizontalOverflow, '/brands 가로 넘침').toBe(false);
 });
 
-test('타일에는 상품 목록으로 가는 화살표 링크가 없고, 타일 전체가 브랜드 페이지 링크입니다', async ({
-  page,
-}) => {
+test('카드는 펼침 버튼이고, 접힌 상태에는 상품 목록 링크가 없습니다', async ({ page }) => {
   await page.goto('/brands');
-  const workfitTile = page.getByRole('link', { name: /^워크핏, 제품 \d+개$/ });
-  await expect(workfitTile).toHaveAttribute('href', '/brands/brd-workfit');
+  const workfitTile = page.getByRole('button', { name: /^워크핏, 제품 \d+개$/ });
+  await expect(workfitTile).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('link', { name: /워크핏 제품 보기$/ })).toHaveCount(0);
+  await expect(page.locator(PRODUCT_CARD_LINK)).toHaveCount(0);
   await expect(page.locator('a[href^="/brands/"][href$="/products"]')).toHaveCount(0);
 });
 
@@ -205,7 +212,7 @@ test('목록 타일의 로고 줄은 60px 안에 있고, 로고는 이름 줄과
   page,
 }) => {
   await page.goto('/brands');
-  const tile = page.getByRole('link', { name: /^워크핏, 제품 \d+개$/ });
+  const tile = page.getByRole('button', { name: /^워크핏, 제품 \d+개$/ });
   await expect(tile).toBeVisible();
   const logo = tile.getByRole('img', { name: '워크핏 로고' });
   const name = tile.getByText('워크핏', { exact: true });
@@ -228,8 +235,10 @@ test('목록 타일의 로고 줄은 60px 안에 있고, 로고는 이름 줄과
 
 test('한 줄 이름 타일과 여러 줄 이름 타일은 이름 시작 위치가 같습니다', async ({ page }) => {
   await page.goto('/brands');
-  const shortTile = page.getByRole('link', { name: /^워크핏, 제품 \d+개$/ });
-  const longTile = page.getByRole('link', { name: /^ALONGUNBROKENBRANDNAMEFORTEST, 제품 \d+개$/ });
+  const shortTile = page.getByRole('button', { name: /^워크핏, 제품 \d+개$/ });
+  const longTile = page.getByRole('button', {
+    name: /^ALONGUNBROKENBRANDNAMEFORTEST, 제품 \d+개$/,
+  });
   await expect(shortTile).toBeVisible();
   await expect(longTile).toBeVisible();
   const shortName = shortTile.getByText('워크핏', { exact: true });

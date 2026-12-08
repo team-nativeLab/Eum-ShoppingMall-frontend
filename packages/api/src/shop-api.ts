@@ -46,7 +46,11 @@ import type {
   AdminProductReview,
   AdminProductQuestion,
   AdminLegalDocument,
+  AdminLegalDocumentVersion,
+  AdminAuditLog,
   LegalDocumentId,
+  LegalDocumentVersion,
+  PaymentConfirmResult,
   AdminPoint,
   AdminShopSettings,
   AdminShippingPolicy,
@@ -281,9 +285,34 @@ export type AdminBrandInput = Omit<AdminBrand, 'id' | 'productCount'> & {
   id?: string;
 };
 export type AdminShopEventInput = Omit<AdminShopEvent, 'id'> & { id?: string };
+/** 택배사는 서버 필드명 courier로 보냅니다(목 도메인의 표시용 trackingCarrier와 구분). status는 목 도메인 상태를 유지합니다. */
 export type AdminOrderUpdate = Partial<
-  Pick<AdminOrder, 'status' | 'trackingCarrier' | 'trackingNumber' | 'adminMemo'>
->;
+  Pick<AdminOrder, 'status' | 'trackingNumber' | 'adminMemo'>
+> & {
+  courier?: string;
+};
+/** 서버가 받는 회원 권한 값(USER·ADMIN). SUPER_ADMIN은 변경 대상이 아닙니다. */
+export type AdminAssignableRole = 'USER' | 'ADMIN';
+export interface AdminOrderCancelInput {
+  reason: string;
+  refundAccount?: RefundAccountInput;
+}
+export interface PaymentConfirmInput {
+  paymentKey: string;
+  orderId: string;
+  /** 서버에 저장된 주문 금액과 비교하는 검증용 값입니다. 클라이언트가 계산해 보내지 않습니다. */
+  amount: number;
+}
+export interface AdminAuditLogListParams {
+  actorMemberId?: string;
+  targetType?: string;
+  kind?: 'READ' | 'CHANGE' | 'LOGIN';
+  fromDate?: string;
+  toDate?: string;
+  page?: number;
+  size?: number;
+  sort?: string[];
+}
 export interface AdminOrderMemoUpdate {
   adminMemo: string;
 }
@@ -294,14 +323,8 @@ export type AdminClaimUpdate = Partial<Pick<AdminClaim, 'adminMemo'>> & {
   exchangeCourier?: string;
   exchangeTrackingNumber?: string;
 };
-export type AdminCouponInput = Omit<
-  AdminCoupon,
-  'id' | 'issuedCount' | 'usedCount' | 'target' | 'productScope' | 'allowStacking'
-> & {
+export type AdminCouponInput = Omit<AdminCoupon, 'id' | 'issuedCount' | 'usedCount'> & {
   id?: string;
-  target?: AdminCoupon['target'];
-  productScope?: AdminCoupon['productScope'];
-  allowStacking?: AdminCoupon['allowStacking'];
 };
 export type AdminNoticeInput = Omit<AdminNotice, 'id'> & { id?: string };
 export type AdminPopupInput = Omit<AdminPopup, 'id'> & { id?: string };
@@ -509,6 +532,8 @@ export interface ShopApi {
     /** W-32 디렉터리용 전체 노출 브랜드 목록 */
     list(options?: RequestOptions): Promise<BrandSummary[]>;
     getById(brandId: string, options?: RequestOptions): Promise<Brand>;
+    /** 대표 브랜드. 설정이 없으면 null입니다. 로그인 토큰이 있으면 회원으로 처리됩니다. */
+    featured(options?: RequestOptions): Promise<Brand | null>;
     adminList(options?: RequestOptions): Promise<AdminBrand[]>;
     saveAdmin(input: AdminBrandInput, options?: RequestOptions): Promise<AdminBrand>;
     deleteAdmin(brandId: string, options?: RequestOptions): Promise<void>;
@@ -584,6 +609,16 @@ export interface ShopApi {
       documentId: LegalDocumentId,
       options?: RequestOptions,
     ): Promise<AdminLegalDocument>;
+    /** 공개 버전 목록(시행 예정 포함, 본문 제외). */
+    listVersions(
+      documentId: LegalDocumentId,
+      options?: RequestOptions,
+    ): Promise<LegalDocumentVersion[]>;
+    /** 관리자용 버전 목록(공개하지 않은 버전 포함). */
+    adminListVersions(
+      documentId: LegalDocumentId,
+      options?: RequestOptions,
+    ): Promise<AdminLegalDocumentVersion[]>;
     adminList(options?: RequestOptions): Promise<AdminLegalDocument[]>;
     saveAdmin(input: AdminLegalDocument, options?: RequestOptions): Promise<AdminLegalDocument>;
   };
@@ -637,7 +672,11 @@ export interface ShopApi {
       update: AdminOrderUpdate,
       options?: RequestOptions,
     ): Promise<AdminOrderDetailDto>;
-    cancel(orderId: string, reason: string, options?: RequestOptions): Promise<AdminOrderDetailDto>;
+    cancel(
+      orderId: string,
+      input: AdminOrderCancelInput,
+      options?: RequestOptions,
+    ): Promise<AdminOrderDetailDto>;
   };
   claims: {
     adminList(options?: RequestOptions): Promise<AdminClaim[]>;
@@ -817,5 +856,21 @@ export interface ShopApi {
       options?: RequestOptions,
     ): Promise<AdminMemberDetailDto>;
     resetMfa(userId: string, options?: RequestOptions): Promise<void>;
+    /** 회원 권한 변경. role은 USER·ADMIN만 받습니다. */
+    updateRole(
+      memberId: string,
+      role: AdminAssignableRole,
+      options?: RequestOptions,
+    ): Promise<AdminMemberDetailDto>;
+  };
+  adminAuditLogs: {
+    listPage(
+      params?: AdminAuditLogListParams,
+      options?: RequestOptions,
+    ): Promise<AdminApiPage<AdminAuditLog>>;
+  };
+  payments: {
+    /** 결제창 성공 후 결제를 승인합니다. 자동 재시도는 하지 않습니다. */
+    confirm(input: PaymentConfirmInput, options?: RequestOptions): Promise<PaymentConfirmResult>;
   };
 }
