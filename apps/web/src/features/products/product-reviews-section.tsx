@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { useId, useRef, useState } from 'react';
 import { getScrollBehavior, usePrefersReducedMotion } from '@/lib/use-media-query';
 import { ProductRatingStars } from './product-rating-stars';
+import { ProductReviewOwnerControls } from './product-review-owner-controls';
 import { useProductReviewsQuery } from './use-product-reviews-query';
 
 /** 리뷰 한 페이지 수 */
@@ -29,7 +30,7 @@ function formatReviewDate(value: string) {
   return Number.isNaN(parsedDate.getTime()) ? '날짜 미제공' : REVIEW_DATE_FORMAT.format(parsedDate);
 }
 
-function ProductReviewCard({ review }: { review: ProductReview }) {
+function ProductReviewCard({ productId, review }: { productId: string; review: ProductReview }) {
   const reportDescriptionId = useId();
   const formattedDate = formatReviewDate(review.createdAt);
 
@@ -63,6 +64,9 @@ function ProductReviewCard({ review }: { review: ProductReview }) {
         ) : null}
         {review.optionLabel ? (
           <p className="text-caption text-text-3">옵션 · {review.optionLabel}</p>
+        ) : null}
+        {review.isMine === true ? (
+          <ProductReviewOwnerControls productId={productId} review={review} />
         ) : null}
         <div className="flex flex-wrap items-center justify-between gap-8 border-t border-line pt-12">
           <p id={reportDescriptionId} className="text-caption text-text-3">
@@ -188,7 +192,7 @@ export function ProductReviewsSection({
             )}
           >
             {reviewsQuery.data.items.map((review) => (
-              <ProductReviewCard key={review.id} review={review} />
+              <ProductReviewCard key={review.id} productId={productId} review={review} />
             ))}
           </ul>
           <Pagination

@@ -13,6 +13,7 @@ import { useProductQuery } from './use-product-query';
 import { useProductReviewsQuery } from './use-product-reviews-query';
 import { useProductReviewSummaryQuery } from './use-product-review-summary-query';
 import { ProductRatingStars } from './product-rating-stars';
+import { ProductReviewOwnerControls } from './product-review-owner-controls';
 import { useMemberSession } from '@/features/auth/member-session';
 import { getShopApi } from '@/lib/shop-api';
 import { queryKeys } from '@eum/api/query-keys';
@@ -390,6 +391,11 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
                   <div className="mt-12 rounded-8 bg-surface p-12 text-body-s">
                     <p className="font-medium">판매자 답변</p>
                     <p className="mt-4 whitespace-pre-line">{review.adminReply}</p>
+                  </div>
+                ) : null}
+                {review.isMine === true ? (
+                  <div className="mt-12">
+                    <ProductReviewOwnerControls productId={productId} review={review} />
                   </div>
                 ) : null}
               </div>

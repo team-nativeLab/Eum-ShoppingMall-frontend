@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { formatAdminDateInput, isInvalidAdminDateInput, parseAdminDateInput } from './AdminUI';
+import {
+  formatAdminDate,
+  formatAdminDateInput,
+  isInvalidAdminDateInput,
+  parseAdminDateInput,
+} from './AdminUI';
+
+describe('관리자 날짜 표시', () => {
+  it('null 날짜는 "—"로 표시한다', () => {
+    expect(formatAdminDate(null)).toBe('—');
+  });
+
+  it('유효하지 않은 날짜 문자열은 기존처럼 "날짜 정보 없음"으로 표시한다', () => {
+    expect(formatAdminDate('not-a-date')).toBe('날짜 정보 없음');
+  });
+});
 
 describe('관리자 날짜 입력', () => {
   it('숫자 입력을 YYYY.MM.DD 표시 형식으로 변환한다', () => {

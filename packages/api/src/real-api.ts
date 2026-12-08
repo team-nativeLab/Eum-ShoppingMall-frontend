@@ -21,6 +21,7 @@ import type {
   InquirySubmitResult,
   AdminClaimListParams,
   AdminLedgerPageParams,
+  FixedContent,
 } from './shop-api';
 import type {
   AdminBannerCreateInput,
@@ -49,6 +50,8 @@ import type {
   AdminOrderSummaryDto,
   AdminOrderDetailDto,
   AdminMemberSummaryDto,
+  AdminMemberRole,
+  AdminMemberStatus,
   AdminMemberDetailDto,
   AdminProductDetailResponse,
   AdminProductSkuResponse,
@@ -387,6 +390,8 @@ function mapBuyerProductReview(input: unknown, productId: string): ProductReview
     optionLabel: asNullableString(review.optionLabel, '리뷰 옵션'),
     createdAt,
     ...(adminReply === null ? {} : { adminReply }),
+    // 본인 판별은 표시용입니다. 남의 리뷰 수정·삭제는 서버가 404로 거절합니다.
+    isMine: review.isMine === true,
   };
 }
 
@@ -411,6 +416,7 @@ function mapBuyerProductQuestion(input: unknown, productId: string): ProductQues
     status: status === 'WAITING' ? 'waiting' : 'answered',
     createdAt,
     answer: redacted ? null : asNullableString(question.answer, '상품 문의 답변'),
+    isMine,
   };
 }
 
@@ -474,10 +480,10 @@ function mapBuyerInquiry(input: unknown, memberId: string): Inquiry {
 }
 
 /**
- * 비회원 문의 접수 허용 여부. 개인정보 수집·이용 동의 문구가 확정되기 전까지 false입니다.
- * false인 동안 아래 비회원 검증 코드는 도달하지 않으며, 확정 후 이 값을 바꾸고 테스트를 함께 바꿉니다.
+ * 비회원 문의 접수 허용 여부(컴파일 상수). 2026-12-07 사용자 지시로 기존 동의 문구를 재사용해 true입니다.
+ * 끄려면 이 값을 false로 바꾸고 재배포해야 합니다. 원격 차단 스위치는 아직 없습니다.
  */
-const GUEST_INQUIRY_ENABLED = false;
+const GUEST_INQUIRY_ENABLED = true;
 
 /** 서버 계약(InquiryCreateRequest)을 전송 전에 확인하고 요청 본문을 만듭니다. memberId는 본문에 넣지 않습니다. 길이 기준은 errors.ts 주석을 따릅니다. */
 function toInquirySubmitRequest(input: InquirySubmitInput): JsonRecord {
@@ -504,8 +510,12 @@ function toInquirySubmitRequest(input: InquirySubmitInput): JsonRecord {
   if (input.memberId !== undefined) {
     return { inquiryType, title, content };
   }
+  // 서버 계약: 비회원은 답변 받을 이메일이 필수입니다. 전화 입력은 사용자 결정으로 제외했습니다.
   const contactEmail = (input.contactEmail ?? '').trim();
-  if (!contactEmail || contactEmail.length > 255 || !INQUIRY_EMAIL_PATTERN.test(contactEmail)) {
+  if (!contactEmail) {
+    throw new ApiError('VALIDATION', '답변 받을 이메일을 입력해 주세요.');
+  }
+  if (contactEmail.length > 255 || !INQUIRY_EMAIL_PATTERN.test(contactEmail)) {
     throw new ApiError('VALIDATION', '답변 받을 이메일을 확인해 주세요.');
   }
   if (input.privacyAgreed !== true) {
@@ -1188,26 +1198,29 @@ function mapAdminOrderSummary(input: unknown): AdminOrderSummaryDto {
   };
 }
 
+const ADMIN_MEMBER_ROLES: readonly AdminMemberRole[] = ['USER', 'ADMIN', 'SUPER_ADMIN'];
+const ADMIN_MEMBER_STATUSES: readonly AdminMemberStatus[] = ['ACTIVE', 'SUSPENDED', 'WITHDRAWN'];
+
+/**
+ * 관리자 회원 목록 항목을 필드별로 독립 파싱합니다. id만 필수이고, 나머지는 누락·형식 오류 시 null입니다.
+ * 한 필드의 오류 때문에 목록 전체가 실패하지 않도록 하며, 화면은 null을 '—'로 표시합니다.
+ */
 function mapAdminMemberSummary(input: unknown): AdminMemberSummaryDto {
   const row = asRecord(input, '관리자 회원');
-  const role = asString(row.role, '회원 권한');
-  const status = asString(row.status, '회원 상태');
-  if (
-    !['USER', 'ADMIN', 'SUPER_ADMIN'].includes(role) ||
-    !['ACTIVE', 'SUSPENDED', 'WITHDRAWN'].includes(status)
-  ) {
-    throw new ApiError(
-      'INVALID_RESPONSE',
-      '실제 API 응답(회원 상태/권한) 형식이 올바르지 않습니다.',
-    );
-  }
+  const optionalString = (value: unknown): string | null =>
+    typeof value === 'string' ? value : null;
+  const optionalEnum = <T extends string>(value: unknown, allowed: readonly T[]): T | null =>
+    typeof value === 'string' && (allowed as readonly string[]).includes(value)
+      ? (value as T)
+      : null;
+  const createdAt = optionalString(row.createdAt);
   return {
     id: asSafeId(row.id, '회원'),
-    email: asString(row.email, '이메일'),
-    name: asString(row.name, '이름'),
-    role: role as AdminMemberSummaryDto['role'],
-    status: status as AdminMemberSummaryDto['status'],
-    createdAt: asString(row.createdAt, '가입 시각'),
+    email: optionalString(row.email),
+    name: optionalString(row.name),
+    role: optionalEnum(row.role, ADMIN_MEMBER_ROLES),
+    status: optionalEnum(row.status, ADMIN_MEMBER_STATUSES),
+    createdAt: createdAt !== null && !Number.isNaN(Date.parse(createdAt)) ? createdAt : null,
   };
 }
 
@@ -3147,6 +3160,30 @@ function buildProductLimit(params?: ProductLimitParams): number {
     : 10;
 }
 
+/** 고정 콘텐츠 응답(ContentResponse)을 공개 모델로 바꿉니다. 수정 시각은 선택 항목입니다. */
+function mapFixedContent(input: unknown): FixedContent {
+  const row = asRecord(input, '고정 콘텐츠');
+  const updatedAt = row.updatedAt === undefined ? undefined : asString(row.updatedAt, '수정 시각');
+  if (updatedAt !== undefined && Number.isNaN(Date.parse(updatedAt)))
+    throw new ApiError('INVALID_RESPONSE', '콘텐츠 수정 시각 형식이 올바르지 않습니다.');
+  return {
+    code: asString(row.code, '콘텐츠 코드'),
+    title: asString(row.title, '콘텐츠 제목'),
+    body: asString(row.body, '콘텐츠 본문'),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+  };
+}
+
+/** 관리자 고정 콘텐츠 저장 범위. terms·privacy-policy는 legalDocuments가 관리하므로 여기서 다루지 않습니다. */
+const ADMIN_CONTENT_CODES: readonly string[] = ['company'];
+const ADMIN_CONTENT_BODY_MAX_LENGTH = 100_000;
+const ADMIN_CONTENT_TITLE_MAX_LENGTH = 200;
+
+function assertAdminContentCode(code: string): void {
+  if (!ADMIN_CONTENT_CODES.includes(code))
+    throw new ApiError('VALIDATION', '지원하지 않는 콘텐츠 코드입니다.');
+}
+
 function encodeProductId(productId: string): string {
   if (!/^(0|[1-9]\d*)$/.test(productId) || !Number.isSafeInteger(Number(productId))) {
     throw new ApiError('VALIDATION', '상품 ID는 안전한 숫자 형식이어야 합니다.');
@@ -3465,7 +3502,6 @@ export function createRealApi(
       markSent: notImplemented('purchaseOrders.markSent'),
     },
     products: {
-      list: notImplemented('products.list'),
       listCatalog: async (params, options): Promise<PagedResult<ProductListItem>> =>
         mapPagedProducts(
           await get(`/api/v1/products?${buildProductQuery(params)}`, options?.signal),
@@ -3537,7 +3573,6 @@ export function createRealApi(
           photoReviewCount: asNonNegativeSafeInteger(summary.photoReviewCount, '사진 리뷰 수'),
         };
       },
-      adminListReviews: notImplemented('products.adminListReviews'),
       adminListReviewsPage: async (params, options): Promise<PagedResult<AdminProductReview>> => {
         const query = buildAdminPageQuery(params);
         query.set('sort', params?.sort ?? 'id,DESC');
@@ -3649,7 +3684,55 @@ export function createRealApi(
           allowVoidEnvelope: true,
         });
       },
-      adminListQuestions: notImplemented('products.adminListQuestions'),
+      updateReview: async (productId, reviewId, input, options): Promise<void> => {
+        // 생략한 항목은 본문에 싣지 않습니다(서버는 보낸 항목만 바꿉니다).
+        if (input.rating === undefined && input.content === undefined)
+          throw new ApiError('VALIDATION', '수정할 별점 또는 리뷰 내용을 입력해 주세요.');
+        const body: { rating?: number; content?: string } = {};
+        if (input.rating !== undefined) {
+          if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5)
+            throw new ApiError('VALIDATION', '별점은 1~5 사이의 정수로 선택해 주세요.');
+          body.rating = input.rating;
+        }
+        if (input.content !== undefined) {
+          const content = input.content.trim();
+          if (!content || content.length > 2000)
+            throw new ApiError('VALIDATION', '리뷰 내용은 1~2,000자로 입력해 주세요.');
+          body.content = content;
+        }
+        await requestAuthenticated(
+          `/api/v1/products/${encodeAdminId(productId, '상품')}/reviews/${encodeAdminId(reviewId, '리뷰')}`,
+          {
+            method: 'PATCH',
+            json: body,
+            signal: options?.signal,
+            requireEnvelope: true,
+            allowVoidEnvelope: true,
+          },
+        );
+      },
+      deleteReview: async (productId, reviewId, options): Promise<void> => {
+        await requestAuthenticated(
+          `/api/v1/products/${encodeAdminId(productId, '상품')}/reviews/${encodeAdminId(reviewId, '리뷰')}`,
+          {
+            method: 'DELETE',
+            signal: options?.signal,
+            requireEnvelope: true,
+            allowVoidEnvelope: true,
+          },
+        );
+      },
+      deleteQuestion: async (productId, questionId, options): Promise<void> => {
+        await requestAuthenticated(
+          `/api/v1/products/${encodeAdminId(productId, '상품')}/questions/${encodeAdminId(questionId, '상품 문의')}`,
+          {
+            method: 'DELETE',
+            signal: options?.signal,
+            requireEnvelope: true,
+            allowVoidEnvelope: true,
+          },
+        );
+      },
       adminListQuestionsPage: async (
         params,
         options,
@@ -3708,7 +3791,6 @@ export function createRealApi(
           );
         return response.map(mapProductSummary);
       },
-      listRecommended: notImplemented('products.listRecommended'),
       listCatalogRecommended: async (params, options): Promise<ProductListItem[]> => {
         const query = new URLSearchParams({
           limit: String(buildProductLimit(params)),
@@ -3860,20 +3942,50 @@ export function createRealApi(
         const allowedCodes = new Set(['company', 'terms', 'privacy-policy']);
         if (!allowedCodes.has(code))
           throw new ApiError('VALIDATION', '지원하지 않는 콘텐츠 코드입니다.');
-        const row = asRecord(
+        return mapFixedContent(
           await get(`/api/v1/contents/${encodeURIComponent(code)}`, options?.signal, true),
-          '고정 콘텐츠',
         );
-        const updatedAt =
-          row.updatedAt === undefined ? undefined : asString(row.updatedAt, '수정 시각');
-        if (updatedAt !== undefined && Number.isNaN(Date.parse(updatedAt)))
-          throw new ApiError('INVALID_RESPONSE', '콘텐츠 수정 시각 형식이 올바르지 않습니다.');
-        return {
-          code: asString(row.code, '콘텐츠 코드'),
-          title: asString(row.title, '콘텐츠 제목'),
-          body: asString(row.body, '콘텐츠 본문'),
-          ...(updatedAt === undefined ? {} : { updatedAt }),
-        };
+      },
+    },
+    adminContents: {
+      list: async (options): Promise<FixedContent[]> => {
+        const response = await get('/api/v1/admin/contents', options?.signal, true);
+        if (!Array.isArray(response))
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '실제 API 응답(관리자 콘텐츠 목록) 형식이 올바르지 않습니다.',
+          );
+        return response
+          .map((entry) => mapFixedContent(entry))
+          .filter((content) => ADMIN_CONTENT_CODES.includes(content.code));
+      },
+      get: async (code, options): Promise<FixedContent> => {
+        assertAdminContentCode(code);
+        return mapFixedContent(
+          await get(`/api/v1/admin/contents/${encodeURIComponent(code)}`, options?.signal, true),
+        );
+      },
+      save: async (code, input, options): Promise<FixedContent> => {
+        assertAdminContentCode(code);
+        const title = input.title.trim();
+        if (title.length > ADMIN_CONTENT_TITLE_MAX_LENGTH)
+          throw new ApiError('VALIDATION', '제목은 200자 이하로 입력해 주세요.');
+        if (input.body.length > ADMIN_CONTENT_BODY_MAX_LENGTH)
+          throw new ApiError('VALIDATION', '본문은 100,000자 이하로 입력해 주세요.');
+        // 서버는 평문만 받습니다. HTML 태그 사전 거부는 입력 실수를 줄이는 보조 검사일 뿐입니다.
+        if (/<\/?[A-Za-z][^>]*>/.test(input.body))
+          throw new ApiError(
+            'VALIDATION',
+            '본문에는 HTML 태그를 넣을 수 없습니다. 평문으로 입력해 주세요.',
+          );
+        return mapFixedContent(
+          await client.request(`/api/v1/admin/contents/${encodeURIComponent(code)}`, {
+            method: 'PUT',
+            json: { title, body: input.body },
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        );
       },
     },
     brands: {
@@ -4392,6 +4504,15 @@ export function createRealApi(
           throw new ApiError(
             'NOT_IMPLEMENTED',
             '주문 상태·송장 변경은 전이 규칙 확인 전까지 사용할 수 없습니다.',
+          );
+        // 메모 외 키(예: 타입 밖의 courier)는 조용히 버리지 않고 거절합니다.
+        const unsupportedKey = Object.keys(update).find(
+          (key) => key !== 'adminMemo' && (update as JsonRecord)[key] !== undefined,
+        );
+        if (unsupportedKey !== undefined)
+          throw new ApiError(
+            'VALIDATION',
+            '이 화면에서 변경할 수 없는 주문 항목이 포함되어 있습니다.',
           );
         const body: JsonRecord = {};
         if (update.adminMemo !== undefined && update.adminMemo.length > 2000) {
@@ -4965,7 +5086,6 @@ export function createRealApi(
           publishedAt,
         };
       },
-      adminList: notImplemented('notices.adminList'),
       adminListPage: async (params, options): Promise<PagedResult<AdminNotice>> =>
         mapAdminPage(
           await get(`/api/v1/admin/notices?${buildAdminPageQuery(params)}`, options?.signal, true),
@@ -5335,12 +5455,12 @@ export function createRealApi(
           }),
         );
       },
-      resetMfa: async (id, options): Promise<void> => {
-        await client.request(`/api/v1/admin/users/${encodeAdminId(id, '회원')}/mfa`, {
-          method: 'DELETE',
-          signal: options?.signal,
-          requireEnvelope: true,
-        });
+      // OTP 초기화는 서버의 SUPER_ADMIN 인가·대상 제한·감사 기록·세션 처리가 확인될 때까지 비활성입니다(2026-12-06 보류).
+      resetMfa: async (): Promise<void> => {
+        throw new ApiError(
+          'NOT_IMPLEMENTED',
+          '관리자 OTP 초기화는 서버 권한·감사 기록 확인 전까지 사용할 수 없습니다.',
+        );
       },
     },
     members: {

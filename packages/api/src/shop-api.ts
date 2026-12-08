@@ -374,7 +374,6 @@ export interface ShopApi {
     ): Promise<PurchaseMarkSentResult>;
   };
   products: {
-    list(params?: ProductListParams, options?: RequestOptions): Promise<PagedResult<Product>>;
     /** 탐색 화면용 요약 목록. 상세·구매 정보가 없는 실제 API 응답을 그대로 표현합니다. */
     listCatalog(
       params?: ProductListParams,
@@ -391,8 +390,6 @@ export interface ShopApi {
       params?: ProductLimitParams,
       options?: RequestOptions,
     ): Promise<ProductListItem[]>;
-    /** 검색 결과 없음 화면의 "추천 상품". 고르는 규칙은 서버가 정합니다. */
-    listRecommended(params?: ProductLimitParams, options?: RequestOptions): Promise<Product[]>;
     listCatalogRecommended(
       params?: ProductLimitParams,
       options?: RequestOptions,
@@ -445,7 +442,6 @@ export interface ShopApi {
     ): Promise<PagedResult<ProductReview>>;
     /** 전체 리뷰 화면의 평점·사진 리뷰 요약 */
     getReviewSummary(productId: string, options?: RequestOptions): Promise<ProductReviewSummary>;
-    adminListReviews(options?: RequestOptions): Promise<AdminProductReview[]>;
     adminListReviewsPage(
       params?: AdminProductReviewListParams,
       options?: RequestOptions,
@@ -459,7 +455,6 @@ export interface ShopApi {
       productId: string,
       options?: RequestOptions,
     ): Promise<ProductQuestion[] | PagedResult<ProductQuestion>>;
-    adminListQuestions(options?: RequestOptions): Promise<AdminProductQuestion[]>;
     adminListQuestionsPage(
       params?: AdminProductQuestionListParams,
       options?: RequestOptions,
@@ -484,9 +479,30 @@ export interface ShopApi {
       input: { orderItemId: number; rating: number; content: string },
       options?: RequestOptions,
     ): Promise<void>;
+    /** 본인 리뷰 수정. 생략한 항목은 바꾸지 않습니다. 남의 리뷰는 서버가 NOT_FOUND로 거절합니다. */
+    updateReview(
+      productId: string,
+      reviewId: string,
+      input: { rating?: number; content?: string },
+      options?: RequestOptions,
+    ): Promise<void>;
+    /** 본인 리뷰 삭제. 남의 리뷰는 서버가 NOT_FOUND로 거절합니다. */
+    deleteReview(productId: string, reviewId: string, options?: RequestOptions): Promise<void>;
+    /** 본인 상품 문의 삭제. 남의 문의는 서버가 NOT_FOUND로 거절합니다. */
+    deleteQuestion(productId: string, questionId: string, options?: RequestOptions): Promise<void>;
   };
   contents: {
     get(code: string, options?: RequestOptions): Promise<FixedContent>;
+  };
+  /** 관리자 고정 콘텐츠. 이번 범위는 company 코드만 사용합니다(terms·privacy-policy는 legalDocuments가 관리). */
+  adminContents: {
+    list(options?: RequestOptions): Promise<FixedContent[]>;
+    get(code: string, options?: RequestOptions): Promise<FixedContent>;
+    save(
+      code: string,
+      input: { title: string; body: string },
+      options?: RequestOptions,
+    ): Promise<FixedContent>;
   };
   /** 구매자에게 노출하는 브랜드. 비노출 브랜드는 목록에서 빠지고 상세는 NOT_FOUND입니다. */
   brands: {
@@ -733,7 +749,6 @@ export interface ShopApi {
     list(options?: RequestOptions): Promise<Notice[]>;
     listBuyerPage?(options?: RequestOptions): Promise<PagedResult<Notice>>;
     getById(noticeId: string, options?: RequestOptions): Promise<Notice>;
-    adminList(options?: RequestOptions): Promise<AdminNotice[]>;
     adminListPage(params?: PageParams, options?: RequestOptions): Promise<PagedResult<AdminNotice>>;
     saveAdmin(input: AdminNoticeInput, options?: RequestOptions): Promise<AdminNotice>;
     deleteAdmin(noticeId: string, options?: RequestOptions): Promise<void>;
@@ -790,7 +805,7 @@ export interface ShopApi {
   adminMembers: {
     list(
       params: Pick<AdminApiPageParams, 'page' | 'size' | 'keyword'> & {
-        status?: AdminMemberSummaryDto['status'];
+        status?: NonNullable<AdminMemberSummaryDto['status']>;
       },
       options?: RequestOptions,
     ): Promise<AdminApiPage<AdminMemberSummaryDto>>;

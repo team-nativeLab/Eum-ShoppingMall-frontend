@@ -355,6 +355,8 @@ export interface ProductReview {
   createdAt: string;
   /** 공개된 관리자 답변. 내부 메모는 포함하지 않습니다. */
   adminReply?: string;
+  /** 로그인한 회원 본인 리뷰 여부(표시용). 권한은 서버가 강제합니다. */
+  isMine?: boolean;
 }
 
 export interface AdminProductReview extends Omit<ProductReview, 'optionLabel'> {
@@ -963,13 +965,19 @@ export interface AdminOrderDetailDto extends Omit<
   adminMemo?: string | null;
   statusHistory?: { status?: string; occurredAt?: string; note?: string }[];
 }
+export type AdminMemberRole = 'USER' | 'ADMIN' | 'SUPER_ADMIN';
+export type AdminMemberStatus = 'ACTIVE' | 'SUSPENDED' | 'WITHDRAWN';
+/**
+ * 관리자 회원 목록 항목. 서버 Swagger에 required 목록이 없어 id 외 필드는 누락·형식 오류 시 null로 둡니다.
+ * 화면은 null을 '—'로 표시합니다(추천안 적용, 사용자 확인 대기: 2026-11-30 보류 기록은 2026-12-07 지시로 갱신).
+ */
 export interface AdminMemberSummaryDto {
   id: string;
-  email: string;
-  name: string;
-  role: 'USER' | 'ADMIN' | 'SUPER_ADMIN';
-  status: 'ACTIVE' | 'SUSPENDED' | 'WITHDRAWN';
-  createdAt: string;
+  email: string | null;
+  name: string | null;
+  role: AdminMemberRole | null;
+  status: AdminMemberStatus | null;
+  createdAt: string | null;
 }
 export interface AdminMemberDetailDto extends Omit<
   AdminMemberSummaryDto,
@@ -1406,6 +1414,8 @@ export interface ProductQuestion {
   status: ProductQuestionStatus;
   createdAt: string;
   answer: string | null;
+  /** 로그인한 회원 본인 문의 여부(표시용). 권한은 서버가 강제합니다. */
+  isMine?: boolean;
 }
 
 /** 관리자 답변·메모·처리 이력을 포함하는 상품 문의 모델입니다. */

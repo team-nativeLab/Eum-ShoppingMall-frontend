@@ -426,8 +426,9 @@ export function AdminStatusBadge({ status, kind }: AdminStatusBadgeProps) {
   return <Badge tone={statusPresentation.tone}>{statusPresentation.label}</Badge>;
 }
 
-/** ISO 날짜를 Admin 목록의 연·월·일 형식으로 보여 줍니다. */
-export function formatAdminDate(dateValue: string): string {
+/** ISO 날짜를 Admin 목록의 연·월·일 형식으로 보여 줍니다. null은 '—'로 표시합니다. */
+export function formatAdminDate(dateValue: string | null): string {
+  if (dateValue === null) return '—';
   const parsedDate = new Date(dateValue);
   if (Number.isNaN(parsedDate.getTime())) return '날짜 정보 없음';
   return new Intl.DateTimeFormat('ko-KR', {

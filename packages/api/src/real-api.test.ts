@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, InquirySubmitUnconfirmedError } from './errors';
 import { createRealApi as createRealApiWithoutAdminAuth } from './real-api';
 import { buildMockConfig } from './test-fixtures';
-import type { AdminBrandInput, AdminShopEventInput, AdminSupplierInput } from './shop-api';
+import type {
+  AdminBrandInput,
+  AdminOrderUpdate,
+  AdminShopEventInput,
+  AdminSupplierInput,
+} from './shop-api';
 import type { Address, CompanyInfo, CreateOrderInput } from './types';
 
 /** 일반 API 계약 테스트는 격리된 테스트용 Admin 자격 증명을 사용합니다. */
@@ -3314,23 +3319,41 @@ describe('real ShopApi stubs', () => {
     });
   });
 
-  it('blocks real guest inquiries before any request until the consent text is confirmed', async () => {
+  it('sends guest inquiries with an email contact only and checks the email before any request', async () => {
     const fetchMock = stubApiResponse(inquiryResponse());
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
-      { getAuthorizationHeader: async () => 'Bearer must-not-be-used' },
     );
+    const guestBase = { title: '배송 문의', body: '내용', inquiryType: '배송' };
 
+    // 답변 받을 이메일이 없으면 서버 호출 전에 거절합니다.
+    await expect(api.inquiries.submit({ ...guestBase, privacyAgreed: true })).rejects.toMatchObject(
+      { code: 'VALIDATION' },
+    );
+    // 동의하지 않았거나 이메일 형식이 틀리면 서버 호출 전에 거절합니다.
     await expect(
-      api.inquiries.submit({
-        title: '배송 문의',
-        body: '내용',
-        inquiryType: '배송',
-        contactEmail: 'guest@example.test',
-        privacyAgreed: true,
-      }),
+      api.inquiries.submit({ ...guestBase, contactEmail: 'guest@example.test' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.inquiries.submit({ ...guestBase, contactEmail: 'not-an-email', privacyAgreed: true }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
     expect(fetchMock).not.toHaveBeenCalled();
+
+    await api.inquiries.submit({
+      ...guestBase,
+      contactEmail: 'guest@example.test',
+      privacyAgreed: true,
+    });
+    const emailBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(emailBody).toEqual({
+      inquiryType: '배송',
+      title: '배송 문의',
+      content: '내용',
+      contactEmail: 'guest@example.test',
+      privacyAgreed: true,
+    });
+    expect(emailBody).not.toHaveProperty('contactPhone');
+    expect(emailBody).not.toHaveProperty('memberId');
   });
 
   it('attaches the member token and never sends memberId, contactEmail, or privacyAgreed for member inquiries', async () => {
@@ -5665,9 +5688,11 @@ describe('real ShopApi stubs', () => {
       keywords: ['보안경'],
     });
 
-    await api.adminMembers.resetMfa('17');
-    expect(String(fetchMock.mock.calls[6]?.[0])).toContain('/api/v1/admin/users/17/mfa');
-    expect(fetchMock.mock.calls[6]?.[1]?.method).toBe('DELETE');
+    // OTP 초기화는 서버 권한 확인 전까지 요청 없이 막습니다.
+    await expect(api.adminMembers.resetMfa('17')).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
+    expect(fetchMock.mock.calls).toHaveLength(6);
   });
 
   it.each([
@@ -5784,20 +5809,204 @@ describe('real ShopApi stubs', () => {
     },
   );
 
-  it('requires the documented void envelope for Admin MFA reset', async () => {
+  it('keeps Admin MFA reset disabled without sending a request', async () => {
     const fetchMock = stubApiResponse(null);
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
 
-    await expect(api.adminMembers.resetMfa('20')).resolves.toBeUndefined();
-    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('DELETE');
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ success: true }), { status: 200 }),
-    );
     await expect(api.adminMembers.resetMfa('20')).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sends buyer review and question deletes and edits with the documented bodies', async () => {
+    const fetchMock = stubApiResponse(null);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer member-access' },
+    );
+
+    await api.products.updateReview('12', '34', { rating: 4 });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/products/12/reviews/34');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ rating: 4 });
+
+    await api.products.updateReview('12', '34', { content: '  다시 씁니다  ' });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      content: '다시 씁니다',
+    });
+
+    await expect(api.products.updateReview('12', '34', { rating: 6 })).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    await expect(api.products.updateReview('12', '34', { content: '   ' })).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    await expect(
+      api.products.updateReview('12', '34', { content: 'a'.repeat(2001) }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    // 바꿀 항목이 없으면 PATCH를 보내지 않고 거절합니다.
+    await expect(api.products.updateReview('12', '34', {})).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await api.products.deleteReview('12', '34');
+    expect(String(fetchMock.mock.calls[2]?.[0])).toContain('/api/v1/products/12/reviews/34');
+    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe('DELETE');
+
+    await api.products.deleteQuestion('12', '56');
+    expect(String(fetchMock.mock.calls[3]?.[0])).toContain('/api/v1/products/12/questions/56');
+    expect(fetchMock.mock.calls[3]?.[1]?.method).toBe('DELETE');
+  });
+
+  it('marks only the caller own private question and keeps other private questions redacted', async () => {
+    const question = (overrides: Record<string, unknown>) => ({
+      id: 56,
+      authorName: '홍*동',
+      title: '원래 제목',
+      content: '원래 내용',
+      isPrivate: true,
+      status: 'WAITING',
+      createdAt: '2026-01-01T00:00:00Z',
+      answer: null,
+      answeredAt: null,
+      ...overrides,
+    });
+    stubApiResponse({
+      content: [question({ isMine: true }), question({ id: 57, isMine: false })],
+      page: 0,
+      size: 20,
+      totalElements: 2,
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    const page = await api.products.listQuestions('12');
+    const items = Array.isArray(page) ? page : page.items;
+    expect(items[0]).toMatchObject({
+      id: '56',
+      title: '원래 제목',
+      body: '원래 내용',
+      isMine: true,
+    });
+    expect(items[1]).toMatchObject({
+      id: '57',
+      title: '비밀 문의입니다.',
+      body: '',
+      isMine: false,
+    });
+  });
+
+  it('sends Admin content reads and saves only for the company code', async () => {
+    const fetchMock = stubApiResponse([
+      { code: 'company', title: '회사 소개', body: '본문', updatedAt: '2026-12-01T00:00:00Z' },
+      { code: 'terms', title: '약관', body: '약관 본문' },
+    ]);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.adminContents.list()).resolves.toEqual([
+      { code: 'company', title: '회사 소개', body: '본문', updatedAt: '2026-12-01T00:00:00Z' },
+    ]);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/admin/contents');
+
+    await expect(api.adminContents.get('terms')).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.adminContents.save('company', { title: '제목', body: '<p>본문</p>' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: { code: 'company', title: '제목', body: '평문 본문' },
+        }),
+        { status: 200 },
+      ),
+    );
+    await api.adminContents.save('company', { title: '제목', body: '평문 본문' });
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain('/api/v1/admin/contents/company');
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT');
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      title: '제목',
+      body: '평문 본문',
+    });
+  });
+
+  it('parses Admin member list items field by field and nulls only the broken fields', async () => {
+    stubApiResponse({
+      content: [
+        {
+          id: 4,
+          email: 'kim@example.test',
+          name: '김회원',
+          role: 'USER',
+          status: 'ACTIVE',
+          createdAt: '2026-01-01T00:00:00Z',
+        },
+        { id: 5, email: 123, name: null, role: 'OWNER', status: 'ACTIVE', createdAt: 'not-a-date' },
+      ],
+      page: 0,
+      size: 20,
+      totalElements: 2,
+      totalPages: 1,
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    const members = await api.adminMembers.list({ page: 0, size: 20 });
+    expect(members.content[0]).toEqual({
+      id: '4',
+      email: 'kim@example.test',
+      name: '김회원',
+      role: 'USER',
+      status: 'ACTIVE',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    expect(members.content[1]).toEqual({
+      id: '5',
+      email: null,
+      name: null,
+      role: null,
+      status: 'ACTIVE',
+      createdAt: null,
+    });
+  });
+
+  it('fails the Admin member list item when its id is missing', async () => {
+    stubApiResponse({
+      content: [{ email: 'no-id@example.test', name: '이름없음', role: 'USER', status: 'ACTIVE' }],
+      page: 0,
+      size: 20,
+      totalElements: 1,
+      totalPages: 1,
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.adminMembers.list({ page: 0, size: 20 })).rejects.toMatchObject({
       code: 'INVALID_RESPONSE',
     });
+  });
+
+  it('rejects Admin order updates that carry keys outside the memo contract before any request', async () => {
+    const fetchMock = stubApiResponse(null);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(
+      api.adminOrders.update('9', { courier: 'CJ' } as unknown as AdminOrderUpdate),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('uploads Admin images as multipart with Bearer auth and preserves the returned URL', async () => {

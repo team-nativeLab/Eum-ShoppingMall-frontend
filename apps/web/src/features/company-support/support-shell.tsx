@@ -123,7 +123,8 @@ export function SupportShell({
         ]}
         className="mb-20"
         renderLink={(item, className) => (
-          <Link href={item.href} className={className}>
+          // 터치 대상을 최소 44px로 맞춥니다(표시 글자 크기는 그대로).
+          <Link href={item.href} className={cx(className, 'inline-flex min-h-44 items-center')}>
             {item.label}
           </Link>
         )}

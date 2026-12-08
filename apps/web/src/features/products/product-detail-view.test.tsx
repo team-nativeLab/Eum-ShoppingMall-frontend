@@ -276,6 +276,95 @@ afterEach(() => {
   }
 });
 
+describe('ProductDetailView 본인 상품 문의 삭제 노출', () => {
+  const baseQuestion = {
+    productId: '12',
+    authorName: '회원',
+    body: '문의 본문',
+    isPrivate: false,
+    createdAt: '2026-10-01T00:00:00.000Z',
+  };
+
+  function mockQuestionItems(items: unknown[]) {
+    detailMocks.productQuery.mockReturnValue({
+      data: apiProductDetail,
+      isPending: false,
+      isError: false,
+    });
+    detailMocks.questionsQuery.mockReturnValue({
+      data: { items, page: 0, pageSize: 20, totalCount: items.length },
+      isPending: false,
+      isError: false,
+      sessionStatus: 'ready',
+      refreshSession: vi.fn(),
+    });
+  }
+
+  function getQuestionItem(title: string) {
+    const item = screen.getByText(title).closest('li');
+    expect(item).not.toBeNull();
+    return item as HTMLElement;
+  }
+
+  it('본인이 쓴 답변 전 문의에만 삭제 버튼을 보여 줍니다', () => {
+    mockQuestionItems([
+      {
+        ...baseQuestion,
+        id: 'q-mine-waiting',
+        title: '내 대기 문의',
+        answer: null,
+        status: 'waiting',
+        isMine: true,
+      },
+    ]);
+
+    render(<ProductDetailView productId="12" />);
+
+    expect(
+      within(getQuestionItem('내 대기 문의')).getByRole('button', { name: '삭제' }),
+    ).toBeInTheDocument();
+  });
+
+  it('본인 문의라도 답변이 달렸으면 삭제 버튼을 보여 주지 않습니다', () => {
+    mockQuestionItems([
+      {
+        ...baseQuestion,
+        id: 'q-mine-answered',
+        title: '내 답변 완료 문의',
+        answer: '답변입니다.',
+        status: 'answered',
+        isMine: true,
+      },
+    ]);
+
+    render(<ProductDetailView productId="12" />);
+
+    expect(getQuestionItem('내 답변 완료 문의')).toHaveTextContent('답변입니다.');
+    expect(
+      within(getQuestionItem('내 답변 완료 문의')).queryByRole('button', { name: '삭제' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('다른 회원의 답변 전 문의에는 삭제 버튼을 보여 주지 않습니다', () => {
+    mockQuestionItems([
+      {
+        ...baseQuestion,
+        id: 'q-other-waiting',
+        title: '다른 회원 대기 문의',
+        answer: null,
+        status: 'waiting',
+        isMine: false,
+      },
+    ]);
+
+    render(<ProductDetailView productId="12" />);
+
+    expect(
+      within(getQuestionItem('다른 회원 대기 문의')).queryByRole('button', { name: '삭제' }),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe('ProductDetailView content layout', () => {
   it('disables cart additions while checkout is pending', () => {
     detailMocks.isOrderPending = true;
