@@ -15,7 +15,7 @@ import { SelectField, TextField } from '@eum/ui/components/TextField';
 import { cx } from '@eum/ui/lib/cx';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, Search } from 'lucide-react';
-import { useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useMemberSession } from '@/features/auth/member-session';
@@ -39,7 +39,7 @@ const PAGE_SIZE = 10;
 const INQUIRY_TYPE_OPTIONS = ['배송', '주문·결제', '상품', '교환·반품', '기타'] as const;
 
 // 임시 문구: 개인정보 수집·이용 동의의 법적 본문은 아직 제공되지 않았습니다(사용자 확인 필요). 확정 본문으로 교체합니다.
-// 비회원 문의는 지원을 보류하므로 향후 서버 계약이 확인될 때 다시 연결합니다.
+// 2026-12-07 사용자 지시로 비회원 문의에 이 기존 문구를 그대로 재사용합니다. 비회원은 이메일만 수집하므로 문구와 일치합니다.
 const PRIVACY_CONSENT_TEMP_TEXT =
   '문의 답변을 위해 문의 내용과 연락 이메일(비회원)을 수집·이용하는 데 동의합니다.';
 
@@ -537,30 +537,30 @@ function toRealSubmitFailureMessage(error: unknown): string {
   return '문의 접수에 실패했습니다. 다시 시도해 주세요.';
 }
 
-// 불명확 실패로 잠긴 사실을 탭 세션 동안 남기는 키. 잠금 사실과 시각만 저장하고 입력 내용은 저장하지 않습니다.
-const UNCONFIRMED_LOCK_STORAGE_KEY = 'inquiry-submit-unconfirmed';
+// 접수 여부를 확인하지 못했을 때 보이는 안내입니다. 잠금은 메모리(state·ref)에만 두고 storage는 쓰지 않습니다.
+/** 접수 여부 불확실 잠금이 걸린 제출 경로. 비회원 잠금과 회원 잠금은 서로 막지 않습니다. */
+type SubmitMode = 'guest' | 'member';
+
 const UNCONFIRMED_LOCK_MESSAGE =
   '접수 여부를 확인하지 못했습니다. 문의 내역을 확인하거나 고객센터에 문의해 주세요.';
+// 잠금이 걸린 경로에서 계속 보이는 상태 안내입니다. 즉시 결과 문구와 겹치지 않게 따로 씁니다.
+const SUBMIT_LOCK_NOTICE =
+  '접수 여부를 확인하는 중에는 이 경로에서 다시 제출할 수 없습니다. 문의 내역을 확인하거나 고객센터에 문의해 주세요.';
 
-/** storage 접근이 막힌 환경(프라이빗 창·차단 설정, SSR)에서도 화면이 멈추지 않도록 실패를 무시합니다. */
-function hasStoredUnconfirmedLock(): boolean {
-  try {
-    return window.sessionStorage.getItem(UNCONFIRMED_LOCK_STORAGE_KEY) !== null;
-  } catch {
-    return false;
-  }
-}
+/** 경로 하나가 남긴 결과 기록입니다. 검증 오류·실패 문구·접수 완료·초기화 안내를 경로마다 따로 둡니다. */
+type PathNotice = {
+  error: string;
+  fieldErrors: InquiryFieldErrors;
+  feedback: string;
+  submittedInquiryId: string | null;
+};
 
-function storeUnconfirmedLock(): void {
-  try {
-    window.sessionStorage.setItem(
-      UNCONFIRMED_LOCK_STORAGE_KEY,
-      JSON.stringify({ lockedAt: new Date().toISOString() }),
-    );
-  } catch {
-    // 저장에 실패해도 현재 화면의 잠금은 state와 ref로 유지됩니다.
-  }
-}
+const EMPTY_PATH_NOTICE: PathNotice = {
+  error: '',
+  fieldErrors: {},
+  feedback: '',
+  submittedInquiryId: null,
+};
 
 /** real 모드 전송 본문. 회원 본문에는 개인정보 동의 필드를 넣지 않습니다. 비회원은 memberId 키를 만들지 않습니다. */
 function buildRealInquirySubmitInput(values: {
@@ -601,18 +601,42 @@ function InquiryForm({
   const [inquiryType, setInquiryType] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [isPrivacyAgreed, setIsPrivacyAgreed] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<InquiryFieldErrors>({});
-  const [feedback, setFeedback] = useState('');
-  const [submitError, setSubmitError] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  // 접수 여부를 확인하지 못한 뒤에는 중복 접수를 막으려고 다시 제출하지 않습니다(같은 화면 상태 동안).
-  const [isSubmitLocked, setIsSubmitLocked] = useState(false);
-  // 같은 탭 세션에서 이미 잠겼는지 마운트 시 확인합니다(새로고침 후에도 재제출 차단). 회원 real 접수에만 적용합니다.
-  const [isLockedFromStorage] = useState(() => !isGuest && hasStoredUnconfirmedLock());
-  const [submittedInquiryId, setSubmittedInquiryId] = useState<string | null>(null);
+  // 결과 문구·검증 오류·접수 완료는 경로별 기록으로 둡니다. 화면에는 현재 경로의 기록만 보입니다.
+  const [noticeByMode, setNoticeByMode] = useState<Record<SubmitMode, PathNotice>>({
+    guest: EMPTY_PATH_NOTICE,
+    member: EMPTY_PATH_NOTICE,
+  });
+  const currentSubmitMode: SubmitMode = isGuest ? 'guest' : 'member';
+  const notice = noticeByMode[currentSubmitMode];
+  const { fieldErrors, feedback, submittedInquiryId } = notice;
+  const visibleSubmitError = notice.error;
+  // 전송 중 표시와 같은 경로 재진입 가드는 경로별입니다. 다른 경로의 전송은 막지 않습니다.
+  const [inFlightByMode, setInFlightByMode] = useState<Record<SubmitMode, boolean>>({
+    guest: false,
+    member: false,
+  });
+  const isSubmitting = inFlightByMode[currentSubmitMode];
   // 연속 클릭과 같은 틱 재진입은 state 갱신 전에 들어올 수 있어 ref로 막습니다.
-  const submitGuardRef = useRef(false);
-  const submitLockRef = useRef(false);
+  const inFlightRef = useRef<Record<SubmitMode, boolean>>({ guest: false, member: false });
+  // 접수 여부를 확인하지 못한 결과는 경로(비회원·회원)별로 따로 잠급니다. 메모리에만 두고 페이지를 벗어나면 사라집니다.
+  // 한 경로의 잠금은 경로 전환으로 지워지지 않으며, 제출은 현재 경로의 잠금만 보고 막습니다.
+  const [isGuestSubmitLocked, setIsGuestSubmitLocked] = useState(false);
+  const [isMemberSubmitLocked, setIsMemberSubmitLocked] = useState(false);
+  const isSubmitLocked = isGuest ? isGuestSubmitLocked : isMemberSubmitLocked;
+  // 경로별 잠금을 동기적으로 읽는 ref입니다(state 갱신 전 호출도 같은 판정을 받습니다).
+  const guestSubmitLockRef = useRef(false);
+  const memberSubmitLockRef = useRef(false);
+  // 클라이언트 검증 실패 직후에만 첫 오류 필드로 포커스를 옮깁니다(입력 중 오류 정리에는 반응하지 않습니다).
+  const formRef = useRef<HTMLFormElement>(null);
+  const shouldFocusFirstErrorRef = useRef(false);
+  useEffect(() => {
+    if (!shouldFocusFirstErrorRef.current) return;
+    shouldFocusFirstErrorRef.current = false;
+    // 렌더 후 DOM에서 aria-invalid를 읽어 화면 순서상 첫 오류 필드를 고릅니다.
+    const firstInvalidField = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    firstInvalidField?.focus();
+    firstInvalidField?.scrollIntoView({ block: 'center' });
+  }, [fieldErrors]);
   const productKey = JSON.stringify(
     productIds
       .slice(0, 20)
@@ -677,33 +701,54 @@ function InquiryForm({
     )
     .join('\n');
 
+  // 지정한 경로의 기록에만 반영합니다. 응답이 늦게 와도 요청을 보낸 경로의 기록을 씁니다.
+  function patchNotice(mode: SubmitMode, patch: Partial<PathNotice>) {
+    setNoticeByMode((current) => ({ ...current, [mode]: { ...current[mode], ...patch } }));
+  }
+
+  function clearCurrentFieldError(field: InquiryFieldName) {
+    setNoticeByMode((current) => ({
+      ...current,
+      [currentSubmitMode]: {
+        ...current[currentSubmitMode],
+        fieldErrors: withoutFieldError(current[currentSubmitMode].fieldErrors, field),
+      },
+    }));
+  }
+
+  function setInFlight(mode: SubmitMode, value: boolean) {
+    inFlightRef.current[mode] = value;
+    setInFlightByMode((current) => ({ ...current, [mode]: value }));
+  }
+
   function resetInquiryForm() {
     setTitle('');
     setInquiryBody('');
     setInquiryType('');
     setContactEmail('');
     setIsPrivacyAgreed(false);
-    setFieldErrors({});
-    setFeedback('작성 내용을 초기화했습니다.');
-    setSubmitError('');
+    // 현재 경로의 결과 문구만 지웁니다. 다른 경로의 기록과 잠금 안내는 그대로 둡니다.
+    patchNotice(currentSubmitMode, {
+      fieldErrors: {},
+      feedback: '작성 내용을 초기화했습니다.',
+      error: '',
+    });
   }
 
   async function handleSubmit(submitEvent: FormEvent<HTMLFormElement>) {
     submitEvent.preventDefault();
-    if (submitGuardRef.current || submitLockRef.current || isSubmitLocked || submittedInquiryId) {
-      return;
-    }
-    // 비회원 real 접수는 개인정보 동의 문구가 확정될 때까지 제출 단계에서도 막습니다(InquiryPage 게이트와 함께 이중 방어).
-    if (isGuest) {
-      setSubmitError('비회원 문의는 아직 지원하지 않습니다. 회원으로 로그인해 주세요.');
+    // 요청을 시작한 경로를 고정합니다. 응답이 늦게 와도 이 경로의 기록과 잠금에만 반영합니다.
+    const submitMode = currentSubmitMode;
+    // 같은 경로의 전송 중 재진입과 접수 완료 뒤 재제출은 여기서 막습니다. 경로 잠금은 검증 뒤에 확인합니다.
+    if (inFlightRef.current[submitMode] || noticeByMode[submitMode].submittedInquiryId) {
       return;
     }
     if (productIds.length > 20) {
-      setSubmitError('상품 문의는 한 번에 최대 20개까지 포함할 수 있습니다.');
+      patchNotice(submitMode, { error: '상품 문의는 한 번에 최대 20개까지 포함할 수 있습니다.' });
       return;
     }
     if (productIds.length > 0 && (productQuery.isPending || productQuery.isError)) {
-      setSubmitError('상품 정보를 확인한 뒤 문의를 등록해 주세요.');
+      patchNotice(submitMode, { error: '상품 정보를 확인한 뒤 문의를 등록해 주세요.' });
       return;
     }
     const context = canonicalProductText ? `문의 상품\n${canonicalProductText}\n\n` : '';
@@ -724,16 +769,19 @@ function InquiryForm({
       isGuest,
       isPrivacyAgreed,
     });
-    setFieldErrors(errors);
-    if (Object.keys(errors).length > 0) {
-      setSubmitError('입력 내용을 확인해 주세요.');
+    patchNotice(submitMode, { fieldErrors: errors });
+    const errorCount = Object.keys(errors).length;
+    if (errorCount > 0) {
+      shouldFocusFirstErrorRef.current = true;
+      patchNotice(submitMode, { error: `입력 내용을 확인해 주세요. (오류 ${errorCount}건)` });
       return;
     }
+    // 이 경로에 접수 여부 불확실 잠금이 걸려 있으면 전송하지 않습니다. 다른 경로의 잠금은 막지 않습니다.
+    if (submitMode === 'guest' ? guestSubmitLockRef.current : memberSubmitLockRef.current) return;
 
-    submitGuardRef.current = true;
-    setIsSubmitting(true);
-    setSubmitError('');
-    setFieldErrors({});
+    // 동기 ref 가드를 await 전에 세워 같은 틱의 두 번째 호출이 요청을 보내지 못하게 합니다.
+    setInFlight(submitMode, true);
+    patchNotice(submitMode, { error: '', fieldErrors: {} });
     try {
       const submitted = await (
         await getShopApi()
@@ -747,32 +795,36 @@ function InquiryForm({
           isPrivacyAgreed,
         }),
       );
-      setSubmittedInquiryId(submitted.id);
-      setFeedback(
-        isGuest
+      patchNotice(submitMode, {
+        submittedInquiryId: submitted.id,
+        feedback: isGuest
           ? '문의가 접수되었습니다.'
           : '문의가 접수되었습니다. 마이페이지에서 접수 내역을 확인할 수 있습니다.',
-      );
+      });
       if (memberId !== undefined) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.inquiries.byMember(memberId) });
       }
     } catch (error) {
       if (error instanceof InquirySubmitUnconfirmedError) {
-        // 접수 여부를 알 수 없으므로 재제출을 막습니다. ref는 같은 틱 재진입을, state는 화면 갱신을 맡습니다.
-        submitLockRef.current = true;
-        setIsSubmitLocked(true);
-        if (!isGuest) storeUnconfirmedLock();
-        setSubmitError(UNCONFIRMED_LOCK_MESSAGE);
+        // 접수 여부를 알 수 없으므로 이 경로의 재제출을 막습니다. 다른 경로의 잠금은 건드리지 않습니다.
+        if (isGuest) {
+          guestSubmitLockRef.current = true;
+          setIsGuestSubmitLocked(true);
+        } else {
+          memberSubmitLockRef.current = true;
+          setIsMemberSubmitLocked(true);
+        }
+        patchNotice(submitMode, { error: UNCONFIRMED_LOCK_MESSAGE });
         return;
       }
+      // 확실한 실패이므로 재제출을 허용합니다(finally에서 이 경로의 전송 중 표시를 풉니다).
       if (error instanceof ApiError && error.fieldErrors?.length) {
-        setFieldErrors(toInquiryFieldErrors(error.fieldErrors));
+        patchNotice(submitMode, { fieldErrors: toInquiryFieldErrors(error.fieldErrors) });
       }
       // 실패해도 입력값은 그대로 둡니다. 실 모드 문구는 고정 문구만 씁니다.
-      setSubmitError(toRealSubmitFailureMessage(error));
+      patchNotice(submitMode, { error: toRealSubmitFailureMessage(error) });
     } finally {
-      submitGuardRef.current = false;
-      setIsSubmitting(false);
+      setInFlight(submitMode, false);
     }
   }
 
@@ -800,44 +852,10 @@ function InquiryForm({
     );
   }
 
-  // 같은 탭 세션에서 불명확 실패로 잠긴 뒤 다시 마운트된 경우 폼 대신 잠금 안내만 보여 줍니다(재제출 불가).
-  if (isLockedFromStorage) {
-    return (
-      <section
-        aria-labelledby="inquiry-form-heading"
-        className="rounded-12 border border-line p-24"
-      >
-        <h2 id="inquiry-form-heading" className="text-h4">
-          문의 작성
-        </h2>
-        <p role="alert" className="mt-12 text-body-s text-danger">
-          {UNCONFIRMED_LOCK_MESSAGE}
-        </p>
-      </section>
-    );
-  }
-
-  // 비회원 real 폼은 개인정보 동의 문구가 확정될 때까지 화면에 도달하지 않습니다(InquiryPage 게이트).
-  // 아래 비회원 전용 입력(이메일·동의)은 확정 후 다시 쓰기 위해 남겨 둡니다.
-  if (isGuest) {
-    return (
-      <section
-        aria-labelledby="inquiry-form-heading"
-        className="rounded-12 border border-line p-24"
-      >
-        <h2 id="inquiry-form-heading" className="text-h4">
-          문의 작성
-        </h2>
-        <p role="status" className="mt-12 text-body-s text-text-2">
-          비회원 문의는 준비 중입니다. 회원으로 로그인한 뒤 문의해 주세요.
-        </p>
-      </section>
-    );
-  }
-
   return (
     <section aria-labelledby="inquiry-form-heading">
       <form
+        ref={formRef}
         aria-labelledby="inquiry-form-heading"
         className="space-y-20 rounded-12 border border-line p-16 sm:p-24"
         noValidate
@@ -854,6 +872,12 @@ function InquiryForm({
             필수 입력 항목
           </span>
         </div>
+        {/* 잠금 안내는 결과 문구와 별도 블록입니다. 잠금이 있는 동안 다른 오류가 나도 사라지지 않습니다. */}
+        {isSubmitLocked ? (
+          <p role="status" className="rounded-8 bg-surface p-12 text-body-s text-text-2">
+            {SUBMIT_LOCK_NOTICE}
+          </p>
+        ) : null}
         {productIds.length > 0 ? (
           <div className="rounded-8 bg-surface p-16" aria-live="polite">
             <h3 className="text-label-m">문의 상품</h3>
@@ -903,7 +927,7 @@ function InquiryForm({
           value={inquiryType}
           onChange={(event) => {
             setInquiryType(event.currentTarget.value);
-            setFieldErrors((current) => withoutFieldError(current, 'inquiryType'));
+            clearCurrentFieldError('inquiryType');
           }}
           errorMessage={fieldErrors.inquiryType}
         />
@@ -914,7 +938,7 @@ function InquiryForm({
           value={title}
           onChange={(event) => {
             setTitle(event.currentTarget.value);
-            setFieldErrors((current) => withoutFieldError(current, 'title'));
+            clearCurrentFieldError('title');
           }}
           maxLength={200}
           required
@@ -937,7 +961,7 @@ function InquiryForm({
               value={inquiryBody}
               onChange={(event) => {
                 setInquiryBody(event.currentTarget.value);
-                setFieldErrors((current) => withoutFieldError(current, 'body'));
+                clearCurrentFieldError('body');
               }}
               maxLength={5000}
               aria-describedby={
@@ -961,23 +985,25 @@ function InquiryForm({
           ) : null}
         </div>
         {isGuest ? (
-          // 비회원 real 폼은 화면에서 도달하지 않습니다(InquiryPage 게이트). 확정 전까지 코드 경로만 남겨 둡니다.
-          <TextField
-            label="답변 받을 이메일"
-            type="email"
-            inputMode="email"
-            autoComplete="email"
-            placeholder="example@email.com"
-            showRequiredIndicator
-            required
-            maxLength={255}
-            value={contactEmail}
-            onChange={(event) => {
-              setContactEmail(event.currentTarget.value);
-              setFieldErrors((current) => withoutFieldError(current, 'contactEmail'));
-            }}
-            errorMessage={fieldErrors.contactEmail}
-          />
+          // 비회원 접수는 답변 받을 이메일이 필수입니다(제출 전 검증).
+          <div aria-live="polite">
+            <TextField
+              label="답변 받을 이메일"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              placeholder="example@email.com"
+              showRequiredIndicator
+              required
+              maxLength={255}
+              value={contactEmail}
+              onChange={(event) => {
+                setContactEmail(event.currentTarget.value);
+                clearCurrentFieldError('contactEmail');
+              }}
+              errorMessage={fieldErrors.contactEmail}
+            />
+          </div>
         ) : null}
         {/* 회원 real 접수에는 동의 체크를 두지 않습니다. 확정 문구 이후에 선택 동의를 설계합니다. */}
         {isGuest ? (
@@ -986,11 +1012,12 @@ function InquiryForm({
               checked={isPrivacyAgreed}
               onChange={(event) => {
                 setIsPrivacyAgreed(event.currentTarget.checked);
-                setFieldErrors((current) => withoutFieldError(current, 'privacyAgreed'));
+                clearCurrentFieldError('privacyAgreed');
               }}
               required={isGuest}
               aria-invalid={fieldErrors.privacyAgreed ? true : undefined}
               aria-describedby={fieldErrors.privacyAgreed ? 'inquiry-privacy-error' : undefined}
+              className="min-h-44 py-4"
             >
               {isGuest
                 ? '개인정보 수집·이용에 동의합니다 (필수)'
@@ -1005,11 +1032,14 @@ function InquiryForm({
           </div>
         ) : null}
         <p className="text-caption text-text-3">
-          접수한 문의는 마이페이지 문의 내역에서 확인할 수 있습니다.
+          {isGuest
+            ? '비회원 문의는 마이페이지에서 확인할 수 없습니다.'
+            : '접수한 문의는 마이페이지 문의 내역에서 확인할 수 있습니다.'}
         </p>
-        {submitError ? (
+        {/* 결과 문구는 현재 경로의 기록만 보입니다. 다른 경로에서 낸 문구는 경로를 바꾸면 숨깁니다. */}
+        {visibleSubmitError ? (
           <p role="alert" className="rounded-8 bg-surface p-12 text-body-s text-danger">
-            {submitError}
+            {visibleSubmitError}
           </p>
         ) : null}
         {feedback ? (
@@ -1139,34 +1169,25 @@ export function InquiryPage() {
   const productIds = productSelections.map((selection) => selection.productId);
   const optionIds = productSelections.map((selection) => selection.optionId);
   const quantities = productSelections.map((selection) => selection.quantity);
-  const inquiryPath = searchParams.toString()
-    ? `/support/inquiry?${searchParams.toString()}`
-    : '/support/inquiry';
   return (
     <SupportShell activePath="/support/inquiry">
       {memberStatus === 'loading' ? <LoadingState label="회원 정보를 확인하는 중입니다." /> : null}
-      {memberStatus === 'error' ? (
-        <SupportQueryError
-          message="회원 정보를 확인하지 못했습니다."
-          onRetry={() => void refreshMember()}
-        />
-      ) : null}
-      {memberStatus === 'ready' && !member ? (
-        <p role="status" className="mb-16 text-body-s text-text-3">
-          비회원 문의는 준비 중입니다. 회원으로 로그인한 뒤 문의해 주세요.
-          <Link
-            href={`/login?redirect=${encodeURIComponent(inquiryPath)}`}
-            className="underline focus-ring"
-          >
-            로그인
-          </Link>
-        </p>
-      ) : null}
       {memberStatus === 'ready' && member ? <MemberInquiryHistory memberId={member.id} /> : null}
-      {/* 비회원 real 접수는 개인정보 동의 문구가 확정되기 전까지 화면에 두지 않습니다. */}
-      {memberStatus === 'ready' && member ? (
+      {/* 세션 확인에 실패해도 비회원 문의 폼은 보여 줍니다. 회원 전용 값은 채우지 않고 비회원 경로로 접수합니다. */}
+      {memberStatus === 'error' ? (
+        <div className="mb-16 flex flex-wrap items-center gap-12 rounded-8 bg-surface p-12">
+          <p role="status" className="text-body-s text-text-2">
+            로그인 상태를 확인하지 못했습니다.
+          </p>
+          <Button type="button" variant="secondary" size="s" onClick={() => void refreshMember()}>
+            다시 확인
+          </Button>
+        </div>
+      ) : null}
+      {/* 비회원도 이메일과 개인정보 동의로 접수할 수 있습니다. 회원이면 memberId로 접수합니다. */}
+      {memberStatus === 'ready' || memberStatus === 'error' ? (
         <InquiryForm
-          memberId={member.id}
+          memberId={member?.id}
           productIds={productIds}
           optionIds={optionIds}
           quantities={quantities}
