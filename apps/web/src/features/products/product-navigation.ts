@@ -36,7 +36,7 @@ export function buildBrandHref(): string {
   return '/brands';
 }
 
-/** 브랜드 페이지 경로(/brands/[brandId])입니다. 현재 사용처는 브랜드 목록의 타일 링크입니다(브랜드 페이지의 「브랜드 목록」 링크는 '/brands' 리터럴을 씁니다). */
+/** 브랜드 페이지 경로(/brands/[brandId])입니다. 현재 사용처는 브랜드 목록에서 펼친 상품 영역의 「전체 보기」 링크입니다(브랜드 페이지의 「브랜드 목록」 링크는 '/brands' 리터럴을 씁니다). */
 export function buildBrandDetailHref(brandId: string): string {
   return `/brands/${encodeURIComponent(brandId)}`;
 }

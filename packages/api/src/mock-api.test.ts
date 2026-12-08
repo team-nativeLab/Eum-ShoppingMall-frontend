@@ -331,7 +331,7 @@ describe('목 API 시나리오', () => {
     const api = createMockApi(testConfig);
     await api.orders.updateAdmin('ord-001', {
       status: 'shipping',
-      trackingCarrier: '한진택배',
+      courier: '한진택배',
       trackingNumber: '1234567890',
     });
     const [listedOrder] = await api.orders.listByMember('mem-001');
@@ -1810,7 +1810,7 @@ describe('관리자 주문·클레임 목 API', () => {
       await api.orders.updateAdmin(order.id, {
         status: claimCase.status,
         ...(claimCase.status === 'shipping'
-          ? { trackingCarrier: '테스트 택배', trackingNumber: '1234567890' }
+          ? { courier: '테스트 택배', trackingNumber: '1234567890' }
           : {}),
       });
 
@@ -1952,7 +1952,7 @@ describe('관리자 주문·클레임 목 API', () => {
     });
     const updated = await api.orders.updateAdmin(order.id, {
       status: 'shipping',
-      trackingCarrier: '택배사',
+      courier: '택배사',
       trackingNumber: '1234567890',
       adminMemo: '포장 확인',
     });
@@ -1975,11 +1975,8 @@ describe('운영 쿠폰 목 API', () => {
       benefitValue: 10,
       maxDiscountAmount: 5000,
       minimumOrderAmount: 10000,
-      target: 'all' as const,
       issueMethod: 'code' as const,
-      productScope: 'all' as const,
       issueLimit: null,
-      allowStacking: false,
       validityMode: 'period' as const,
       validityDays: null,
       startsAt: '2026-10-18',
@@ -2015,10 +2012,7 @@ describe('운영 쿠폰 목 API', () => {
       benefitValue: 1000,
       maxDiscountAmount: 1000,
       minimumOrderAmount: 0,
-      target: 'all' as const,
-      productScope: 'all' as const,
       issueLimit: 5,
-      allowStacking: false,
       validityMode: 'period' as const,
       validityDays: null,
       startsAt: '2026-10-01',
@@ -2890,5 +2884,116 @@ describe('관리자 발주 관리 목 API', () => {
     await expect(
       api.purchaseOrders.markSent({ supplierId, lineKeys: [pendingLineKey] }),
     ).resolves.toEqual({ updated: 1, skipped: 0 });
+  });
+});
+
+describe('Swagger 신규 어댑터 목 구현', () => {
+  it('대표 브랜드는 목 데이터에 설정이 없으므로 null을 돌려줍니다', async () => {
+    const api = createMockApi(testConfig);
+    await expect(api.brands.featured()).resolves.toBeNull();
+  });
+
+  it('법률 문서 공개 버전은 공개한 문서만 보이고 시행 여부를 isCurrent로 표시합니다', async () => {
+    const api = createMockApi(testConfig);
+    // 목 저장소는 문서 종류당 버전 한 건만 보관하므로(saveAdmin이 교체) 한 건으로 검증합니다.
+    await api.legalDocuments.saveAdmin({
+      id: 'terms',
+      title: '이용약관',
+      version: '2.0',
+      effectiveAt: '2020-01-01',
+      body: '본문 2.0',
+      isPublished: true,
+    });
+
+    const publicVersions = await api.legalDocuments.listVersions('terms');
+    expect(publicVersions).toEqual([
+      { version: '2.0', title: '이용약관', effectiveAt: '2020-01-01', isCurrent: true },
+    ]);
+    await expect(api.legalDocuments.listVersions('guide')).resolves.toEqual([]);
+  });
+
+  it('공개하지 않은 문서는 공개 버전 목록에 나오지 않습니다', async () => {
+    const api = createMockApi(testConfig);
+    await api.legalDocuments.saveAdmin({
+      id: 'shipping',
+      title: '배송 안내',
+      version: '1.0',
+      effectiveAt: '2099-01-01',
+      body: '초안',
+      isPublished: false,
+    });
+    await expect(api.legalDocuments.listVersions('shipping')).resolves.toEqual([]);
+  });
+
+  it('관리자 버전 목록은 공개하지 않은 버전과 잠금 값을 포함합니다', async () => {
+    const api = createMockApi(testConfig);
+    await api.legalDocuments.saveAdmin({
+      id: 'privacy',
+      title: '개인정보 처리방침',
+      version: '1.0',
+      effectiveAt: '2020-01-01',
+      body: '본문',
+      isPublished: false,
+    });
+
+    const versions = await api.legalDocuments.adminListVersions('privacy');
+    expect(versions).toEqual([
+      expect.objectContaining({
+        documentId: 'privacy',
+        version: '1.0',
+        isPublished: false,
+        locked: false,
+      }),
+    ]);
+    await expect(api.legalDocuments.adminListVersions('terms')).resolves.toEqual([]);
+  });
+
+  it('결제 승인은 주문 금액과 같을 때만 승인하고 같은 요청을 반복해도 상태를 바꾸지 않습니다', async () => {
+    const api = createMockApi(testConfig);
+    const order = await placeMockOrder(api);
+
+    await expect(
+      api.payments.confirm({
+        paymentKey: 'mock-pay',
+        orderId: order.orderNumber,
+        amount: order.paymentTotal + 1,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+
+    const first = await api.payments.confirm({
+      paymentKey: 'mock-pay',
+      orderId: order.orderNumber,
+      amount: order.paymentTotal,
+    });
+    const second = await api.payments.confirm({
+      paymentKey: 'mock-pay',
+      orderId: order.orderNumber,
+      amount: order.paymentTotal,
+    });
+    expect(first).toMatchObject({ state: 'confirmed', order: { status: 'paid' } });
+    expect(second).toMatchObject({ state: 'confirmed', order: { status: 'paid' } });
+  });
+
+  it('결제 승인은 없는 주문번호를 NOT_FOUND로 거절합니다', async () => {
+    const api = createMockApi(testConfig);
+    await expect(
+      api.payments.confirm({ paymentKey: 'mock-pay', orderId: 'NO-SUCH', amount: 1 }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('관리자 전용 계약 API(주문 취소·역할 변경·OTP 초기화·감사 로그)는 목에서 real 모드 전용 오류를 냅니다', async () => {
+    const api = createMockApi(testConfig);
+    await expect(api.adminOrders.cancel('1', { reason: '사유' })).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
+    await expect(api.adminMembers.updateRole('1', 'ADMIN')).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
+    await expect(api.adminMembers.resetMfa('1')).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
+    await expect(api.adminAuditLogs.listPage()).rejects.toMatchObject({
+      code: 'NOT_IMPLEMENTED',
+    });
   });
 });
