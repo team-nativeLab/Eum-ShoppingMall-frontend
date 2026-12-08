@@ -103,14 +103,14 @@ describe('목 API 시나리오', () => {
     const api = createMockApi(testConfig);
     const [catalogPage, productPage] = await Promise.all([
       api.products.listCatalog({ page: 1, pageSize: 5 }),
-      api.products.list({ page: 1, pageSize: 5 }),
+      api.products.listCatalog({ page: 1, pageSize: 5 }),
     ]);
     expect(catalogPage.items).toEqual(productPage.items);
     expect(catalogPage.items[0]).toHaveProperty('options');
 
     const [catalogRecommendations, recommendations] = await Promise.all([
       api.products.listCatalogRecommended({ limit: 48 }),
-      api.products.listRecommended({ limit: 48 }),
+      api.products.listCatalogRecommended({ limit: 48 }),
     ]);
     expect(catalogRecommendations).toEqual(recommendations);
   });
@@ -489,7 +489,7 @@ describe('목 API 시나리오', () => {
   });
 
   it('normal: 목 상품을 돌려주고 금액 미표시 상품도 포함합니다', async () => {
-    const productPage = await createMockApi(testConfig).products.list();
+    const productPage = await createMockApi(testConfig).products.listCatalog();
     expect(productPage.totalCount).toBeGreaterThan(0);
     expect(productPage.items.some((product) => !product.priceVisible)).toBe(true);
     expect(
@@ -984,15 +984,21 @@ describe('목 API 시나리오', () => {
 
   it('숨김 가격은 범위 필터에서 빠지고, 가격 정렬에서도 별도 가격처럼 정렬되지 않습니다', async () => {
     const mockApi = createMockApi(testConfig);
-    const priceFilteredPage = await mockApi.products.list({ minPrice: 1, maxPrice: 200000 });
+    const priceFilteredPage = await mockApi.products.listCatalog({ minPrice: 1, maxPrice: 200000 });
     expect(priceFilteredPage.items.every((product) => product.priceVisible)).toBe(true);
-    const priceSortedPage = await mockApi.products.list({ sortBy: 'priceAsc', pageSize: 100 });
+    const priceSortedPage = await mockApi.products.listCatalog({
+      sortBy: 'priceAsc',
+      pageSize: 100,
+    });
     expect(priceSortedPage.items.at(-1)?.priceVisible).toBe(false);
   });
 
   it('키워드, 하위 카테고리, 브랜드·인증, 품절 제외, 정렬과 페이지 조건을 적용합니다', async () => {
     const mockApi = createMockApi(testConfig);
-    const categoryPage = await mockApi.products.list({ categoryId: 'cat-ppe', pageSize: 100 });
+    const categoryPage = await mockApi.products.listCatalog({
+      categoryId: 'cat-ppe',
+      pageSize: 100,
+    });
     expect(categoryPage.items.map((product) => product.id)).toEqual(
       expect.arrayContaining(['prd-1001', 'prd-1002', 'prd-1003', 'prd-1004']),
     );
@@ -1000,21 +1006,21 @@ describe('목 API 시나리오', () => {
     expect(categoryPage.items.map((product) => product.id)).not.toContain('prd-1005');
     expect(categoryPage.items.map((product) => product.id)).not.toContain('prd-1006');
 
-    const brandPage = await mockApi.products.list({ brand: ['워크핏'], pageSize: 100 });
+    const brandPage = await mockApi.products.listCatalog({ brand: ['워크핏'], pageSize: 100 });
     expect(brandPage.items.map((product) => product.id)).toContain('prd-1002');
     expect(brandPage.items.every((product) => product.brand === '워크핏')).toBe(true);
-    const certifiedPage = await mockApi.products.list({ certification: ['KCs 안전인증'] });
+    const certifiedPage = await mockApi.products.listCatalog({ certification: ['KCs 안전인증'] });
     expect(certifiedPage.items.map((product) => product.id)).toContain('prd-1002');
 
-    const searchedPage = await mockApi.products.list({ keyword: '파이어킵' });
+    const searchedPage = await mockApi.products.listCatalog({ keyword: '파이어킵' });
     expect(searchedPage.items.map((product) => product.id)).toEqual(['prd-2028', 'prd-1005']);
 
-    const availablePage = await mockApi.products.list({ excludeSoldOut: true });
+    const availablePage = await mockApi.products.listCatalog({ excludeSoldOut: true });
     expect(availablePage.items.every((product) => product.stockStatus === 'inStock')).toBe(true);
-    const ascendingPage = await mockApi.products.list({ sortBy: 'priceAsc' });
+    const ascendingPage = await mockApi.products.listCatalog({ sortBy: 'priceAsc' });
     expect(ascendingPage.items[0]?.price).toBe(0);
 
-    const secondPage = await mockApi.products.list({ page: 2, pageSize: 2 });
+    const secondPage = await mockApi.products.listCatalog({ page: 2, pageSize: 2 });
     expect(secondPage.items.map((product) => product.id)).toEqual(['prd-1003', 'prd-1004']);
     expect(secondPage).toMatchObject({
       page: 2,
@@ -1028,9 +1034,9 @@ describe('목 API 시나리오', () => {
     const sortOrders = ['recommended', 'priceAsc', 'priceDesc', 'newest', 'ratingDesc'] as const;
 
     for (const sortBy of sortOrders) {
-      const fullPage = await mockApi.products.list({ sortBy, pageSize: 100 });
-      const firstPage = await mockApi.products.list({ sortBy, page: 1, pageSize: 5 });
-      const secondPage = await mockApi.products.list({ sortBy, page: 2, pageSize: 5 });
+      const fullPage = await mockApi.products.listCatalog({ sortBy, pageSize: 100 });
+      const firstPage = await mockApi.products.listCatalog({ sortBy, page: 1, pageSize: 5 });
+      const secondPage = await mockApi.products.listCatalog({ sortBy, page: 2, pageSize: 5 });
       const pagedItems = [...firstPage.items, ...secondPage.items];
       const firstSoldOutIndex = fullPage.items.findIndex(
         (product) => product.stockStatus === 'soldOut',
@@ -1050,7 +1056,7 @@ describe('목 API 시나리오', () => {
       ).toBe(true);
     }
 
-    const ratingPage = await mockApi.products.list({ sortBy: 'ratingDesc', pageSize: 100 });
+    const ratingPage = await mockApi.products.listCatalog({ sortBy: 'ratingDesc', pageSize: 100 });
     for (const stockStatus of ['inStock', 'soldOut'] as const) {
       const stockGroup = ratingPage.items.filter((product) => product.stockStatus === stockStatus);
       const ratedProducts = stockGroup.filter((product) => product.rating !== null);
@@ -1116,7 +1122,10 @@ describe('목 API 시나리오', () => {
   it('필터 개수는 카테고리·검색어 범위에서 세고, 검색 카테고리 개수는 상위 카테고리로 모읍니다', async () => {
     const mockApi = createMockApi(testConfig);
     const categoryFacets = await mockApi.products.facets({ categoryId: 'cat-ppe' });
-    const categoryPage = await mockApi.products.list({ categoryId: 'cat-ppe', pageSize: 100 });
+    const categoryPage = await mockApi.products.listCatalog({
+      categoryId: 'cat-ppe',
+      pageSize: 100,
+    });
     expect(categoryFacets.totalCount).toBe(categoryPage.totalCount);
     const brandCountSum = categoryFacets.brands.reduce(
       (countSum, facet) => countSum + facet.count,
@@ -1141,7 +1150,7 @@ describe('목 API 시나리오', () => {
     // totalCount만 카테고리 범위로 좁혀집니다.
     expect(narrowedFacets.totalCount).toBeLessThan(narrowedFacets.keywordTotalCount);
 
-    const keywordPage = await mockApi.products.list({ keyword: '안전', pageSize: 100 });
+    const keywordPage = await mockApi.products.listCatalog({ keyword: '안전', pageSize: 100 });
     expect(keywordFacets.keywordTotalCount).toBe(keywordPage.totalCount);
     const allFacets = await mockApi.products.facets();
     expect(allFacets.keywordTotalCount).toBe(countBuyerVisibleMockProducts());
@@ -1160,7 +1169,7 @@ describe('목 API 시나리오', () => {
   });
 
   it('추천 상품은 개수 제한을 지키고 금액 비공개 상품의 가격을 숨깁니다', async () => {
-    const recommendedProducts = await createMockApi(testConfig).products.listRecommended({
+    const recommendedProducts = await createMockApi(testConfig).products.listCatalogRecommended({
       limit: 10,
     });
     expect(recommendedProducts).toHaveLength(10);
@@ -1168,7 +1177,7 @@ describe('목 API 시나리오', () => {
       recommendedProducts.every((product) => product.priceVisible || product.price === null),
     ).toBe(true);
     await expect(
-      createMockApi({ ...testConfig, mockScenario: 'error' }).products.listRecommended(),
+      createMockApi({ ...testConfig, mockScenario: 'error' }).products.listCatalogRecommended(),
     ).rejects.toMatchObject({ code: 'NETWORK' });
   });
 
@@ -1236,23 +1245,25 @@ describe('목 API 시나리오', () => {
     const productPage = await createMockApi({
       ...testConfig,
       mockScenario: 'empty',
-    }).products.list();
+    }).products.listCatalog();
     expect(productPage.items).toEqual([]);
   });
 
   it('베스트 상품 목록은 지정된 상품만 반환하고 발주처 ID를 노출하지 않습니다', async () => {
     const api = createMockApi(testConfig);
-    const featuredPage = await api.products.list({ collection: 'featured' });
+    const featuredPage = await api.products.listCatalog({ collection: 'featured' });
 
     expect(featuredPage.items.length).toBeGreaterThan(0);
     expect(featuredPage.items.every((product) => product.isFeatured)).toBe(true);
     expect(featuredPage.items.every((product) => !('supplierId' in product))).toBe(true);
-    expect(await api.products.getById(featuredPage.items[0]!.id)).not.toHaveProperty('supplierId');
+    expect(await api.products.getDetailById(featuredPage.items[0]!.id)).not.toHaveProperty(
+      'supplierId',
+    );
   });
 
   it('할인 상품 목록은 공개 가격이 있고 정상가가 판매가보다 높은 상품만 반환합니다', async () => {
     const api = createMockApi(testConfig);
-    const page = await api.products.list({ collection: 'discounted', pageSize: 100 });
+    const page = await api.products.listCatalog({ collection: 'discounted', pageSize: 100 });
 
     expect(page.items.length).toBeGreaterThan(0);
     expect(
@@ -1292,13 +1303,13 @@ describe('목 API 시나리오', () => {
 
   it('응답은 복사본이라 바꿔도 다음 응답에 영향이 없습니다', async () => {
     const mockApi = createMockApi(testConfig);
-    const firstPage = await mockApi.products.list();
+    const firstPage = await mockApi.products.listCatalog();
     firstPage.items[0]!.name = '변경';
-    expect((await mockApi.products.list()).items[0]?.name).not.toBe('변경');
+    expect((await mockApi.products.listCatalog()).items[0]?.name).not.toBe('변경');
   });
 
   it('없는 상품은 NOT_FOUND입니다', async () => {
-    await expect(createMockApi(testConfig).products.getById('none')).rejects.toMatchObject({
+    await expect(createMockApi(testConfig).products.getDetailById('none')).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
   });
@@ -1345,7 +1356,7 @@ describe('목 API 시나리오', () => {
 
   it('AbortSignal로 취소하면 AbortError로 끝납니다', async () => {
     const abortController = new AbortController();
-    const pendingList = createMockApi({ ...testConfig, mockLatencyMs: 1000 }).products.list(
+    const pendingList = createMockApi({ ...testConfig, mockLatencyMs: 1000 }).products.listCatalog(
       {},
       { signal: abortController.signal },
     );
@@ -1373,7 +1384,7 @@ describe('목 브랜드 API', () => {
     expect(brandList[0]).not.toHaveProperty('sortOrder');
     for (const brandSummary of brandList) {
       const brandProducts = mockProducts.filter((product) => product.brand === brandSummary.name);
-      const brandProductPage = await mockApi.products.list({ brand: [brandSummary.name] });
+      const brandProductPage = await mockApi.products.listCatalog({ brand: [brandSummary.name] });
       // 판매중지 상품 포함(현재 mock 기준, 서버 정책은 추후 결정): 상품 수는 노출 조건과 무관하게 전체 개수입니다(숨김·종료 상품 포함).
       expect(brandSummary.productCount, brandSummary.name).toBe(brandProducts.length);
       expect(brandProductPage.totalCount, brandSummary.name).toBe(
@@ -1392,7 +1403,7 @@ describe('목 브랜드 API', () => {
     // 판매중지 상품 포함(현재 mock 기준, 서버 정책은 추후 결정): 상품 수 2개에는 판매 중지 상품이 들어 있습니다.
     expect(pausedBrand.productCount).toBe(2);
     expect(countBuyerVisibleMockProducts(pausedBrand.name)).toBe(0);
-    const brandProductPage = await mockApi.products.list({ brand: [pausedBrand.name] });
+    const brandProductPage = await mockApi.products.listCatalog({ brand: [pausedBrand.name] });
     expect(brandProductPage.totalCount).toBe(0);
   });
 
@@ -2235,11 +2246,13 @@ describe('공지·FAQ 운영 목 API', () => {
     expect(publicNotice).not.toHaveProperty('sortOrder');
     await api.notices.saveAdmin({ ...notice, isVisible: false });
     expect(await api.notices.list()).not.toContainEqual(expect.objectContaining({ id: notice.id }));
-    expect((await api.notices.adminList()).find((item) => item.id === notice.id)?.isVisible).toBe(
-      false,
-    );
+    expect(
+      (await api.notices.adminListPage({ pageSize: 100 })).items.find(
+        (item) => item.id === notice.id,
+      )?.isVisible,
+    ).toBe(false);
     await api.notices.deleteAdmin(notice.id);
-    expect(await api.notices.adminList()).not.toContainEqual(
+    expect((await api.notices.adminListPage({ pageSize: 100 })).items).not.toContainEqual(
       expect.objectContaining({ id: notice.id }),
     );
     const faq = await api.faqs.saveAdmin({
@@ -2481,7 +2494,7 @@ describe('1:1 문의·리뷰 공개 답변 분리', () => {
 
   it('리뷰 공개 답변은 웹 목록에 반영하고 내부 메모를 감추며 비노출 리뷰를 요약에서 제외합니다', async () => {
     const api = createMockApi(testConfig);
-    const review = (await api.products.adminListReviews()).find(
+    const review = (await api.products.adminListReviewsPage({ pageSize: 100 })).items.find(
       (item) => item.productId === 'prd-1001',
     );
     if (!review) throw new Error('상품 리뷰 테스트 데이터가 필요합니다.');
@@ -2506,7 +2519,9 @@ describe('1:1 문의·리뷰 공개 답변 분리', () => {
       beforeHide.totalCount - 1,
     );
     expect(
-      (await api.products.adminListReviews()).find((item) => item.id === review.id)?.adminMemo,
+      (await api.products.adminListReviewsPage({ pageSize: 100 })).items.find(
+        (item) => item.id === review.id,
+      )?.adminMemo,
     ).toBe('추가 문의가 오면 배송팀에 전달');
   });
 });
@@ -2514,7 +2529,9 @@ describe('1:1 문의·리뷰 공개 답변 분리', () => {
 describe('상품 문의 운영 목 API', () => {
   it('답변과 처리 상태를 Web 상품 상세에 보여 주고 메모·이력은 감춥니다', async () => {
     const api = createMockApi(testConfig);
-    const question = (await api.products.adminListQuestions()).find((item) => item.id === 'pq-001');
+    const question = (await api.products.adminListQuestionsPage({ pageSize: 100 })).items.find(
+      (item) => item.id === 'pq-001',
+    );
     if (!question) throw new Error('상품 문의 테스트 데이터가 필요합니다.');
     await api.products.updateQuestionAdmin(question.id, {
       status: 'answered',
@@ -2534,7 +2551,9 @@ describe('상품 문의 운영 목 API', () => {
     expect(publicQuestion).not.toHaveProperty('statusHistory');
     expect(await api.products.listQuestions('prd-1002')).toHaveLength(0);
     expect(
-      (await api.products.adminListQuestions()).find((item) => item.id === question.id)?.adminMemo,
+      (await api.products.adminListQuestionsPage({ pageSize: 100 })).items.find(
+        (item) => item.id === question.id,
+      )?.adminMemo,
     ).toBe('물류팀 확인 완료');
     await expect(
       api.products.updateQuestionAdmin(question.id, {
@@ -2785,6 +2804,38 @@ describe('관리자 발주 관리 목 API', () => {
       group.lines.some((line) => line.orderNumber === order.orderNumber),
     );
     expect(owningGroup?.supplierId).toBe(supplierId);
+  });
+
+  it('deletes only the current member question in the mock and saves admin company content', async () => {
+    const api = createMockApi(testConfig);
+    await api.products.createQuestion('prd-1001', { title: '테스트 문의', content: '내용' });
+    const created = (await api.products.adminListQuestionsPage({ pageSize: 100 })).items.find(
+      (item) => item.title === '테스트 문의',
+    );
+    expect(created).toBeDefined();
+    await api.products.deleteQuestion('prd-1001', created?.id ?? '');
+    expect(
+      (await api.products.adminListQuestionsPage({ pageSize: 100 })).items.some(
+        (item) => item.id === created?.id,
+      ),
+    ).toBe(false);
+    await expect(api.products.deleteQuestion('prd-1001', 'pq-001')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    await expect(
+      api.products.updateReview('prd-1001', 'review-missing', { rating: 3 }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    await expect(api.adminContents.get('terms')).rejects.toMatchObject({ code: 'VALIDATION' });
+    await api.adminContents.save('company', { title: '회사 소개 수정', body: '평문 본문' });
+    await expect(api.adminContents.get('company')).resolves.toMatchObject({
+      code: 'company',
+      title: '회사 소개 수정',
+      body: '평문 본문',
+    });
+    await expect(api.adminContents.list()).resolves.toEqual([
+      expect.objectContaining({ code: 'company', title: '회사 소개 수정' }),
+    ]);
   });
 
   it('keeps purchase snapshot and sent fields out of buyer order responses', async () => {

@@ -53,6 +53,7 @@ import type {
   PurchaseMarkSentInput,
   ProductFacetParams,
   PageParams,
+  FixedContent,
   RequestOptions,
   ShopApi,
 } from './shop-api';
@@ -758,6 +759,8 @@ export function createMockApi(
   }));
   const productQuestions: AdminProductQuestion[] = structuredClone(mockProductQuestions);
   let companyInfo: CompanyInfo = structuredClone(mockCompanyInfo);
+  // 관리자 고정 콘텐츠(company) 저장 결과. 없으면 companyInfo에서 만든 기본값을 씁니다.
+  let adminCompanyContent: FixedContent | null = null;
   const legalDocuments: AdminLegalDocument[] = [];
   const orders: AdminOrder[] = structuredClone(mockOrders).map((order) => ({
     ...order,
@@ -1194,7 +1197,7 @@ export function createMockApi(
       },
     },
     products: {
-      async list(params = {}, options): Promise<PagedResult<Product>> {
+      async listCatalog(params = {}, options) {
         const keyword = params.keyword?.trim().toLowerCase() ?? '';
         const categoryIds = getCategoryIds(categories, params.categoryId);
         const brandFilters = new Set(params.brand ?? []);
@@ -1268,9 +1271,6 @@ export function createMockApi(
           totalCount: sortedItems.length,
         };
       },
-      async listCatalog(params = {}, options) {
-        return this.list(params, options);
-      },
       async getById(productId, options) {
         return toBuyerProduct(
           await respondOne(
@@ -1316,15 +1316,12 @@ export function createMockApi(
         );
         return relatedProducts.map(toBuyerProduct);
       },
-      async listRecommended(params = {}, options): Promise<Product[]> {
+      async listCatalogRecommended(params = {}, options) {
         const recommendedProducts = await respondList(
           selectRecommendedProducts(products, normalizeLimit(params.limit)),
           options,
         );
         return recommendedProducts.map(toBuyerProduct);
-      },
-      async listCatalogRecommended(params = {}, options) {
-        return this.listRecommended(params, options);
       },
       async listReviews(productId, params = {}, options): Promise<PagedResult<ProductReview>> {
         const page = Math.max(1, params.page ?? 1);
@@ -1562,12 +1559,6 @@ export function createMockApi(
       async adjustAdminSkuStock() {
         throw new ApiError('NOT_IMPLEMENTED', 'Swagger SKU 재고 API는 실제 API 전용입니다.');
       },
-      adminListReviews(options) {
-        return respondList(
-          [...productReviews].sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
-          options,
-        );
-      },
       async adminListReviewsPage(params: AdminProductReviewListParams = {}, options) {
         const reviews = await respondList(
           [...productReviews].sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
@@ -1695,13 +1686,49 @@ export function createMockApi(
         };
         productReviews.unshift(review);
       },
-      adminListQuestions(options) {
-        return respondList(
-          [...productQuestions].sort((left, right) =>
-            right.createdAt.localeCompare(left.createdAt),
-          ),
-          options,
+      async updateReview(productId, reviewId, input, options) {
+        await prepareMutation(options, '상품 리뷰');
+        const member = await getCurrentMember();
+        // 테스트용 mock: 본인 작성자 이름과 일치하는 리뷰만 수정합니다. 남의 리뷰는 서버처럼 NOT_FOUND입니다.
+        const review = productReviews.find(
+          (item) =>
+            item.id === reviewId && item.productId === productId && item.authorName === member.name,
         );
+        if (!review) throw new ApiError('NOT_FOUND', '상품 리뷰를 찾을 수 없습니다.');
+        if (
+          input.rating !== undefined &&
+          (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5)
+        )
+          throw new ApiError('VALIDATION', '별점은 1~5 사이의 정수로 선택해 주세요.');
+        if (input.rating === undefined && input.content === undefined)
+          throw new ApiError('VALIDATION', '수정할 별점 또는 리뷰 내용을 입력해 주세요.');
+        const content = input.content?.trim();
+        if (content !== undefined && (!content || content.length > 2000))
+          throw new ApiError('VALIDATION', '리뷰 내용은 1~2,000자로 입력해 주세요.');
+        if (input.rating !== undefined) review.rating = input.rating;
+        if (content !== undefined) review.content = content;
+      },
+      async deleteReview(productId, reviewId, options) {
+        await prepareMutation(options, '상품 리뷰');
+        const member = await getCurrentMember();
+        const index = productReviews.findIndex(
+          (item) =>
+            item.id === reviewId && item.productId === productId && item.authorName === member.name,
+        );
+        if (index < 0) throw new ApiError('NOT_FOUND', '상품 리뷰를 찾을 수 없습니다.');
+        productReviews.splice(index, 1);
+      },
+      async deleteQuestion(productId, questionId, options) {
+        await prepareMutation(options, '상품 문의');
+        const member = await getCurrentMember();
+        const index = productQuestions.findIndex(
+          (item) =>
+            item.id === questionId &&
+            item.productId === productId &&
+            item.authorName === member.name,
+        );
+        if (index < 0) throw new ApiError('NOT_FOUND', '상품 문의를 찾을 수 없습니다.');
+        productQuestions.splice(index, 1);
       },
       async adminListQuestionsPage(params: AdminProductQuestionListParams = {}, options) {
         const questions = await respondList(
@@ -1795,6 +1822,42 @@ export function createMockApi(
         homeContent.featuredProductIds = homeContent.featuredProductIds.filter(
           (id) => id !== productId,
         );
+      },
+    },
+    adminContents: {
+      async list(options) {
+        const current = adminCompanyContent ?? {
+          code: 'company',
+          title: '회사 소개',
+          body: JSON.stringify(companyInfo),
+        };
+        return respondList([structuredClone(current)], options);
+      },
+      async get(code, options) {
+        if (code !== 'company')
+          throw new ApiError('VALIDATION', '지원하지 않는 콘텐츠 코드입니다.');
+        const current = adminCompanyContent ?? {
+          code: 'company',
+          title: '회사 소개',
+          body: JSON.stringify(companyInfo),
+        };
+        return respondOne(structuredClone(current), '고정 콘텐츠', options);
+      },
+      async save(code, input, options) {
+        await prepareMutation(options, '고정 콘텐츠');
+        if (code !== 'company')
+          throw new ApiError('VALIDATION', '지원하지 않는 콘텐츠 코드입니다.');
+        if (input.title.trim().length > 200)
+          throw new ApiError('VALIDATION', '제목은 200자 이하로 입력해 주세요.');
+        if (input.body.length > 100000)
+          throw new ApiError('VALIDATION', '본문은 100,000자 이하로 입력해 주세요.');
+        adminCompanyContent = {
+          code,
+          title: input.title.trim(),
+          body: input.body,
+          updatedAt: new Date().toISOString(),
+        };
+        return structuredClone(adminCompanyContent);
       },
     },
     contents: {
@@ -3239,11 +3302,6 @@ export function createMockApi(
         if (!notice) throw new ApiError('NOT_FOUND', '공지를 찾을 수 없습니다.');
         return notice;
       },
-      adminList: (options) =>
-        respondList(
-          [...adminNotices].sort((a, b) => a.sortOrder - b.sortOrder),
-          options,
-        ),
       async adminListPage(params = {}, options) {
         const notices = await respondList(
           [...adminNotices].sort((a, b) => a.sortOrder - b.sortOrder),
