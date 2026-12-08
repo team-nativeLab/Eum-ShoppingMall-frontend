@@ -61,6 +61,7 @@ import {
 } from './purchase-lines';
 import { useRelatedProductsQuery } from './use-related-products-query';
 import { useProductQuestionsQuery } from './use-product-questions-query';
+import { ProductQuestionOwnerControls } from './product-question-owner-controls';
 
 /** 함께 구매하면 좋은 제품 최대 수(5열 × 2페이지) */
 const RELATED_PRODUCT_LIMIT = 10;
@@ -774,6 +775,9 @@ function ApiProductDetailContent({
                       <p className="mt-12 border-l-2 border-line-strong pl-12 text-body-s whitespace-pre-wrap">
                         {question.answer}
                       </p>
+                    ) : null}
+                    {question.isMine === true && question.status === 'waiting' ? (
+                      <ProductQuestionOwnerControls productId={product.id} question={question} />
                     ) : null}
                   </li>
                 ))}
