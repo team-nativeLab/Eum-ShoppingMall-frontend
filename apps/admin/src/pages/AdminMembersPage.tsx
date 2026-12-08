@@ -15,7 +15,11 @@ import {
 import { getShopApi } from '@/lib/shop-api';
 import type { AdminMemberSummaryDto } from '@eum/api/types';
 
-type MemberStatusFilter = 'ALL' | AdminMemberSummaryDto['status'];
+// 필터 값은 서버가 받는 실제 상태만 쓰고, null(응답에서 빠진 값)은 필터 대상이 아닙니다.
+type MemberStatusFilter = 'ALL' | NonNullable<AdminMemberSummaryDto['status']>;
+
+/** 응답에서 빠졌거나 null인 회원 필드를 표시하는 자리표시자입니다. */
+const MISSING_MEMBER_FIELD = '—';
 
 function RealAdminMembersPage() {
   const [input, setInput] = useState('');
@@ -130,13 +134,13 @@ function RealAdminMembersPage() {
                 <tr key={m.id} className="border-t border-line">
                   <td className="px-12 py-12">
                     <Link to={`/members/${m.id}`} className="text-primary underline">
-                      {m.name}
+                      {m.name ?? MISSING_MEMBER_FIELD}
                     </Link>
                   </td>
-                  <td className="px-12 py-12">{m.email}</td>
-                  <td className="px-12 py-12">{m.role}</td>
-                  <td className="px-12 py-12">{m.status}</td>
-                  <td className="px-12 py-12">{formatAdminDate(m.createdAt)}</td>
+                  <td className="px-12 py-12">{m.email ?? MISSING_MEMBER_FIELD}</td>
+                  <td className="px-12 py-12">{m.role ?? MISSING_MEMBER_FIELD}</td>
+                  <td className="px-12 py-12">{m.status ?? MISSING_MEMBER_FIELD}</td>
+                  <td className="px-12 py-12">{formatAdminDate(m.createdAt ?? null)}</td>
                 </tr>
               ))}
             </tbody>

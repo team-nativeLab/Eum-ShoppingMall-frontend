@@ -4,6 +4,7 @@ import { Button } from '@eum/ui/components/Button';
 import { AdminError, AdminLoading, AdminNotice, AdminPageHeader } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
 import { getAdminMutationErrorMessage } from '@/lib/admin-api-message';
+import { AdminCompanyIntroEditor } from './AdminCompanyIntroEditor';
 import type { AdminLegalDocument, CompanyInfo, LegalDocumentId } from '@eum/api/types';
 
 const DOCUMENT_OPTIONS: { id: LegalDocumentId; title: string; route: string }[] = [
@@ -185,6 +186,7 @@ export function AdminCompanyPoliciesPage() {
             {isSavingCompany ? '저장 중…' : '회사 정보 저장'}
           </Button>
         </form>
+        <AdminCompanyIntroEditor />
         <aside className="rounded-12 border border-line bg-bg p-16" aria-label="정책 문서 목록">
           <h2 className="text-label-m">문서 목록</h2>
           <nav className="mt-12 grid gap-4">

@@ -10,6 +10,8 @@
 
 ## 변경 이력
 
+- 2026-12-07: 비회원 1:1 문의는 실서버 연결로 전환합니다. 동의 문구는 기존 문구(PRIVACY_CONSENT_TEMP_TEXT)를 재사용합니다. 사용자 결정(2026-12-07, 다른 세션 전달)에 따라 비회원 전화번호 입력은 제거하고 이메일만 받습니다. 호출부가 없는 죽은 ShopApi stub 중 products.list·products.listRecommended·products.adminListReviews·products.adminListQuestions·notices.adminList 5개를 삭제했습니다. 나머지 stub(products.getById·adminList·saveAdmin, orders.adminList·adminGetById·updateAdmin, claims.submit·completeOrderCancellation, inquiries.adminList, members.list·adminList, settings.*)은 테스트 fixture 또는 대체 동작 차이 때문에 유지했고 별도 결정 대기입니다. (출처: 사용자 답변, 2026-12-07, 다른 세션 전달)
+
 - 2026-12-06: 제품 의도 브리프를 다시 확인했으며 기존 다섯 항목은 그대로 유효함 (출처: 사용자 답변 “그대로 맞음 (추천)”, 2026-12-06).
 - 2026-11-09: 최초 작성. 사용자가 제안된 브리프 내용을 확인함.
 - 2026-11-16: 사용자가 주요 구매자 메뉴를 제품·베스트·오늘의 상품·브랜드몰로 확정해 가치·우선 경험·선택 이유를 갱신함.
@@ -78,6 +80,7 @@
 - 상세 응답 선택 필드: Swagger 상세 DTO에 `required` 목록이 없어 응답에서 선택 필드가 생략될 수 있으므로, 생략된 값은 합성하지 않고 해당 필드/섹션을 숨기며 나머지 상세 정보는 계속 표시함 (출처: 사용자 확인, 2026-11-29; Swagger Admin orders/users 상세 DTO)
 - 브리프 재확인: 2026-11-30 재확인 질문의 답변은 `미제공 (사용자 확인, 2026-11-30)`으로 기록함. 이 기록은 이력만 남기며, 마지막 제품 의도 확인 날짜는 2026-11-28로 유지함 (출처: 사용자 확인 질문, 답변 미제공, 2026-11-30)
 - 회원 목록 응답 필드 누락: Swagger `AdminMemberSummaryResponse`에도 `required` 목록이 없음. 현재 real adapter의 `mapAdminMemberSummary`는 `id`, `email`, `name`, `role`, `status`, `createdAt`를 필수 파싱하므로 이 중 누락·형식 오류가 있으면 목록 요청이 `INVALID_RESPONSE`로 실패함. 회원 목록의 필드별 표시 방식은 질문 후 답변이 `미제공 (사용자 확인, 2026-11-30)`으로 기록되어 있으며, 사용자 결정 전 목록 처리 정책은 변경하지 않음 (출처: Swagger `GET /api/v1/admin/users`, 사용자 확인 질문, 답변 미제공, 2026-11-30)
+- 2026-12-07 갱신(회원 목록 응답 필드 누락): 위 2026-11-30 보류 기록은 사용자 답변(2026-12-07, 다른 세션 전달 — "필드 누락 시 방어 파싱 후 '—'로 표시")으로 대체됩니다. 회원 목록(`/admin/users`)은 필드 누락·형식 오류 시 목록 요청을 실패시키지 않고 필드별로 방어 파싱하며, 값이 없으면 화면에 `—`로 표시합니다. 원 기록은 이력으로 남깁니다.
 - 주문 상태 변경 및 일괄 송장: 현재 상태→목표 상태 전이표가 Swagger에 없으므로, 전이 규칙 확인 전 real 주문 상태 변경과 송장 등록은 보류함. 일괄 송장을 다시 연결할 때 PATCH 동시 요청은 최대 5건으로 제한함 (출처: 사용자 확인, 2026-11-29; Swagger `PATCH /api/v1/admin/orders/{orderId}`)
 - 제외 범위: 감사 로그는 대응 UI가 없어 새 화면을 만들지 않음. 지원되지 않는 할인 설정은 real 모드에서 연결하지 않음. Admin 주문 상태·권한 변경·그 밖의 보류된 클레임·쿠폰·포인트 동작은 각 기존 보류 결정을 유지함 (출처: 사용자 요청, 2026-11-29; Issue #200 및 사용자 답변, 2026-12-04).
 

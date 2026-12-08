@@ -22,6 +22,23 @@ const company: CompanyInfo = {
   customerCenterHours: '평일 9-18시',
 };
 
+const introContent = {
+  code: 'company',
+  title: '회사 소개 제목',
+  body: '회사 소개 본문',
+  updatedAt: '2026-12-01T09:00:00+09:00',
+};
+
+function adminContentsMock() {
+  return {
+    get: vi.fn(async () => structuredClone(introContent)),
+    save: vi.fn(async (_code: string, input: { title: string; body: string }) => ({
+      ...introContent,
+      ...input,
+    })),
+  };
+}
+
 const lockedLegal: AdminLegalDocument = {
   id: 'terms',
   title: '이용약관',
@@ -61,6 +78,7 @@ describe('회사·정책 관리', () => {
         getAdminInfo: vi.fn(async () => structuredClone(company)),
         saveAdminInfo: saveCompany,
       },
+      adminContents: adminContentsMock(),
       legalDocuments: {
         adminList: vi.fn(async () => [structuredClone(lockedLegal)]),
         saveAdmin: saveLegal,
@@ -97,6 +115,7 @@ describe('회사·정책 관리', () => {
         getAdminInfo: vi.fn(async () => structuredClone(company)),
         saveAdminInfo: saveCompany,
       },
+      adminContents: adminContentsMock(),
       legalDocuments: {
         adminList: vi.fn(async () => [structuredClone(unlockedLegal)]),
         saveAdmin: saveLegal,
