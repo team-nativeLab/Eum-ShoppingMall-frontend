@@ -16,6 +16,7 @@ const apiMocks = vi.hoisted(() => ({
   listOrderDetailsPage: vi.fn(),
   listRefundBanks: vi.fn(),
   verifyRefundAccount: vi.fn(),
+  updateCurrentProfile: vi.fn(),
 }));
 const queryClientMock = vi.hoisted(() => ({
   invalidateQueries: vi.fn().mockResolvedValue(undefined),
@@ -42,6 +43,7 @@ vi.mock('@/lib/shop-api', () => ({
       listRefundBanks: apiMocks.listRefundBanks,
       verifyRefundAccount: apiMocks.verifyRefundAccount,
     },
+    members: { updateCurrentProfile: apiMocks.updateCurrentProfile },
   }),
 }));
 vi.mock('./mypage-data', () => ({
@@ -142,6 +144,7 @@ beforeEach(() => {
   routerMock.push.mockReset();
   routerMock.replace.mockReset();
   apiMocks.submitClaim.mockReset().mockResolvedValue({ id: 'claim-web-001' });
+  apiMocks.updateCurrentProfile.mockReset().mockResolvedValue(undefined);
   apiMocks.listClaims.mockReset().mockResolvedValue([{ ...claim, id: 'claim-web-001' }]);
   apiMocks.listClaimPage
     .mockReset()
@@ -608,15 +611,32 @@ describe('MyPageScreen claim application', () => {
   });
 });
 
-describe('MyPageScreen profile edit route', () => {
-  it('redirects direct edit-route entry to the profile screen without showing editable fields', async () => {
-    renderMyPageSection('profile-edit');
+describe('MyPageScreen address form validation', () => {
+  it('shows field errors and does not call the address API when the postal code is malformed', () => {
+    renderMyPageSection('addresses');
+    const addressLabel = screen.getAllByText(address.label)[0];
+    if (!addressLabel) throw new Error('배송지 이름을 찾지 못했습니다.');
+    const addressRow = addressLabel.closest('li');
+    if (!addressRow) throw new Error('배송지 행을 찾지 못했습니다.');
+    fireEvent.click(within(addressRow).getByRole('button', { name: '수정' }));
+    const dialog = screen.getByRole('dialog', { name: '배송지 수정' });
 
-    await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/mypage/profile'));
-    expect(screen.queryByLabelText('이름')).not.toBeInTheDocument();
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '우편번호' }), {
+      target: { value: '1234' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+
+    expect(within(dialog).getByText('우편번호는 숫자 5자리로 입력해 주세요.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('textbox', { name: '우편번호' })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    expect(screen.getByRole('dialog', { name: '배송지 수정' })).toBeInTheDocument();
   });
+});
 
-  it('redirects a signed-out direct edit route to login', async () => {
+describe('MyPageScreen profile edit route', () => {
+  it('shows the login prompt on the edit route for a signed-out visitor', () => {
     vi.mocked(useMemberSession).mockReturnValue({
       member: null,
       status: 'ready',
@@ -624,14 +644,72 @@ describe('MyPageScreen profile edit route', () => {
       setMember: vi.fn(),
       clearMember: async () => undefined,
     });
-    const { rerender } = renderMyPageSection('profile-edit');
+    renderMyPageSection('profile-edit');
 
-    await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/mypage/profile'));
-    rerender(<MyPageScreen section="profile" />);
+    expect(routerMock.replace).not.toHaveBeenCalled();
     expect(
       screen
         .getAllByRole('link', { name: '로그인' })
         .some((loginLink) => loginLink.getAttribute('href') === '/login?redirect=%2Fmypage'),
     ).toBe(true);
+  });
+
+  it('opens the editable profile form directly on the edit route without redirecting', () => {
+    renderMyPageSection('profile-edit');
+
+    expect(routerMock.replace).not.toHaveBeenCalled();
+    expect(screen.queryByText('프로필 수정 기능 준비 중')).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '이름' })).toHaveValue('목 회원');
+    expect(screen.getByRole('button', { name: '저장' })).toBeEnabled();
+  });
+
+  it('shows the same editable form on the profile route', () => {
+    renderMyPageSection('profile');
+
+    expect(screen.getByRole('textbox', { name: '이름' })).toHaveValue('목 회원');
+    expect(screen.queryByRole('button', { name: '프로필 수정' })).not.toBeInTheDocument();
+  });
+
+  it('rejects a blank name and a name over 50 characters without calling the API', async () => {
+    renderMyPageSection('profile-edit');
+    const nameInput = screen.getByRole('textbox', { name: '이름' });
+
+    fireEvent.change(nameInput, { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    expect(await screen.findByText('이름을 입력해 주세요.')).toBeInTheDocument();
+
+    fireEvent.change(nameInput, { target: { value: 'a'.repeat(51) } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    expect(await screen.findByText('이름은 50자 이하로 입력해 주세요.')).toBeInTheDocument();
+    expect(apiMocks.updateCurrentProfile).not.toHaveBeenCalled();
+  });
+
+  it('cancel restores the last saved name, not the value from before the edit', async () => {
+    renderMyPageSection('profile-edit');
+    const nameInput = screen.getByRole('textbox', { name: '이름' });
+
+    fireEvent.change(nameInput, { target: { value: '저장된 이름' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() =>
+      expect(apiMocks.updateCurrentProfile).toHaveBeenCalledWith({ name: '저장된 이름' }),
+    );
+    fireEvent.change(nameInput, { target: { value: '임시 입력' } });
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+
+    expect(screen.getByRole('textbox', { name: '이름' })).toHaveValue('저장된 이름');
+  });
+
+  it('saves the trimmed name only through the profile update', async () => {
+    renderMyPageSection('profile-edit');
+
+    fireEvent.change(screen.getByRole('textbox', { name: '이름' }), {
+      target: { value: '  새 이름  ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+
+    await waitFor(() =>
+      expect(apiMocks.updateCurrentProfile).toHaveBeenCalledWith({ name: '새 이름' }),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent('회원 정보를 서버에 저장했습니다.');
   });
 });

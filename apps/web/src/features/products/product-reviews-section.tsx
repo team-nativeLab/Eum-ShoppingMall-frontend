@@ -9,10 +9,11 @@ import { Pagination } from '@eum/ui/components/Pagination';
 import { cx } from '@eum/ui/lib/cx';
 import { SearchX, UserRound } from 'lucide-react';
 import Link from 'next/link';
-import { useId, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { getScrollBehavior, usePrefersReducedMotion } from '@/lib/use-media-query';
 import { ProductRatingStars } from './product-rating-stars';
 import { ProductReviewOwnerControls } from './product-review-owner-controls';
+import { ProductReviewReportControl } from './product-review-report-control';
 import { useProductReviewsQuery } from './use-product-reviews-query';
 
 /** 리뷰 한 페이지 수 */
@@ -31,7 +32,6 @@ function formatReviewDate(value: string) {
 }
 
 function ProductReviewCard({ productId, review }: { productId: string; review: ProductReview }) {
-  const reportDescriptionId = useId();
   const formattedDate = formatReviewDate(review.createdAt);
 
   return (
@@ -68,20 +68,16 @@ function ProductReviewCard({ productId, review }: { productId: string; review: P
         {review.isMine === true ? (
           <ProductReviewOwnerControls productId={productId} review={review} />
         ) : null}
-        <div className="flex flex-wrap items-center justify-between gap-8 border-t border-line pt-12">
-          <p id={reportDescriptionId} className="text-caption text-text-3">
-            신고 접수 기능은 준비 중입니다
-          </p>
-          <button
-            type="button"
-            disabled
-            aria-label={`${review.authorName} ${formattedDate} 리뷰 신고하기`}
-            aria-describedby={reportDescriptionId}
-            className="inline-flex min-h-36 shrink-0 items-center justify-center rounded-8 border border-line bg-surface px-12 text-label-m text-text-3 disabled:cursor-not-allowed"
-          >
-            신고하기
-          </button>
-        </div>
+        {review.isMine !== true ? (
+          <div className="flex justify-end border-t border-line pt-12">
+            <ProductReviewReportControl
+              productId={productId}
+              review={review}
+              authorName={review.authorName}
+              dateLabel={formattedDate}
+            />
+          </div>
+        ) : null}
       </div>
     </li>
   );

@@ -1,11 +1,11 @@
 'use client';
 
-import { getApiFailureKind } from '@eum/api/errors';
+import { ApiError, getApiFailureKind } from '@eum/api/errors';
 import { Button } from '@eum/ui/components/Button';
 import { EmptyState } from '@eum/ui/components/EmptyState';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { PageContainer } from '@/components/page-container';
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { SearchX, Star } from 'lucide-react';
@@ -14,11 +14,27 @@ import { useProductReviewsQuery } from './use-product-reviews-query';
 import { useProductReviewSummaryQuery } from './use-product-review-summary-query';
 import { ProductRatingStars } from './product-rating-stars';
 import { ProductReviewOwnerControls } from './product-review-owner-controls';
+import {
+  getReviewSubmitErrorMessage,
+  REVIEW_IMAGE_ACCEPT_TYPES,
+  REVIEW_IMAGE_MAX_COUNT,
+  uploadReviewImages,
+  validateReviewImageFile,
+} from './review-photo-upload';
 import { useMemberSession } from '@/features/auth/member-session';
 import { getShopApi } from '@/lib/shop-api';
 import { queryKeys } from '@eum/api/query-keys';
 
 const PAGE_SIZE = 5;
+
+/** 같은 사진인지 이름·크기·수정 시각으로 판단합니다(브라우저가 준 File 객체 동일성에 의존하지 않습니다). */
+function isSamePhoto(first: File, second: File) {
+  return (
+    first.name === second.name &&
+    first.size === second.size &&
+    first.lastModified === second.lastModified
+  );
+}
 const REVIEW_RATINGS = [5, 4, 3, 2, 1] as const;
 
 function formatReviewDate(value: string) {
@@ -53,6 +69,10 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
   const [rating, setRating] = useState('5');
   const [reviewContent, setReviewContent] = useState('');
   const [reviewNotice, setReviewNotice] = useState('');
+  const [photoFiles, setPhotoFiles] = useState<File[]>([]);
+  const [photoError, setPhotoError] = useState('');
+  // 등록 실패 뒤 재시도에서 이미 올라간 사진을 다시 올리지 않도록 fileKey를 보관합니다.
+  const uploadedPhotoKeysRef = useRef(new Map<File, string>());
   const reviewSubmitLock = useRef(false);
   const { member, status: memberStatus } = useMemberSession();
   const queryClient = useQueryClient();
@@ -62,11 +82,42 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
     queryFn: async ({ signal }) => (await getShopApi()).products.listReviewableItems({ signal }),
   });
   const createReview = useMutation({
-    mutationFn: async (input: { orderItemId: number; rating: number; content: string }) =>
-      (await getShopApi()).products.createReview(productId, input),
+    mutationFn: async (input: {
+      orderItemId: number;
+      rating: number;
+      content: string;
+      files: File[];
+    }) => {
+      // 사진을 올리기 전에 구매 내역·평점·내용을 먼저 검사해, 실패할 등록에 사진을 올리지 않습니다.
+      if (
+        !Number.isSafeInteger(input.orderItemId) ||
+        input.orderItemId < 1 ||
+        !Number.isInteger(input.rating) ||
+        input.rating < 1 ||
+        input.rating > 5 ||
+        !input.content.trim()
+      ) {
+        throw new ApiError('VALIDATION', '리뷰 내용을 확인해 주세요.');
+      }
+      const shopApi = await getShopApi();
+      // 사진이 없으면 imageKeys를 보내지 않습니다.
+      const imageKeys =
+        input.files.length > 0
+          ? await uploadReviewImages(shopApi, input.files, uploadedPhotoKeysRef.current)
+          : undefined;
+      return shopApi.products.createReview(productId, {
+        orderItemId: input.orderItemId,
+        rating: input.rating,
+        content: input.content,
+        ...(imageKeys ? { imageKeys } : {}),
+      });
+    },
     onSuccess: async () => {
       setReviewContent('');
       setOrderItemId('');
+      setPhotoFiles([]);
+      setPhotoError('');
+      uploadedPhotoKeysRef.current.clear();
       setReviewNotice('리뷰를 등록했습니다.');
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.products.reviews(productId) }),
@@ -129,7 +180,47 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
       orderItemId: Number(orderItemId),
       rating: Number(rating),
       content: reviewContent.trim(),
+      files: photoFiles,
     });
+  }
+
+  // 선택한 사진을 더합니다. 최대 개수를 넘으면 한 장도 더하지 않고 안내합니다.
+  function handlePhotoChange(event: ChangeEvent<HTMLInputElement>) {
+    const pickedFiles = Array.from(event.target.files ?? []);
+    // 같은 파일을 다시 고를 수 있도록 입력값을 비웁니다(목록은 pickedFiles에 복사해 둠).
+    event.target.value = '';
+    if (pickedFiles.length === 0) return;
+    // 이미 첨부했거나 이번에 중복으로 고른 사진은 한 번만 첨부합니다.
+    const selectedFiles = pickedFiles.filter(
+      (file, index) =>
+        !photoFiles.some((attached) => isSamePhoto(attached, file)) &&
+        pickedFiles.findIndex((other) => isSamePhoto(other, file)) === index,
+    );
+    if (selectedFiles.length === 0) {
+      setPhotoError('이미 첨부한 사진입니다.');
+      return;
+    }
+    if (photoFiles.length + selectedFiles.length > REVIEW_IMAGE_MAX_COUNT) {
+      setPhotoError(`사진은 최대 ${REVIEW_IMAGE_MAX_COUNT}장까지 첨부할 수 있습니다.`);
+      return;
+    }
+    // 형식·용량이 맞지 않는 사진이 하나라도 있으면 한 장도 더하지 않습니다.
+    for (const file of selectedFiles) {
+      const fileError = validateReviewImageFile(file);
+      if (fileError) {
+        setPhotoError(fileError);
+        return;
+      }
+    }
+    setPhotoError('');
+    setPhotoFiles([...photoFiles, ...selectedFiles]);
+  }
+
+  function handlePhotoRemove(removeIndex: number) {
+    const removedFile = photoFiles[removeIndex];
+    if (removedFile) uploadedPhotoKeysRef.current.delete(removedFile);
+    setPhotoError('');
+    setPhotoFiles(photoFiles.filter((_, index) => index !== removeIndex));
   }
 
   return (
@@ -225,9 +316,46 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
                   className="mt-8 w-full rounded-8 border border-line-strong p-12 focus-ring"
                 />
               </label>
+              <div className="flex flex-col gap-8 text-body-s sm:col-span-2">
+                <label>
+                  사진 첨부 (선택, 최대 {REVIEW_IMAGE_MAX_COUNT}장)
+                  <input
+                    type="file"
+                    accept={REVIEW_IMAGE_ACCEPT_TYPES.join(',')}
+                    multiple
+                    disabled={photoFiles.length >= REVIEW_IMAGE_MAX_COUNT || createReview.isPending}
+                    onChange={handlePhotoChange}
+                    className="mt-8 block w-full text-caption focus-ring file:mr-12 file:min-h-36 file:rounded-8 file:border file:border-line-strong file:bg-surface file:px-12 file:text-label-m"
+                  />
+                </label>
+                {photoFiles.length > 0 ? (
+                  <ul aria-label="첨부한 사진" className="flex flex-col gap-4 text-caption">
+                    {photoFiles.map((file, index) => (
+                      <li key={`${index}-${file.name}`} className="flex items-center gap-8">
+                        <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="s"
+                          disabled={createReview.isPending}
+                          aria-label={`${file.name} 첨부 취소`}
+                          onClick={() => handlePhotoRemove(index)}
+                        >
+                          삭제
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {photoError ? (
+                  <p role="alert" className="text-caption text-danger">
+                    {photoError}
+                  </p>
+                ) : null}
+              </div>
               {createReview.isError ? (
                 <p role="alert" className="text-body-s text-danger sm:col-span-2">
-                  리뷰를 등록하지 못했습니다. 구매 내역과 입력 내용을 확인해 주세요.
+                  {getReviewSubmitErrorMessage(createReview.error)}
                 </p>
               ) : null}
               {reviewNotice ? (
@@ -295,11 +423,7 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
       ) : null}
       {summaryQuery.isError ? (
         <Failure
-          message={
-            getApiFailureKind(summaryQuery.error) === 'notImplemented'
-              ? '전체 리뷰 요약은 준비 중입니다.'
-              : '리뷰 요약을 불러오지 못했습니다.'
-          }
+          message="리뷰 요약을 불러오지 못했습니다."
           onRetry={
             getApiFailureKind(summaryQuery.error) === 'temporary'
               ? () => void summaryQuery.refetch()

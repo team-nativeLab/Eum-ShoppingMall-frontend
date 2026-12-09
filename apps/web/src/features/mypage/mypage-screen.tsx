@@ -4,8 +4,7 @@ import { Button } from '@eum/ui/components/Button';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { Plus } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { useLocalCollections } from '@/features/products/local-collections-context';
 import { useMemberSession } from '@/features/auth/member-session';
 import { MyPageShell, type MyPageSection } from './mypage-shell';
@@ -31,14 +30,6 @@ export function MyPageScreen({
   itemId?: string;
   preferredClaimType?: ClaimType;
 }) {
-  const router = useRouter();
-  useEffect(() => {
-    if (section !== 'profile-edit') return;
-    router.replace('/mypage/profile');
-  }, [router, section]);
-
-  if (section === 'profile-edit') return <PageLoadingState />;
-
   return (
     <MyPageContent section={section} itemId={itemId} preferredClaimType={preferredClaimType} />
   );
@@ -140,9 +131,8 @@ function MyPageContent({
         );
       }
       case 'profile':
-        return <ProfileView member={memberData.member} />;
       case 'profile-edit':
-        return <ProfileView member={memberData.member} editable />;
+        return <ProfileView member={memberData.member} />;
       case 'addresses':
         return (
           <AddressesView addresses={data.addresses} addAddressActionRef={addAddressActionRef} />

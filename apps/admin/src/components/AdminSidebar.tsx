@@ -19,6 +19,7 @@ import {
   PanelsTopLeft,
   Receipt,
   RotateCcw,
+  ScrollText,
   Search,
   Star,
   Tags,
@@ -96,6 +97,7 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
       { label: '쿠폰 관리', to: '/coupons', icon: TicketPercent },
       { label: '적립금 관리', to: '/points', icon: CircleDollarSign },
       { label: '추천 검색어', to: '/settings/recommended-keywords', icon: Search },
+      { label: '감사 로그', to: '/settings/audit-logs', icon: ScrollText },
     ],
   },
 ];

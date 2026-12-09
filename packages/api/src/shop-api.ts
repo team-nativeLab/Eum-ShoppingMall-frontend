@@ -529,7 +529,7 @@ export interface ShopApi {
     listReviewableItems(options?: RequestOptions): Promise<ReviewableItem[]>;
     createReview(
       productId: string,
-      input: { orderItemId: number; rating: number; content: string },
+      input: { orderItemId: number; rating: number; content: string; imageKeys?: string[] },
       options?: RequestOptions,
     ): Promise<void>;
     /** 본인 리뷰 수정. 생략한 항목은 바꾸지 않습니다. 남의 리뷰는 서버가 NOT_FOUND로 거절합니다. */

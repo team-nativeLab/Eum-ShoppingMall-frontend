@@ -130,7 +130,7 @@ describe('전체 상품 리뷰 화면', () => {
     expect(reviewMocks.refetchSummary).toHaveBeenCalledOnce();
   });
 
-  it('real mode의 요약 미구현 상태에서는 재시도 버튼을 보이지 않습니다', () => {
+  it('요약 미구현 상태도 같은 실패 문구를 쓰고 재시도 버튼을 보이지 않습니다', () => {
     reviewMocks.useSummaryQuery.mockReturnValue({
       data: undefined,
       isPending: false,
@@ -141,7 +141,8 @@ describe('전체 상품 리뷰 화면', () => {
     });
     renderReviewsPage();
 
-    expect(screen.getByRole('alert')).toHaveTextContent('전체 리뷰 요약은 준비 중입니다.');
+    expect(screen.getByRole('alert')).toHaveTextContent('리뷰 요약을 불러오지 못했습니다.');
+    expect(screen.queryByText(/준비 중/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
   });
 });

@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ApiError } from '@eum/api/errors';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -171,21 +172,96 @@ describe('Admin orders real mode', () => {
     );
   });
 
-  it('keeps real cancellation unavailable until allowed order states are confirmed', async () => {
-    mocks.getById.mockResolvedValue(detail);
+  it('keeps cancel disabled for states outside the cancelable set', async () => {
+    mocks.getById.mockResolvedValue({ ...detail, status: 'SHIPPED' as const });
     renderAt('/orders/7');
-    await screen.findByText(/취소 API는 상태별 허용 조건이 확인될 때까지/);
-    expect(screen.getByLabelText('내부 메모')).toHaveValue('기존 관리자 메모');
-    expect(screen.getByText('변경 이력')).toBeInTheDocument();
-    expect(screen.getByText('고객 취소 접수')).toBeInTheDocument();
-    expect(screen.getByText('BANK_X')).toBeInTheDocument();
-    expect(screen.getByText('00001234')).toBeInTheDocument();
-    expect(screen.getByText('테스트 입금자')).toBeInTheDocument();
-    expect(screen.getByText('예')).toBeInTheDocument();
-    expect(screen.queryByLabelText(/취소 사유/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '실제 주문 취소 (연결 보류)' })).toBeDisabled();
+    await screen.findByText('작업 장갑');
+    expect(screen.getByRole('button', { name: '주문 취소' })).toBeDisabled();
     expect(mocks.cancel).not.toHaveBeenCalled();
-    expect(mocks.getById).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a cancelable order after confirmation, then reloads the detail', async () => {
+    mocks.getById.mockResolvedValue(detail);
+    mocks.cancel.mockResolvedValue(detail);
+    renderAt('/orders/7');
+    await screen.findByText('작업 장갑');
+
+    await userEvent.click(screen.getByRole('button', { name: '주문 취소' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '취소 사유를 1~200자로 입력해 주세요.',
+    );
+    expect(mocks.cancel).not.toHaveBeenCalled();
+
+    await userEvent.type(screen.getByLabelText(/취소 사유/), '  고객 요청  ');
+    await userEvent.click(screen.getByRole('button', { name: '주문 취소' }));
+    await userEvent.click(await screen.findByRole('button', { name: '주문 취소 실행' }));
+
+    await waitFor(() => expect(mocks.cancel).toHaveBeenCalledWith('7', { reason: '고객 요청' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('주문을 취소했습니다.');
+    expect(mocks.getById.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('shows a fixed message for a 409 and does not resend the cancel request', async () => {
+    mocks.getById.mockResolvedValue(detail);
+    mocks.cancel.mockRejectedValue(
+      new ApiError('HTTP', '서버 원문', { status: 409, serverCode: 'CANCEL_NOT_ALLOWED' }),
+    );
+    renderAt('/orders/7');
+    await screen.findByText('작업 장갑');
+
+    await userEvent.type(screen.getByLabelText(/취소 사유/), '변심');
+    await userEvent.click(screen.getByRole('button', { name: '주문 취소' }));
+    await userEvent.click(await screen.findByRole('button', { name: '주문 취소 실행' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '현재 주문 상태에서는 취소할 수 없습니다.',
+    );
+    expect(screen.queryByText('서버 원문')).not.toBeInTheDocument();
+    expect(mocks.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps cancel locked until the detail refetch finishes after a failed cancel', async () => {
+    let resolveRefetch: (value: typeof detail) => void = () => undefined;
+    mocks.getById.mockResolvedValueOnce(detail).mockImplementation(
+      () =>
+        new Promise<typeof detail>((resolve) => {
+          resolveRefetch = resolve;
+        }),
+    );
+    mocks.cancel.mockRejectedValue(
+      new ApiError('HTTP', '서버 원문', { status: 502, serverCode: 'CANCEL_FAILED' }),
+    );
+    renderAt('/orders/7');
+    await screen.findByText('작업 장갑');
+
+    await userEvent.type(screen.getByLabelText(/취소 사유/), '변심');
+    await userEvent.click(screen.getByRole('button', { name: '주문 취소' }));
+    await userEvent.click(await screen.findByRole('button', { name: '주문 취소 실행' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('주문 취소 처리에 실패했습니다.');
+    await waitFor(() => expect(mocks.getById).toHaveBeenCalledTimes(2));
+    // 재조회가 끝나기 전에는 같은 상태(PAID 등)라도 수동 재전송을 막습니다.
+    expect(screen.getByRole('button', { name: '주문 취소' })).toBeDisabled();
+
+    resolveRefetch(detail);
+    await waitFor(() => expect(screen.getByRole('button', { name: '주문 취소' })).toBeEnabled());
+    expect(mocks.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats a 202 pending confirmation as in-progress without resending', async () => {
+    mocks.getById.mockResolvedValue(detail);
+    mocks.cancel.mockRejectedValue(
+      new ApiError('HTTP', '서버 원문', { status: 202, serverCode: 'CANCEL_PENDING_CONFIRMATION' }),
+    );
+    renderAt('/orders/7');
+    await screen.findByText('작업 장갑');
+
+    await userEvent.type(screen.getByLabelText(/취소 사유/), '변심');
+    await userEvent.click(screen.getByRole('button', { name: '주문 취소' }));
+    await userEvent.click(await screen.findByRole('button', { name: '주문 취소 실행' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('취소 요청을 처리하고 있습니다.');
+    expect(mocks.cancel).toHaveBeenCalledTimes(1);
   });
 
   it('keeps real status changes and invoice registration unavailable pending transition rules', async () => {
