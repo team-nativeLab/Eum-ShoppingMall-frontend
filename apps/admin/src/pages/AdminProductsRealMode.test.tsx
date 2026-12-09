@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@eum/api/errors';
 import type {
   AdminProductDetailResponse,
   AdminProductSummaryResponse,
@@ -215,10 +216,11 @@ describe('Admin products API integration', () => {
     expect(await screen.findByRole('cell', { name: '삭제됨' })).toBeInTheDocument();
   });
 
-  it('loads server SKU details while keeping SKU mutation controls disabled', async () => {
+  it('loads server SKU details and sends price and stock changes to the SKU endpoints', async () => {
+    const user = userEvent.setup();
     const createAdminSku = vi.fn();
-    const updateAdminSku = vi.fn();
-    const adjustAdminSkuStock = vi.fn();
+    const updateAdminSku = vi.fn().mockResolvedValue(detail);
+    const adjustAdminSkuStock = vi.fn().mockResolvedValue(detail);
     const deactivateAdminSku = vi.fn();
     const getAdminById = vi.fn().mockResolvedValue(detail);
     mocks.getShopApi.mockResolvedValue({
@@ -235,16 +237,237 @@ describe('Admin products API integration', () => {
     const skuCard = (await screen.findByText('기본')).closest('article');
     if (!skuCard) throw new Error('SKU 행이 없습니다.');
     expect(getAdminById).toHaveBeenCalledWith('12', expect.anything());
-    expect(within(skuCard).getByLabelText('옵션명')).toBeDisabled();
-    expect(within(skuCard).getByLabelText('최종 판매가')).toBeDisabled();
-    expect(within(skuCard).getByLabelText('재고 증감')).toBeDisabled();
-    expect(within(skuCard).getByLabelText('조정 사유')).toBeDisabled();
-    expect(within(skuCard).getByRole('button', { name: 'SKU 저장' })).toBeDisabled();
+    // 판매 중지는 되돌리는 API가 없어 이번 범위에서 계속 비활성입니다.
     expect(within(skuCard).getByRole('button', { name: '판매 중지' })).toBeDisabled();
-    expect(within(skuCard).getByRole('button', { name: '재고 조정' })).toBeDisabled();
+
+    const priceInput = within(skuCard).getByLabelText('최종 판매가');
+    await user.clear(priceInput);
+    await user.type(priceInput, '13000');
+    await user.click(within(skuCard).getByRole('button', { name: 'SKU 저장' }));
+    await waitFor(() =>
+      expect(updateAdminSku).toHaveBeenCalledWith('12', '1201', {
+        optionName: '기본',
+        price: 13000,
+      }),
+    );
+
+    await user.type(within(skuCard).getByLabelText('재고 증감'), '-2');
+    await user.type(within(skuCard).getByLabelText('조정 사유'), '실사 차이');
+    await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
+    await waitFor(() =>
+      expect(adjustAdminSkuStock).toHaveBeenCalledWith('12', '1201', {
+        delta: -2,
+        reason: '실사 차이',
+      }),
+    );
     expect(createAdminSku).not.toHaveBeenCalled();
-    expect(updateAdminSku).not.toHaveBeenCalled();
-    expect(adjustAdminSkuStock).not.toHaveBeenCalled();
     expect(deactivateAdminSku).not.toHaveBeenCalled();
+  });
+
+  function getSkuCard() {
+    return screen.findByText('기본').then((node) => {
+      const card = node.closest('article');
+      if (!card) throw new Error('SKU 행이 없습니다.');
+      return card;
+    });
+  }
+
+  function getCreateForm() {
+    const form = screen.getByRole('heading', { name: 'SKU 추가' }).closest('form');
+    if (!form) throw new Error('SKU 추가 폼이 없습니다.');
+    return form;
+  }
+
+  it('shows a fixed message without the raw server text when saving an SKU fails', async () => {
+    const user = userEvent.setup();
+    mocks.getShopApi.mockResolvedValue({
+      products: {
+        getAdminById: vi.fn().mockResolvedValue(detail),
+        updateAdminSku: vi
+          .fn()
+          .mockRejectedValue(new ApiError('HTTP', '서버 원문 SKU 저장', { status: 500 })),
+      },
+    });
+    renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    await user.click(within(skuCard).getByRole('button', { name: 'SKU 저장' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+    );
+    expect(screen.queryByText('서버 원문 SKU 저장')).not.toBeInTheDocument();
+  });
+
+  it('maps a stock adjustment conflict to a fixed message without the raw server text', async () => {
+    const user = userEvent.setup();
+    mocks.getShopApi.mockResolvedValue({
+      products: {
+        getAdminById: vi.fn().mockResolvedValue(detail),
+        adjustAdminSkuStock: vi
+          .fn()
+          .mockRejectedValue(
+            new ApiError('HTTP', '서버 원문 재고', { status: 409, serverCode: 'OUT_OF_STOCK' }),
+          ),
+      },
+    });
+    renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    await user.type(within(skuCard).getByLabelText('재고 증감'), '-10');
+    await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '재고가 0개 아래로 내려갈 수 없습니다. 조정 수량을 확인해 주세요.',
+    );
+    expect(screen.queryByText('서버 원문 재고')).not.toBeInTheDocument();
+  });
+
+  it('shows a fixed message without the raw server text when adding an SKU fails', async () => {
+    const user = userEvent.setup();
+    mocks.getShopApi.mockResolvedValue({
+      products: {
+        getAdminById: vi.fn().mockResolvedValue(detail),
+        createAdminSku: vi
+          .fn()
+          .mockRejectedValue(new ApiError('HTTP', '서버 원문 SKU 추가', { status: 500 })),
+      },
+    });
+    renderRoute('/products/12');
+    await getSkuCard();
+    const createForm = getCreateForm();
+    await user.type(within(createForm).getByLabelText('옵션명'), '추가 옵션');
+    await user.type(within(createForm).getByLabelText('최종 판매가'), '13000');
+    await user.type(within(createForm).getByLabelText('초기 재고'), '5');
+    await user.click(within(createForm).getByRole('button', { name: 'SKU 추가' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+    );
+    expect(screen.queryByText('서버 원문 SKU 추가')).not.toBeInTheDocument();
+  });
+
+  it('sends a stock adjustment once when the button is pressed twice', async () => {
+    const user = userEvent.setup();
+    const adjustAdminSkuStock = vi.fn(() => new Promise<AdminProductDetailResponse>(() => {}));
+    mocks.getShopApi.mockResolvedValue({
+      products: { getAdminById: vi.fn().mockResolvedValue(detail), adjustAdminSkuStock },
+    });
+    renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    await user.type(within(skuCard).getByLabelText('재고 증감'), '2');
+    const adjustButton = within(skuCard).getByRole('button', { name: '재고 조정' });
+    await user.click(adjustButton);
+    await user.click(adjustButton);
+    expect(adjustAdminSkuStock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends an SKU addition once when the button is pressed twice', async () => {
+    const user = userEvent.setup();
+    const createAdminSku = vi.fn(() => new Promise<AdminProductDetailResponse>(() => {}));
+    mocks.getShopApi.mockResolvedValue({
+      products: { getAdminById: vi.fn().mockResolvedValue(detail), createAdminSku },
+    });
+    renderRoute('/products/12');
+    await getSkuCard();
+    const createForm = getCreateForm();
+    await user.type(within(createForm).getByLabelText('옵션명'), '추가 옵션');
+    await user.type(within(createForm).getByLabelText('최종 판매가'), '13000');
+    await user.type(within(createForm).getByLabelText('초기 재고'), '5');
+    const addButton = within(createForm).getByRole('button', { name: 'SKU 추가' });
+    await user.click(addButton);
+    await user.click(addButton);
+    expect(createAdminSku).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an empty sale price before converting it to a number', async () => {
+    const updateAdminSku = vi.fn();
+    mocks.getShopApi.mockResolvedValue({
+      products: { getAdminById: vi.fn().mockResolvedValue(detail), updateAdminSku },
+    });
+    renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    const form = within(skuCard).getByRole('button', { name: 'SKU 저장' }).closest('form');
+    if (!form) throw new Error('SKU 저장 폼이 없습니다.');
+    fireEvent.change(within(skuCard).getByLabelText('최종 판매가'), { target: { value: '' } });
+    fireEvent.submit(form);
+    expect(await screen.findByRole('alert')).toHaveTextContent('판매가를 입력해 주세요.');
+    expect(updateAdminSku).not.toHaveBeenCalled();
+  });
+
+  it('rejects an empty or blank option name on SKU update and addition', async () => {
+    const user = userEvent.setup();
+    const updateAdminSku = vi.fn();
+    const createAdminSku = vi.fn();
+    mocks.getShopApi.mockResolvedValue({
+      products: { getAdminById: vi.fn().mockResolvedValue(detail), updateAdminSku, createAdminSku },
+    });
+    renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    await user.clear(within(skuCard).getByLabelText('옵션명'));
+    await user.type(within(skuCard).getByLabelText('옵션명'), '   ');
+    await user.click(within(skuCard).getByRole('button', { name: 'SKU 저장' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('옵션명을 입력해 주세요.');
+    expect(updateAdminSku).not.toHaveBeenCalled();
+
+    const createForm = getCreateForm();
+    await user.type(within(createForm).getByLabelText('옵션명'), '  ');
+    await user.type(within(createForm).getByLabelText('최종 판매가'), '13000');
+    await user.type(within(createForm).getByLabelText('초기 재고'), '5');
+    await user.click(within(createForm).getByRole('button', { name: 'SKU 추가' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('옵션명을 입력해 주세요.');
+    expect(createAdminSku).not.toHaveBeenCalled();
+  });
+
+  it('rejects an empty initial stock before converting it to a number', async () => {
+    const user = userEvent.setup();
+    const createAdminSku = vi.fn();
+    mocks.getShopApi.mockResolvedValue({
+      products: { getAdminById: vi.fn().mockResolvedValue(detail), createAdminSku },
+    });
+    renderRoute('/products/12');
+    await getSkuCard();
+    const createForm = getCreateForm();
+    await user.type(within(createForm).getByLabelText('옵션명'), '추가 옵션');
+    await user.type(within(createForm).getByLabelText('최종 판매가'), '13000');
+    fireEvent.submit(createForm);
+    expect(await screen.findByRole('alert')).toHaveTextContent('초기 재고를 입력해 주세요.');
+    expect(createAdminSku).not.toHaveBeenCalled();
+  });
+
+  it('rejects a zero stock adjustment without calling the server', async () => {
+    const user = userEvent.setup();
+    const adjustAdminSkuStock = vi.fn();
+    mocks.getShopApi.mockResolvedValue({
+      products: { getAdminById: vi.fn().mockResolvedValue(detail), adjustAdminSkuStock },
+    });
+    renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    await user.type(within(skuCard).getByLabelText('재고 증감'), '0');
+    await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '재고 조정 수량은 0이 아닌 정수로 입력해 주세요.',
+    );
+    expect(adjustAdminSkuStock).not.toHaveBeenCalled();
+  });
+
+  it('shows success feedback after saving an SKU, adjusting stock, and adding an SKU', async () => {
+    const user = userEvent.setup();
+    mocks.getShopApi.mockResolvedValue({
+      products: {
+        getAdminById: vi.fn().mockResolvedValue(detail),
+        updateAdminSku: vi.fn().mockResolvedValue(detail),
+        adjustAdminSkuStock: vi.fn().mockResolvedValue(detail),
+        createAdminSku: vi.fn().mockResolvedValue(detail),
+      },
+    });
+    renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    await user.click(within(skuCard).getByRole('button', { name: 'SKU 저장' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('SKU 정보를 저장했습니다.');
+    await user.type(within(skuCard).getByLabelText('재고 증감'), '1');
+    await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('재고를 조정했습니다.');
+    const createForm = getCreateForm();
+    await user.type(within(createForm).getByLabelText('옵션명'), '추가 옵션');
+    await user.type(within(createForm).getByLabelText('최종 판매가'), '13000');
+    await user.type(within(createForm).getByLabelText('초기 재고'), '5');
+    await user.click(within(createForm).getByRole('button', { name: 'SKU 추가' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('SKU를 추가했습니다.');
   });
 });

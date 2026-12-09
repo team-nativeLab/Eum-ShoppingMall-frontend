@@ -1,6 +1,6 @@
 import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
   AdminError,
@@ -15,6 +15,42 @@ import type { AdminProductDetailResponse } from '@eum/api/types';
 import type { AdminProductCreateInput, AdminProductUpdateInput } from '@eum/api/shop-api';
 import { ApiError } from '@eum/api/errors';
 
+/** 실패 문구는 고정 문구만 씁니다. 서버 message 원문과 fieldErrors의 reason은 화면에 쓰지 않습니다. */
+const REQUEST_FAILED_MESSAGE = '요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+const INPUT_CHECK_MESSAGE = '입력한 값을 확인해 주세요.';
+const NOT_FOUND_MESSAGE = '대상을 찾을 수 없습니다. 목록을 새로고침해 주세요.';
+const CONFLICT_MESSAGE = '현재 상태에서는 처리할 수 없습니다. 새로고침한 뒤 다시 확인해 주세요.';
+const SERVER_CODE_MESSAGES: Record<string, string> = {
+  PRODUCT_CODE_DUPLICATED: '이미 사용 중인 상품 코드입니다.',
+  PRODUCT_NOT_FOUND: '상품을 찾을 수 없습니다. 목록을 새로고침해 주세요.',
+  OUT_OF_STOCK: '재고가 0개 아래로 내려갈 수 없습니다. 조정 수량을 확인해 주세요.',
+  STOCK_LIMIT_EXCEEDED: '재고는 10억 개를 넘을 수 없습니다.',
+  INVALID_INPUT: INPUT_CHECK_MESSAGE,
+  UNAUTHORIZED: '관리자 인증 정보가 없어 저장할 수 없습니다.',
+  TOKEN_EXPIRED: '관리자 인증이 만료되었습니다.',
+  FORBIDDEN: '이 작업을 할 권한이 없습니다.',
+};
+
+/** 상품·SKU 쓰기 실패를 고정 문구로 바꿉니다. 분기는 클라이언트 검증 → serverCode → HTTP 상태 순서입니다. */
+function getAdminWriteErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.code === 'VALIDATION' || error.fieldErrors?.length) return INPUT_CHECK_MESSAGE;
+    const byCode = error.serverCode ? SERVER_CODE_MESSAGES[error.serverCode] : undefined;
+    if (byCode) return byCode;
+    if (error.status === 404) return NOT_FOUND_MESSAGE;
+    if (error.status === 409) return CONFLICT_MESSAGE;
+  }
+  return REQUEST_FAILED_MESSAGE;
+}
+
+const SKU_NAME_REQUIRED_MESSAGE = '옵션명을 입력해 주세요.';
+const SKU_PRICE_REQUIRED_MESSAGE = '판매가를 입력해 주세요.';
+const SKU_STOCK_REQUIRED_MESSAGE = '초기 재고를 입력해 주세요.';
+const SKU_CREATE_RANGE_MESSAGE =
+  '옵션명은 100자 이내, 판매가는 0~1조 원, 초기 재고는 0~10억 사이의 정수로 입력해 주세요.';
+const SKU_UPDATE_RANGE_MESSAGE =
+  '옵션명은 100자 이내, 판매가는 0~1조 원 사이의 정수로 입력해 주세요.';
+
 function RealAdminProductWriteForm({
   product,
   productId,
@@ -28,6 +64,8 @@ function RealAdminProductWriteForm({
   const [success, setSuccess] = useState('');
   const [busy, setBusy] = useState(false);
   const isNew = !productId;
+  // 삭제된 상품은 판매 상태 select에 옵션이 없어 보내면 다른 상태로 되살아날 수 있으므로 상태를 보내지 않습니다.
+  const isStatusEditable = isNew || product?.status !== 'DELETED';
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -37,7 +75,7 @@ function RealAdminProductWriteForm({
     const input = {
       name,
       basePrice,
-      ...(isNew ? { status } : {}),
+      ...(isStatusEditable ? { status } : {}),
       categoryId: String(data.get('categoryId') ?? '') ? Number(data.get('categoryId')) : undefined,
       description: String(data.get('description') ?? '') || (isNew ? undefined : ''),
       imageUrl: String(data.get('imageUrl') ?? '') || (isNew ? undefined : ''),
@@ -71,24 +109,7 @@ function RealAdminProductWriteForm({
       setSuccess(isNew ? '상품을 등록했습니다.' : '상품 정보를 수정했습니다.');
       if (isNew) navigate(`/products/${saved.id}`);
     } catch (cause) {
-      const serverCode = cause instanceof ApiError ? cause.serverCode : undefined;
-      const fieldErrors = cause instanceof ApiError ? cause.fieldErrors : undefined;
-      const knownMessages: Record<string, string> = {
-        PRODUCT_CODE_DUPLICATED: '이미 사용 중인 상품 코드입니다.',
-        PRODUCT_NOT_FOUND: '상품을 찾을 수 없습니다. 목록을 새로고침해 주세요.',
-        UNAUTHORIZED: '관리자 인증 정보가 없어 저장할 수 없습니다.',
-        TOKEN_EXPIRED: '관리자 인증이 만료되었습니다.',
-        FORBIDDEN: '상품을 저장할 권한이 없습니다.',
-        INVALID_INPUT: '입력한 상품 정보를 확인해 주세요.',
-      };
-      setError(
-        fieldErrors?.length
-          ? fieldErrors.map(({ field, reason }) => `${field}: ${reason}`).join(' · ')
-          : (serverCode && knownMessages[serverCode]) ||
-              (cause instanceof Error
-                ? cause.message
-                : '저장하지 못했습니다. 입력 내용을 유지했습니다.'),
-      );
+      setError(getAdminWriteErrorMessage(cause));
     } finally {
       setBusy(false);
     }
@@ -128,7 +149,7 @@ function RealAdminProductWriteForm({
         상태
         <AdminSelect
           name="status"
-          disabled={!isNew}
+          disabled={!isStatusEditable}
           wrapperClassName="w-full"
           defaultValue={product?.status ?? 'HIDDEN'}
           className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
@@ -136,8 +157,14 @@ function RealAdminProductWriteForm({
           <option value="ON_SALE">판매중</option>
           <option value="SOLD_OUT">품절</option>
           <option value="HIDDEN">비공개</option>
+          {isStatusEditable ? null : <option value="DELETED">삭제됨</option>}
         </AdminSelect>
       </label>
+      {isStatusEditable ? null : (
+        <p className="text-caption text-text-3">
+          삭제된 상품의 판매 상태는 이 화면에서 바꿀 수 없습니다.
+        </p>
+      )}
       <label className="grid gap-4 text-caption">
         카테고리 ID
         <input
@@ -258,8 +285,11 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
     {},
   );
   const [error, setError] = useState('');
+  const [skuMessage, setSkuMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [busySkuId, setBusySkuId] = useState<string | null>(null);
+  // 연타로 같은 SKU 변경이 두 번 나가지 않도록 state 갱신 전에 재진입을 막습니다(주문 화면과 같은 방식).
+  const skuMutationGuardRef = useRef(false);
 
   const refresh = async (detail: AdminProductDetailResponse) => {
     queryClient.setQueryData(['admin', 'product-detail', productId], detail);
@@ -270,11 +300,25 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
   };
   const handleCreateSku = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!productId) return;
+    if (!productId || skuMutationGuardRef.current) return;
+    const trimmedName = optionName.trim();
+    // 빈 값은 Number 변환 전에 거절합니다(Number('')는 0이라 범위 검사를 통과하므로).
+    if (!trimmedName) {
+      setError(SKU_NAME_REQUIRED_MESSAGE);
+      return;
+    }
+    if (price.trim() === '') {
+      setError(SKU_PRICE_REQUIRED_MESSAGE);
+      return;
+    }
+    if (stock.trim() === '') {
+      setError(SKU_STOCK_REQUIRED_MESSAGE);
+      return;
+    }
     const parsedPrice = Number(price);
     const parsedStock = Number(stock);
     if (
-      optionName.length > 100 ||
+      trimmedName.length > 100 ||
       !Number.isSafeInteger(parsedPrice) ||
       parsedPrice < 0 ||
       parsedPrice > 1_000_000_000_000 ||
@@ -282,18 +326,18 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
       parsedStock < 0 ||
       parsedStock > 1_000_000_000
     ) {
-      setError(
-        '옵션명은 100자 이내, 판매가는 0~1조 원, 초기 재고는 0~10억 사이의 정수로 입력해 주세요.',
-      );
+      setError(SKU_CREATE_RANGE_MESSAGE);
       return;
     }
+    skuMutationGuardRef.current = true;
     setBusy(true);
     setError('');
+    setSkuMessage('');
     try {
       const detail = await (
         await getShopApi()
       ).products.createAdminSku(productId, {
-        optionName,
+        optionName: trimmedName,
         price: parsedPrice,
         stock: parsedStock,
       });
@@ -301,58 +345,67 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
       setOptionName('');
       setPrice('');
       setStock('');
+      setSkuMessage('SKU를 추가했습니다.');
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'SKU를 추가하지 못했습니다. 입력 내용은 유지했습니다.',
-      );
+      setError(getAdminWriteErrorMessage(cause));
     } finally {
+      skuMutationGuardRef.current = false;
       setBusy(false);
     }
   };
-  const handleUpdateSku = async (skuId: string) => {
-    if (!productId) return;
-    const draft = drafts[skuId];
-    if (!draft) return;
+  const handleUpdateSku = async (skuId: string, draft: { optionName: string; price: string }) => {
+    if (!productId || skuMutationGuardRef.current) return;
+    const trimmedName = draft.optionName.trim();
+    if (!trimmedName) {
+      setError(SKU_NAME_REQUIRED_MESSAGE);
+      return;
+    }
+    if (draft.price.trim() === '') {
+      setError(SKU_PRICE_REQUIRED_MESSAGE);
+      return;
+    }
     const parsedPrice = Number(draft.price);
     if (
-      draft.optionName.length > 100 ||
+      trimmedName.length > 100 ||
       !Number.isSafeInteger(parsedPrice) ||
       parsedPrice < 0 ||
       parsedPrice > 1_000_000_000_000
     ) {
-      setError('옵션명은 100자 이내, 판매가는 0~1조 원 사이의 정수로 입력해 주세요.');
+      setError(SKU_UPDATE_RANGE_MESSAGE);
       return;
     }
+    skuMutationGuardRef.current = true;
     setBusySkuId(skuId);
     setError('');
+    setSkuMessage('');
     try {
       const detail = await (
         await getShopApi()
       ).products.updateAdminSku(productId, skuId, {
-        optionName: draft.optionName,
+        optionName: trimmedName,
         price: parsedPrice,
       });
       await refresh(detail);
+      setSkuMessage('SKU 정보를 저장했습니다.');
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'SKU를 수정하지 못했습니다. 입력 내용은 유지했습니다.',
-      );
+      setError(getAdminWriteErrorMessage(cause));
     } finally {
+      skuMutationGuardRef.current = false;
       setBusySkuId(null);
     }
   };
   const handleAdjustStock = async (skuId: string) => {
-    if (!productId) return;
+    if (!productId || skuMutationGuardRef.current) return;
     const adjustment = adjustments[skuId];
     if (!adjustment || !/^-?\d+$/.test(adjustment.delta)) {
       setError('재고 조정 수량을 정수로 입력해 주세요.');
       return;
     }
     const delta = Number(adjustment.delta);
+    if (delta === 0) {
+      setError('재고 조정 수량은 0이 아닌 정수로 입력해 주세요.');
+      return;
+    }
     if (
       !Number.isSafeInteger(delta) ||
       delta < -1_000_000 ||
@@ -362,8 +415,10 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
       setError('조정 수량은 -1,000,000~1,000,000 사이의 정수이며 사유는 200자 이내여야 합니다.');
       return;
     }
+    skuMutationGuardRef.current = true;
     setBusySkuId(skuId);
     setError('');
+    setSkuMessage('');
     try {
       const detail = await (
         await getShopApi()
@@ -376,26 +431,29 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
         ...previous,
         [skuId]: { ...previous[skuId], delta: '', reason: '' },
       }));
+      setSkuMessage('재고를 조정했습니다.');
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : '재고를 조정하지 못했습니다. 입력 내용은 유지했습니다.',
-      );
+      setError(getAdminWriteErrorMessage(cause));
     } finally {
+      skuMutationGuardRef.current = false;
       setBusySkuId(null);
     }
   };
   const handleDeactivateSku = async (skuId: string) => {
-    if (!productId || !window.confirm('이 SKU 판매를 중지할까요?')) return;
+    if (!productId || skuMutationGuardRef.current || !window.confirm('이 SKU 판매를 중지할까요?'))
+      return;
+    skuMutationGuardRef.current = true;
     setBusySkuId(skuId);
     setError('');
+    setSkuMessage('');
     try {
       const detail = await (await getShopApi()).products.deactivateAdminSku(productId, skuId);
       await refresh(detail);
+      setSkuMessage('SKU 판매를 중지했습니다.');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'SKU 판매를 중지하지 못했습니다.');
+      setError(getAdminWriteErrorMessage(cause));
     } finally {
+      skuMutationGuardRef.current = false;
       setBusySkuId(null);
     }
   };
@@ -436,6 +494,11 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
           {error}
         </p>
       ) : null}
+      {skuMessage ? (
+        <p role="status" className="mt-12 text-body-s text-success">
+          {skuMessage}
+        </p>
+      ) : null}
       <section
         className="mt-16 rounded-12 border border-line bg-bg p-16"
         aria-labelledby="admin-product-skus-heading"
@@ -447,12 +510,12 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
           단일 SKU 행으로 표시합니다. 옵션 그룹 의미는 제공되지 않습니다.
         </p>
         <AdminNotice tone="info" className="mt-12">
-          SKU 가격 의미와 재고 표시·변경은 확인 전까지 보류합니다.
+          가격은 옵션의 최종 판매가로 저장하고, 재고는 입고·차감 수량으로만 조정합니다.
         </AdminNotice>
         {detail.skus.length === 0 ? (
           <AdminEmpty
             title="등록된 SKU가 없습니다"
-            description="SKU 필드 의미가 확인되면 등록할 수 있습니다."
+            description="아래에서 옵션을 추가할 수 있습니다."
           />
         ) : (
           <div className="mt-12 grid gap-12">
@@ -471,22 +534,19 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                       {sku.active ? '판매중' : '판매중지'}
                     </span>
                   </div>
-                  <p className="mt-4 text-body-s text-text-2">
-                    SKU 가격·재고 표시는 보류 중입니다.
-                  </p>
                   {sku.active ? (
                     <>
                       <form
                         className="mt-12 flex flex-wrap items-end gap-8"
                         onSubmit={(event) => {
                           event.preventDefault();
-                          void handleUpdateSku(sku.id);
+                          void handleUpdateSku(sku.id, draft);
                         }}
                       >
                         <label className="grid gap-4 text-caption">
                           옵션명
                           <input
-                            disabled
+                            disabled={pending}
                             value={draft.optionName}
                             onChange={(event) =>
                               setDrafts((previous) => ({
@@ -501,7 +561,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                         <label className="grid gap-4 text-caption">
                           최종 판매가
                           <input
-                            disabled
+                            disabled={pending}
                             type="number"
                             min="0"
                             max="1000000000000"
@@ -517,7 +577,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                             className="h-40 w-144 rounded-8 border border-line-control px-8 text-body-s"
                           />
                         </label>
-                        <Button type="submit" size="s" disabled>
+                        <Button type="submit" size="s" disabled={pending}>
                           {pending ? '저장 중' : 'SKU 저장'}
                         </Button>
                         <Button
@@ -540,7 +600,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                         <label className="grid gap-4 text-caption">
                           재고 증감
                           <input
-                            disabled
+                            disabled={pending}
                             type="number"
                             min="-1000000"
                             max="1000000"
@@ -559,7 +619,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                         <label className="grid gap-4 text-caption">
                           조정 사유
                           <input
-                            disabled
+                            disabled={pending}
                             value={adjustment.reason}
                             maxLength={200}
                             onChange={(event) =>
@@ -571,7 +631,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                             className="h-40 rounded-8 border border-line-control px-8 text-body-s"
                           />
                         </label>
-                        <Button type="submit" size="s" variant="secondary" disabled>
+                        <Button type="submit" size="s" variant="secondary" disabled={pending}>
                           {pending ? '처리 중' : '재고 조정'}
                         </Button>
                       </form>
@@ -595,7 +655,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
             <label className="grid gap-4 text-caption">
               옵션명
               <input
-                disabled
+                disabled={busy}
                 value={optionName}
                 onChange={(event) => setOptionName(event.target.value)}
                 maxLength={100}
@@ -605,7 +665,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
             <label className="grid gap-4 text-caption">
               최종 판매가
               <input
-                disabled
+                disabled={busy}
                 type="number"
                 min="0"
                 max="1000000000000"
@@ -619,7 +679,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
             <label className="grid gap-4 text-caption">
               초기 재고
               <input
-                disabled
+                disabled={busy}
                 type="number"
                 min="0"
                 max="1000000000"
@@ -630,7 +690,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                 className="h-40 w-144 rounded-8 border border-line-control bg-bg px-8 text-body-s"
               />
             </label>
-            <Button type="submit" disabled>
+            <Button type="submit" disabled={busy}>
               {busy ? '추가 중' : 'SKU 추가'}
             </Button>
           </div>

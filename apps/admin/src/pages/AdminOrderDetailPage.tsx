@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 import { ApiError } from '@eum/api/errors';
+import type { AdminOrderApiStatus } from '@eum/api/types';
 import { Button } from '@eum/ui/components/Button';
 import { Modal } from '@eum/ui/components/Modal';
 import {
@@ -31,6 +32,41 @@ const REAL_STATUS_LABEL: Record<string, string> = {
 
 /** 주문 취소 버튼을 활성화하는 상태(확정 기준). 그 밖의 상태는 화면에서 버튼을 막습니다. */
 const CANCELABLE_ORDER_STATUSES: readonly string[] = ['WAITING_DEPOSIT', 'PAID', 'PREPARING'];
+
+/**
+ * 상태 변경 화면이 한 번에 보여 주는 다음 단계 하나입니다. 서버 전이표(PAID→PREPARING→SHIPPED→DELIVERED)와 같고
+ * 건너뛰기·되돌리기는 제공하지 않습니다. needsInvoice 단계는 택배사·송장번호를 같은 요청에 보냅니다.
+ */
+const NEXT_ORDER_STATUS_STEP: Partial<
+  Record<
+    AdminOrderApiStatus,
+    { status: 'preparing' | 'shipping' | 'delivered'; label: string; needsInvoice: boolean }
+  >
+> = {
+  PAID: { status: 'preparing', label: '상품 준비중으로 변경', needsInvoice: false },
+  PREPARING: { status: 'shipping', label: '배송중으로 변경', needsInvoice: true },
+  SHIPPED: { status: 'delivered', label: '배송완료로 변경', needsInvoice: false },
+};
+const ORDER_INVOICE_MAX_LENGTH = 50;
+
+/** 송장 입력 초안. orderId가 현재 주문과 다르면 이 초안은 무시합니다. */
+type InvoiceDraft = { orderId: string | undefined; courier: string; trackingNumber: string };
+
+/** 상태 변경 실패를 고정 문구로 바꿉니다. 서버 message 원문은 화면에 쓰지 않습니다. */
+function getOrderStatusErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.serverCode === 'ORDER_CANCEL_CLAIM_PENDING') {
+      return '취소 처리 중인 주문이라 상태를 바꿀 수 없습니다';
+    }
+    if (error.serverCode === 'INVOICE_REQUIRED') {
+      return '배송중으로 바꾸려면 택배사와 송장번호를 입력해 주세요.';
+    }
+    if (error.serverCode === 'INVALID_ORDER_STATUS' || error.status === 409) {
+      return '현재 주문 상태에서는 이 변경을 할 수 없습니다. 주문 정보를 새로고침한 뒤 다시 확인해 주세요.';
+    }
+  }
+  return '주문 상태를 바꾸지 못했습니다. 다시 시도해 주세요.';
+}
 
 /**
  * 취소 API 실패를 고정 문구로 바꿉니다. 서버 message 원문은 화면에 쓰지 않습니다.
@@ -71,6 +107,14 @@ function RealAdminOrderDetailPage() {
   const [isCanceling, setIsCanceling] = useState(false);
   // 연타로 같은 취소가 두 번 나가지 않도록 state 갱신 전에 재진입을 막습니다.
   const cancelGuardRef = useRef(false);
+  // 송장 초안은 주문 id를 함께 담아, 다른 주문으로 이동하면 이전 주문의 입력이 보이지 않게 합니다.
+  const [invoiceDraftState, setInvoiceDraftState] = useState<InvoiceDraft>({
+    orderId: undefined,
+    courier: '',
+    trackingNumber: '',
+  });
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  const statusGuardRef = useRef(false);
   const query = useQuery({
     queryKey: ['admin', 'orders', 'contract-detail', orderId],
     enabled: Boolean(orderId),
@@ -96,6 +140,74 @@ function RealAdminOrderDetailPage() {
       client.invalidateQueries({ queryKey: ['admin', 'orders', 'contract-list'] }),
       client.invalidateQueries({ queryKey: ['admin', 'orders', 'contract-detail', orderId] }),
     ]);
+  const invoiceDraft: InvoiceDraft =
+    invoiceDraftState.orderId === orderId
+      ? invoiceDraftState
+      : { orderId, courier: '', trackingNumber: '' };
+  const updateInvoiceDraft = (patch: Partial<Pick<InvoiceDraft, 'courier' | 'trackingNumber'>>) =>
+    setInvoiceDraftState((previous) => ({
+      ...(previous.orderId === orderId ? previous : { orderId, courier: '', trackingNumber: '' }),
+      ...patch,
+    }));
+  const nextStep = order.status ? NEXT_ORDER_STATUS_STEP[order.status] : undefined;
+  const advanceStatus = async () => {
+    if (!nextStep || orderIdForMemo === undefined || statusGuardRef.current) return;
+    // 요청 시점의 입력값을 잡아 두고, 성공 시에는 이 값과 같을 때만 비웁니다(요청 중 새로 입력한 값은 유지).
+    const requestedCourier = invoiceDraft.courier;
+    const requestedTrackingNumber = invoiceDraft.trackingNumber;
+    const courier = requestedCourier.trim();
+    const trackingNumber = requestedTrackingNumber.trim();
+    if (nextStep.needsInvoice) {
+      if (!courier || !trackingNumber) {
+        setError('배송중으로 바꾸려면 택배사와 송장번호를 입력해 주세요.');
+        return;
+      }
+      if (
+        courier.length > ORDER_INVOICE_MAX_LENGTH ||
+        trackingNumber.length > ORDER_INVOICE_MAX_LENGTH
+      ) {
+        setError('택배사와 송장번호는 50자 이하로 입력해 주세요.');
+        return;
+      }
+    }
+    statusGuardRef.current = true;
+    setIsUpdatingStatus(true);
+    setError('');
+    setMessage('');
+    try {
+      const saved = await getShopApi().then((api) =>
+        api.adminOrders.update(
+          orderIdForMemo,
+          nextStep.needsInvoice
+            ? { status: nextStep.status, courier, trackingNumber }
+            : { status: nextStep.status },
+        ),
+      );
+      client.setQueryData(['admin', 'orders', 'contract-detail', orderId], saved);
+      // 필드마다 요청 시점 값과 같을 때만 비웁니다. 요청 중에 고친 필드는 그대로 둡니다.
+      setInvoiceDraftState((previous) =>
+        previous.orderId === orderId
+          ? {
+              orderId,
+              courier: previous.courier === requestedCourier ? '' : previous.courier,
+              trackingNumber:
+                previous.trackingNumber === requestedTrackingNumber ? '' : previous.trackingNumber,
+            }
+          : previous,
+      );
+      setMessage('주문 상태를 변경했습니다.');
+    } catch (e) {
+      setError(getOrderStatusErrorMessage(e));
+    } finally {
+      statusGuardRef.current = false;
+      // 실패(409 포함)해도 서버 상세를 다시 받아 현재 상태와 버튼을 맞춥니다.
+      try {
+        await invalidate();
+      } finally {
+        setIsUpdatingStatus(false);
+      }
+    }
+  };
   const openCancelConfirm = () => {
     const reason = cancelReason.trim();
     if (!reason || reason.length > 200) {
@@ -457,9 +569,52 @@ function RealAdminOrderDetailPage() {
       ) : null}
       <AdminPanel title="주문 처리" className="mt-16">
         <div className="grid gap-12 p-20">
-          <AdminNotice tone="warning">
-            주문 상태 변경과 송장 등록은 서버의 상태 전이표가 확인될 때까지 사용할 수 없습니다.
-          </AdminNotice>
+          {order.status === 'CANCEL_REQUESTED' ? (
+            <AdminNotice tone="warning">
+              취소 처리 중인 주문이라 상태를 바꿀 수 없습니다
+            </AdminNotice>
+          ) : nextStep ? (
+            <div className="grid gap-12">
+              <p className="text-body-s text-text-2">
+                다음 단계만 진행할 수 있으며, 한 번에 한 단계씩 바뀝니다.
+              </p>
+              {nextStep.needsInvoice ? (
+                <>
+                  <label className="grid gap-4 text-caption">
+                    택배사
+                    <input
+                      value={invoiceDraft.courier}
+                      maxLength={ORDER_INVOICE_MAX_LENGTH}
+                      onChange={(e) => updateInvoiceDraft({ courier: e.target.value })}
+                      className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+                    />
+                  </label>
+                  <label className="grid gap-4 text-caption">
+                    송장번호
+                    <input
+                      value={invoiceDraft.trackingNumber}
+                      maxLength={ORDER_INVOICE_MAX_LENGTH}
+                      onChange={(e) => updateInvoiceDraft({ trackingNumber: e.target.value })}
+                      className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+                    />
+                  </label>
+                </>
+              ) : null}
+              <div>
+                <Button
+                  type="button"
+                  disabled={isUpdatingStatus}
+                  onClick={() => void advanceStatus()}
+                >
+                  {nextStep.label}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <AdminNotice tone="info">
+              이 상태에서는 이 화면에서 바꿀 수 있는 단계가 없습니다.
+            </AdminNotice>
+          )}
           {order.adminMemo !== undefined && orderIdForMemo !== undefined ? (
             <label>
               내부 메모

@@ -101,7 +101,7 @@ describe('Admin real API 경계', () => {
     expect(getById).toHaveBeenCalledWith('member-1', expect.anything());
   });
 
-  it('서버 주문 상세 DTO의 제공 필드만 표시하고 상태 변경을 노출하지 않는다', async () => {
+  it('서버 주문 상세 DTO의 제공 필드만 표시하고 다음 단계 버튼만 노출한다', async () => {
     const getById = vi.fn().mockResolvedValue(order);
     mocks.getShopApi.mockResolvedValue({ adminOrders: { getById } });
     renderRoute('/orders/order-1');
@@ -110,12 +110,11 @@ describe('Admin real API 경계', () => {
     expect(screen.getByText('안전모')).toBeInTheDocument();
     expect(getById).toHaveBeenCalledWith('order-1', expect.anything());
     expect(screen.queryByRole('button', { name: /상태 저장|송장 저장/ })).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/주문 상태 변경과 송장 등록은 서버의 상태 전이표가 확인될 때까지/),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '상품 준비중으로 변경' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '배송완료로 변경' })).not.toBeInTheDocument();
   });
 
-  it('전이표가 없는 동안 상태·송장 mutation을 숨기고 내부 메모 저장은 유지한다', async () => {
+  it('결제 완료 주문에서 송장 입력을 숨기고 내부 메모 저장은 유지한다', async () => {
     const user = userEvent.setup();
     const update = vi.fn().mockResolvedValue({ ...order, adminMemo: '재고 확인 완료' });
     mocks.getShopApi.mockResolvedValue({
