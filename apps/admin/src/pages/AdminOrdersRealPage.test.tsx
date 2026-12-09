@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from '@eum/api/errors';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -224,7 +224,7 @@ describe('Admin orders real mode', () => {
     let resolveRefetch: (value: typeof detail) => void = () => undefined;
     mocks.getById.mockResolvedValueOnce(detail).mockImplementation(
       () =>
-        new Promise<typeof detail>((resolve) => {
+        new Promise<unknown>((resolve) => {
           resolveRefetch = resolve;
         }),
     );
@@ -264,14 +264,132 @@ describe('Admin orders real mode', () => {
     expect(mocks.cancel).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps real status changes and invoice registration unavailable pending transition rules', async () => {
+  it('shows no status step for states without a next transition', async () => {
     mocks.getById.mockResolvedValue(detail);
     renderAt('/orders/7');
     await screen.findByText('작업 장갑');
-    expect(screen.getByText(/상태 전이표가 확인될 때까지/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '상품 준비중 저장' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '송장 등록 및 발송' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '배송 완료 저장' })).not.toBeInTheDocument();
+    expect(
+      screen.getByText('이 상태에서는 이 화면에서 바꿀 수 있는 단계가 없습니다.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /으로 변경$/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('송장번호')).not.toBeInTheDocument();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('shows only the PAID to PREPARING step and sends no invoice fields', async () => {
+    const user = userEvent.setup();
+    mocks.getById.mockResolvedValue({ ...detail, status: 'PAID' as const });
+    mocks.update.mockResolvedValue({ ...detail, status: 'PREPARING' as const });
+    renderAt('/orders/7');
+    await user.click(await screen.findByRole('button', { name: '상품 준비중으로 변경' }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('7', { status: 'preparing' }));
+    expect(screen.queryByRole('button', { name: '배송중으로 변경' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('송장번호')).not.toBeInTheDocument();
+  });
+
+  it('requires courier and tracking number before moving PREPARING to SHIPPED', async () => {
+    const user = userEvent.setup();
+    mocks.getById.mockResolvedValue({ ...detail, status: 'PREPARING' as const });
+    mocks.update.mockResolvedValue({ ...detail, status: 'SHIPPED' as const });
+    renderAt('/orders/7');
+    await user.click(await screen.findByRole('button', { name: '배송중으로 변경' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '배송중으로 바꾸려면 택배사와 송장번호를 입력해 주세요.',
+    );
+    expect(mocks.update).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText('택배사'), '한진택배');
+    await user.type(screen.getByLabelText('송장번호'), '1234567890');
+    await user.click(screen.getByRole('button', { name: '배송중으로 변경' }));
+    await waitFor(() =>
+      expect(mocks.update).toHaveBeenCalledWith('7', {
+        status: 'shipping',
+        courier: '한진택배',
+        trackingNumber: '1234567890',
+      }),
+    );
+  });
+
+  it('shows the fixed message when the server rejects a change during a pending cancel claim', async () => {
+    const user = userEvent.setup();
+    mocks.getById.mockResolvedValue({ ...detail, status: 'PREPARING' as const });
+    mocks.update.mockRejectedValue(
+      new ApiError('HTTP', '서버 원문', { status: 409, serverCode: 'ORDER_CANCEL_CLAIM_PENDING' }),
+    );
+    renderAt('/orders/7');
+    await user.type(await screen.findByLabelText('택배사'), '한진택배');
+    await user.type(screen.getByLabelText('송장번호'), '1234567890');
+    await user.click(screen.getByRole('button', { name: '배송중으로 변경' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '취소 처리 중인 주문이라 상태를 바꿀 수 없습니다',
+    );
+    expect(screen.queryByText('서버 원문')).not.toBeInTheDocument();
+    // 실패 뒤에도 서버 상세를 다시 받아 현재 상태와 버튼을 맞춥니다.
+    expect(mocks.getById.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('maps a server INVOICE_REQUIRED (400) to a fixed message, hides the raw text, and refetches', async () => {
+    const user = userEvent.setup();
+    mocks.getById.mockResolvedValue({ ...detail, status: 'PREPARING' as const });
+    mocks.update.mockRejectedValue(
+      new ApiError('HTTP', '서버 원문 송장 메시지', {
+        status: 400,
+        serverCode: 'INVOICE_REQUIRED',
+      }),
+    );
+    renderAt('/orders/7');
+    await user.type(await screen.findByLabelText('택배사'), '한진택배');
+    await user.type(screen.getByLabelText('송장번호'), '1234567890');
+    await user.click(screen.getByRole('button', { name: '배송중으로 변경' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '배송중으로 바꾸려면 택배사와 송장번호를 입력해 주세요.',
+    );
+    expect(screen.queryByText('서버 원문 송장 메시지')).not.toBeInTheDocument();
+    expect(mocks.getById.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('clears the invoice draft when another order is opened', async () => {
+    const user = userEvent.setup();
+    mocks.getById.mockImplementation(async (id: string) => ({
+      ...detail,
+      id,
+      orderNo: `ORD-${id}`,
+      status: 'PREPARING' as const,
+    }));
+    const { router } = renderAt('/orders/7');
+    await user.type(await screen.findByLabelText('택배사'), '한진택배');
+    await user.type(screen.getByLabelText('송장번호'), '1234');
+    await act(() => router.navigate('/orders/8'));
+    expect(await screen.findByText('ORD-8')).toBeInTheDocument();
+    expect(screen.getByLabelText('택배사')).toHaveValue('');
+    expect(screen.getByLabelText('송장번호')).toHaveValue('');
+  });
+
+  it('keeps a value typed during a pending status change and clears only the requested fields', async () => {
+    const user = userEvent.setup();
+    let resolveUpdate!: (value: unknown) => void;
+    mocks.getById.mockResolvedValue({ ...detail, status: 'PREPARING' as const });
+    mocks.update.mockReturnValue(
+      new Promise<unknown>((resolve) => {
+        resolveUpdate = resolve;
+      }),
+    );
+    renderAt('/orders/7');
+    await user.type(await screen.findByLabelText('택배사'), '한진택배');
+    await user.type(screen.getByLabelText('송장번호'), '123');
+    await user.click(screen.getByRole('button', { name: '배송중으로 변경' }));
+    await user.type(screen.getByLabelText('송장번호'), '4');
+    resolveUpdate({ ...detail, status: 'SHIPPED' as const });
+    expect(await screen.findByText('주문 상태를 변경했습니다.')).toBeInTheDocument();
+    expect(screen.getByLabelText('택배사')).toHaveValue('');
+    expect(screen.getByLabelText('송장번호')).toHaveValue('1234');
+  });
+
+  it('blocks status steps while the order is in a pending cancel claim', async () => {
+    mocks.getById.mockResolvedValue({ ...detail, status: 'CANCEL_REQUESTED' as const });
+    renderAt('/orders/7');
+    await screen.findByText('작업 장갑');
+    expect(screen.getByText('취소 처리 중인 주문이라 상태를 바꿀 수 없습니다')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /으로 변경$/ })).not.toBeInTheDocument();
     expect(mocks.update).not.toHaveBeenCalled();
   });
 

@@ -97,4 +97,41 @@ describe('Admin real product form API integration', () => {
     );
     expect(getAdminById).toHaveBeenCalledWith('product-12', expect.anything());
   });
+
+  it('sends the selected sales status when editing an existing product', async () => {
+    const getAdminById = vi.fn().mockResolvedValue(detail);
+    const updateAdmin = vi.fn().mockResolvedValue({ ...detail, status: 'SOLD_OUT' });
+    shopMocks.getShopApi.mockResolvedValue({ products: { getAdminById, updateAdmin } });
+    const user = userEvent.setup();
+    renderProductForm('/products/product-12');
+
+    await screen.findByLabelText('상품명');
+    await user.selectOptions(screen.getByRole('combobox', { name: /상태/ }), 'SOLD_OUT');
+    await user.click(screen.getByRole('button', { name: '상품 정보 저장' }));
+
+    await waitFor(() =>
+      expect(updateAdmin).toHaveBeenCalledWith(
+        'product-12',
+        expect.objectContaining({ status: 'SOLD_OUT' }),
+      ),
+    );
+  });
+
+  it('does not send a status for a deleted product so an update cannot restore it', async () => {
+    const deletedDetail: AdminProductDetailResponse = { ...detail, status: 'DELETED' };
+    const getAdminById = vi.fn().mockResolvedValue(deletedDetail);
+    const updateAdmin = vi.fn().mockResolvedValue(deletedDetail);
+    shopMocks.getShopApi.mockResolvedValue({ products: { getAdminById, updateAdmin } });
+    const user = userEvent.setup();
+    renderProductForm('/products/product-12');
+
+    const nameInput = await screen.findByLabelText('상품명');
+    expect(screen.getByRole('combobox', { name: /상태/ })).toBeDisabled();
+    await user.clear(nameInput);
+    await user.type(nameInput, '안전모 2');
+    await user.click(screen.getByRole('button', { name: '상품 정보 저장' }));
+
+    await waitFor(() => expect(updateAdmin).toHaveBeenCalledOnce());
+    expect(updateAdmin.mock.calls[0]?.[1]).not.toHaveProperty('status');
+  });
 });
