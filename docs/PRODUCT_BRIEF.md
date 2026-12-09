@@ -12,6 +12,7 @@
 
 - 2026-12-07: 비회원 1:1 문의는 실서버 연결로 전환합니다. 동의 문구는 기존 문구(PRIVACY_CONSENT_TEMP_TEXT)를 재사용합니다. 사용자 결정(2026-12-07, 다른 세션 전달)에 따라 비회원 전화번호 입력은 제거하고 이메일만 받습니다. 호출부가 없는 죽은 ShopApi stub 중 products.list·products.listRecommended·products.adminListReviews·products.adminListQuestions·notices.adminList 5개를 삭제했습니다. 나머지 stub(products.getById·adminList·saveAdmin, orders.adminList·adminGetById·updateAdmin, claims.submit·completeOrderCancellation, inquiries.adminList, members.list·adminList, settings.*)은 테스트 fixture 또는 대체 동작 차이 때문에 유지했고 별도 결정 대기입니다. (출처: 사용자 답변, 2026-12-07, 다른 세션 전달)
 
+- 2026-12-09: 사용자 요청 "발주 관련 api 들 추가됐어. 전부 연결시켜. /goal"에 따라 Admin 발주 관리를 실서버에 연결합니다(발주 묶음 조회, 발주 전송 표시 `POST /api/v1/admin/purchase-orders/mark-sent`, 발주처 마감 기한·자동 발주 설정). 이에 따라 2026-12-06의 주문 상태·송장 PATCH 보류 결정은 대체됩니다. 연결 범위는 Swagger에 명시된 전이표(PAID→PREPARING→SHIPPED→DELIVERED, 송장 필수)와 일치해야 합니다. (출처: 사용자 요청, 2026-12-09; live Swagger `/v3/api-docs`, 확인 2026-12-09)
 - 2026-12-06: 제품 의도 브리프를 다시 확인했으며 기존 다섯 항목은 그대로 유효함 (출처: 사용자 답변 “그대로 맞음 (추천)”, 2026-12-06).
 - 2026-11-09: 최초 작성. 사용자가 제안된 브리프 내용을 확인함.
 - 2026-11-16: 사용자가 주요 구매자 메뉴를 제품·베스트·오늘의 상품·브랜드몰로 확정해 가치·우선 경험·선택 이유를 갱신함.

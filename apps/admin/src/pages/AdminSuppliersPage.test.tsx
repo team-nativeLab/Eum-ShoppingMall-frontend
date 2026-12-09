@@ -60,25 +60,23 @@ describe('Admin 발주처 관리 real API 계약', () => {
     });
   });
 
-  it('서버가 지원하지 않는 자동 발주 설정을 노출하지 않고 지원 필드 CRUD 안내를 표시한다', async () => {
+  it('마감 기한 정수 입력과 자동 발주 사용 체크박스를 보여 주고 서버 미지원 안내는 표시하지 않는다', async () => {
     renderPage();
 
     await screen.findByLabelText('회사명');
-    expect(screen.queryByLabelText('발주 기한 일수')).not.toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: '자동 발주 사용' })).not.toBeInTheDocument();
-    expect(
-      screen.getByText(
-        '발주 기한과 자동 발주 설정은 서버 API에서 지원하지 않아 저장되지 않습니다.',
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText('발주 마감 기한 (일)')).toHaveValue(2);
+    expect(screen.getByRole('checkbox', { name: '자동 발주 사용' })).not.toBeChecked();
+    expect(screen.queryByText(/서버 API에서 지원하지 않아/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/서버 연동이/)).not.toBeInTheDocument();
   });
 
-  it('지원 필드로 이메일 발주처를 등록하고 서버 payload에서 미지원 설정을 제외한다', async () => {
+  it('새 이메일 발주처는 마감 기한과 자동 발주 설정을 함께 저장한다', async () => {
     const user = userEvent.setup();
     renderPage();
 
     await screen.findByLabelText('회사명');
     await fillRequiredSupplierFields(user);
+    await user.click(screen.getByRole('checkbox', { name: '자동 발주 사용' }));
     await user.click(screen.getByRole('button', { name: '저장' }));
 
     await waitFor(() => expect(apiMocks.saveAdmin).toHaveBeenCalledTimes(1));
@@ -92,7 +90,68 @@ describe('Admin 발주처 관리 real API 계약', () => {
       orderFax: null,
       address: '',
       memo: '',
+      orderDeadlineDays: 2,
+      autoOrderEnabled: true,
     });
+  });
+
+  it('마감 기한이 1~14 정수가 아니면 입력을 무효로 표시하고 저장 요청을 보내지 않는다', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByLabelText('회사명');
+    await fillRequiredSupplierFields(user);
+    const deadlineInput = screen.getByLabelText('발주 마감 기한 (일)');
+    for (const invalidValue of ['0', '15', '1.5', '']) {
+      await user.clear(deadlineInput);
+      if (invalidValue) await user.type(deadlineInput, invalidValue);
+      await user.click(screen.getByRole('button', { name: '저장' }));
+      expect(deadlineInput).toBeInvalid();
+    }
+    expect(apiMocks.saveAdmin).not.toHaveBeenCalled();
+  });
+
+  it('마감 기한 1일과 14일 경계값은 유효하게 저장된다', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByLabelText('회사명');
+    await fillRequiredSupplierFields(user);
+    const deadlineInput = screen.getByLabelText('발주 마감 기한 (일)');
+    await user.clear(deadlineInput);
+    await user.type(deadlineInput, '1');
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(apiMocks.saveAdmin).toHaveBeenCalledTimes(1));
+    expect(apiMocks.saveAdmin).toHaveBeenLastCalledWith(
+      expect.objectContaining({ orderDeadlineDays: 1 }),
+    );
+    expect(deadlineInput).toBeValid();
+  });
+
+  it('수정 화면은 서버의 마감 기한과 자동 발주 값을 채우고 바꾼 값을 저장한다', async () => {
+    apiMocks.adminList.mockResolvedValue([
+      { ...supplierFixture, orderDeadlineDays: 5, autoOrderEnabled: true },
+    ]);
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole('button', { name: '수정' }));
+    const dialog = await screen.findByRole('dialog', { name: '발주처 수정' });
+    expect(within(dialog).getByLabelText('발주 마감 기한 (일)')).toHaveValue(5);
+    expect(within(dialog).getByRole('checkbox', { name: '자동 발주 사용' })).toBeChecked();
+    await user.clear(within(dialog).getByLabelText('발주 마감 기한 (일)'));
+    await user.type(within(dialog).getByLabelText('발주 마감 기한 (일)'), '14');
+    await user.click(within(dialog).getByRole('checkbox', { name: '자동 발주 사용' }));
+    await user.click(within(dialog).getByRole('button', { name: '변경 사항 저장' }));
+
+    await waitFor(() => expect(apiMocks.saveAdmin).toHaveBeenCalledTimes(1));
+    expect(apiMocks.saveAdmin).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: supplierFixture.id,
+        orderDeadlineDays: 14,
+        autoOrderEnabled: false,
+      }),
+    );
   });
 
   it('수신 방식을 팩스로 바꿔 지원 필드로 수정 저장한다', async () => {
