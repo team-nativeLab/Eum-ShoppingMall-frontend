@@ -152,6 +152,11 @@ export interface PageParams {
   pageSize?: number;
 }
 
+/** 상품 리뷰 목록 조회 조건. photoOnly는 true일 때만 서버에 보냅니다(기본 false). */
+export interface ProductReviewListParams extends PageParams {
+  photoOnly?: boolean;
+}
+
 export type AddressInput = Omit<Address, 'id'>;
 
 export interface AdminApiPageParams {
@@ -509,7 +514,7 @@ export interface ShopApi {
     /** 상품 리뷰(최신순) */
     listReviews(
       productId: string,
-      params?: PageParams,
+      params?: ProductReviewListParams,
       options?: RequestOptions,
     ): Promise<PagedResult<ProductReview>>;
     /** 전체 리뷰 화면의 평점·사진 리뷰 요약 */
@@ -548,7 +553,7 @@ export interface ShopApi {
     listReviewableItems(options?: RequestOptions): Promise<ReviewableItem[]>;
     createReview(
       productId: string,
-      input: { orderItemId: number; rating: number; content: string },
+      input: { orderItemId: number; rating: number; content: string; imageKeys?: string[] },
       options?: RequestOptions,
     ): Promise<void>;
     /** 본인 리뷰 수정. 생략한 항목은 바꾸지 않습니다. 남의 리뷰는 서버가 NOT_FOUND로 거절합니다. */

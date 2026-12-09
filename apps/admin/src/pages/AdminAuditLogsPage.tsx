@@ -1,0 +1,323 @@
+import { useState, type FormEvent } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import type { AdminAuditLog } from '@eum/api/types';
+import type { AdminAuditLogListParams } from '@eum/api/shop-api';
+import { Button } from '@eum/ui/components/Button';
+import { Pagination } from '@eum/ui/components/Pagination';
+import {
+  AdminEmpty,
+  AdminError,
+  AdminLoading,
+  AdminNotice,
+  AdminPageHeader,
+  AdminPanel,
+  AdminSelect,
+  formatAdminDateTime,
+} from '@/components/AdminUI';
+import { getShopApi } from '@/lib/shop-api';
+
+const PAGE_SIZE = 20;
+
+type AuditLogKind = NonNullable<AdminAuditLogListParams['kind']>;
+type AuditLogSort = 'id,DESC' | 'id,ASC';
+
+/** 입력 중인 필터 값. 검색 버튼을 눌러야 조회 조건으로 반영됩니다. */
+interface AuditLogFilterDraft {
+  actorMemberId: string;
+  targetType: string;
+  kind: '' | AuditLogKind;
+  fromDate: string;
+  toDate: string;
+  sort: AuditLogSort;
+}
+
+const EMPTY_FILTER: AuditLogFilterDraft = {
+  actorMemberId: '',
+  targetType: '',
+  kind: '',
+  fromDate: '',
+  toDate: '',
+  sort: 'id,DESC',
+};
+
+const KIND_OPTIONS: readonly { value: '' | AuditLogKind; label: string }[] = [
+  { value: '', label: '전체' },
+  { value: 'READ', label: '조회' },
+  { value: 'CHANGE', label: '변경' },
+  { value: 'LOGIN', label: '로그인' },
+];
+
+const SORT_OPTIONS: readonly { value: AuditLogSort; label: string }[] = [
+  { value: 'id,DESC', label: '최신순' },
+  { value: 'id,ASC', label: '오래된순' },
+];
+
+/**
+ * 조회 조건을 어댑터 입력으로 바꿉니다. 화면 페이지는 1부터 시작하고, 서버 페이지는 0부터 시작합니다.
+ * 필터 값은 앞뒤 공백을 뗀 뒤 비어 있으면 보내지 않습니다.
+ */
+function toListParams(filter: AuditLogFilterDraft, page: number): AdminAuditLogListParams {
+  const actorMemberId = filter.actorMemberId.trim();
+  const targetType = filter.targetType.trim();
+  return {
+    actorMemberId: actorMemberId || undefined,
+    targetType: targetType || undefined,
+    kind: filter.kind || undefined,
+    fromDate: filter.fromDate || undefined,
+    toDate: filter.toDate || undefined,
+    page: page - 1,
+    size: PAGE_SIZE,
+    sort: [filter.sort],
+  };
+}
+
+/** 날짜 필터 검사. 시작일이 종료일보다 늦으면 조회하지 않습니다. */
+function getFilterError(filter: AuditLogFilterDraft): string {
+  if (filter.fromDate && filter.toDate && filter.fromDate > filter.toDate) {
+    return '시작일이 종료일보다 늦습니다. 날짜를 다시 선택해 주세요.';
+  }
+  return '';
+}
+
+function AuditLogRow({ log }: { log: AdminAuditLog }) {
+  const [isDetailOpen, setIsDetailOpen] = useState(false);
+  const detailId = `audit-log-details-${log.id}`;
+  return (
+    <tr className="border-t border-line align-top">
+      <td className="px-12 py-12 whitespace-nowrap">{formatAdminDateTime(log.createdAt)}</td>
+      <td className="px-12 py-12">{log.actorMemberId ?? '시스템'}</td>
+      <td className="px-12 py-12">{log.action}</td>
+      <td className="px-12 py-12">
+        {log.targetType}
+        {log.targetId ? ` · ${log.targetId}` : ''}
+      </td>
+      <td className="px-12 py-12">{log.summary}</td>
+      <td className="px-12 py-12 tabular-nums">{log.responseStatus}</td>
+      <td className="px-12 py-12">{log.ipAddress}</td>
+      <td className="px-12 py-12">
+        <Button
+          type="button"
+          variant="ghost"
+          size="s"
+          aria-expanded={isDetailOpen}
+          aria-controls={detailId}
+          onClick={() => setIsDetailOpen((open) => !open)}
+        >
+          {isDetailOpen ? '상세 닫기' : '상세 보기'}
+        </Button>
+        {isDetailOpen ? (
+          <pre id={detailId} className="mt-8 max-w-320 text-caption whitespace-pre-wrap">
+            {log.details}
+          </pre>
+        ) : null}
+      </td>
+    </tr>
+  );
+}
+
+/** 관리자 감사 로그 조회 화면. 필터를 모두 노출하고, 상세 내용은 펼쳐 볼 때만 보입니다. */
+export function AdminAuditLogsPage() {
+  const [draft, setDraft] = useState<AuditLogFilterDraft>(EMPTY_FILTER);
+  const [appliedFilter, setAppliedFilter] = useState<AuditLogFilterDraft>(EMPTY_FILTER);
+  const [page, setPage] = useState(1);
+  const [filterError, setFilterError] = useState('');
+  const auditLogsQuery = useQuery({
+    queryKey: ['admin', 'audit-logs', appliedFilter, page],
+    // 페이지를 옮기는 동안 이전 결과를 유지해 Pagination이 사라지지 않게 합니다.
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }) =>
+      (await getShopApi()).adminAuditLogs.listPage(toListParams(appliedFilter, page), { signal }),
+  });
+
+  const updateDraft = <Key extends keyof AuditLogFilterDraft>(
+    key: Key,
+    value: AuditLogFilterDraft[Key],
+  ) => setDraft((previous) => ({ ...previous, [key]: value }));
+
+  const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const nextFilterError = getFilterError(draft);
+    setFilterError(nextFilterError);
+    if (nextFilterError) return;
+    setAppliedFilter(draft);
+    setPage(1);
+  };
+
+  const handleReset = () => {
+    setDraft(EMPTY_FILTER);
+    setAppliedFilter(EMPTY_FILTER);
+    setFilterError('');
+    setPage(1);
+  };
+
+  // 검색 조건·페이지를 바꾼 뒤 새 결과를 기다리는 동안에는 이전 결과를 흐리게 보여 줍니다.
+  const isSwitchingPage = auditLogsQuery.isPlaceholderData;
+  const result = auditLogsQuery.data;
+  const logs = result?.content ?? [];
+  const totalPages = Math.max(1, result?.totalPages ?? 1);
+  const totalElements = result?.totalElements ?? 0;
+
+  return (
+    <section aria-label="감사 로그">
+      <AdminPageHeader
+        title="감사 로그"
+        description="관리자 조회·변경·로그인 기록을 확인합니다. 기록은 조회만 할 수 있습니다."
+      />
+      <AdminPanel title="검색 조건" className="mb-16">
+        <form
+          onSubmit={handleSearchSubmit}
+          className="grid gap-12 p-20 sm:grid-cols-2 lg:grid-cols-3"
+        >
+          <label className="text-body-s">
+            관리자 회원 ID
+            <input
+              type="text"
+              inputMode="numeric"
+              value={draft.actorMemberId}
+              onChange={(event) => updateDraft('actorMemberId', event.target.value)}
+              className="mt-4 block w-full rounded-8 border border-line-control px-8 py-8"
+            />
+          </label>
+          <label className="text-body-s">
+            대상 유형
+            <input
+              type="text"
+              value={draft.targetType}
+              onChange={(event) => updateDraft('targetType', event.target.value)}
+              className="mt-4 block w-full rounded-8 border border-line-control px-8 py-8"
+            />
+          </label>
+          <label className="text-body-s">
+            구분
+            <AdminSelect
+              value={draft.kind}
+              onChange={(event) => updateDraft('kind', event.target.value as '' | AuditLogKind)}
+              className="mt-4 w-full"
+            >
+              {KIND_OPTIONS.map((option) => (
+                <option key={option.label} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </AdminSelect>
+          </label>
+          <label className="text-body-s">
+            시작일
+            <input
+              type="date"
+              value={draft.fromDate}
+              onChange={(event) => updateDraft('fromDate', event.target.value)}
+              className="mt-4 block w-full rounded-8 border border-line-control px-8 py-8"
+            />
+          </label>
+          <label className="text-body-s">
+            종료일
+            <input
+              type="date"
+              value={draft.toDate}
+              onChange={(event) => updateDraft('toDate', event.target.value)}
+              className="mt-4 block w-full rounded-8 border border-line-control px-8 py-8"
+            />
+          </label>
+          <label className="text-body-s">
+            정렬
+            <AdminSelect
+              value={draft.sort}
+              onChange={(event) => updateDraft('sort', event.target.value as AuditLogSort)}
+              className="mt-4 w-full"
+            >
+              {SORT_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </AdminSelect>
+          </label>
+          {filterError ? (
+            <p role="alert" className="text-caption text-danger sm:col-span-2 lg:col-span-3">
+              {filterError}
+            </p>
+          ) : null}
+          <div className="flex gap-8 sm:col-span-2 lg:col-span-3">
+            <Button type="submit">검색</Button>
+            <Button type="button" variant="secondary" onClick={handleReset}>
+              초기화
+            </Button>
+          </div>
+        </form>
+      </AdminPanel>
+      {auditLogsQuery.isPending ? <AdminLoading label="감사 로그를 불러오고 있습니다." /> : null}
+      {auditLogsQuery.isError ? (
+        <AdminError
+          title="감사 로그를 불러오지 못했습니다"
+          description="조회 조건과 관리자 권한을 확인한 뒤 다시 시도해 주세요."
+          onRetry={() => void auditLogsQuery.refetch()}
+        />
+      ) : null}
+      {auditLogsQuery.isSuccess && logs.length === 0 ? (
+        <AdminEmpty title="조건에 맞는 감사 로그가 없습니다." />
+      ) : null}
+      {auditLogsQuery.isSuccess && logs.length > 0 ? (
+        <div
+          aria-busy={isSwitchingPage}
+          className={
+            isSwitchingPage
+              ? 'opacity-60 transition-opacity motion-reduce:transition-none'
+              : undefined
+          }
+        >
+          <AdminPanel title={`감사 로그 ${totalElements.toLocaleString('ko-KR')}건`}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-body-s">
+                <thead className="text-left text-text-2">
+                  <tr>
+                    <th scope="col" className="px-12 py-12">
+                      시각
+                    </th>
+                    <th scope="col" className="px-12 py-12">
+                      관리자 ID
+                    </th>
+                    <th scope="col" className="px-12 py-12">
+                      작업
+                    </th>
+                    <th scope="col" className="px-12 py-12">
+                      대상
+                    </th>
+                    <th scope="col" className="px-12 py-12">
+                      요약
+                    </th>
+                    <th scope="col" className="px-12 py-12">
+                      응답
+                    </th>
+                    <th scope="col" className="px-12 py-12">
+                      IP 주소
+                    </th>
+                    <th scope="col" className="px-12 py-12">
+                      상세
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {logs.map((log) => (
+                    <AuditLogRow key={log.id} log={log} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </AdminPanel>
+        </div>
+      ) : null}
+      {auditLogsQuery.isSuccess && totalPages > 1 ? (
+        <Pagination
+          currentPage={page}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          className="mt-20 flex justify-center"
+        />
+      ) : null}
+      {auditLogsQuery.isSuccess ? (
+        <AdminNotice className="mt-16">시각은 서버에 기록된 시각입니다.</AdminNotice>
+      ) : null}
+    </section>
+  );
+}

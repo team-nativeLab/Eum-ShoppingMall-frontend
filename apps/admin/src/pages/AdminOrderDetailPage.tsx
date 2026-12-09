@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
+import { ApiError } from '@eum/api/errors';
 import { Button } from '@eum/ui/components/Button';
+import { Modal } from '@eum/ui/components/Modal';
 import {
   AdminEmpty,
   AdminError,
@@ -27,6 +29,34 @@ const REAL_STATUS_LABEL: Record<string, string> = {
   EXPIRED: '결제 기한 만료',
 };
 
+/** 주문 취소 버튼을 활성화하는 상태(확정 기준). 그 밖의 상태는 화면에서 버튼을 막습니다. */
+const CANCELABLE_ORDER_STATUSES: readonly string[] = ['WAITING_DEPOSIT', 'PAID', 'PREPARING'];
+
+/**
+ * 취소 API 실패를 고정 문구로 바꿉니다. 서버 message 원문은 화면에 쓰지 않습니다.
+ * 분기는 serverCode 우선, 없으면 HTTP 상태로 합니다.
+ */
+function getOrderCancelErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.serverCode === 'CANCEL_NOT_ALLOWED_AFTER_SHIPPING') {
+      return '배송이 시작된 주문은 이 화면에서 취소할 수 없습니다.';
+    }
+    if (error.serverCode === 'CANCEL_NOT_ALLOWED' || error.status === 409) {
+      return '현재 주문 상태에서는 취소할 수 없습니다.';
+    }
+    if (error.serverCode === 'REFUND_ACCOUNT_REQUIRED') {
+      return '환불 계좌 입력이 필요한 주문은 이 화면에서 취소할 수 없습니다.';
+    }
+    if (error.serverCode === 'CANCEL_FAILED' || error.status === 502) {
+      return '주문 취소 처리에 실패했습니다. 주문 상태를 확인한 뒤 다시 시도해 주세요.';
+    }
+    if (error.serverCode === 'ORDER_NOT_FOUND' || error.status === 404) {
+      return '주문을 찾을 수 없습니다. 목록을 새로고침해 주세요.';
+    }
+  }
+  return '주문 취소에 실패했습니다. 다시 시도해 주세요.';
+}
+
 function RealAdminOrderDetailPage() {
   const { orderId } = useParams();
   const client = useQueryClient();
@@ -35,6 +65,12 @@ function RealAdminOrderDetailPage() {
   const [memo, setMemo] = useState('');
   const [memoOrderId, setMemoOrderId] = useState<string | null>(null);
   const [isSavingMemo, setIsSavingMemo] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelReasonError, setCancelReasonError] = useState('');
+  const [isCancelConfirmOpen, setIsCancelConfirmOpen] = useState(false);
+  const [isCanceling, setIsCanceling] = useState(false);
+  // 연타로 같은 취소가 두 번 나가지 않도록 state 갱신 전에 재진입을 막습니다.
+  const cancelGuardRef = useRef(false);
   const query = useQuery({
     queryKey: ['admin', 'orders', 'contract-detail', orderId],
     enabled: Boolean(orderId),
@@ -60,6 +96,48 @@ function RealAdminOrderDetailPage() {
       client.invalidateQueries({ queryKey: ['admin', 'orders', 'contract-list'] }),
       client.invalidateQueries({ queryKey: ['admin', 'orders', 'contract-detail', orderId] }),
     ]);
+  const openCancelConfirm = () => {
+    const reason = cancelReason.trim();
+    if (!reason || reason.length > 200) {
+      setCancelReasonError('취소 사유를 1~200자로 입력해 주세요.');
+      return;
+    }
+    setCancelReasonError('');
+    setIsCancelConfirmOpen(true);
+  };
+  const cancelOrder = async () => {
+    const reason = cancelReason.trim();
+    if (orderIdForMemo === undefined || cancelGuardRef.current) return;
+    cancelGuardRef.current = true;
+    setIsCanceling(true);
+    setError('');
+    setMessage('');
+    try {
+      await getShopApi().then((api) => api.adminOrders.cancel(orderIdForMemo, { reason }));
+      setCancelReason('');
+      setMessage('주문을 취소했습니다.');
+    } catch (e) {
+      // 202(처리 확인 중)는 재전송하지 않고 안내만 합니다. 502 등 나머지도 재전송하지 않습니다.
+      if (
+        e instanceof ApiError &&
+        (e.status === 202 || e.serverCode === 'CANCEL_PENDING_CONFIRMATION')
+      ) {
+        setMessage('취소 요청을 처리하고 있습니다. 잠시 후 주문 상태를 다시 확인해 주세요.');
+      } else {
+        setError(getOrderCancelErrorMessage(e));
+      }
+    } finally {
+      cancelGuardRef.current = false;
+      setIsCancelConfirmOpen(false);
+      // 성공·실패·확인 중 모두 서버 상세를 다시 받아 화면 상태를 맞춥니다.
+      // 재조회가 끝날 때까지 isCanceling을 유지해 취소 버튼을 잠가 둡니다.
+      try {
+        await invalidate();
+      } finally {
+        setIsCanceling(false);
+      }
+    }
+  };
   const saveMemo = async () => {
     if (orderIdForMemo === undefined || isSavingMemo) {
       setError('주문 ID가 응답에 없어 내부 메모를 저장할 수 없습니다.');
@@ -409,15 +487,57 @@ function RealAdminOrderDetailPage() {
             </Button>
           ) : null}
           <AdminNotice tone="warning">
-            취소 API는 상태별 허용 조건이 확인될 때까지 real 모드에서 연결되지 않았습니다.
+            주문 취소는 입금 대기·결제 완료·상품 준비중 주문에서만 활성화됩니다.
           </AdminNotice>
-          <Button variant="secondary" disabled>
-            실제 주문 취소 (연결 보류)
+          <label>
+            취소 사유 (필수, 200자 이하)
+            <textarea
+              value={cancelReason}
+              onChange={(e) => {
+                setCancelReason(e.target.value);
+                setCancelReasonError('');
+              }}
+              rows={3}
+              aria-invalid={cancelReasonError ? true : undefined}
+              className="mt-4 block w-full rounded-8 border border-line-control p-8"
+            />
+          </label>
+          {cancelReasonError ? <p role="alert">{cancelReasonError}</p> : null}
+          <Button
+            type="button"
+            variant="danger"
+            disabled={!CANCELABLE_ORDER_STATUSES.includes(order.status ?? '') || isCanceling}
+            onClick={openCancelConfirm}
+          >
+            주문 취소
           </Button>
           {error ? <p role="alert">{error}</p> : null}
           {message ? <p role="status">{message}</p> : null}
         </div>
       </AdminPanel>
+      <Modal
+        isOpen={isCancelConfirmOpen}
+        onClose={() => {
+          if (!isCanceling) setIsCancelConfirmOpen(false);
+        }}
+        title="주문을 취소할까요?"
+        description="취소한 주문은 되돌릴 수 없습니다."
+        tone="danger"
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              disabled={isCanceling}
+              onClick={() => setIsCancelConfirmOpen(false)}
+            >
+              닫기
+            </Button>
+            <Button variant="danger" disabled={isCanceling} onClick={() => void cancelOrder()}>
+              {isCanceling ? '취소 처리 중…' : '주문 취소 실행'}
+            </Button>
+          </>
+        }
+      />
     </section>
   );
 }

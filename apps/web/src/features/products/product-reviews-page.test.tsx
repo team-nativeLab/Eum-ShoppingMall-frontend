@@ -102,13 +102,15 @@ beforeEach(() => {
 });
 
 describe('전체 상품 리뷰 화면', () => {
-  it('사진 미디어 계약이 없는 동안 포토 리뷰 필터를 비활성화하고 안내합니다', () => {
+  it('포토 리뷰 필터를 켜진 상태로 보여 주고, 처음에는 전체 필터가 선택되어 있습니다', () => {
     renderReviewsPage();
 
-    const photoFilter = screen.getByRole('button', { name: '포토 리뷰' });
-    expect(photoFilter).toBeDisabled();
-    expect(photoFilter).toHaveAttribute('aria-describedby', 'photo-review-unavailable-note');
-    expect(screen.getByText(/사진 리뷰 데이터가 연결되기 전까지/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '포토 리뷰' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '포토 리뷰' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(screen.getByRole('button', { name: '전체' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('region', { name: '리뷰 통계' })).toBeInTheDocument();
   });
 
@@ -130,7 +132,7 @@ describe('전체 상품 리뷰 화면', () => {
     expect(reviewMocks.refetchSummary).toHaveBeenCalledOnce();
   });
 
-  it('real mode의 요약 미구현 상태에서는 재시도 버튼을 보이지 않습니다', () => {
+  it('요약 미구현 상태도 같은 실패 문구를 쓰고 재시도 버튼을 보이지 않습니다', () => {
     reviewMocks.useSummaryQuery.mockReturnValue({
       data: undefined,
       isPending: false,
@@ -141,7 +143,8 @@ describe('전체 상품 리뷰 화면', () => {
     });
     renderReviewsPage();
 
-    expect(screen.getByRole('alert')).toHaveTextContent('전체 리뷰 요약은 준비 중입니다.');
+    expect(screen.getByRole('alert')).toHaveTextContent('리뷰 요약을 불러오지 못했습니다.');
+    expect(screen.queryByText(/준비 중/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
   });
 });

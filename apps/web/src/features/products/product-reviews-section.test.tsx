@@ -10,6 +10,15 @@ vi.mock('./use-product-reviews-query', () => ({
   useProductReviewsQuery: reviewMocks.useQuery,
 }));
 
+// 목록 검증이 목적이므로 신고 mutation은 QueryClient 없이 동작하도록 대체합니다(신고 흐름은 product-review-report-control.test.tsx).
+vi.mock('./use-report-product-review-mutation', () => ({
+  useReportProductReviewMutation: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
+vi.mock('@/features/auth/member-session', () => ({
+  useMemberSession: () => ({ member: { id: 'member-1' }, status: 'ready' }),
+}));
+
 vi.mock('@/lib/use-media-query', () => ({
   getScrollBehavior: () => 'auto',
   usePrefersReducedMotion: () => true,
@@ -88,13 +97,10 @@ describe('ProductReviewsSection', () => {
     const reportButtons = screen.getAllByRole('button', { name: /리뷰 신고하기/ });
     expect(reportButtons).toHaveLength(2);
     for (const reportButton of reportButtons) {
-      expect(reportButton).toBeDisabled();
+      expect(reportButton).toBeEnabled();
       expect(reportButton).toHaveAttribute('type', 'button');
-      expect(reportButton).toHaveAccessibleDescription('신고 접수 기능은 준비 중입니다');
     }
-    expect(
-      screen.getByRole('button', { name: '김*리 2026. 10. 01. 리뷰 신고하기' }),
-    ).toBeInTheDocument();
+    expect(screen.queryByText('신고 접수 기능은 준비 중입니다')).not.toBeInTheDocument();
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
   });
 

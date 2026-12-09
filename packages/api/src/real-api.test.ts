@@ -8303,3 +8303,213 @@ describe('real ShopApi 리뷰 신고·업로드·멱등 결과 연결 (Swagger)'
     });
   });
 });
+
+describe('real ShopApi products.createReview', () => {
+  const baseUrl = 'https://api.example.test';
+
+  function createApi() {
+    return createRealApi(buildMockConfig({ mode: 'real', baseUrl }), {
+      getAuthorizationHeader: async () => 'Bearer member-access',
+    });
+  }
+
+  function stubCreateReviewFetch() {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({ success: true, code: 'SUCCESS', message: 'OK', data: null }),
+          { status: 201, headers: { 'content-type': 'application/json' } },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  function sentBody(fetchMock: ReturnType<typeof stubCreateReviewFetch>) {
+    const [, init] = fetchMock.mock.calls[0] ?? [];
+    return JSON.parse(String(init?.body));
+  }
+
+  it('keeps the three-field body when no imageKeys are given', async () => {
+    const fetchMock = stubCreateReviewFetch();
+
+    await createApi().products.createReview('12', {
+      orderItemId: 11,
+      rating: 5,
+      content: '좋아요',
+    });
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(`${baseUrl}/api/v1/products/12/reviews`);
+    expect(sentBody(fetchMock)).toEqual({ orderItemId: 11, rating: 5, content: '좋아요' });
+  });
+
+  it('sends imageKeys in the body when photos are attached', async () => {
+    const fetchMock = stubCreateReviewFetch();
+
+    await createApi().products.createReview('12', {
+      orderItemId: 11,
+      rating: 4,
+      content: '사진과 함께',
+      imageKeys: ['key-a', 'key-b'],
+    });
+
+    expect(sentBody(fetchMock)).toEqual({
+      orderItemId: 11,
+      rating: 4,
+      content: '사진과 함께',
+      imageKeys: ['key-a', 'key-b'],
+    });
+  });
+
+  it('rejects more than five imageKeys before sending the request', async () => {
+    const fetchMock = stubCreateReviewFetch();
+
+    await expect(
+      createApi().products.createReview('12', {
+        orderItemId: 11,
+        rating: 5,
+        content: '여섯 장',
+        imageKeys: ['1', '2', '3', '4', '5', '6'],
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects an empty imageKey before sending the request', async () => {
+    const fetchMock = stubCreateReviewFetch();
+
+    await expect(
+      createApi().products.createReview('12', {
+        orderItemId: 11,
+        rating: 5,
+        content: '빈 키',
+        imageKeys: ['key-a', '  '],
+      }),
+    ).rejects.toBeInstanceOf(ApiError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('real ShopApi adminOrders.cancel', () => {
+  const baseUrl = 'https://api.example.test';
+  const canceledOrder = {
+    id: 7,
+    orderNo: 'ORD-7',
+    memberId: 4,
+    status: 'CANCELED',
+    orderName: '작업 장갑',
+    totalAmount: 12000,
+    createdAt: '2026-01-01T00:00:00Z',
+    items: [],
+  };
+
+  function createApi() {
+    return createRealApi(buildMockConfig({ mode: 'real', baseUrl }));
+  }
+
+  it('returns the mapped detail only for a 200 success', async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({ success: true, code: 'SUCCESS', message: 'OK', data: canceledOrder }),
+          {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const order = await createApi().adminOrders.cancel('7', { reason: '고객 요청' });
+
+    expect(order).toMatchObject({ id: '7', orderNo: 'ORD-7', status: 'CANCELED' });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(`${baseUrl}/api/v1/admin/orders/7/cancel`);
+  });
+
+  it('maps a 201 success envelope to a completed cancel instead of an error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ success: true, code: 'SUCCESS', message: 'OK', data: canceledOrder }),
+            {
+              status: 201,
+              headers: { 'content-type': 'application/json' },
+            },
+          ),
+      ),
+    );
+
+    await expect(
+      createApi().adminOrders.cancel('7', { reason: '고객 요청' }),
+    ).resolves.toMatchObject({
+      id: '7',
+      status: 'CANCELED',
+    });
+  });
+
+  it('treats a 202 success envelope as pending confirmation, not as a completed cancel', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              success: true,
+              code: 'CANCEL_PENDING_CONFIRMATION',
+              message: 'OK',
+              data: canceledOrder,
+            }),
+            {
+              status: 202,
+              headers: { 'content-type': 'application/json' },
+            },
+          ),
+      ),
+    );
+
+    await expect(
+      createApi().adminOrders.cancel('7', { reason: '고객 요청' }),
+    ).rejects.toMatchObject({
+      status: 202,
+      serverCode: 'CANCEL_PENDING_CONFIRMATION',
+    });
+  });
+});
+
+describe('real ShopApi products.listReviews photoOnly', () => {
+  const emptyReviewPage = { content: [], page: 0, size: 5, totalElements: 0, totalPages: 0 };
+
+  it('adds photoOnly=true only when the photo filter is requested', async () => {
+    const fetchMock = stubApiResponse(emptyReviewPage);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await api.products.listReviews('12', { page: 1, pageSize: 5, photoOnly: true });
+
+    const url = new URL(String(fetchMock.mock.calls[0]?.[0]));
+    expect(url.pathname).toBe('/api/v1/products/12/reviews');
+    expect(url.searchParams.get('photoOnly')).toBe('true');
+    expect(url.searchParams.get('page')).toBe('0');
+    expect(url.searchParams.get('size')).toBe('5');
+  });
+
+  it('keeps the original URL when photoOnly is not given', async () => {
+    const fetchMock = stubApiResponse(emptyReviewPage);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await api.products.listReviews('12', { page: 1, pageSize: 5 });
+    await api.products.listReviews('12', { page: 1, pageSize: 5, photoOnly: false });
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      'https://api.example.test/api/v1/products/12/reviews?page=0&size=5',
+    );
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe(
+      'https://api.example.test/api/v1/products/12/reviews?page=0&size=5',
+    );
+  });
+});

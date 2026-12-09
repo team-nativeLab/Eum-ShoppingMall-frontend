@@ -1,5 +1,5 @@
 import type {
-  PageParams,
+  ProductReviewListParams,
   ProductFacetParams,
   ProductLimitParams,
   ProductListParams,
@@ -14,7 +14,7 @@ export const queryKeys = {
     detail: (productId: string) => ['products', 'detail', productId] as const,
     suggestions: (keyword: string) => ['products', 'suggestions', keyword] as const,
     facets: (params: ProductFacetParams = {}) => ['products', 'facets', params] as const,
-    reviews: (productId: string, params: PageParams = {}) =>
+    reviews: (productId: string, params: ProductReviewListParams = {}) =>
       ['products', 'reviews', productId, params] as const,
     reviewSummary: (productId: string) => ['products', 'review-summary', productId] as const,
     related: (productId: string, params: ProductLimitParams = {}) =>

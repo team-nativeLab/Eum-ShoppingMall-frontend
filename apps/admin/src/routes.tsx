@@ -61,6 +61,9 @@ const AdminEventsPage = lazy(() =>
 const AdminClaimsPage = lazy(() =>
   import('./pages/AdminClaimsPage').then((module) => ({ default: module.AdminClaimsPage })),
 );
+const AdminAuditLogsPage = lazy(() =>
+  import('./pages/AdminAuditLogsPage').then((module) => ({ default: module.AdminAuditLogsPage })),
+);
 const AdminPointsPage = lazy(() =>
   import('./pages/AdminPointsPage').then((module) => ({ default: module.AdminPointsPage })),
 );
@@ -332,6 +335,15 @@ export const adminRoutes: RouteObject[] = [
           element: (
             <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
               <AdminProductQuestionsPage />
+            </Suspense>
+          ),
+        },
+        {
+          path: 'settings/audit-logs',
+          handle: { title: '감사 로그', section: '운영 설정' },
+          element: (
+            <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
+              <AdminAuditLogsPage />
             </Suspense>
           ),
         },

@@ -4010,6 +4010,8 @@ export function createRealApi(
           page: String(Math.max(0, (params.page ?? 1) - 1)),
           size: String(params.pageSize ?? 20),
         });
+        // photoOnly는 true일 때만 붙입니다. 지정하지 않은 호출의 URL·쿼리는 예전과 같습니다.
+        if (params.photoOnly === true) query.set('photoOnly', 'true');
         const page = await get(
           `/api/v1/products/${encodeAdminId(productId, '상품')}/reviews?${query}`,
           options?.signal,
@@ -4139,7 +4141,9 @@ export function createRealApi(
           input.rating < 1 ||
           input.rating > 5 ||
           !input.content.trim() ||
-          input.content.length > 2000
+          input.content.length > 2000 ||
+          (input.imageKeys !== undefined &&
+            (input.imageKeys.length > 5 || input.imageKeys.some((key) => !key.trim())))
         )
           throw new ApiError('VALIDATION', '리뷰 내용을 확인해 주세요.');
         await requestAuthenticated(`/api/v1/products/${encodeAdminId(productId, '상품')}/reviews`, {
@@ -4148,6 +4152,8 @@ export function createRealApi(
             orderItemId: input.orderItemId,
             rating: input.rating,
             content: input.content.trim(),
+            // imageKeys가 없으면 본문에서 생략합니다(사진 없는 리뷰 요청과 같은 본문).
+            ...(input.imageKeys === undefined ? {} : { imageKeys: input.imageKeys }),
           },
           signal: options?.signal,
           requireEnvelope: true,
@@ -5097,14 +5103,27 @@ export function createRealApi(
         // 구매자 경로와 같은 검증·허용 필드 정리를 거칩니다(fetch 전에 거절).
         if (input.refundAccount !== undefined)
           body.refundAccount = toRefundAccountRequest(input.refundAccount);
-        return mapAdminOrderDetail(
-          await client.request(`/api/v1/admin/orders/${encodeAdminId(orderId, '주문')}/cancel`, {
+        const result = await client.requestWithStatus(
+          `/api/v1/admin/orders/${encodeAdminId(orderId, '주문')}/cancel`,
+          {
             method: 'POST',
             json: body,
             signal: options?.signal,
             requireEnvelope: true,
-          }),
+          },
         );
+        // 202는 서버가 취소 결과를 아직 확정하지 못한 상태입니다. 성공으로 보지 않고 확인 대기 오류로 돌려줍니다.
+        if (result.status === 202)
+          throw new ApiError('HTTP', '주문 취소 결과 확인이 필요합니다.', {
+            status: 202,
+            serverCode: 'CANCEL_PENDING_CONFIRMATION',
+          });
+        // 200~299 중 202를 뺀 성공 응답(200·201·204 등)은 취소 완료로 매핑합니다.
+        if (result.status < 200 || result.status > 299)
+          throw new ApiError('INVALID_RESPONSE', '주문 취소 응답 상태가 올바르지 않습니다.', {
+            status: result.status,
+          });
+        return mapAdminOrderDetail(result.data);
       },
     },
     orders: {

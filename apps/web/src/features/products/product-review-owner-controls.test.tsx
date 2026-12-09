@@ -8,6 +8,10 @@ import { getShopApi } from '@/lib/shop-api';
 import { ProductReviewsSection } from './product-reviews-section';
 import { ProductReviewOwnerControls } from './product-review-owner-controls';
 
+vi.mock('@/features/auth/member-session', () => ({
+  useMemberSession: () => ({ member: { id: 'member-1' }, status: 'ready' }),
+}));
+
 vi.mock('@/lib/shop-api', () => ({ getShopApi: vi.fn() }));
 
 const reviewMocks = vi.hoisted(() => ({ useQuery: vi.fn() }));

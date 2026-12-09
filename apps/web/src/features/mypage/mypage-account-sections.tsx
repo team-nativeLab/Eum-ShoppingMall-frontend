@@ -7,48 +7,85 @@ import { EmptyState } from '@eum/ui/components/EmptyState';
 import { Modal } from '@eum/ui/components/Modal';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { TextField } from '@eum/ui/components/TextField';
-import { LockKeyhole, MapPin, X } from 'lucide-react';
+import { MapPin, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useMemberSession } from '@/features/auth/member-session';
 import { getShopApi } from '@/lib/shop-api';
 import { type MyPageData } from './mypage-data';
 import { DividerTitle, NoticeResult, type LocalNotice } from './mypage-ui';
 import { PasswordChangeDemoModal } from './password-change-demo-modal';
 import { getMemberAuth } from '@/lib/member-auth';
 import { SocialAccountsSection } from './social-accounts-section';
+import {
+  ADDRESS_LABEL_MAX_LENGTH,
+  ADDRESS_LINE_MAX_LENGTH,
+  ADDRESS_PHONE_MAX_LENGTH,
+  ADDRESS_POSTAL_CODE_LENGTH,
+  ADDRESS_RECIPIENT_MAX_LENGTH,
+  getAddressSaveErrorMessage,
+  validateAddressForm,
+  type AddressFormErrors,
+} from './address-form-validation';
 
-export function ProfileView({
-  member,
-  editable = false,
-}: {
-  member: NonNullable<MyPageData['member']>;
-  editable?: boolean;
-}) {
+/** 회원 이름 최대 길이. 서버 계약(50자 이하, 공백만 입력 불가)과 같습니다. */
+const PROFILE_NAME_MAX_LENGTH = 50;
+
+/** 이름 입력값을 검사해 화면에 보일 오류 문구를 돌려줍니다. 통과하면 빈 문자열입니다. */
+function getProfileNameError(value: string): string {
+  const trimmedName = value.trim();
+  if (!trimmedName) return '이름을 입력해 주세요.';
+  if (trimmedName.length > PROFILE_NAME_MAX_LENGTH) {
+    return `이름은 ${PROFILE_NAME_MAX_LENGTH}자 이하로 입력해 주세요.`;
+  }
+  return '';
+}
+
+/**
+ * 내 정보 화면이자 편집 폼입니다(/mypage/profile, /mypage/profile/edit 공용).
+ * 이름만 서버(PATCH /api/v1/me)에 저장하고, 수신 동의·비밀번호·소셜 계정은 기존 기능을 그대로 씁니다.
+ */
+export function ProfileView({ member }: { member: NonNullable<MyPageData['member']> }) {
   const router = useRouter();
+  const { refreshMember } = useMemberSession();
   const [name, setName] = useState(member.name);
+  // 마지막으로 서버에 저장된 이름. 취소는 이 값으로 되돌립니다.
+  const [savedName, setSavedName] = useState(member.name);
+  const [nameError, setNameError] = useState('');
   const [marketingAgreed, setMarketingAgreed] = useState(member.marketingAgreed ?? false);
   const [isConsentSaving, setIsConsentSaving] = useState(false);
   const [isProfileSaving, setIsProfileSaving] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [notice, setNotice] = useState<LocalNotice>(null);
-  if (!editable)
-    return (
-      <div className="space-y-24">
-        <div className="mx-auto max-w-480 rounded-12 border border-line p-20 lg:p-40">
-          <div className="mx-auto flex size-48 items-center justify-center rounded-capsule bg-surface">
-            <LockKeyhole size={24} aria-hidden="true" />
-          </div>
-          <h2 className="mt-12 text-center text-h3">프로필 수정 기능 준비 중</h2>
-          <p className="mt-8 text-center text-body-s text-text-2">
-            프로필 수정을 위한 서버 본인 확인 기능이 아직 연결되지 않았습니다.
-          </p>
-          <Button className="mt-24" isFullWidth disabled>
-            프로필 수정
-          </Button>
-        </div>
-        <SocialAccountsSection key={member.id} memberId={member.id} />
-      </div>
-    );
+
+  async function handleProfileSave() {
+    const validationError = getProfileNameError(name);
+    setNameError(validationError);
+    if (validationError) return;
+    setIsProfileSaving(true);
+    try {
+      const updateProfile = (await getShopApi()).members.updateCurrentProfile;
+      if (!updateProfile) throw new Error('회원 정보 변경 API를 사용할 수 없습니다.');
+      await updateProfile({ name: name.trim() });
+      setSavedName(name.trim());
+      setNotice({ tone: 'info', message: '회원 정보를 서버에 저장했습니다.' });
+    } catch {
+      setNotice({
+        tone: 'warning',
+        message: '회원 정보를 저장하지 못했습니다. 다시 시도해 주세요.',
+      });
+      return;
+    } finally {
+      setIsProfileSaving(false);
+    }
+    // 저장은 끝났으므로 상단 회원 표시 등 세션 값도 새로 받습니다. 갱신 실패는 저장 결과를 바꾸지 않습니다.
+    try {
+      await refreshMember();
+    } catch {
+      // 다음 화면 진입 때 세션을 다시 받으므로 여기서는 무시합니다.
+    }
+  }
+
   return (
     <div className="space-y-24">
       <section>
@@ -67,8 +104,13 @@ export function ProfileView({
           <TextField
             label="이름"
             isLabelHidden
+            showRequiredIndicator
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            errorMessage={nameError || undefined}
+            onChange={(event) => {
+              setName(event.target.value);
+              setNameError('');
+            }}
           />
         </ProfileRow>
         <ProfileRow label="비밀번호">
@@ -116,34 +158,22 @@ export function ProfileView({
         </p>
       </section>
       <div className="flex flex-wrap justify-center gap-8">
-        <Button variant="secondary" size="l" onClick={() => router.push('/mypage/profile')}>
+        <Button
+          variant="secondary"
+          size="l"
+          onClick={() => {
+            // 취소는 저장하지 않은 입력과 오류를 마지막 저장값으로 되돌립니다.
+            setName(savedName);
+            setNameError('');
+          }}
+        >
           취소
         </Button>
-        <Button
-          size="l"
-          disabled={isProfileSaving}
-          onClick={() =>
-            void (async () => {
-              setIsProfileSaving(true);
-              try {
-                const updateProfile = (await getShopApi()).members.updateCurrentProfile;
-                if (!updateProfile) throw new Error('회원 정보 변경 API를 사용할 수 없습니다.');
-                await updateProfile({ name: name.trim() });
-                setNotice({ tone: 'info', message: '회원 정보를 서버에 저장했습니다.' });
-              } catch {
-                setNotice({
-                  tone: 'warning',
-                  message: '회원 정보를 저장하지 못했습니다. 다시 시도해 주세요.',
-                });
-              } finally {
-                setIsProfileSaving(false);
-              }
-            })()
-          }
-        >
+        <Button size="l" disabled={isProfileSaving} onClick={() => void handleProfileSave()}>
           {isProfileSaving ? '저장 중…' : '저장'}
         </Button>
       </div>
+      <SocialAccountsSection key={member.id} memberId={member.id} />
       <div className="flex justify-end">
         <Button variant="ghost" size="s" onClick={() => router.push('/mypage/withdrawal')}>
           회원 탈퇴
@@ -209,6 +239,8 @@ export function AddressesView({
   const [pendingDelete, setPendingDelete] = useState<LocalAddress | null>(null);
   const [notice, setNotice] = useState<LocalNotice>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [formErrors, setFormErrors] = useState<AddressFormErrors>({});
+  const saveGuardRef = useRef(false);
   const openNew = useCallback(() => {
     if (addresses.length >= 7) {
       setNotice({ tone: 'warning', message: '배송지는 최대 7개까지 등록할 수 있습니다.' });
@@ -216,6 +248,7 @@ export function AddressesView({
     }
     setEditingAddressId(null);
     setForm(EMPTY_ADDRESS_FORM);
+    setFormErrors({});
     setIsModalOpen(true);
   }, [addresses.length]);
   useEffect(() => {
@@ -227,17 +260,16 @@ export function AddressesView({
   const openEdit = (address: LocalAddress) => {
     setEditingAddressId(address.id);
     setForm({ ...address, isDefault: address.isDefault });
+    setFormErrors({});
     setIsModalOpen(true);
   };
   const save = async () => {
-    if (
-      !form.label.trim() ||
-      !form.recipientName.trim() ||
-      !form.phone.trim() ||
-      !form.postalCode.trim() ||
-      !form.address1.trim()
-    )
-      return;
+    // 연타로 같은 저장이 두 번 나가지 않도록 state 갱신 전에 재진입을 막습니다.
+    if (saveGuardRef.current) return;
+    const validationErrors = validateAddressForm(form);
+    setFormErrors(validationErrors);
+    if (Object.keys(validationErrors).length > 0) return;
+    saveGuardRef.current = true;
     const addressInput = {
       label: form.label.trim(),
       recipientName: form.recipientName.trim(),
@@ -265,12 +297,10 @@ export function AddressesView({
       });
       setNotice({ tone: 'info', message: '배송지 정보를 서버에 저장했습니다.' });
       setIsModalOpen(false);
-    } catch {
-      setNotice({
-        tone: 'warning',
-        message: '배송지 정보를 저장하지 못했습니다. 다시 시도해 주세요.',
-      });
+    } catch (error) {
+      setNotice({ tone: 'warning', message: getAddressSaveErrorMessage(error) });
     } finally {
+      saveGuardRef.current = false;
       setIsSaving(false);
     }
   };
@@ -293,15 +323,11 @@ export function AddressesView({
       setIsSaving(false);
     }
   };
-  const updateForm = (key: keyof AddressFormState, value: string | boolean) =>
+  const updateForm = (key: keyof AddressFormState, value: string | boolean) => {
     setForm((previous) => ({ ...previous, [key]: value }));
-  const isFormReady = Boolean(
-    form.label.trim() &&
-    form.recipientName.trim() &&
-    form.phone.trim() &&
-    form.postalCode.trim() &&
-    form.address1.trim(),
-  );
+    // 고친 항목의 이전 오류 문구만 지웁니다. 나머지 항목은 다음 저장 시 다시 검사합니다.
+    setFormErrors((previous) => ({ ...previous, [key]: undefined }));
+  };
   return (
     <div>
       {!addresses.length ? (
@@ -373,7 +399,7 @@ export function AddressesView({
             <Button variant="secondary" onClick={() => setIsModalOpen(false)} disabled={isSaving}>
               취소
             </Button>
-            <Button onClick={() => void save()} disabled={!isFormReady || isSaving}>
+            <Button onClick={() => void save()} disabled={isSaving}>
               {isSaving ? '저장 중…' : '저장'}
             </Button>
           </>
@@ -393,18 +419,25 @@ export function AddressesView({
             name="label"
             value={form.label}
             placeholder="예: 본사, 현장"
+            maxLength={ADDRESS_LABEL_MAX_LENGTH}
+            errorMessage={formErrors.label}
             onChange={(event) => updateForm('label', event.target.value)}
           />
           <TextField
             label="받는 분"
             name="recipientName"
             value={form.recipientName}
+            maxLength={ADDRESS_RECIPIENT_MAX_LENGTH}
+            errorMessage={formErrors.recipientName}
             onChange={(event) => updateForm('recipientName', event.target.value)}
           />
           <TextField
             label="휴대폰 번호"
             name="phone"
             value={form.phone}
+            inputMode="tel"
+            maxLength={ADDRESS_PHONE_MAX_LENGTH}
+            errorMessage={formErrors.phone}
             onChange={(event) => updateForm('phone', event.target.value)}
             className="sm:col-span-2"
           />
@@ -413,6 +446,9 @@ export function AddressesView({
               label="우편번호"
               name="postalCode"
               value={form.postalCode}
+              inputMode="numeric"
+              maxLength={ADDRESS_POSTAL_CODE_LENGTH}
+              errorMessage={formErrors.postalCode}
               onChange={(event) => updateForm('postalCode', event.target.value)}
             />
             <Button
@@ -432,6 +468,8 @@ export function AddressesView({
             label="주소"
             name="address1"
             value={form.address1}
+            maxLength={ADDRESS_LINE_MAX_LENGTH}
+            errorMessage={formErrors.address1}
             onChange={(event) => updateForm('address1', event.target.value)}
             className="sm:col-span-2"
           />
@@ -439,6 +477,8 @@ export function AddressesView({
             label="상세 주소"
             name="address2"
             value={form.address2}
+            maxLength={ADDRESS_LINE_MAX_LENGTH}
+            errorMessage={formErrors.address2}
             onChange={(event) => updateForm('address2', event.target.value)}
             className="sm:col-span-2"
           />

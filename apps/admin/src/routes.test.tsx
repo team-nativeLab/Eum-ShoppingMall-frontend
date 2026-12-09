@@ -31,6 +31,12 @@ describe('관리자 페이지 로딩 실패', () => {
     expect(keywords?.route.handle).toEqual({ title: '추천 검색어 관리', section: '운영 설정' });
   });
 
+  it('감사 로그 route를 운영 설정 그룹에 연결한다', () => {
+    const auditLogs = matchRoutes(adminRoutes, '/settings/audit-logs')?.at(-1);
+
+    expect(auditLogs?.route.handle).toEqual({ title: '감사 로그', section: '운영 설정' });
+  });
+
   it('관리자 메뉴를 유지하며 새로고침 복구 방법을 보여줍니다', async () => {
     const router = createMemoryRouter(adminRoutes, { initialEntries: ['/products'] });
     render(<RouterProvider router={router} />);
