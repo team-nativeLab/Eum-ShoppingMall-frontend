@@ -30,6 +30,9 @@ import type {
   AdminAuditLogListParams,
   AdminOrderCancelInput,
   PaymentConfirmInput,
+  AdminReviewReportListParams,
+  AdminReviewReportUpdate,
+  PresignedUrlRequest,
 } from './shop-api';
 import type {
   AdminBannerCreateInput,
@@ -42,6 +45,13 @@ import type {
   AdminCoupon,
   AdminCouponStatus,
   AdminPoint,
+  AdminPointIdempotencyResponse,
+  AdminReviewReportResponse,
+  CustomerUploadResponse,
+  PresignedUrlResponse,
+  ReviewReportReason,
+  ReviewReportResponse,
+  ReviewReportStatus,
   Inquiry,
   AdminNotice,
   AdminProductQuestion,
@@ -2554,6 +2564,127 @@ function mapAdminPoint(input: unknown): AdminPoint {
   };
 }
 
+const REVIEW_REPORT_REASONS = [
+  'SPAM',
+  'ABUSE',
+  'OBSCENE',
+  'PRIVACY',
+  'IRRELEVANT',
+  'OTHER',
+] as const satisfies readonly ReviewReportReason[];
+
+const REVIEW_REPORT_STATUSES = [
+  'RECEIVED',
+  'RESOLVED',
+  'REJECTED',
+] as const satisfies readonly ReviewReportStatus[];
+
+function asReviewReportReason(input: unknown, field: string): ReviewReportReason {
+  const value = asString(input, field);
+  const reason = REVIEW_REPORT_REASONS.find((candidate) => candidate === value);
+  if (reason === undefined)
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  return reason;
+}
+
+function asReviewReportStatus(input: unknown, field: string): ReviewReportStatus {
+  const value = asString(input, field);
+  const status = REVIEW_REPORT_STATUSES.find((candidate) => candidate === value);
+  if (status === undefined)
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  return status;
+}
+
+function asDateTimeString(input: unknown, field: string): string {
+  const value = asString(input, field);
+  if (Number.isNaN(Date.parse(value)))
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  return value;
+}
+
+function asAbsoluteHttpUrl(input: unknown, field: string): string {
+  const value = asString(input, field);
+  try {
+    const parsedUrl = new URL(value);
+    if (
+      (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') &&
+      !parsedUrl.username &&
+      !parsedUrl.password
+    )
+      return value;
+  } catch {
+    // 아래 공통 오류로 거절합니다.
+  }
+  throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) URL 형식이 올바르지 않습니다.`);
+}
+
+function mapReviewReportResponse(input: unknown): ReviewReportResponse {
+  const row = asRecord(input, '리뷰 신고 응답');
+  return {
+    id: asSafeId(row.id, '리뷰 신고'),
+    reviewId: asSafeId(row.reviewId, '리뷰'),
+    reason: asReviewReportReason(row.reason, '신고 사유'),
+    detail: asNullableString(row.detail, '신고 상세'),
+    status: asReviewReportStatus(row.status, '신고 상태'),
+    createdAt: asDateTimeString(row.createdAt, '신고 시각'),
+  };
+}
+
+function mapAdminReviewReport(input: unknown): AdminReviewReportResponse {
+  const row = asRecord(input, '관리자 리뷰 신고');
+  return {
+    id: asSafeId(row.id, '리뷰 신고'),
+    reviewId: asSafeId(row.reviewId, '리뷰'),
+    productId: asSafeId(row.productId, '상품'),
+    productName: asNullableString(row.productName, '상품명'),
+    reviewAuthorId: asSafeId(row.reviewAuthorId, '리뷰 작성자'),
+    reviewContent: asString(row.reviewContent, '리뷰 내용'),
+    reviewVisible: row.reviewVisible === null ? null : asBoolean(row.reviewVisible, '리뷰 공개'),
+    reviewDeleted: asBoolean(row.reviewDeleted, '리뷰 삭제 여부'),
+    reporterId: asSafeId(row.reporterId, '신고자'),
+    reporterName: asNullableString(row.reporterName, '신고자 이름'),
+    reason: asReviewReportReason(row.reason, '신고 사유'),
+    detail: asNullableString(row.detail, '신고 상세'),
+    status: asReviewReportStatus(row.status, '신고 상태'),
+    adminMemo: asNullableString(row.adminMemo, '관리자 메모'),
+    createdAt: asDateTimeString(row.createdAt, '신고 시각'),
+    handledAt: row.handledAt === null ? null : asDateTimeString(row.handledAt, '처리 시각'),
+    handledBy: row.handledBy === null ? null : asSafeId(row.handledBy, '처리 관리자'),
+  };
+}
+
+function mapAdminPointIdempotencyResponse(input: unknown): AdminPointIdempotencyResponse {
+  const row = asRecord(input, '적립금 멱등 처리 결과');
+  return {
+    idempotencyKey: asString(row.idempotencyKey, '멱등 키'),
+    result: mapAdminPoint(row.result),
+    processedAt: asDateTimeString(row.processedAt, '처리 시각'),
+    expiresAt: asDateTimeString(row.expiresAt, '멱등 키 만료 시각'),
+  };
+}
+
+function mapPresignedUrlResponse(input: unknown): PresignedUrlResponse {
+  const row = asRecord(input, 'presigned URL');
+  const headers = asRecord(row.headers, '업로드 헤더');
+  // fromEntries는 __proto__ 같은 키를 프로토타입이 아닌 일반 속성으로 만듭니다.
+  return {
+    presignedUrl: asAbsoluteHttpUrl(row.presignedUrl, '업로드 URL'),
+    fileKey: asString(row.fileKey, '파일 키'),
+    headers: Object.fromEntries(
+      Object.entries(headers).map(([name, value]) => [name, asString(value, '업로드 헤더 값')]),
+    ),
+    expiresAt: asDateTimeString(row.expiresAt, '업로드 URL 만료 시각'),
+  };
+}
+
+function mapCustomerUploadResponse(input: unknown): CustomerUploadResponse {
+  const row = asRecord(input, '회원 업로드');
+  return {
+    fileKey: asString(row.fileKey, '파일 키'),
+    url: asImageUrl(row.url, '업로드 이미지 주소'),
+  };
+}
+
 function mapAdminResponsePage<T>(
   input: unknown,
   field: string,
@@ -3815,6 +3946,21 @@ export function createRealApi(
           },
         );
       },
+      reportReview: async (productId, reviewId, input, options): Promise<ReviewReportResponse> =>
+        mapReviewReportResponse(
+          await requestAuthenticated(
+            `/api/v1/products/${encodeAdminId(productId, '상품')}/reviews/${encodeAdminId(reviewId, '리뷰')}/reports`,
+            {
+              method: 'POST',
+              json: {
+                reason: input.reason,
+                ...(input.detail === undefined ? {} : { detail: input.detail }),
+              },
+              signal: options?.signal,
+              requireEnvelope: true,
+            },
+          ),
+        ),
       adminListQuestionsPage: async (
         params,
         options,
@@ -4246,6 +4392,41 @@ export function createRealApi(
         });
       },
     },
+    reviewReports: {
+      adminListPage: async (
+        params?: AdminReviewReportListParams,
+        options?: RequestOptions,
+      ): Promise<PagedResult<AdminReviewReportResponse>> => {
+        const query = buildAdminPageQuery(params);
+        if (params?.status) query.set('status', params.status);
+        if (params?.sort) query.set('sort', params.sort);
+        return mapAdminPage(
+          await get(`/api/v1/admin/review-reports?${query}`, options?.signal, true),
+          '관리자 리뷰 신고 페이지',
+          mapAdminReviewReport,
+        );
+      },
+      adminUpdate: async (reportId, update, options): Promise<AdminReviewReportResponse> => {
+        // 보낸 항목만 본문에 싣습니다(서버는 보낸 항목만 바꿉니다).
+        const body: Partial<AdminReviewReportUpdate> = {
+          ...(update.status === undefined ? {} : { status: update.status }),
+          ...(update.adminMemo === undefined ? {} : { adminMemo: update.adminMemo }),
+        };
+        if (Object.keys(body).length === 0)
+          throw new ApiError('VALIDATION', '변경할 처리 상태 또는 관리자 메모를 입력해 주세요.');
+        return mapAdminReviewReport(
+          await client.request(
+            `/api/v1/admin/review-reports/${encodeAdminId(reportId, '리뷰 신고')}`,
+            {
+              method: 'PATCH',
+              json: body,
+              signal: options?.signal,
+              requireEnvelope: true,
+            },
+          ),
+        );
+      },
+    },
     adminUploads: {
       uploadImage: async (file, options): Promise<string> => {
         validateAdminUploadFile(file);
@@ -4261,6 +4442,37 @@ export function createRealApi(
           '배너 이미지 업로드',
         );
         return asImageUrl(uploaded.url, '업로드 이미지 주소');
+      },
+      // 주의: presigned 두 경로는 관리자 토큰 자동 첨부 대상이 아닙니다(Proxy 허용 목록 밖).
+      // Swagger에 인증 요구가 명시되지 않아 토큰을 추정해 붙이지 않았습니다. 확인 필요.
+      getPresignedUrl: async (input: PresignedUrlRequest, options) => {
+        if (
+          input.contentType.trim() === '' ||
+          !Number.isSafeInteger(input.contentLength) ||
+          input.contentLength < 0
+        )
+          throw new ApiError('VALIDATION', '업로드할 파일 형식과 크기를 확인해 주세요.');
+        return mapPresignedUrlResponse(
+          await client.request('/api/v1/uploads/presigned-url', {
+            method: 'POST',
+            json: { contentType: input.contentType, contentLength: input.contentLength },
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        );
+      },
+      completePresignedUpload: async (fileKey, options): Promise<string> => {
+        if (fileKey.trim() === '') throw new ApiError('VALIDATION', '파일 키가 없습니다.');
+        const completed = asRecord(
+          await client.request('/api/v1/uploads/complete', {
+            method: 'POST',
+            json: { fileKey },
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+          '업로드 완료 응답',
+        );
+        return asImageUrl(completed.url, '업로드 이미지 주소');
       },
     },
     checkout: {
@@ -5142,6 +5354,20 @@ export function createRealApi(
         });
         return mapAdminPoint(result);
       },
+      adminIdempotencyResult: async (idempotencyKey, options) => {
+        if (idempotencyKey.trim() === '')
+          throw new ApiError('VALIDATION', '멱등 키를 확인해 주세요.');
+        const response = mapAdminPointIdempotencyResponse(
+          await get(
+            `/api/v1/admin/points/idempotency-keys/${encodeURIComponent(idempotencyKey)}`,
+            options?.signal,
+            true,
+          ),
+        );
+        if (response.idempotencyKey !== idempotencyKey)
+          throw new ApiError('INVALID_RESPONSE', '멱등 키 응답이 요청한 키와 다릅니다.');
+        return response;
+      },
     },
     addresses: {
       list: async (options) => {
@@ -5616,6 +5842,18 @@ export function createRealApi(
       },
       list: notImplemented('members.list'),
       adminList: notImplemented('members.adminList'),
+      uploadImage: async (file, options): Promise<CustomerUploadResponse> => {
+        const form = new FormData();
+        form.append('file', file, file.name);
+        return mapCustomerUploadResponse(
+          await requestAuthenticated('/api/v1/me/uploads', {
+            method: 'POST',
+            body: form,
+            signal: options?.signal,
+            requireEnvelope: true,
+          }),
+        );
+      },
     },
     adminAuditLogs: {
       listPage: async (params: AdminAuditLogListParams = {}, options) => {

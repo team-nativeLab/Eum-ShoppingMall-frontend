@@ -52,7 +52,14 @@ import type {
   LegalDocumentVersion,
   PaymentConfirmResult,
   AdminPoint,
+  AdminPointIdempotencyResponse,
+  AdminReviewReportResponse,
   AdminShopSettings,
+  CustomerUploadResponse,
+  PresignedUrlResponse,
+  ReviewReportReason,
+  ReviewReportResponse,
+  ReviewReportStatus,
   AdminShippingPolicy,
   CheckoutOptions,
   ShippingPolicy,
@@ -210,6 +217,29 @@ export interface AdminProductReviewListParams extends PageParams {
   isVisible?: boolean;
   rating?: number;
   sort?: string;
+}
+
+/** 회원의 리뷰 신고 생성 입력. 중복 신고는 서버가 409로 거절합니다. */
+export interface ReviewReportCreateInput {
+  reason: ReviewReportReason;
+  detail?: string;
+}
+
+export interface AdminReviewReportListParams extends PageParams {
+  status?: ReviewReportStatus;
+  sort?: string;
+}
+
+/** 리뷰 신고 처리 입력. 생략한 항목은 바꾸지 않습니다. 빈 객체는 거절합니다. */
+export interface AdminReviewReportUpdate {
+  status?: ReviewReportStatus;
+  adminMemo?: string;
+}
+
+/** presigned URL 발급 입력(둘 다 필수) */
+export interface PresignedUrlRequest {
+  contentType: string;
+  contentLength: number;
 }
 
 /** 모든 조회에 공통으로 넘길 수 있는 옵션 */
@@ -513,6 +543,25 @@ export interface ShopApi {
     deleteReview(productId: string, reviewId: string, options?: RequestOptions): Promise<void>;
     /** 본인 상품 문의 삭제. 남의 문의는 서버가 NOT_FOUND로 거절합니다. */
     deleteQuestion(productId: string, questionId: string, options?: RequestOptions): Promise<void>;
+    /** 리뷰 신고(로그인 필요). 본인 리뷰는 400, 중복 신고는 409로 서버가 거절합니다. */
+    reportReview?(
+      productId: string,
+      reviewId: string,
+      input: ReviewReportCreateInput,
+      options?: RequestOptions,
+    ): Promise<ReviewReportResponse>;
+  };
+  /** 관리자 리뷰 신고 관리 */
+  reviewReports?: {
+    adminListPage?(
+      params?: AdminReviewReportListParams,
+      options?: RequestOptions,
+    ): Promise<PagedResult<AdminReviewReportResponse>>;
+    adminUpdate?(
+      reportId: string,
+      update: AdminReviewReportUpdate,
+      options?: RequestOptions,
+    ): Promise<AdminReviewReportResponse>;
   };
   contents: {
     get(code: string, options?: RequestOptions): Promise<FixedContent>;
@@ -556,6 +605,13 @@ export interface ShopApi {
   };
   adminUploads: {
     uploadImage(file: File, options?: RequestOptions): Promise<string>;
+    /** presigned URL 발급. 501·503은 호출 측이 오류로 처리합니다. */
+    getPresignedUrl?(
+      input: PresignedUrlRequest,
+      options?: RequestOptions,
+    ): Promise<PresignedUrlResponse>;
+    /** presigned 업로드 완료 확정. 결과 url을 돌려줍니다. */
+    completePresignedUpload?(fileKey: string, options?: RequestOptions): Promise<string>;
   };
   /** 주문서의 mock 배송·결제 선택지. real API 미연결 상태에서는 NOT_IMPLEMENTED입니다. */
   checkout: {
@@ -777,6 +833,11 @@ export interface ShopApi {
       },
       options?: RequestOptions,
     ): Promise<AdminPoint>;
+    /** 멱등 키로 처리된 적립금 조정 결과 조회(읽기 전용) */
+    adminIdempotencyResult?(
+      idempotencyKey: string,
+      options?: RequestOptions,
+    ): Promise<AdminPointIdempotencyResponse>;
   };
   addresses: {
     list(options?: RequestOptions): Promise<Address[]>;
@@ -840,6 +901,8 @@ export interface ShopApi {
     list(options?: RequestOptions): Promise<Member[]>;
     /** Admin-only member directory contract; the mock has no server-side authorization. */
     adminList(options?: RequestOptions): Promise<Member[]>;
+    /** 회원 이미지 업로드(로그인 필요). 파일 키와 url을 돌려줍니다. */
+    uploadImage?(file: File, options?: RequestOptions): Promise<CustomerUploadResponse>;
   };
   adminMembers: {
     list(

@@ -7458,3 +7458,414 @@ describe('real ShopApi Swagger 신규 어댑터', () => {
     });
   });
 });
+
+describe('real ShopApi 리뷰 신고·업로드·멱등 결과 연결 (Swagger)', () => {
+  const baseUrl = 'https://api.example.test';
+
+  function respondWith(body: unknown, status = 200) {
+    return vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+  }
+
+  function createApi(options: Parameters<typeof createRealApi>[1] = {}) {
+    return createRealApi(buildMockConfig({ mode: 'real', baseUrl }), options);
+  }
+
+  /** 옵셔널로 선언된 연결 메서드를 꺼냅니다. 연결이 없으면 테스트를 실패시킵니다. */
+  function must<T>(value: T | undefined, name: string): T {
+    if (value === undefined) throw new Error(`${name}가 연결되지 않았습니다.`);
+    return value;
+  }
+
+  function adminReport(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 5,
+      reviewId: 9,
+      productId: 3,
+      productName: '안전모',
+      reviewAuthorId: 4,
+      reviewContent: '좋아요',
+      reviewVisible: true,
+      reviewDeleted: false,
+      reporterId: 7,
+      reporterName: '신고자',
+      reason: 'SPAM',
+      detail: null,
+      status: 'RECEIVED',
+      adminMemo: null,
+      createdAt: '2026-12-01T00:00:00Z',
+      handledAt: null,
+      handledBy: null,
+      ...overrides,
+    };
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  describe('관리자 리뷰 신고 목록 (GET /api/v1/admin/review-reports)', () => {
+    it('상태·페이지·정렬 조건을 쿼리로 보내고 관리자 토큰을 붙여 페이지를 매핑합니다', async () => {
+      const fetchMock = respondWith({
+        success: true,
+        data: { content: [adminReport()], page: 1, size: 10, totalElements: 1, totalPages: 1 },
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const result = await must(
+        createApi().reviewReports?.adminListPage,
+        'reviewReports.adminListPage',
+      )({ status: 'RECEIVED', page: 2, pageSize: 10, sort: 'createdAt,DESC' });
+
+      const [rawUrl, init] = fetchMock.mock.calls[0] ?? [];
+      const url = new URL(String(rawUrl));
+      expect(url.pathname).toBe('/api/v1/admin/review-reports');
+      expect(url.searchParams.get('page')).toBe('1');
+      expect(url.searchParams.get('size')).toBe('10');
+      expect(url.searchParams.get('status')).toBe('RECEIVED');
+      expect(url.searchParams.get('sort')).toBe('createdAt,DESC');
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-admin-token');
+      expect(result).toMatchObject({
+        page: 2,
+        pageSize: 10,
+        totalCount: 1,
+        items: [
+          {
+            id: '5',
+            reviewId: '9',
+            productId: '3',
+            reviewAuthorId: '4',
+            reporterId: '7',
+            reason: 'SPAM',
+            status: 'RECEIVED',
+            reviewVisible: true,
+            handledBy: null,
+          },
+        ],
+      });
+    });
+
+    it('알 수 없는 신고 사유는 INVALID_RESPONSE로 거절합니다', async () => {
+      vi.stubGlobal(
+        'fetch',
+        respondWith({
+          success: true,
+          data: {
+            content: [adminReport({ reason: 'UNKNOWN' })],
+            page: 0,
+            size: 20,
+            totalElements: 1,
+            totalPages: 1,
+          },
+        }),
+      );
+
+      await expect(
+        must(createApi().reviewReports?.adminListPage, 'reviewReports.adminListPage')({}),
+      ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    });
+  });
+
+  describe('관리자 리뷰 신고 처리 (PATCH /api/v1/admin/review-reports/{reportId})', () => {
+    it('보낸 항목만 본문에 싣고 응답을 매핑합니다', async () => {
+      const fetchMock = respondWith({
+        success: true,
+        data: adminReport({
+          status: 'RESOLVED',
+          adminMemo: '확인 완료',
+          handledAt: '2026-12-02T00:00:00Z',
+          handledBy: 1,
+        }),
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const updated = await must(
+        createApi().reviewReports?.adminUpdate,
+        'reviewReports.adminUpdate',
+      )('5', { status: 'RESOLVED' });
+
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`${baseUrl}/api/v1/admin/review-reports/5`);
+      expect(init?.method).toBe('PATCH');
+      expect(JSON.parse(String(init?.body))).toEqual({ status: 'RESOLVED' });
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-admin-token');
+      expect(updated).toMatchObject({ id: '5', status: 'RESOLVED', handledBy: '1' });
+    });
+
+    it('빈 객체는 요청 없이 VALIDATION으로 거절합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: adminReport() });
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(
+        must(createApi().reviewReports?.adminUpdate, 'reviewReports.adminUpdate')('5', {}),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('리뷰 신고 등록 (POST /api/v1/products/{productId}/reviews/{reviewId}/reports)', () => {
+    it('사유만 보내면 detail 키를 싣지 않고 201 응답을 매핑합니다', async () => {
+      const fetchMock = respondWith(
+        {
+          success: true,
+          data: {
+            id: 11,
+            reviewId: 9,
+            reason: 'ABUSE',
+            detail: null,
+            status: 'RECEIVED',
+            createdAt: '2026-12-02T00:00:00Z',
+          },
+        },
+        201,
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi({ getAuthorizationHeader: async () => 'Bearer member-access' });
+
+      const report = await must(api.products.reportReview, 'products.reportReview')('3', '9', {
+        reason: 'ABUSE',
+      });
+
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`${baseUrl}/api/v1/products/3/reviews/9/reports`);
+      expect(init?.method).toBe('POST');
+      expect(JSON.parse(String(init?.body))).toEqual({ reason: 'ABUSE' });
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer member-access');
+      expect(report).toEqual({
+        id: '11',
+        reviewId: '9',
+        reason: 'ABUSE',
+        detail: null,
+        status: 'RECEIVED',
+        createdAt: '2026-12-02T00:00:00Z',
+      });
+    });
+
+    it.each([
+      [409, 'REVIEW_REPORT_DUPLICATED'],
+      [400, 'REVIEW_REPORT_OWN_REVIEW'],
+    ])('HTTP %s 오류는 서버 코드 %s를 그대로 전달합니다', async (status, serverCode) => {
+      vi.stubGlobal(
+        'fetch',
+        respondWith({ success: false, code: serverCode, message: '신고할 수 없습니다.' }, status),
+      );
+      const api = createApi({ getAuthorizationHeader: async () => 'Bearer member-access' });
+
+      await expect(
+        must(api.products.reportReview, 'products.reportReview')('3', '9', {
+          reason: 'SPAM',
+          detail: '광고성 리뷰',
+        }),
+      ).rejects.toMatchObject({ status, serverCode });
+    });
+  });
+
+  describe('presigned 업로드 (POST /api/v1/uploads/presigned-url, /complete)', () => {
+    it('발급 요청을 보내고 헤더를 그대로 매핑합니다', async () => {
+      const fetchMock = respondWith({
+        success: true,
+        data: {
+          presignedUrl: 'https://storage.example.test/upload?sig=1',
+          fileKey: 'tmp/a.png',
+          headers: { 'Content-Type': 'image/png' },
+          expiresAt: '2026-12-01T01:00:00Z',
+        },
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const issued = await must(
+        createApi().adminUploads.getPresignedUrl,
+        'adminUploads.getPresignedUrl',
+      )({ contentType: 'image/png', contentLength: 1024 });
+
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`${baseUrl}/api/v1/uploads/presigned-url`);
+      expect(init?.method).toBe('POST');
+      expect(JSON.parse(String(init?.body))).toEqual({
+        contentType: 'image/png',
+        contentLength: 1024,
+      });
+      expect(issued).toEqual({
+        presignedUrl: 'https://storage.example.test/upload?sig=1',
+        fileKey: 'tmp/a.png',
+        headers: { 'Content-Type': 'image/png' },
+        expiresAt: '2026-12-01T01:00:00Z',
+      });
+    });
+
+    it('헤더 이름 __proto__는 프로토타입을 바꾸지 않고 일반 속성으로 둡니다', async () => {
+      // 객체 리터럴의 __proto__는 프로토타입을 설정하므로, 키가 실제로 들어간 원문 JSON을 씁니다.
+      const rawBody =
+        '{"success":true,"data":{"presignedUrl":"https://storage.example.test/upload","fileKey":"tmp/a.png","headers":{"__proto__":"polluted"},"expiresAt":"2026-12-01T01:00:00Z"}}';
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(rawBody, { status: 200 })),
+      );
+
+      const issued = await must(
+        createApi().adminUploads.getPresignedUrl,
+        'adminUploads.getPresignedUrl',
+      )({ contentType: 'image/png', contentLength: 1 });
+
+      expect(Object.getPrototypeOf(issued.headers)).toBe(Object.prototype);
+      expect(Object.keys(issued.headers)).toEqual(['__proto__']);
+    });
+
+    it('빈 파일 형식은 요청 없이 VALIDATION으로 거절하고 501은 오류로 전달합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: null });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi();
+      await expect(
+        must(
+          api.adminUploads.getPresignedUrl,
+          'adminUploads.getPresignedUrl',
+        )({
+          contentType: ' ',
+          contentLength: 1,
+        }),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // API 클라이언트는 생성 시점의 fetch를 붙잡으므로, 501 응답을 만든 뒤 새 인스턴스를 만듭니다.
+      vi.stubGlobal(
+        'fetch',
+        respondWith({ success: false, code: 'NOT_CONFIGURED', message: '미설정' }, 501),
+      );
+      await expect(
+        must(
+          createApi().adminUploads.getPresignedUrl,
+          'adminUploads.getPresignedUrl',
+        )({
+          contentType: 'image/png',
+          contentLength: 1,
+        }),
+      ).rejects.toMatchObject({ status: 501 });
+    });
+
+    it('업로드 완료는 fileKey를 보내고 url 문자열을 돌려줍니다', async () => {
+      const fetchMock = respondWith({
+        success: true,
+        data: { url: 'https://cdn.example.test/a.png' },
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const url = await must(
+        createApi().adminUploads.completePresignedUpload,
+        'adminUploads.completePresignedUpload',
+      )('tmp/a.png');
+
+      const [requestUrl, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(requestUrl)).toBe(`${baseUrl}/api/v1/uploads/complete`);
+      expect(init?.method).toBe('POST');
+      expect(JSON.parse(String(init?.body))).toEqual({ fileKey: 'tmp/a.png' });
+      expect(url).toBe('https://cdn.example.test/a.png');
+    });
+  });
+
+  describe('회원 이미지 업로드 (POST /api/v1/me/uploads)', () => {
+    it('file 필드를 multipart로 보내고 회원 토큰을 붙여 fileKey와 url을 돌려줍니다', async () => {
+      const fetchMock = respondWith({
+        success: true,
+        data: { fileKey: 'tmp/pic.png', url: 'https://cdn.example.test/pic.png' },
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi({ getAuthorizationHeader: async () => 'Bearer member-access' });
+
+      const uploaded = await must(
+        api.members.uploadImage,
+        'members.uploadImage',
+      )(new File(['img'], 'pic.png', { type: 'image/png' }));
+
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`${baseUrl}/api/v1/me/uploads`);
+      expect(init?.method).toBe('POST');
+      const body = init?.body;
+      if (!(body instanceof FormData)) throw new Error('multipart 본문이 아닙니다.');
+      const file = body.get('file');
+      expect(file).toBeInstanceOf(File);
+      expect(file instanceof File ? file.name : null).toBe('pic.png');
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer member-access');
+      expect(uploaded).toEqual({ fileKey: 'tmp/pic.png', url: 'https://cdn.example.test/pic.png' });
+    });
+  });
+
+  describe('관리자 적립금 멱등 결과 (GET /api/v1/admin/points/idempotency-keys/{key})', () => {
+    it('키를 인코딩해 조회하고 관리자 토큰을 붙여 결과를 매핑합니다', async () => {
+      const fetchMock = respondWith({
+        success: true,
+        data: {
+          idempotencyKey: 'a/b',
+          result: {
+            id: 21,
+            memberId: 4,
+            amount: 1000,
+            description: null,
+            occurredAt: '2026-12-01T00:00:00Z',
+            expiresAt: null,
+            reason: '보상',
+            orderId: null,
+          },
+          processedAt: '2026-12-01T00:00:01Z',
+          expiresAt: '2026-12-02T00:00:00Z',
+        },
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const response = await must(
+        createApi().points.adminIdempotencyResult,
+        'points.adminIdempotencyResult',
+      )('a/b');
+
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`${baseUrl}/api/v1/admin/points/idempotency-keys/a%2Fb`);
+      expect(init?.method).toBe('GET');
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-admin-token');
+      expect(response).toMatchObject({
+        idempotencyKey: 'a/b',
+        processedAt: '2026-12-01T00:00:01Z',
+        expiresAt: '2026-12-02T00:00:00Z',
+        result: { id: '21', memberId: '4', amount: 1000, reason: '보상', orderId: null },
+      });
+    });
+
+    it('응답 키가 요청 키와 다르면 INVALID_RESPONSE로 거절합니다', async () => {
+      vi.stubGlobal(
+        'fetch',
+        respondWith({
+          success: true,
+          data: {
+            idempotencyKey: 'other',
+            result: {
+              id: 21,
+              memberId: 4,
+              amount: 1000,
+              description: null,
+              occurredAt: '2026-12-01T00:00:00Z',
+              expiresAt: null,
+              reason: '보상',
+              orderId: null,
+            },
+            processedAt: '2026-12-01T00:00:01Z',
+            expiresAt: '2026-12-02T00:00:00Z',
+          },
+        }),
+      );
+
+      await expect(
+        must(createApi().points.adminIdempotencyResult, 'points.adminIdempotencyResult')('key-1'),
+      ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    });
+
+    it('빈 키는 요청 없이 VALIDATION으로 거절합니다', async () => {
+      const fetchMock = respondWith({ success: true, data: null });
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(
+        must(createApi().points.adminIdempotencyResult, 'points.adminIdempotencyResult')('  '),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+});
