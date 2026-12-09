@@ -1471,3 +1471,64 @@ export interface PagedResult<TItem> {
   pageSize: number;
   totalCount: number;
 }
+
+/** 리뷰 신고 사유(서버 enum 그대로) */
+export type ReviewReportReason = 'SPAM' | 'ABUSE' | 'OBSCENE' | 'PRIVACY' | 'IRRELEVANT' | 'OTHER';
+
+/** 리뷰 신고 처리 상태(서버 enum 그대로) */
+export type ReviewReportStatus = 'RECEIVED' | 'RESOLVED' | 'REJECTED';
+
+/** 회원이 리뷰를 신고한 직후 응답 */
+export interface ReviewReportResponse {
+  id: string;
+  reviewId: string;
+  reason: ReviewReportReason;
+  detail: string | null;
+  status: ReviewReportStatus;
+  createdAt: string;
+}
+
+/** 관리자 리뷰 신고 목록·처리 응답 */
+export interface AdminReviewReportResponse {
+  id: string;
+  reviewId: string;
+  productId: string;
+  productName: string | null;
+  reviewAuthorId: string;
+  reviewContent: string;
+  /** 리뷰 공개 여부. 리뷰가 없어진 경우 null일 수 있습니다. */
+  reviewVisible: boolean | null;
+  reviewDeleted: boolean;
+  reporterId: string;
+  reporterName: string | null;
+  reason: ReviewReportReason;
+  detail: string | null;
+  status: ReviewReportStatus;
+  adminMemo: string | null;
+  createdAt: string;
+  handledAt: string | null;
+  handledBy: string | null;
+}
+
+/** 멱등 키로 처리된 적립금 조정 결과 */
+export interface AdminPointIdempotencyResponse {
+  idempotencyKey: string;
+  result: AdminPoint;
+  processedAt: string;
+  expiresAt: string;
+}
+
+/** 파일 직접 업로드용 presigned URL 응답 */
+export interface PresignedUrlResponse {
+  presignedUrl: string;
+  fileKey: string;
+  /** 업로드 요청에 함께 실어야 하는 헤더 */
+  headers: Record<string, string>;
+  expiresAt: string;
+}
+
+/** 회원 이미지 업로드 응답 */
+export interface CustomerUploadResponse {
+  fileKey: string;
+  url: string;
+}
