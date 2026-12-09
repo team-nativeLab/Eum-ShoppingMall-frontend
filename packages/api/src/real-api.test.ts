@@ -5955,6 +5955,70 @@ describe('real ShopApi stubs', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('requires both courier and tracking number before sending a shipping status', async () => {
+    const fetchMock = stubApiResponse({});
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.adminOrders.update('7', { status: 'shipping' })).rejects.toMatchObject({
+      code: 'VALIDATION',
+      message: '배송중으로 바꾸려면 택배사와 송장번호를 입력해 주세요.',
+    });
+    await expect(
+      api.adminOrders.update('7', { status: 'shipping', courier: '한진택배' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.adminOrders.update('7', { status: 'shipping', trackingNumber: '123456789' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.adminOrders.update('7', { status: 'shipping', courier: '   ', trackingNumber: '123' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.adminOrders.update('7', {
+        status: 'shipping',
+        courier: '한진택배',
+        trackingNumber: '   ',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sends the shipping status with SHIPPED and both invoice values when they are present', async () => {
+    const fetchMock = stubApiResponse(adminOrderDetailResponse({ status: 'SHIPPED' }));
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await api.adminOrders.update('7', {
+      status: 'shipping',
+      courier: '한진택배',
+      trackingNumber: '123456789',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      status: 'SHIPPED',
+      courier: '한진택배',
+      trackingNumber: '123456789',
+    });
+  });
+
+  it('does not require invoice fields for preparing or delivered statuses', async () => {
+    const fetchMock = stubApiResponse(adminOrderDetailResponse({ status: 'PREPARING' }));
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await api.adminOrders.update('7', { status: 'preparing' });
+    await api.adminOrders.update('7', { status: 'delivered' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ status: 'PREPARING' });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ status: 'DELIVERED' });
+  });
+
   it('passes the server order-transition error codes through ApiError.serverCode', async () => {
     vi.stubGlobal(
       'fetch',

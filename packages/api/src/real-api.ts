@@ -3600,6 +3600,13 @@ function toAdminOrderUpdateRequest(update: AdminOrderUpdate): JsonRecord {
       );
     }
     body.status = ADMIN_ORDER_UPDATE_STATUS_REQUEST[screenStatus];
+    // 서버는 PREPARING→SHIPPED 전이에 택배사·송장번호가 없으면 INVOICE_REQUIRED(400)를 돌려주므로 보내기 전에 거절합니다.
+    if (
+      screenStatus === 'shipping' &&
+      (!update.courier?.trim() || !update.trackingNumber?.trim())
+    ) {
+      throw new ApiError('VALIDATION', '배송중으로 바꾸려면 택배사와 송장번호를 입력해 주세요.');
+    }
   }
   for (const invoiceField of ['courier', 'trackingNumber'] as const) {
     const value = update[invoiceField];
