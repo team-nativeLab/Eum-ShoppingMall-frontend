@@ -65,6 +65,7 @@ function Failure({ onRetry, message }: { onRetry?: () => void; message: string }
 
 export function ProductReviewsPage({ productId }: { productId: string }) {
   const [page, setPage] = useState(1);
+  const [photoOnly, setPhotoOnly] = useState(false);
   const [orderItemId, setOrderItemId] = useState('');
   const [rating, setRating] = useState('5');
   const [reviewContent, setReviewContent] = useState('');
@@ -133,7 +134,11 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
   });
   const productQuery = useProductQuery(productId);
   const summaryQuery = useProductReviewSummaryQuery(productId);
-  const reviewsQuery = useProductReviewsQuery(productId, { page, pageSize: PAGE_SIZE });
+  const reviewsQuery = useProductReviewsQuery(productId, {
+    page,
+    pageSize: PAGE_SIZE,
+    photoOnly,
+  });
 
   if (productQuery.isPending)
     return (
@@ -165,11 +170,21 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
     );
 
   const product = productQuery.data;
-  const totalCount = reviewsQuery.data?.totalCount ?? product.reviewCount;
+  // 포토 리뷰 필터는 상품 전체 리뷰 수를 쓰지 않고, 필터 결과의 수만 보여 줍니다.
+  const totalCount = photoOnly
+    ? (reviewsQuery.data?.totalCount ?? 0)
+    : (reviewsQuery.data?.totalCount ?? product.reviewCount);
   const pageCount = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
   const reviews = reviewsQuery.data?.items ?? [];
   const eligibleItems =
     reviewableItems.data?.filter((item) => String(item.productId) === product.id) ?? [];
+
+  // 필터를 바꾸면 1페이지로 돌아갑니다. 새 필터의 결과를 받기 전까지 이전 결과는 보여 주지 않습니다.
+  function selectReviewFilter(nextPhotoOnly: boolean) {
+    if (nextPhotoOnly === photoOnly) return;
+    setPhotoOnly(nextPhotoOnly);
+    setPage(1);
+  }
 
   function submitReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -438,16 +453,21 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
         <div role="group" aria-label="리뷰 종류" className="flex gap-8">
           <button
             type="button"
-            aria-pressed="true"
-            className="min-h-40 rounded-capsule border border-text-1 bg-text-1 px-14 text-label-s text-inverse focus-ring"
+            aria-pressed={!photoOnly}
+            onClick={() => selectReviewFilter(false)}
+            className={`min-h-40 rounded-capsule border px-14 text-label-s focus-ring ${
+              photoOnly ? 'border-line text-text-2' : 'border-text-1 bg-text-1 text-inverse'
+            }`}
           >
             전체
           </button>
           <button
             type="button"
-            disabled
-            aria-describedby="photo-review-unavailable-note"
-            className="min-h-40 cursor-not-allowed rounded-capsule border border-line px-14 text-label-s text-text-disabled disabled:opacity-70"
+            aria-pressed={photoOnly}
+            onClick={() => selectReviewFilter(true)}
+            className={`min-h-40 rounded-capsule border px-14 text-label-s focus-ring ${
+              photoOnly ? 'border-text-1 bg-text-1 text-inverse' : 'border-line text-text-2'
+            }`}
           >
             <span className="inline-flex items-center gap-4">
               <Star size={14} aria-hidden="true" />
@@ -456,9 +476,6 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
           </button>
         </div>
       </div>
-      <p id="photo-review-unavailable-note" className="mt-8 text-caption text-text-3">
-        사진 리뷰 데이터가 연결되기 전까지 포토 리뷰를 제공하지 않습니다.
-      </p>
       {reviewsQuery.isPending ? (
         <p role="status" className="py-40 text-center text-body-s text-text-3">
           리뷰를 불러오는 중입니다.
@@ -482,8 +499,12 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
         <EmptyState
           className="py-40"
           icon={SearchX}
-          title="아직 작성된 리뷰가 없습니다"
-          description="구매 후 첫 리뷰를 남겨 주세요."
+          title={photoOnly ? '포토 리뷰가 없습니다' : '아직 작성된 리뷰가 없습니다'}
+          description={
+            photoOnly
+              ? '사진이 첨부된 리뷰가 등록되면 여기에 표시됩니다.'
+              : '구매 후 첫 리뷰를 남겨 주세요.'
+          }
           headingLevel="h3"
         />
       ) : null}

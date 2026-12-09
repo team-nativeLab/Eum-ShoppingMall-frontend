@@ -1328,6 +1328,8 @@ export function createMockApi(
           productReviews
             .filter((review) => review.isVisible)
             .filter((review) => review.productId === productId)
+            // 목 리뷰 데이터에는 사진 필드가 없어 포토 리뷰 필터는 빈 목록을 돌려줍니다.
+            .filter(() => params.photoOnly !== true)
             .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
             .map(({ isVisible: _isVisible, adminMemo: _adminMemo, adminReply, ...review }) => ({
               ...review,

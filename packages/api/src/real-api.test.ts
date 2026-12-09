@@ -8043,3 +8043,39 @@ describe('real ShopApi adminOrders.cancel', () => {
     });
   });
 });
+
+describe('real ShopApi products.listReviews photoOnly', () => {
+  const emptyReviewPage = { content: [], page: 0, size: 5, totalElements: 0, totalPages: 0 };
+
+  it('adds photoOnly=true only when the photo filter is requested', async () => {
+    const fetchMock = stubApiResponse(emptyReviewPage);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await api.products.listReviews('12', { page: 1, pageSize: 5, photoOnly: true });
+
+    const url = new URL(String(fetchMock.mock.calls[0]?.[0]));
+    expect(url.pathname).toBe('/api/v1/products/12/reviews');
+    expect(url.searchParams.get('photoOnly')).toBe('true');
+    expect(url.searchParams.get('page')).toBe('0');
+    expect(url.searchParams.get('size')).toBe('5');
+  });
+
+  it('keeps the original URL when photoOnly is not given', async () => {
+    const fetchMock = stubApiResponse(emptyReviewPage);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await api.products.listReviews('12', { page: 1, pageSize: 5 });
+    await api.products.listReviews('12', { page: 1, pageSize: 5, photoOnly: false });
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      'https://api.example.test/api/v1/products/12/reviews?page=0&size=5',
+    );
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe(
+      'https://api.example.test/api/v1/products/12/reviews?page=0&size=5',
+    );
+  });
+});

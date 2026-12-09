@@ -3753,6 +3753,8 @@ export function createRealApi(
           page: String(Math.max(0, (params.page ?? 1) - 1)),
           size: String(params.pageSize ?? 20),
         });
+        // photoOnly는 true일 때만 붙입니다. 지정하지 않은 호출의 URL·쿼리는 예전과 같습니다.
+        if (params.photoOnly === true) query.set('photoOnly', 'true');
         const page = await get(
           `/api/v1/products/${encodeAdminId(productId, '상품')}/reviews?${query}`,
           options?.signal,
