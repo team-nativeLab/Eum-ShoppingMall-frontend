@@ -2674,13 +2674,21 @@ describe('관리자 발주 관리 목 API', () => {
 
     await expect(
       api.purchaseOrders.markSent({ supplierId: otherSupplier.id, lineKeys: [lineKey] }),
-    ).resolves.toEqual({ updated: 0, skipped: 1 });
+    ).resolves.toMatchObject({
+      updated: 0,
+      skipped: 1,
+      skippedLines: [{ key: lineKey, reason: 'SUPPLIER_MISMATCH' }],
+    });
     await expect(
       api.purchaseOrders.markSent({ supplierId, lineKeys: [lineKey, lineKey] }),
-    ).resolves.toEqual({ updated: 1, skipped: 1 });
-    await expect(api.purchaseOrders.markSent({ supplierId, lineKeys: [lineKey] })).resolves.toEqual(
-      { updated: 0, skipped: 1 },
-    );
+    ).resolves.toMatchObject({
+      updated: 1,
+      skipped: 1,
+      skippedLines: [{ key: lineKey, reason: 'ALREADY_SENT' }],
+    });
+    await expect(
+      api.purchaseOrders.markSent({ supplierId, lineKeys: [lineKey] }),
+    ).resolves.toMatchObject({ updated: 0, skipped: 1 });
 
     const sentLine = (await api.purchaseOrders.getCollection())
       .find((group) => group.supplierId === supplierId)
@@ -2877,13 +2885,13 @@ describe('관리자 발주 관리 목 API', () => {
         supplierId,
         lineKeys: [pendingLineKey, canceledLineKey],
       }),
-    ).resolves.toEqual({ updated: 0, skipped: 2 });
+    ).resolves.toMatchObject({ updated: 0, skipped: 2 });
 
     // 결제 대기 주문도 결제 완료로 바뀌면 같은 라인이 정상 전송 처리되어, 위의 건너뜀이 상태 때문이었음을 확인합니다.
     await api.orders.updateAdmin(pendingOrder.id, { status: 'paid' });
     await expect(
       api.purchaseOrders.markSent({ supplierId, lineKeys: [pendingLineKey] }),
-    ).resolves.toEqual({ updated: 1, skipped: 0 });
+    ).resolves.toMatchObject({ updated: 1, skipped: 0 });
   });
 });
 

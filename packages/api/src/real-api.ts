@@ -29,11 +29,16 @@ import type {
   FixedContent,
   AdminAuditLogListParams,
   AdminOrderCancelInput,
+  AdminOrderUpdate,
   PaymentConfirmInput,
+  PurchaseMarkSentInput,
+  PurchaseMarkSentResult,
+  PurchaseSkipReason,
   AdminReviewReportListParams,
   AdminReviewReportUpdate,
   PresignedUrlRequest,
 } from './shop-api';
+import { MAX_ORDER_DEADLINE_DAYS, MIN_ORDER_DEADLINE_DAYS } from './supplier-order-grouping';
 import type {
   AdminBannerCreateInput,
   AdminBannerUpdateInput,
@@ -65,6 +70,13 @@ import type {
   CompanyInfo,
   AdminApiPage,
   AdminOrderApiStatus,
+  PurchaseLine,
+  OrderStatus,
+  PurchaseLineKey,
+  PurchaseOrderStatus,
+  PurchaseStage,
+  PurchaseSupplierGroup,
+  PurchaseWindowState,
   AdminOrderSummaryDto,
   AdminOrderDetailDto,
   AdminMemberSummaryDto,
@@ -3142,7 +3154,29 @@ function mapAdminSupplier(input: unknown): AdminSupplier {
         : asNullableString(supplier.orderFax, '주문 수신 팩스'),
     address: asString(supplier.address, '발주처 주소'),
     memo: asString(supplier.memo, '발주처 메모'),
+    ...(supplier.orderDeadlineDays === undefined
+      ? {}
+      : { orderDeadlineDays: asOrderDeadlineDays(supplier.orderDeadlineDays, '발주 마감 기한') }),
+    ...(supplier.autoOrderEnabled === undefined
+      ? {}
+      : { autoOrderEnabled: asBoolean(supplier.autoOrderEnabled, '자동 발주 여부') }),
   };
+}
+
+function isOrderDeadlineDays(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= MIN_ORDER_DEADLINE_DAYS &&
+    value <= MAX_ORDER_DEADLINE_DAYS
+  );
+}
+
+function asOrderDeadlineDays(input: unknown, field: string): number {
+  if (!isOrderDeadlineDays(input)) {
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  }
+  return input;
 }
 
 function encodeAdminId(id: string, field: string): string {
@@ -3221,6 +3255,7 @@ async function resolveBrandImage(
   );
 }
 
+// 값을 생략하면 서버 기본값(새 발주처 2일·false, 수정은 기존 값 유지)을 따르도록 필드를 보내지 않습니다.
 function toSupplierRequest(input: AdminSupplierInput) {
   return {
     companyName: input.companyName,
@@ -3232,7 +3267,21 @@ function toSupplierRequest(input: AdminSupplierInput) {
     orderFax: input.orderChannel === 'fax' ? (input.orderFax ?? '') : '',
     address: input.address,
     memo: input.memo,
+    ...(input.orderDeadlineDays === undefined
+      ? {}
+      : { orderDeadlineDays: toOrderDeadlineDaysRequest(input.orderDeadlineDays) }),
+    ...(input.autoOrderEnabled === undefined ? {} : { autoOrderEnabled: input.autoOrderEnabled }),
   };
+}
+
+function toOrderDeadlineDaysRequest(value: number): number {
+  if (!isOrderDeadlineDays(value)) {
+    throw new ApiError(
+      'VALIDATION',
+      `발주 마감 기한은 ${MIN_ORDER_DEADLINE_DAYS}일에서 ${MAX_ORDER_DEADLINE_DAYS}일 사이의 정수여야 합니다.`,
+    );
+  }
+  return value;
 }
 
 async function toBrandRequest(
@@ -3399,6 +3448,185 @@ function mapAdminAuditLog(input: unknown): AdminAuditLog {
     details: asString(row.details, '상세'),
     responseStatus: asNonNegativeSafeInteger(row.responseStatus, '응답 상태 코드'),
   };
+}
+
+const PURCHASE_MARK_SENT_MAX_LINE_KEYS = 500;
+const PURCHASE_WINDOW_STATES: readonly PurchaseWindowState[] = [
+  'waiting',
+  'closed',
+  'auto_target',
+  'empty',
+];
+const PURCHASE_ORDER_STATUSES: readonly PurchaseOrderStatus[] = [
+  'paid',
+  'preparing',
+  'shipping',
+  'delivered',
+];
+const PURCHASE_STAGES: readonly PurchaseStage[] = ['waiting', 'sent', 'shipping', 'delivered'];
+const PURCHASE_SKIP_REASONS: readonly PurchaseSkipReason[] = [
+  'ALREADY_SENT',
+  'NOT_WAITING',
+  'SUPPLIER_UNASSIGNED',
+  'SUPPLIER_MISMATCH',
+  'NOT_FOUND',
+];
+
+/** 허용된 값 목록에 없는 응답은 형식 오류로 봅니다. */
+function asOneOf<T extends string>(input: unknown, allowed: readonly T[], field: string): T {
+  const matched = allowed.find((value) => value === input);
+  if (matched === undefined) {
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  }
+  return matched;
+}
+
+function mapPurchaseLineKey(input: unknown): PurchaseLineKey {
+  const key = asRecord(input, '발주 라인 키');
+  return {
+    orderId: asSafeId(key.orderId, '주문'),
+    lineIndex: asNonNegativeSafeInteger(key.lineIndex, '주문 라인 번호'),
+  };
+}
+
+function mapPurchaseLine(input: unknown): PurchaseLine {
+  const line = asRecord(input, '발주 라인');
+  return {
+    key: mapPurchaseLineKey(line),
+    orderNumber: asString(line.orderNumber, '주문번호'),
+    orderedAt: asString(line.orderedAt, '주문 시각'),
+    productName: asString(line.productName, '상품명'),
+    optionName: asString(line.optionName, '옵션명'),
+    quantity: asNonNegativeSafeInteger(line.quantity, '수량'),
+    orderStatus: asOneOf(line.orderStatus, PURCHASE_ORDER_STATUSES, '발주 주문 상태'),
+    sentAt: asNullableString(line.sentAt, '발주 전송 시각'),
+    purchaseStage: asOneOf(line.purchaseStage, PURCHASE_STAGES, '발주 단계'),
+  };
+}
+
+function mapPurchaseSupplierGroup(input: unknown): PurchaseSupplierGroup {
+  const group = asRecord(input, '발주 묶음');
+  if (!Array.isArray(group.lines)) {
+    throw new ApiError(
+      'INVALID_RESPONSE',
+      '실제 API 응답(발주 묶음 라인) 형식이 올바르지 않습니다.',
+    );
+  }
+  return {
+    supplierId: group.supplierId === null ? null : asSafeId(group.supplierId, '발주처'),
+    supplierName: asString(group.supplierName, '발주처 회사명'),
+    orderDeadlineDays:
+      group.orderDeadlineDays === null
+        ? null
+        : asOrderDeadlineDays(group.orderDeadlineDays, '발주 마감 기한'),
+    autoOrderEnabled: asBoolean(group.autoOrderEnabled, '자동 발주 여부'),
+    windowStartedAt: asNullableString(group.windowStartedAt, '수집 창 시작 시각'),
+    windowClosesAt: asNullableString(group.windowClosesAt, '수집 창 마감 시각'),
+    windowState: asOneOf(group.windowState, PURCHASE_WINDOW_STATES, '발주 수집 창 상태'),
+    lines: group.lines.map(mapPurchaseLine),
+  };
+}
+
+function mapPurchaseMarkSentResult(input: unknown): PurchaseMarkSentResult {
+  const result = asRecord(input, '발주 전송 결과');
+  if (!Array.isArray(result.updatedLines) || !Array.isArray(result.skippedLines)) {
+    throw new ApiError(
+      'INVALID_RESPONSE',
+      '실제 API 응답(발주 전송 결과) 형식이 올바르지 않습니다.',
+    );
+  }
+  return {
+    updated: asNonNegativeSafeInteger(result.updated, '발주 전송 기록 수'),
+    skipped: asNonNegativeSafeInteger(result.skipped, '발주 전송 건너뜀 수'),
+    sentAt: asNullableString(result.sentAt, '발주 전송 시각'),
+    updatedLines: result.updatedLines.map(mapPurchaseLineKey),
+    skippedLines: result.skippedLines.map((item) => {
+      const skipped = asRecord(item, '건너뛴 발주 라인');
+      return {
+        key: mapPurchaseLineKey(skipped),
+        reason: asOneOf(skipped.reason, PURCHASE_SKIP_REASONS, '건너뛴 사유'),
+      };
+    }),
+  };
+}
+
+/** 관리자 ID 문자열을 서버 정수 ID로 바꿉니다. 안전한 정수가 아니면 요청 전에 막습니다. */
+function toAdminNumericId(id: string, field: string): number {
+  if (!isSafeNumericId(id)) {
+    throw new ApiError('VALIDATION', `${field} ID는 안전한 숫자 형식이어야 합니다.`);
+  }
+  return Number(id);
+}
+
+function toPurchaseLineKeyRequest(key: PurchaseLineKey) {
+  const lineIndex = key.lineIndex;
+  if (!Number.isSafeInteger(lineIndex) || lineIndex < 0) {
+    throw new ApiError('VALIDATION', '주문 라인 번호는 0 이상의 정수여야 합니다.');
+  }
+  return { orderId: toAdminNumericId(key.orderId, '주문'), lineIndex };
+}
+
+/** 주문 상태 화면 값을 서버 enum으로 바꿉니다. 서버가 허용하는 전이 목표(준비중·배송중·배송완료)만 보냅니다. */
+const ADMIN_ORDER_UPDATE_STATUS_REQUEST = {
+  preparing: 'PREPARING',
+  shipping: 'SHIPPED',
+  delivered: 'DELIVERED',
+} as const satisfies Partial<Record<OrderStatus, string>>;
+type AdminOrderUpdateStatus = keyof typeof ADMIN_ORDER_UPDATE_STATUS_REQUEST;
+
+/** 상속된 키(constructor, __proto__, toString 등)가 통과하지 않도록 객체 자기 키만 허용합니다. */
+function isAdminOrderUpdateStatus(value: string): value is AdminOrderUpdateStatus {
+  return Object.hasOwn(ADMIN_ORDER_UPDATE_STATUS_REQUEST, value);
+}
+
+const ADMIN_ORDER_INVOICE_MAX_LENGTH = 50;
+
+/** 주문 수정 요청 본문을 만듭니다. 허용하지 않은 키와 빈 요청은 보내기 전에 거절합니다. */
+function toAdminOrderUpdateRequest(update: AdminOrderUpdate): JsonRecord {
+  const allowedKeys: readonly string[] = ['status', 'courier', 'trackingNumber', 'adminMemo'];
+  const unsupportedKey = Object.keys(update).find(
+    (key) => !allowedKeys.includes(key) && (update as JsonRecord)[key] !== undefined,
+  );
+  if (unsupportedKey !== undefined) {
+    throw new ApiError('VALIDATION', '이 화면에서 변경할 수 없는 주문 항목이 포함되어 있습니다.');
+  }
+  const body: JsonRecord = {};
+  if (update.status !== undefined) {
+    const screenStatus: string = update.status;
+    if (!isAdminOrderUpdateStatus(screenStatus)) {
+      throw new ApiError(
+        'VALIDATION',
+        '이 화면에서는 준비중·배송중·배송완료 변경만 할 수 있습니다.',
+      );
+    }
+    body.status = ADMIN_ORDER_UPDATE_STATUS_REQUEST[screenStatus];
+    // 서버는 PREPARING→SHIPPED 전이에 택배사·송장번호가 없으면 INVOICE_REQUIRED(400)를 돌려주므로 보내기 전에 거절합니다.
+    if (
+      screenStatus === 'shipping' &&
+      (!update.courier?.trim() || !update.trackingNumber?.trim())
+    ) {
+      throw new ApiError('VALIDATION', '배송중으로 바꾸려면 택배사와 송장번호를 입력해 주세요.');
+    }
+  }
+  for (const invoiceField of ['courier', 'trackingNumber'] as const) {
+    const value = update[invoiceField];
+    if (value === undefined) continue;
+    if (value === null || value.trim() === '' || value.length > ADMIN_ORDER_INVOICE_MAX_LENGTH) {
+      throw new ApiError(
+        'VALIDATION',
+        `${invoiceField === 'courier' ? '택배사' : '송장번호'}는 공백만 입력할 수 없고 ${ADMIN_ORDER_INVOICE_MAX_LENGTH}자 이하여야 합니다.`,
+      );
+    }
+    body[invoiceField] = value;
+  }
+  if (update.adminMemo !== undefined) {
+    if (update.adminMemo.length > 2000) {
+      throw new ApiError('VALIDATION', '관리자 메모는 2000자 이하로 입력해 주세요.');
+    }
+    body.adminMemo = update.adminMemo;
+  }
+  if (!Object.keys(body).length) throw new ApiError('VALIDATION', '변경할 주문 정보가 없습니다.');
+  return body;
 }
 
 // 아직 연결되지 않은 엔드포인트를 호출하면 바로 실패시키는 함수
@@ -3709,10 +3937,39 @@ export function createRealApi(
         });
       },
     },
-    // 발주 관리는 목 전용이며 real 서버 계약이 없어 아직 연결하지 않습니다.
     purchaseOrders: {
-      getCollection: notImplemented('purchaseOrders.getCollection'),
-      markSent: notImplemented('purchaseOrders.markSent'),
+      getCollection: async (options): Promise<PurchaseSupplierGroup[]> => {
+        const response = await get('/api/v1/admin/purchase-orders', options?.signal, true);
+        if (!Array.isArray(response)) {
+          throw new ApiError(
+            'INVALID_RESPONSE',
+            '실제 API 응답(발주 묶음 목록) 형식이 올바르지 않습니다.',
+          );
+        }
+        // 묶음 계산은 서버가 합니다. 응답 순서를 그대로 보여 주므로 클라이언트에서 다시 묶지 않습니다.
+        return response.map(mapPurchaseSupplierGroup);
+      },
+      markSent: async (input: PurchaseMarkSentInput, options): Promise<PurchaseMarkSentResult> => {
+        if (input.lineKeys.length === 0) {
+          throw new ApiError('VALIDATION', '발주 전송할 품목을 선택해 주세요.');
+        }
+        if (input.lineKeys.length > PURCHASE_MARK_SENT_MAX_LINE_KEYS) {
+          throw new ApiError(
+            'VALIDATION',
+            `발주 전송은 한 번에 ${PURCHASE_MARK_SENT_MAX_LINE_KEYS}개 품목까지 처리할 수 있습니다.`,
+          );
+        }
+        const response = await client.request('/api/v1/admin/purchase-orders/mark-sent', {
+          method: 'POST',
+          json: {
+            supplierId: toAdminNumericId(input.supplierId, '발주처'),
+            lineKeys: input.lineKeys.map(toPurchaseLineKeyRequest),
+          },
+          signal: options?.signal,
+          requireEnvelope: true,
+        });
+        return mapPurchaseMarkSentResult(response);
+      },
     },
     products: {
       listCatalog: async (params, options): Promise<PagedResult<ProductListItem>> =>
@@ -4826,31 +5083,7 @@ export function createRealApi(
           await get(`/api/v1/admin/orders/${encodeAdminId(id, '주문')}`, options?.signal, true),
         ),
       update: async (id, update, options) => {
-        if (
-          update.status !== undefined ||
-          update.courier !== undefined ||
-          update.trackingNumber !== undefined
-        )
-          throw new ApiError(
-            'NOT_IMPLEMENTED',
-            '주문 상태·송장 변경은 전이 규칙 확인 전까지 사용할 수 없습니다.',
-          );
-        // 메모 외 키(예: 타입 밖의 courier)는 조용히 버리지 않고 거절합니다.
-        const unsupportedKey = Object.keys(update).find(
-          (key) => key !== 'adminMemo' && (update as JsonRecord)[key] !== undefined,
-        );
-        if (unsupportedKey !== undefined)
-          throw new ApiError(
-            'VALIDATION',
-            '이 화면에서 변경할 수 없는 주문 항목이 포함되어 있습니다.',
-          );
-        const body: JsonRecord = {};
-        if (update.adminMemo !== undefined && update.adminMemo.length > 2000) {
-          throw new ApiError('VALIDATION', '관리자 메모는 2000자 이하로 입력해 주세요.');
-        }
-        if (update.adminMemo !== undefined) body.adminMemo = update.adminMemo;
-        if (!Object.keys(body).length)
-          throw new ApiError('VALIDATION', '변경할 주문 정보가 없습니다.');
+        const body = toAdminOrderUpdateRequest(update);
         return mapAdminOrderDetail(
           await client.request(`/api/v1/admin/orders/${encodeAdminId(id, '주문')}`, {
             method: 'PATCH',

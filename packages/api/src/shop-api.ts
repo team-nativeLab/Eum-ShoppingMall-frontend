@@ -306,15 +306,34 @@ export interface AdminProductCreateInput {
 export type AdminProductUpdateInput = Partial<Omit<AdminProductCreateInput, 'skus'>>;
 
 export type AdminSupplierInput = Omit<AdminSupplier, 'id'> & { id?: string };
-/** 발주 전송 처리 입력(목 전용). lineKeys 중 supplierId 소속이 아니거나 이미 전송된 라인은 건너뜁니다. */
+/**
+ * 발주 전송 처리 입력. 화면은 발주처 묶음 단위로 보내므로 supplierId를 항상 넣습니다(서버는 생략도 허용).
+ * lineKeys는 최대 500개입니다.
+ */
 export interface PurchaseMarkSentInput {
+  /** 의도적으로 필수(서버는 생략 허용). 화면은 발주처 묶음 단위로 보내므로 항상 값을 넣습니다. */
   supplierId: string;
   lineKeys: PurchaseLineKey[];
 }
-/** 발주 전송 처리 결과. updated는 이번에 전송 처리한 라인 수, skipped는 건너뛴 라인 수입니다. */
+/** 발주 전송 건너뜀 사유. 서버 PurchaseOrderSkippedLine.reason과 같습니다. */
+export type PurchaseSkipReason =
+  'ALREADY_SENT' | 'NOT_WAITING' | 'SUPPLIER_UNASSIGNED' | 'SUPPLIER_MISMATCH' | 'NOT_FOUND';
+/** 건너뛴 라인 키와 사유 */
+export interface PurchaseMarkSentSkippedLine {
+  key: PurchaseLineKey;
+  reason: PurchaseSkipReason;
+}
+/**
+ * 발주 전송 처리 결과. updated는 이번에 전송 기록한 라인 수, skipped는 건너뛴 라인 수입니다.
+ * 같은 요청을 다시 보내도 이미 보낸 라인은 ALREADY_SENT로 건너뛰므로 이중 기록되지 않습니다.
+ */
 export interface PurchaseMarkSentResult {
   updated: number;
   skipped: number;
+  /** 이번 요청에서 기록한 발주 전송 시각(ISO). 기록한 라인이 없으면 null. */
+  sentAt: string | null;
+  updatedLines: PurchaseLineKey[];
+  skippedLines: PurchaseMarkSentSkippedLine[];
 }
 export type AdminBrandInput = Omit<AdminBrand, 'id' | 'productCount'> & {
   id?: string;
@@ -421,11 +440,11 @@ export interface ShopApi {
     saveAdmin(input: AdminSupplierInput, options?: RequestOptions): Promise<AdminSupplier>;
     deleteAdmin(supplierId: string, options?: RequestOptions): Promise<void>;
   };
-  /** 발주 관리(목 전용, real 계약 확정 전). 결제 완료 주문 라인을 발주처별로 모아 보고 발주 전송을 기록합니다. */
+  /** 발주 관리. 결제 완료 주문 라인을 발주처별로 모아 보고 발주 전송을 기록합니다. 묶음 계산은 서버가 합니다. */
   purchaseOrders: {
     /** 발주처별 수집 묶음 목록. 수집 대상이 없는 발주처도 windowState empty로 포함하며, 발주처 미지정 라인이 있으면 supplierId null 버킷을 마지막에 붙입니다. */
     getCollection(options?: RequestOptions): Promise<PurchaseSupplierGroup[]>;
-    /** 같은 발주처의 대기(waiting) 라인만 발주 전송 처리합니다. 멱등이며 두 번째 호출은 skipped로 집계됩니다. */
+    /** 보낸 라인 중 대기(waiting) 라인만 발주 전송으로 기록합니다. 이미 보낸 라인은 다시 기록하지 않고 skipped(ALREADY_SENT)로 돌려줍니다. */
     markSent(
       input: PurchaseMarkSentInput,
       options?: RequestOptions,
