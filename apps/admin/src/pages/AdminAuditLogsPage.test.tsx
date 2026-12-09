@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@eum/api/errors';
 import { AdminAuditLogsPage } from './AdminAuditLogsPage';
 
 const mocks = vi.hoisted(() => ({ listPage: vi.fn(), getShopApi: vi.fn() }));
@@ -120,6 +121,33 @@ describe('AdminAuditLogsPage', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('시작일이 종료일보다 늦습니다.');
     expect(mocks.listPage.mock.calls.length).toBe(calls);
+  });
+
+  it('rejects a non-numeric actor member ID without querying', async () => {
+    renderPage();
+    await screen.findByText('주문 취소');
+    const calls = mocks.listPage.mock.calls.length;
+
+    fireEvent.change(screen.getByLabelText('관리자 회원 ID'), { target: { value: 'abc' } });
+    await userEvent.click(screen.getByRole('button', { name: '검색' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('숫자로만 입력');
+    expect(mocks.listPage.mock.calls.length).toBe(calls);
+  });
+
+  it.each([
+    [403, '권한이 없습니다'],
+    [401, '로그인이 만료되었습니다'],
+    [400, '조회 조건'],
+    [500, '서버에서 감사 로그를 처리하지 못했습니다'],
+  ])('HTTP %i 실패는 원인별 안내 문구를 보여 준다', async (status, expectedText) => {
+    mocks.listPage.mockRejectedValue(new ApiError('HTTP', 'raw server text', { status }));
+    renderPage();
+
+    const failure = await screen.findByRole('alert');
+    expect(failure).toHaveTextContent('감사 로그를 불러오지 못했습니다');
+    expect(failure).toHaveTextContent(expectedText);
+    expect(failure).not.toHaveTextContent('raw server text');
   });
 
   it('shows the empty state when no log matches', async () => {

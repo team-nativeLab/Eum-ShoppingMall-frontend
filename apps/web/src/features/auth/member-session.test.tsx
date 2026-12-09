@@ -6,11 +6,11 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { acceptedOrderNoticeStorageKey } from '@/features/checkout/accepted-order-notice';
 import { orderRetryStorageKey } from '@/features/checkout/order-idempotency-storage';
-import { getMemberAuth } from '@/lib/member-auth';
+import { getMemberAuth, getUnifiedAuth } from '@/lib/member-auth';
 import { MemberSessionProvider, useMemberSession } from './member-session';
 import { MyPageShell } from '@/features/mypage/mypage-shell';
 
-vi.mock('@/lib/member-auth', () => ({ getMemberAuth: vi.fn() }));
+vi.mock('@/lib/member-auth', () => ({ getMemberAuth: vi.fn(), getUnifiedAuth: vi.fn() }));
 const routerMock = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: routerMock.push }) }));
 
@@ -124,6 +124,29 @@ beforeEach(() => {
     getCurrentUser: vi.fn(async () => firstMember),
     logout: vi.fn(async () => undefined),
   } as never);
+  vi.mocked(getUnifiedAuth).mockResolvedValue({
+    logout: vi.fn(async () => undefined),
+  } as never);
+});
+
+describe('member logout uses unified logout', () => {
+  it('clearMember calls the unified logout instead of the member-only logout', async () => {
+    const memberOnlyLogout = vi.fn(async () => undefined);
+    const unifiedLogout = vi.fn(async () => undefined);
+    vi.mocked(getMemberAuth).mockResolvedValue({
+      getCurrentUser: vi.fn(async () => firstMember),
+      logout: memberOnlyLogout,
+    } as never);
+    vi.mocked(getUnifiedAuth).mockResolvedValue({ logout: unifiedLogout } as never);
+    renderSession(<SessionProbe />);
+    await screen.findByText('첫 회원');
+
+    fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
+
+    await waitFor(() => expect(screen.getByLabelText('세션 상태')).toHaveTextContent('ready'));
+    expect(unifiedLogout).toHaveBeenCalledOnce();
+    expect(memberOnlyLogout).not.toHaveBeenCalled();
+  });
 });
 
 describe('member inquiry cache privacy', () => {
@@ -321,8 +344,9 @@ describe('member inquiry cache privacy', () => {
     const logout = vi.fn(async () => undefined);
     vi.mocked(getMemberAuth).mockResolvedValue({
       getCurrentUser: vi.fn(() => delayedCurrentUser),
-      logout,
+      logout: vi.fn(async () => undefined),
     } as never);
+    vi.mocked(getUnifiedAuth).mockResolvedValue({ logout } as never);
     renderSession(<SessionProbe />);
 
     fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
@@ -381,8 +405,7 @@ describe('member inquiry cache privacy', () => {
   });
 
   it('clears the local session and navigates after logout fails', async () => {
-    vi.mocked(getMemberAuth).mockResolvedValue({
-      getCurrentUser: vi.fn(async () => firstMember),
+    vi.mocked(getUnifiedAuth).mockResolvedValue({
       logout: vi.fn(async () => {
         throw new Error('logout failed');
       }),

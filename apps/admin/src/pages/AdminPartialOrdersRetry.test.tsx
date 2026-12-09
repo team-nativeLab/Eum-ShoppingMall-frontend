@@ -19,6 +19,21 @@ const summary: AdminDashboardSummary = {
   pendingQuoteCount: 0,
 };
 
+/** 주문·상품 집계는 이 테스트의 대상이 아니므로 빈 목록을 돌려줍니다. */
+function apiWithSummary(getAdminSummary: ReturnType<typeof vi.fn>) {
+  return {
+    dashboard: { getAdminSummary },
+    adminOrders: {
+      list: vi
+        .fn()
+        .mockResolvedValue({ content: [], page: 0, size: 100, totalElements: 0, totalPages: 0 }),
+    },
+    products: {
+      adminPage: vi.fn().mockResolvedValue({ items: [], page: 1, pageSize: 100, totalCount: 0 }),
+    },
+  };
+}
+
 function renderDashboard() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -33,7 +48,7 @@ function renderDashboard() {
 describe('Admin 대시보드 real API 계약', () => {
   it('서버 대시보드 요약값을 읽고 표시한다', async () => {
     const getAdminSummary = vi.fn().mockResolvedValue(summary);
-    mocks.getShopApi.mockResolvedValue({ dashboard: { getAdminSummary } });
+    mocks.getShopApi.mockResolvedValue(apiWithSummary(getAdminSummary));
 
     renderDashboard();
 
@@ -48,7 +63,7 @@ describe('Admin 대시보드 real API 계약', () => {
       period,
       from: period === 'MONTH' ? '2026-11-01T00:00:00.000Z' : summary.from,
     }));
-    mocks.getShopApi.mockResolvedValue({ dashboard: { getAdminSummary } });
+    mocks.getShopApi.mockResolvedValue(apiWithSummary(getAdminSummary));
     const user = userEvent.setup();
     renderDashboard();
 
@@ -65,7 +80,7 @@ describe('Admin 대시보드 real API 계약', () => {
       .fn()
       .mockRejectedValueOnce(new Error('대시보드 조회 실패'))
       .mockResolvedValue(summary);
-    mocks.getShopApi.mockResolvedValue({ dashboard: { getAdminSummary } });
+    mocks.getShopApi.mockResolvedValue(apiWithSummary(getAdminSummary));
     const user = userEvent.setup();
     renderDashboard();
 

@@ -6355,6 +6355,191 @@ describe('real ShopApi stubs', () => {
     });
   });
 
+  describe('견적 문의(quotes)', () => {
+    function quoteResponse(overrides: Record<string, unknown> = {}) {
+      return {
+        id: 7,
+        productId: null,
+        companyName: '이음건설',
+        managerName: '김담당',
+        phone: '010-1234-5678',
+        email: null,
+        content: '현장 자재 견적 요청',
+        status: 'RECEIVED',
+        createdAt: '2026-12-01T09:00:00+09:00',
+        ...overrides,
+      };
+    }
+    const guestQuote = {
+      companyName: '이음건설',
+      managerName: '김담당',
+      phone: '010-1234-5678',
+      content: '현장 자재 견적 요청',
+    };
+
+    it('sends guest quotes without a token and checks the request before any fetch', async () => {
+      const fetchMock = stubApiResponse(quoteResponse());
+      const api = createRealApi(
+        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+        { getAuthorizationHeader: async () => 'Bearer should-not-be-sent' },
+      );
+
+      // 비회원은 개인정보 동의가 없으면 서버 호출 전에 거절합니다.
+      await expect(api.quotes.create(guestQuote)).rejects.toMatchObject({ code: 'VALIDATION' });
+      // 연락처 형식과 필수 값도 서버 호출 전에 확인합니다.
+      await expect(
+        api.quotes.create({ ...guestQuote, phone: '1234', privacyAgreed: true }),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      await expect(
+        api.quotes.create({ ...guestQuote, managerName: ' ', privacyAgreed: true }),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      await expect(
+        api.quotes.create({ ...guestQuote, email: 'not-an-email', privacyAgreed: true }),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      const created = await api.quotes.create({
+        ...guestQuote,
+        productId: '12',
+        email: 'guest@example.test',
+        privacyAgreed: true,
+      });
+      expect(created).toEqual({
+        id: '7',
+        productId: null,
+        companyName: '이음건설',
+        managerName: '김담당',
+        phone: '010-1234-5678',
+        email: null,
+        content: '현장 자재 견적 요청',
+        status: 'received',
+        createdAt: '2026-12-01T09:00:00+09:00',
+      });
+      const [path, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(path)).toContain('/api/v1/quotes');
+      expect(init?.method).toBe('POST');
+      expect(new Headers(init?.headers).has('Authorization')).toBe(false);
+      expect(JSON.parse(String(init?.body))).toEqual({
+        companyName: '이음건설',
+        managerName: '김담당',
+        phone: '010-1234-5678',
+        content: '현장 자재 견적 요청',
+        productId: 12,
+        email: 'guest@example.test',
+        privacyAgreed: true,
+      });
+    });
+
+    it('attaches the member token and omits privacyAgreed and memberId for member quotes', async () => {
+      const fetchMock = stubApiResponse(
+        quoteResponse({ productId: 31, email: 'buyer@example.test', status: 'IN_PROGRESS' }),
+      );
+      const api = createRealApi(
+        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+        { getAuthorizationHeader: async () => 'Bearer member-access' },
+      );
+
+      const created = await api.quotes.create({
+        ...guestQuote,
+        memberId: 'mem-001',
+        productId: '31',
+        privacyAgreed: true,
+      });
+      expect(created).toMatchObject({ productId: '31', status: 'inProgress' });
+      expect('memberId' in created).toBe(false);
+      const [, init] = fetchMock.mock.calls[0] ?? [];
+      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer member-access');
+      const sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      expect(sent).not.toHaveProperty('privacyAgreed');
+      expect(sent).not.toHaveProperty('memberId');
+    });
+
+    it('lists my quotes with the login token and maps the server page', async () => {
+      const fetchMock = stubApiResponse({
+        content: [quoteResponse({ id: 9, status: 'COMPLETED' })],
+        page: 0,
+        size: 20,
+        totalElements: 1,
+        totalPages: 1,
+      });
+      const api = createRealApi(
+        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+        { getAuthorizationHeader: async () => 'Bearer member-access' },
+      );
+
+      const page = await api.quotes.listMine({ page: 1, pageSize: 20 });
+      expect(page).toEqual({
+        items: [expect.objectContaining({ id: '9', status: 'completed' })],
+        page: 1,
+        pageSize: 20,
+        totalCount: 1,
+      });
+      expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/quotes?page=0&size=20');
+      expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe(
+        'Bearer member-access',
+      );
+    });
+
+    it('fails my quote list without a token instead of requesting it anonymously', async () => {
+      const fetchMock = stubApiResponse({ content: [], page: 0, size: 20, totalElements: 0 });
+      const api = createRealApi(
+        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+        { getAuthorizationHeader: async () => null },
+      );
+
+      await expect(api.quotes.listMine()).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('filters Admin quotes by server status and maps status changes with the PATCH body', async () => {
+      const fetchMock = stubApiResponse({
+        content: [quoteResponse({ id: 11, memberId: null, status: 'IN_PROGRESS' })],
+        page: 0,
+        size: 20,
+        totalElements: 1,
+      });
+      const api = createRealApi(
+        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      );
+
+      const page = await api.quotes.adminListPage({ page: 1, pageSize: 20, status: 'inProgress' });
+      expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+        '/api/v1/admin/quotes?page=0&size=20&status=IN_PROGRESS',
+      );
+      expect(page.items[0]).toMatchObject({ id: '11', memberId: null, status: 'inProgress' });
+
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: quoteResponse({ id: 11, memberId: 5, status: 'COMPLETED' }),
+          }),
+          { status: 200 },
+        ),
+      );
+      const updated = await api.quotes.updateAdminStatus('11', 'completed');
+      expect(updated).toMatchObject({ id: '11', memberId: '5', status: 'completed' });
+      const [updatePath, updateInit] = fetchMock.mock.calls[1] ?? [];
+      expect(String(updatePath)).toContain('/api/v1/admin/quotes/11');
+      expect(updateInit?.method).toBe('PATCH');
+      expect(JSON.parse(String(updateInit?.body))).toEqual({ status: 'COMPLETED' });
+      await expect(api.quotes.updateAdminStatus('../11', 'received')).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+    });
+  });
+
+  it('maps public company content whose updatedAt is null as a content without a modified time', async () => {
+    stubApiResponse({ code: 'company', title: '회사 소개', body: '본문', updatedAt: null });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    const content = await api.contents.get('company');
+    expect(content).toEqual({ code: 'company', title: '회사 소개', body: '본문' });
+    expect(content).not.toHaveProperty('updatedAt');
+  });
+
   it('parses Admin member list items field by field and nulls only the broken fields', async () => {
     stubApiResponse({
       content: [

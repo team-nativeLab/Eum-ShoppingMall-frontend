@@ -1440,6 +1440,28 @@ export interface AdminInquirySummary {
   createdAt: string;
 }
 
+/** 견적 문의 처리 상태. 서버 RECEIVED·IN_PROGRESS·COMPLETED에 대응합니다. */
+export type QuoteStatus = 'received' | 'inProgress' | 'completed';
+
+/** 견적 문의(구매자 본인 내역과 접수 결과). */
+export interface Quote {
+  id: string;
+  /** 특정 상품과 무관한 문의면 null */
+  productId: string | null;
+  companyName: string;
+  managerName: string;
+  phone: string;
+  email: string | null;
+  content: string;
+  status: QuoteStatus;
+  createdAt: string;
+}
+
+/** 관리자 견적 문의. memberId가 null이면 비회원 접수입니다. */
+export interface AdminQuote extends Quote {
+  memberId: string | null;
+}
+
 export type ProductQuestionStatus = 'waiting' | 'answered';
 
 /** 상품 상세에 표시하는 구매자 상품 문의입니다. 작성자 표시는 마스킹된 이름만 포함합니다. */

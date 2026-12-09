@@ -407,11 +407,27 @@ const ORDER_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
   shipping: { label: '배송중', tone: 'outline' },
   delivered: { label: '배송완료', tone: 'success' },
   canceled: { label: '취소·반품', tone: 'neutral' },
+  // 관리자 주문 API 상태(enum 이름)
+  PENDING: { label: '결제 전', tone: 'neutral' },
+  PAYMENT_PROCESSING: { label: '결제 확인 중', tone: 'warning' },
+  WAITING_DEPOSIT: { label: '입금 대기', tone: 'warning' },
+  PAID: { label: '결제 완료', tone: 'warning' },
+  PREPARING: { label: '상품 준비중', tone: 'outline' },
+  CANCEL_REQUESTED: { label: '취소 처리 중', tone: 'warning' },
+  SHIPPED: { label: '배송중', tone: 'outline' },
+  DELIVERED: { label: '배송완료', tone: 'success' },
+  CANCELED: { label: '취소', tone: 'neutral' },
+  EXPIRED: { label: '결제 기한 만료', tone: 'neutral' },
 };
 
 const PRODUCT_STOCK_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
   inStock: { label: '판매중', tone: 'success' },
   soldOut: { label: '품절', tone: 'danger' },
+  // 관리자 상품 API 상태(enum 이름)
+  ON_SALE: { label: '판매중', tone: 'success' },
+  SOLD_OUT: { label: '품절', tone: 'danger' },
+  HIDDEN: { label: '숨김', tone: 'neutral' },
+  DELETED: { label: '삭제', tone: 'neutral' },
 };
 
 interface AdminStatusBadgeProps {

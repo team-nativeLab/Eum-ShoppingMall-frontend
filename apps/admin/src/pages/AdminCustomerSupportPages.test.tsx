@@ -328,3 +328,98 @@ describe('고객지원 운영 화면', () => {
     );
   });
 });
+
+describe('리뷰 신고 관리 화면', () => {
+  const adminListPage = vi.fn();
+  const adminUpdate = vi.fn();
+  const sampleReport = {
+    id: 'rep-1',
+    reviewId: 'r-1',
+    productId: 'p-1',
+    productName: '안전모',
+    reviewAuthorId: 'mem-1',
+    reviewContent: '상대를 비방하는 내용의 리뷰입니다.',
+    reviewVisible: true,
+    reviewDeleted: false,
+    reporterId: 'mem-2',
+    reporterName: '신고 회원',
+    reason: 'ABUSE',
+    detail: '욕설이 포함되어 있습니다.',
+    status: 'RECEIVED',
+    adminMemo: null,
+    createdAt: '2026-10-18T09:00:00Z',
+    handledAt: null,
+    handledBy: null,
+  } as const;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getShopApi.mockResolvedValue({
+      reviewReports: { adminListPage, adminUpdate },
+    });
+  });
+
+  async function openReportTab(user: ReturnType<typeof userEvent.setup>) {
+    renderPage(<AdminReviewsPage />);
+    const viewGroup = screen.getByRole('group', { name: '리뷰 관리 화면' });
+    await user.click(within(viewGroup).getByRole('button', { name: '리뷰 신고' }));
+  }
+
+  it('신고 목록의 사유·상품·대상 리뷰 내용을 렌더링한다', async () => {
+    const user = userEvent.setup();
+    adminListPage.mockResolvedValue(asPage([sampleReport]));
+    await openReportTab(user);
+
+    expect(await screen.findByRole('button', { name: /욕설·비방 · 안전모/ })).toBeInTheDocument();
+    const detail = screen.getByRole('region', { name: '리뷰 신고 상세' });
+    expect(within(detail).getByText('욕설이 포함되어 있습니다.', { exact: false })).toBeVisible();
+    expect(within(detail).getByText('상대를 비방하는 내용의 리뷰입니다.')).toBeVisible();
+    expect(adminListPage).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 1, pageSize: 20 }),
+      expect.anything(),
+    );
+  });
+
+  it('신고가 없으면 빈 상태와 선택 안내를 보여 준다', async () => {
+    const user = userEvent.setup();
+    adminListPage.mockResolvedValue(asPage([]));
+    await openReportTab(user);
+
+    expect(await screen.findByText('리뷰 신고가 없습니다')).toBeVisible();
+    expect(screen.getByText('신고를 선택해 주세요')).toBeVisible();
+  });
+
+  it('처리 상태와 관리자 메모만 바꿔 저장 함수를 호출한다', async () => {
+    const user = userEvent.setup();
+    adminListPage.mockResolvedValue(asPage([sampleReport]));
+    adminUpdate.mockResolvedValue({ ...sampleReport, status: 'RESOLVED' });
+    await openReportTab(user);
+    await screen.findByRole('button', { name: /욕설·비방 · 안전모/ });
+
+    const saveButton = screen.getByRole('button', { name: '신고 처리 저장' });
+    expect(saveButton).toBeDisabled();
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: '신고 처리 상태 변경' }),
+      'RESOLVED',
+    );
+    await user.type(screen.getByLabelText('관리자 메모'), '확인 완료');
+    await user.click(saveButton);
+
+    expect(adminUpdate).toHaveBeenCalledWith('rep-1', {
+      status: 'RESOLVED',
+      adminMemo: '확인 완료',
+    });
+  });
+
+  it('목록 조회가 실패하면 오류 상태를 보여 주고 다시 시도할 수 있다', async () => {
+    const user = userEvent.setup();
+    adminListPage
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValue(asPage([sampleReport]));
+    await openReportTab(user);
+
+    expect(await screen.findByRole('alert')).toBeVisible();
+    await user.click(within(screen.getByRole('alert')).getByRole('button', { name: /다시/ }));
+    expect(await screen.findByRole('button', { name: /욕설·비방 · 안전모/ })).toBeInTheDocument();
+  });
+});

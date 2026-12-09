@@ -24,6 +24,7 @@ import type {
   AddressInput,
   InquirySubmitInput,
   InquirySubmitResult,
+  QuoteSubmitInput,
   AdminClaimListParams,
   AdminLedgerPageParams,
   FixedContent,
@@ -133,6 +134,9 @@ import type {
   Faq,
   Notice,
   InquiryStatus,
+  AdminQuote,
+  Quote,
+  QuoteStatus,
   ProductQuestionStatus,
   ShopPopup,
   AdminAuditLog,
@@ -2766,6 +2770,92 @@ function mapAdminStatusHistory(input: unknown, field: string) {
   });
 }
 
+/** 서버 견적 처리 상태(RECEIVED·IN_PROGRESS·COMPLETED)와 화면 상태의 대응표입니다. */
+const QUOTE_STATUS_TO_SERVER: Record<QuoteStatus, 'RECEIVED' | 'IN_PROGRESS' | 'COMPLETED'> = {
+  received: 'RECEIVED',
+  inProgress: 'IN_PROGRESS',
+  completed: 'COMPLETED',
+};
+
+/** 서버 계약의 연락처 형식(예: 010-1234-5678, 하이픈 생략 가능)입니다. */
+const QUOTE_PHONE_PATTERN = /^\d{2,3}-?\d{3,4}-?\d{4}$/;
+
+function mapQuoteStatus(input: unknown, field: string): QuoteStatus {
+  const status = asString(input, field);
+  if (status === 'RECEIVED') return 'received';
+  if (status === 'IN_PROGRESS') return 'inProgress';
+  if (status === 'COMPLETED') return 'completed';
+  throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 상태를 처리할 수 없습니다.`);
+}
+
+function mapQuote(input: unknown): Quote {
+  const quote = asRecord(input, '견적 문의');
+  const createdAt = asString(quote.createdAt, '견적 접수 시각');
+  if (Number.isNaN(Date.parse(createdAt)))
+    throw new ApiError('INVALID_RESPONSE', '견적 접수 시각 형식이 올바르지 않습니다.');
+  return {
+    id: asSafeId(quote.id, '견적 문의'),
+    productId:
+      quote.productId === undefined || quote.productId === null
+        ? null
+        : asSafeId(quote.productId, '상품'),
+    companyName: asString(quote.companyName, '회사명'),
+    managerName: asString(quote.managerName, '담당자 이름'),
+    phone: asString(quote.phone, '연락처'),
+    email: quote.email === undefined ? null : asNullableString(quote.email, '이메일'),
+    content: asString(quote.content, '문의 내용'),
+    status: mapQuoteStatus(quote.status, '견적 문의'),
+    createdAt,
+  };
+}
+
+function mapAdminQuote(input: unknown): AdminQuote {
+  const quote = asRecord(input, '관리자 견적 문의');
+  return {
+    ...mapQuote(quote),
+    memberId:
+      quote.memberId === undefined || quote.memberId === null
+        ? null
+        : asSafeId(quote.memberId, '회원'),
+  };
+}
+
+/**
+ * 견적 접수 요청 본문을 서버 계약(QuoteCreateRequest)대로 만듭니다. 전송 전에 형식을 확인하고,
+ * 요청 전 검증 실패는 네트워크 호출 없이 VALIDATION으로 끝냅니다.
+ * 회원 접수는 memberId를 본문에 넣지 않고 privacyAgreed도 보내지 않습니다.
+ */
+function toQuoteSubmitRequest(input: QuoteSubmitInput): JsonRecord {
+  const companyName = input.companyName.trim();
+  const managerName = input.managerName.trim();
+  const phone = input.phone.trim();
+  const content = input.content.trim();
+  const email = (input.email ?? '').trim();
+  if (!companyName || companyName.length > 100)
+    throw new ApiError('VALIDATION', '회사명은 1~100자로 입력해 주세요.');
+  if (!managerName || managerName.length > 50)
+    throw new ApiError('VALIDATION', '담당자 이름은 1~50자로 입력해 주세요.');
+  if (!QUOTE_PHONE_PATTERN.test(phone))
+    throw new ApiError('VALIDATION', '연락처 형식을 확인해 주세요.');
+  if (!content || content.length > 5000)
+    throw new ApiError('VALIDATION', '문의 내용은 1~5,000자로 입력해 주세요.');
+  if (email.length > 255 || (email !== '' && !INQUIRY_EMAIL_PATTERN.test(email)))
+    throw new ApiError('VALIDATION', '이메일 형식을 확인해 주세요.');
+  const body: JsonRecord = { companyName, managerName, phone, content };
+  if (input.productId !== undefined) {
+    if (!/^(0|[1-9]\d*)$/.test(input.productId) || !Number.isSafeInteger(Number(input.productId)))
+      throw new ApiError('VALIDATION', '상품 정보를 확인해 주세요.');
+    body.productId = Number(input.productId);
+  }
+  if (email !== '') body.email = email;
+  if (input.memberId === undefined) {
+    if (input.privacyAgreed !== true)
+      throw new ApiError('VALIDATION', '개인정보 수집·이용에 동의해 주세요.');
+    body.privacyAgreed = true;
+  }
+  return body;
+}
+
 function mapAdminInquirySummary(input: unknown): AdminInquirySummary {
   const inquiry = asRecord(input, '관리자 1:1 문의 요약');
   const inquiryType = asString(inquiry.inquiryType, '문의 유형');
@@ -3355,7 +3445,11 @@ function buildProductLimit(params?: ProductLimitParams): number {
 /** 고정 콘텐츠 응답(ContentResponse)을 공개 모델로 바꿉니다. 수정 시각은 선택 항목입니다. */
 function mapFixedContent(input: unknown): FixedContent {
   const row = asRecord(input, '고정 콘텐츠');
-  const updatedAt = row.updatedAt === undefined ? undefined : asString(row.updatedAt, '수정 시각');
+  // 서버는 수정 이력이 없는 콘텐츠에 updatedAt: null을 보내므로 undefined와 같이 선택 항목으로 취급합니다.
+  const updatedAt =
+    row.updatedAt === undefined || row.updatedAt === null
+      ? undefined
+      : asString(row.updatedAt, '수정 시각');
   if (updatedAt !== undefined && Number.isNaN(Date.parse(updatedAt)))
     throw new ApiError('INVALID_RESPONSE', '콘텐츠 수정 시각 형식이 올바르지 않습니다.');
   return {
@@ -6003,6 +6097,58 @@ export function createRealApi(
           },
         );
         return mapAdminInquiry(response, inquiryId);
+      },
+    },
+    quotes: {
+      create: async (input, options): Promise<Quote> => {
+        const requestBody = toQuoteSubmitRequest(input);
+        const path = '/api/v1/quotes';
+        const response =
+          input.memberId === undefined
+            ? await client.request(path, {
+                method: 'POST',
+                json: requestBody,
+                signal: options?.signal,
+                credentials: 'omit',
+                requireEnvelope: true,
+              })
+            : await requestAuthenticated(path, {
+                method: 'POST',
+                json: requestBody,
+                signal: options?.signal,
+                requireEnvelope: true,
+              });
+        return mapQuote(response);
+      },
+      listMine: async (params, options): Promise<PagedResult<Quote>> => {
+        // 로그인 회원 본인 내역만 서버가 돌려줍니다. 페이지 번호는 화면과 같이 1부터 시작합니다.
+        const query = buildAdminPageQuery(params);
+        return mapAdminPage(
+          await getAuthenticated(`/api/v1/quotes?${query}`, options?.signal, true),
+          '견적 문의 페이지',
+          mapQuote,
+        );
+      },
+      adminListPage: async (params, options): Promise<PagedResult<AdminQuote>> => {
+        const query = buildAdminPageQuery(params);
+        if (params?.status) query.set('status', QUOTE_STATUS_TO_SERVER[params.status]);
+        return mapAdminPage(
+          await get(`/api/v1/admin/quotes?${query}`, options?.signal, true),
+          '관리자 견적 문의 페이지',
+          mapAdminQuote,
+        );
+      },
+      updateAdminStatus: async (quoteId, status, options): Promise<AdminQuote> => {
+        const response = await client.request(
+          `/api/v1/admin/quotes/${encodeAdminId(quoteId, '견적 문의')}`,
+          {
+            method: 'PATCH',
+            json: { status: QUOTE_STATUS_TO_SERVER[status] },
+            signal: options?.signal,
+            requireEnvelope: true,
+          },
+        );
+        return mapAdminQuote(response);
       },
     },
     adminMembers: {

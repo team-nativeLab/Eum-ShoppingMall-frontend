@@ -14,6 +14,7 @@ import {
   AdminSelect,
   formatAdminDateTime,
 } from '@/components/AdminUI';
+import { ApiError } from '@eum/api/errors';
 import { getShopApi } from '@/lib/shop-api';
 
 const PAGE_SIZE = 20;
@@ -71,12 +72,45 @@ function toListParams(filter: AuditLogFilterDraft, page: number): AdminAuditLogL
   };
 }
 
-/** 날짜 필터 검사. 시작일이 종료일보다 늦으면 조회하지 않습니다. */
+/**
+ * 필터 검사. 서버는 관리자 회원 ID를 숫자 int64로 받으므로 숫자가 아니면 보내지 않고 먼저 알립니다.
+ * 시작일이 종료일보다 늦으면 조회하지 않습니다.
+ */
 function getFilterError(filter: AuditLogFilterDraft): string {
+  const actorMemberId = filter.actorMemberId.trim();
+  if (actorMemberId !== '' && !/^[1-9]\d*$/.test(actorMemberId)) {
+    return '관리자 회원 ID는 숫자로만 입력해 주세요.';
+  }
   if (filter.fromDate && filter.toDate && filter.fromDate > filter.toDate) {
     return '시작일이 종료일보다 늦습니다. 날짜를 다시 선택해 주세요.';
   }
   return '';
+}
+
+/**
+ * 감사 로그 조회 실패 원인별 안내 문구. 서버 응답 본문은 노출하지 않습니다.
+ * 401은 관리자 세션 만료, 403은 권한 부족, 400은 조회 조건 형식 오류로 구분합니다.
+ */
+function getAuditLogErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.code === 'NETWORK') return '네트워크 연결을 확인한 뒤 다시 시도해 주세요.';
+    if (error.code === 'INVALID_CREDENTIALS' || error.status === 401) {
+      return '관리자 로그인이 만료되었습니다. 다시 로그인한 뒤 조회해 주세요.';
+    }
+    if (error.status === 403) {
+      return '이 계정에는 감사 로그를 볼 권한이 없습니다. 권한이 필요하면 최고 관리자에게 문의해 주세요.';
+    }
+    if (error.status === 400 || error.code === 'VALIDATION') {
+      return '조회 조건(관리자 회원 ID, 날짜 형식)을 확인한 뒤 다시 시도해 주세요.';
+    }
+    if (error.code === 'INVALID_RESPONSE') {
+      return '서버 응답 형식이 예상과 달라 감사 로그를 표시하지 못했습니다.';
+    }
+    if (error.status !== undefined && error.status >= 500) {
+      return '서버에서 감사 로그를 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+    }
+  }
+  return '잠시 후 다시 시도해 주세요.';
 }
 
 function AuditLogRow({ log }: { log: AdminAuditLog }) {
@@ -250,7 +284,7 @@ export function AdminAuditLogsPage() {
       {auditLogsQuery.isError ? (
         <AdminError
           title="감사 로그를 불러오지 못했습니다"
-          description="조회 조건과 관리자 권한을 확인한 뒤 다시 시도해 주세요."
+          description={getAuditLogErrorMessage(auditLogsQuery.error)}
           onRetry={() => void auditLogsQuery.refetch()}
         />
       ) : null}

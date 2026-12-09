@@ -3005,3 +3005,63 @@ describe('Swagger 신규 어댑터 목 구현', () => {
     });
   });
 });
+
+describe('견적 문의 mock(quotes)', () => {
+  const guestQuote = {
+    companyName: '이음건설',
+    managerName: '김담당',
+    phone: '010-1234-5678',
+    content: '현장 자재 견적 요청',
+  };
+
+  it('accepts guest quotes only with consent and keeps member quotes out of the guest path', async () => {
+    const api = createMockApi(testConfig);
+
+    await expect(api.quotes.create(guestQuote)).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.quotes.create({ ...guestQuote, phone: '12-34', privacyAgreed: true }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+
+    const created = await api.quotes.create({ ...guestQuote, privacyAgreed: true });
+    expect(created).toMatchObject({ companyName: '이음건설', status: 'received', email: null });
+    expect('memberId' in created).toBe(false);
+
+    const memberCreated = await api.quotes.create({
+      ...guestQuote,
+      memberId: 'mem-001',
+      email: 'buyer@example.test',
+    });
+    expect(memberCreated).toMatchObject({ email: 'buyer@example.test' });
+  });
+
+  it('lists only the current member quotes and lets Admin filter and move the status', async () => {
+    const api = createMockApi(testConfig);
+    await api.quotes.create({ ...guestQuote, privacyAgreed: true });
+    const memberQuote = await api.quotes.create({ ...guestQuote, memberId: 'mem-001' });
+
+    const mine = await api.quotes.listMine({ page: 1, pageSize: 20 });
+    expect(mine.items).toEqual([expect.objectContaining({ id: memberQuote.id })]);
+    expect(mine.totalCount).toBe(1);
+
+    await api.quotes.updateAdminStatus(memberQuote.id, 'completed');
+    const adminPage = await api.quotes.adminListPage({ status: 'completed' });
+    expect(adminPage.items).toEqual([
+      expect.objectContaining({ id: memberQuote.id, memberId: 'mem-001', status: 'completed' }),
+    ]);
+    const receivedPage = await api.quotes.adminListPage({ status: 'received' });
+    expect(receivedPage.items.every((quote) => quote.status === 'received')).toBe(true);
+    await expect(api.quotes.updateAdminStatus('missing', 'completed')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+  });
+
+  it('shows the error scenario on quote reads and keeps the empty scenario empty', async () => {
+    await expect(
+      createMockApi(buildMockConfig({ mockScenario: 'error' })).quotes.adminListPage(),
+    ).rejects.toMatchObject({ code: 'NETWORK' });
+    const emptyPage = await createMockApi(
+      buildMockConfig({ mockScenario: 'empty' }),
+    ).quotes.listMine();
+    expect(emptyPage.items).toEqual([]);
+  });
+});

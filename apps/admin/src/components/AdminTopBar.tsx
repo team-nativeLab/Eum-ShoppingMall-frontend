@@ -3,7 +3,7 @@ import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useMatches, useNavigate } from 'react-router';
 import { endAdminSession } from '@/lib/admin-request-lifecycle';
-import { currentAdminQueryKey, getAdminAuth } from '@/lib/admin-auth';
+import { currentAdminQueryKey, getAdminAuth, getUnifiedAuth } from '@/lib/admin-auth';
 import type { AdminRouteHandle } from '@/routes';
 
 // route handle에 제목이 있는지 확인하는 타입 가드
@@ -39,7 +39,8 @@ export function AdminTopBar() {
     endAdminSession();
     try {
       await queryClient.cancelQueries({ queryKey: ['admin'] });
-      await (await getAdminAuth()).logout();
+      // 관리자 세션과 회원 세션을 함께 지웁니다(통합 로그아웃).
+      await (await getUnifiedAuth()).logout();
     } catch {
       // 로컬 관리자 상태는 로그아웃 응답과 무관하게 정리합니다.
     } finally {

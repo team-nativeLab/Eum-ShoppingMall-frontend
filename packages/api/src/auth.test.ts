@@ -270,6 +270,179 @@ describe('createRealAdminAuth 관리자 세션', () => {
       fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/me')),
     ).toHaveLength(2);
   });
+
+  it('유효한 access token이 있으면 조회·헤더·요청 모두 refresh 없이 같은 토큰을 재사용한다', async () => {
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/admin/auth/refresh'))
+        return envelope({ accessToken: 'reuse-token', expiresIn: 600 });
+      if (url.endsWith('/api/v1/admin/me'))
+        return envelope({
+          id: 30,
+          email: 'a@example.test',
+          name: 'A',
+          role: 'ADMIN',
+          status: 'ACTIVE',
+        });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealAdminAuth(config);
+
+    await expect(auth.getCurrentUser()).resolves.toMatchObject({ id: '30' });
+    await expect(auth.getAuthorizationHeader?.()).resolves.toBe('Bearer reuse-token');
+    await expect(auth.withAuthorization?.(async (authorization) => authorization)).resolves.toBe(
+      'Bearer reuse-token',
+    );
+    await expect(auth.getCurrentUser()).resolves.toMatchObject({ id: '30' });
+    expect(
+      fetcher.mock.calls.filter(([input]) => String(input).endsWith('/admin/auth/refresh')),
+    ).toHaveLength(1);
+  });
+
+  it('access token 만료 시각 이후에만 refresh를 다시 요청한다', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-10T00:00:00Z'));
+    try {
+      let refreshCount = 0;
+      const fetcher = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/admin/auth/refresh')) {
+          refreshCount += 1;
+          return envelope({ accessToken: `token-${refreshCount}`, expiresIn: 600 });
+        }
+        if (url.endsWith('/api/v1/admin/me'))
+          return envelope({
+            id: 31,
+            email: 'a@example.test',
+            name: 'A',
+            role: 'ADMIN',
+            status: 'ACTIVE',
+          });
+        throw new Error(`Unexpected request: ${url}`);
+      });
+      vi.stubGlobal('fetch', fetcher);
+      const auth = createRealAdminAuth(config);
+
+      await auth.getCurrentUser();
+      // 600초 토큰은 여유 30초를 뺀 570초 뒤부터 만료로 봅니다.
+      vi.setSystemTime(new Date('2026-12-10T00:09:29Z'));
+      await expect(auth.getAuthorizationHeader?.()).resolves.toBe('Bearer token-1');
+      expect(refreshCount).toBe(1);
+
+      vi.setSystemTime(new Date('2026-12-10T00:09:31Z'));
+      await expect(auth.getAuthorizationHeader?.()).resolves.toBe('Bearer token-2');
+      expect(refreshCount).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('동시에 도착한 오래된 401이 새로 받은 토큰을 지우지 않아 refresh가 반복되지 않는다', async () => {
+    let refreshCount = 0;
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/admin/auth/refresh')) {
+        refreshCount += 1;
+        return envelope({ accessToken: refreshCount === 1 ? 'T1' : 'T2', expiresIn: 600 });
+      }
+      if (url.endsWith('/api/v1/admin/me'))
+        return envelope({
+          id: 32,
+          email: 'a@example.test',
+          name: 'A',
+          role: 'ADMIN',
+          status: 'ACTIVE',
+        });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealAdminAuth(config);
+    await expect(auth.getCurrentUser()).resolves.toMatchObject({ id: '32' });
+    // 처음 받은 토큰 T1이 캐시되어 있고, 이 토큰으로 보낸 요청 두 개가 동시에 나갑니다.
+    expect(refreshCount).toBe(1);
+
+    const gateFirst = deferred<void>();
+    const gateSecond = deferred<void>();
+    const gates = [gateFirst, gateSecond];
+    const seenAuthorizations: string[] = [];
+    const request = async (authorization: string) => {
+      seenAuthorizations.push(authorization);
+      if (authorization === 'Bearer T1') {
+        // T1 요청은 서버에서 만료(401)된 것으로 응답합니다. 응답 순서를 테스트가 정합니다.
+        await gates.shift()?.promise;
+        throw new ApiError('HTTP', 'expired', { status: 401, serverCode: 'TOKEN_EXPIRED' });
+      }
+      return authorization;
+    };
+    const firstCall = auth.withAuthorization?.(request);
+    const secondCall = auth.withAuthorization?.(request);
+    gateFirst.resolve();
+    await expect(firstCall).resolves.toBe('Bearer T2');
+    gateSecond.resolve();
+    await expect(secondCall).resolves.toBe('Bearer T2');
+    await expect(auth.withAuthorization?.(async (authorization) => authorization)).resolves.toBe(
+      'Bearer T2',
+    );
+    expect(refreshCount).toBe(2);
+    // 마지막 확인 호출은 별도 콜백을 써서 이 목록에 들어가지 않습니다.
+    expect(seenAuthorizations).toEqual(['Bearer T1', 'Bearer T1', 'Bearer T2', 'Bearer T2']);
+  });
+
+  it('refresh가 429로 거절되면 한 번 기다린 뒤 다시 보내고, 동시 호출은 재시도 결과를 공유한다', async () => {
+    let refreshCalls = 0;
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/admin/auth/refresh')) {
+        refreshCalls += 1;
+        if (refreshCalls === 1) return serverError(429, 'TOO_MANY_REQUESTS');
+        return envelope({ accessToken: 'after-429', expiresIn: 600 });
+      }
+      if (url.endsWith('/api/v1/admin/me'))
+        return envelope({
+          id: 33,
+          email: 'a@example.test',
+          name: 'A',
+          role: 'ADMIN',
+          status: 'ACTIVE',
+        });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealAdminAuth(config, { refreshRetryDelayMs: 0 });
+
+    const [first, second] = await Promise.all([auth.getCurrentUser(), auth.getCurrentUser()]);
+    expect(first).toMatchObject({ id: '33' });
+    expect(second).toMatchObject({ id: '33' });
+    expect(refreshCalls).toBe(2);
+  });
+
+  it('refresh가 429로 두 번 거절돼도 세션을 차단하지 않아 다음 조회에서 다시 시도할 수 있다', async () => {
+    let refreshCalls = 0;
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/admin/auth/refresh')) {
+        refreshCalls += 1;
+        if (refreshCalls <= 2) return serverError(429, 'TOO_MANY_REQUESTS');
+        return envelope({ accessToken: 'recovered', expiresIn: 600 });
+      }
+      if (url.endsWith('/api/v1/admin/me'))
+        return envelope({
+          id: 34,
+          email: 'a@example.test',
+          name: 'A',
+          role: 'ADMIN',
+          status: 'ACTIVE',
+        });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const auth = createRealAdminAuth(config, { refreshRetryDelayMs: 0 });
+
+    await expect(auth.getCurrentUser()).rejects.toMatchObject({ status: 429 });
+    await expect(auth.getCurrentUser()).resolves.toMatchObject({ id: '34' });
+    expect(refreshCalls).toBe(3);
+  });
 });
 
 const signupInput: MemberSignupInput = {

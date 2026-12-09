@@ -1218,18 +1218,48 @@ export function createRealMemberAuth(config: ApiConfig): MemberAuthClientWithSig
   return realMemberAuth;
 }
 
+/** access token 만료 전 여유(ms). 이 안에 만료되는 토큰은 새로 받아 401 왕복을 줄입니다. */
+const ADMIN_ACCESS_TOKEN_SKEW_MS = 30_000;
+/** refresh가 429로 거절됐을 때 한 번만 다시 보내기 전 기다리는 시간(ms) */
+const ADMIN_REFRESH_RETRY_DELAY_MS = 1_000;
+
+export interface RealAdminAuthOptions {
+  /** 429 재시도 전 대기 시간. 테스트에서 줄이려고 연다. 기본값은 ADMIN_REFRESH_RETRY_DELAY_MS. */
+  refreshRetryDelayMs?: number;
+}
+
+function isRateLimited(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 429;
+}
+
 /** Admin access token은 메모리에만 두며 refresh token은 서버 HttpOnly 쿠키로 관리합니다. */
-export function createRealAdminAuth(config: ApiConfig): AdminAuthClient {
+export function createRealAdminAuth(
+  config: ApiConfig,
+  options: RealAdminAuthOptions = {},
+): AdminAuthClient {
   const client = createApiClient(config.baseUrl);
+  const refreshRetryDelayMs = options.refreshRetryDelayMs ?? ADMIN_REFRESH_RETRY_DELAY_MS;
   let accessToken: string | null = null;
+  let accessTokenExpiresAt = 0;
   let sessionRevision = 0;
   let isSessionBlocked = false;
   let refreshRequest: { revision: number; promise: Promise<string | null> } | null = null;
   let cookieMutationQueue: Promise<void> = Promise.resolve();
 
+  const clearAccessToken = (): void => {
+    accessToken = null;
+    accessTokenExpiresAt = 0;
+  };
+
+  /** 만료 전이면 메모리 토큰을, 아니면 null을 돌려줍니다. 만료 판단은 이 함수에서만 합니다. */
+  const getFreshAccessToken = (): string | null => {
+    if (accessToken === null || Date.now() >= accessTokenExpiresAt) return null;
+    return accessToken;
+  };
+
   const invalidateSession = (expectedRevision: number): void => {
     if (sessionRevision !== expectedRevision) return;
-    accessToken = null;
+    clearAccessToken();
     isSessionBlocked = true;
     sessionRevision += 1;
   };
@@ -1251,33 +1281,62 @@ export function createRealAdminAuth(config: ApiConfig): AdminAuthClient {
     return pendingMutation;
   };
 
+  const requestRefreshToken = async (): Promise<{ accessToken: string; expiresIn: number }> => {
+    const response = await serializeCookieMutation(() =>
+      client.request('/api/v1/admin/auth/refresh', {
+        method: 'POST',
+        credentials: 'include',
+        requireEnvelope: true,
+      }),
+    );
+    if (
+      !isRecord(response) ||
+      typeof response.accessToken !== 'string' ||
+      response.accessToken.trim() === '' ||
+      typeof response.expiresIn !== 'number' ||
+      !Number.isFinite(response.expiresIn) ||
+      response.expiresIn <= 0
+    ) {
+      throw new ApiError('INVALID_RESPONSE', '관리자 인증 응답 형식이 올바르지 않습니다.');
+    }
+    return { accessToken: response.accessToken, expiresIn: response.expiresIn };
+  };
+
+  /**
+   * 429만 한 번 기다렸다가 다시 보냅니다. 429는 서버가 쿠키를 회전하기 전에 거절했다고 보고 재시도합니다
+   * (이 가정은 서버 확인이 필요합니다). 그 밖의 실패는 그대로 던지며, 세션을 지우지 않습니다.
+   */
+  const requestRefreshTokenWithRetry = async (): Promise<{
+    accessToken: string;
+    expiresIn: number;
+  }> => {
+    try {
+      return await requestRefreshToken();
+    } catch (refreshFailure: unknown) {
+      if (!isRateLimited(refreshFailure)) throw refreshFailure;
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, refreshRetryDelayMs);
+      });
+      return requestRefreshToken();
+    }
+  };
+
   const refresh = async (): Promise<string | null> => {
     if (isSessionBlocked) return null;
+    // 이미 유효한 토큰이 있으면(방금 다른 요청이 받아 둔 토큰 포함) refresh 호출 없이 재사용합니다.
+    const freshToken = getFreshAccessToken();
+    if (freshToken !== null) return freshToken;
     const requestRevision = sessionRevision;
     let currentRefresh = refreshRequest?.revision === requestRevision ? refreshRequest : null;
     if (currentRefresh === null) {
       const refreshPromise = (async () => {
         try {
-          const response = await serializeCookieMutation(() =>
-            client.request('/api/v1/admin/auth/refresh', {
-              method: 'POST',
-              credentials: 'include',
-              requireEnvelope: true,
-            }),
-          );
-          if (
-            !isRecord(response) ||
-            typeof response.accessToken !== 'string' ||
-            response.accessToken.trim() === '' ||
-            typeof response.expiresIn !== 'number' ||
-            !Number.isFinite(response.expiresIn) ||
-            response.expiresIn <= 0
-          ) {
-            throw new ApiError('INVALID_RESPONSE', '관리자 인증 응답 형식이 올바르지 않습니다.');
-          }
+          const issuedToken = await requestRefreshTokenWithRetry();
           if (requestRevision !== sessionRevision) return null;
-          accessToken = response.accessToken;
-          return response.accessToken;
+          accessToken = issuedToken.accessToken;
+          accessTokenExpiresAt =
+            Date.now() + issuedToken.expiresIn * 1000 - ADMIN_ACCESS_TOKEN_SKEW_MS;
+          return issuedToken.accessToken;
         } catch (refreshFailure: unknown) {
           if (isUnauthorized(refreshFailure)) {
             invalidateSession(requestRevision);
@@ -1343,7 +1402,7 @@ export function createRealAdminAuth(config: ApiConfig): AdminAuthClient {
   ): Promise<AdminUser | null> => {
     if (isSessionBlocked) return null;
     const requestRevision = sessionRevision;
-    let token = accessToken ?? (await waitForPromiseOrAbort(refresh(), options.signal));
+    let token = getFreshAccessToken() ?? (await waitForPromiseOrAbort(refresh(), options.signal));
     if (requestRevision !== sessionRevision || !token || options.signal?.aborted) return null;
     try {
       const currentUser = await fetchCurrentAdmin(token, requestRevision, options.signal);
@@ -1351,7 +1410,7 @@ export function createRealAdminAuth(config: ApiConfig): AdminAuthClient {
     } catch (currentUserFailure: unknown) {
       if (!isUnauthorized(currentUserFailure)) throw currentUserFailure;
       if (requestRevision !== sessionRevision) return null;
-      if (accessToken === token) accessToken = null;
+      if (accessToken === token) clearAccessToken();
       token = await waitForPromiseOrAbort(refresh(), options.signal);
       if (!token || requestRevision !== sessionRevision || options.signal?.aborted) return null;
       try {
@@ -1389,16 +1448,17 @@ export function createRealAdminAuth(config: ApiConfig): AdminAuthClient {
           throw new ApiError('INVALID_RESPONSE', '관리자 로그아웃 응답 형식이 올바르지 않습니다.');
         }
       } finally {
-        accessToken = null;
+        clearAccessToken();
       }
     },
     getCurrentUser,
     getAuthorizationHeader: async (options: AdminAuthRequestOptions = {}) => {
       if (isSessionBlocked) return null;
       const requestRevision = sessionRevision;
-      if (!accessToken) await waitForPromiseOrAbort(refresh(), options.signal);
+      const token =
+        getFreshAccessToken() ?? (await waitForPromiseOrAbort(refresh(), options.signal));
       if (requestRevision !== sessionRevision || options.signal?.aborted) return null;
-      return accessToken ? `Bearer ${accessToken}` : null;
+      return token ? `Bearer ${token}` : null;
     },
     withAuthorization: async <T>(
       request: (authorization: string) => Promise<T>,
@@ -1408,7 +1468,8 @@ export function createRealAdminAuth(config: ApiConfig): AdminAuthClient {
         throw new ApiError('INVALID_CREDENTIALS', '관리자 로그인이 필요합니다.');
       }
       const requestRevision = sessionRevision;
-      const token = accessToken ?? (await waitForPromiseOrAbort(refresh(), options.signal));
+      const token =
+        getFreshAccessToken() ?? (await waitForPromiseOrAbort(refresh(), options.signal));
       const authorization = token ? `Bearer ${token}` : null;
       if (!authorization) throw new ApiError('INVALID_CREDENTIALS', '관리자 로그인이 필요합니다.');
       try {
@@ -1419,7 +1480,9 @@ export function createRealAdminAuth(config: ApiConfig): AdminAuthClient {
         return response;
       } catch (failure: unknown) {
         if (!isUnauthorized(failure) || requestRevision !== sessionRevision) throw failure;
-        accessToken = null;
+        // 실패한 요청의 토큰이 아직 현재 토큰일 때만 지웁니다. 늦게 도착한 401이 방금 새로 받은 토큰을
+        // 지우면 refresh가 요청마다 반복됩니다(429 원인).
+        if (accessToken === token) clearAccessToken();
         const refreshedToken = await waitForPromiseOrAbort(refresh(), options.signal);
         if (!refreshedToken || requestRevision !== sessionRevision) throw failure;
         try {

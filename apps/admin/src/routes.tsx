@@ -89,6 +89,9 @@ const AdminRecommendedKeywordsPage = lazy(() =>
 const AdminInquiriesPage = lazy(() =>
   import('./pages/AdminInquiriesPage').then((module) => ({ default: module.AdminInquiriesPage })),
 );
+const AdminQuotesPage = lazy(() =>
+  import('./pages/AdminQuotesPage').then((module) => ({ default: module.AdminQuotesPage })),
+);
 const AdminReviewsPage = lazy(() =>
   import('./pages/AdminReviewsPage').then((module) => ({ default: module.AdminReviewsPage })),
 );
@@ -317,6 +320,15 @@ export const adminRoutes: RouteObject[] = [
           element: (
             <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
               <AdminInquiriesPage />
+            </Suspense>
+          ),
+        },
+        {
+          path: 'content/quotes',
+          handle: { title: '견적 문의', section: '고객 응대' },
+          element: (
+            <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
+              <AdminQuotesPage />
             </Suspense>
           ),
         },

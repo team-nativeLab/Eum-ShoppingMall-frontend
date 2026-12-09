@@ -25,6 +25,7 @@ import {
   Tags,
   TicketPercent,
   Truck,
+  FileText,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -83,6 +84,7 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
       { label: 'FAQ 관리', to: '/content/faqs', icon: CircleHelp },
       { label: '회사·정책 정보', to: '/settings/company-policies', icon: Building2 },
       { label: '1:1 문의', to: '/content/inquiries', icon: MessagesSquare },
+      { label: '견적 문의', to: '/content/quotes', icon: FileText },
       { label: '상품 문의', to: '/content/product-questions', icon: MessageCircleQuestion },
       { label: '상품 리뷰', to: '/content/reviews', icon: Star },
       { label: '홈 편성', to: '/home-content', icon: PanelsTopLeft },

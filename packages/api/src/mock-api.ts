@@ -40,9 +40,13 @@ import type {
   AdminFaqInput,
   AdminInquiryUpdate,
   AdminInquiryListParams,
+  AdminQuoteListParams,
+  QuoteSubmitInput,
   AdminProductQuestionListParams,
   AdminProductReviewListParams,
   AdminProductReviewUpdate,
+  AdminReviewReportListParams,
+  AdminReviewReportUpdate,
   AdminProductQuestionUpdate,
   AdminProductCreateInput,
   AdminProductUpdateInput,
@@ -81,8 +85,12 @@ import type {
   AdminNotice,
   AdminPopup,
   AdminInquiry,
+  AdminQuote,
+  Quote,
+  QuoteStatus,
   AdminInquirySummary,
   AdminProductReview,
+  AdminReviewReportResponse,
   AdminProductQuestion,
   AdminLegalDocument,
   LegalDocumentId,
@@ -760,6 +768,8 @@ export function createMockApi(
     adminReply: '',
     adminMemo: '',
   }));
+  // 리뷰 신고는 목 메모리에만 둡니다. 샘플 데이터는 두지 않아 기본 목록은 비어 있습니다.
+  const reviewReportRecords: AdminReviewReportResponse[] = [];
   const productQuestions: AdminProductQuestion[] = structuredClone(mockProductQuestions);
   let companyInfo: CompanyInfo = structuredClone(mockCompanyInfo);
   // 관리자 고정 콘텐츠(company) 저장 결과. 없으면 companyInfo에서 만든 기본값을 씁니다.
@@ -1073,6 +1083,12 @@ export function createMockApi(
       totalCount: items.length,
     };
   }
+
+  // 견적 문의는 목 메모리에만 둡니다. Admin과 Web은 별도 프로세스라 서로 공유되지 않으며 샘플 데이터는 두지 않습니다.
+  const quoteRecords: AdminQuote[] = [];
+  const toBuyerQuote = ({ memberId: _memberId, ...quote }: AdminQuote): Quote => quote;
+  const sortQuotesNewestFirst = (first: AdminQuote, second: AdminQuote) =>
+    second.createdAt.localeCompare(first.createdAt);
 
   const api: ShopApi = {
     dashboard: {
@@ -2055,6 +2071,39 @@ export function createMockApi(
         const index = adminBanners.findIndex((item) => item.id === bannerId);
         if (index < 0) throw new ApiError('NOT_FOUND', '배너를 찾을 수 없습니다.');
         adminBanners.splice(index, 1);
+      },
+    },
+    reviewReports: {
+      async adminListPage(params: AdminReviewReportListParams = {}, options) {
+        const reports = await respondList(
+          [...reviewReportRecords].sort((left, right) =>
+            right.createdAt.localeCompare(left.createdAt),
+          ),
+          options,
+        );
+        return pageItems(
+          reports.filter(
+            (report) => params.status === undefined || report.status === params.status,
+          ),
+          params,
+        );
+      },
+      async adminUpdate(reportId, update: AdminReviewReportUpdate, options) {
+        await prepareMutation(options, '리뷰 신고');
+        const report = reviewReportRecords.find((item) => item.id === reportId);
+        if (!report) throw new ApiError('NOT_FOUND', '리뷰 신고를 찾을 수 없습니다.');
+        if (update.status === undefined && update.adminMemo === undefined)
+          throw new ApiError('VALIDATION', '변경할 처리 상태 또는 관리자 메모를 입력해 주세요.');
+        if (update.adminMemo !== undefined && update.adminMemo.length > 2000)
+          throw new ApiError('VALIDATION', '관리자 메모는 2,000자 이내로 입력해 주세요.');
+        if (update.status !== undefined) {
+          report.status = update.status;
+          // 처리 완료·반려는 처리 시각을 남기고, 접수로 되돌리면 지웁니다(서버 규칙과 같음).
+          report.handledAt = update.status === 'RECEIVED' ? null : new Date().toISOString();
+        }
+        if (update.adminMemo !== undefined)
+          report.adminMemo = update.adminMemo === '' ? null : update.adminMemo;
+        return structuredClone(report);
       },
     },
     adminUploads: {
@@ -3625,6 +3674,72 @@ export function createMockApi(
           });
         persistInquiryChange(updatedInquiry);
         return structuredClone(updatedInquiry);
+      },
+    },
+    quotes: {
+      async create(input: QuoteSubmitInput, options) {
+        await prepareMutation(options, '견적 문의');
+        if (input.memberId !== undefined) await assertCurrentMember(input.memberId);
+        const companyName = input.companyName.trim();
+        const managerName = input.managerName.trim();
+        const phone = input.phone.trim();
+        const content = input.content.trim();
+        const email = (input.email ?? '').trim();
+        if (
+          !companyName ||
+          companyName.length > 100 ||
+          !managerName ||
+          managerName.length > 50 ||
+          !/^\d{2,3}-?\d{3,4}-?\d{4}$/.test(phone) ||
+          !content ||
+          content.length > 5000
+        )
+          throw new ApiError('VALIDATION', '견적 문의 내용을 확인해 주세요.');
+        if (input.memberId === undefined && input.privacyAgreed !== true)
+          throw new ApiError('VALIDATION', '개인정보 수집·이용에 동의해 주세요.');
+        const quote: AdminQuote = {
+          id: `quote-mock-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          memberId: input.memberId ?? null,
+          productId: input.productId ?? null,
+          companyName,
+          managerName,
+          phone,
+          email: email === '' ? null : email,
+          content,
+          status: 'received',
+          createdAt: new Date().toISOString(),
+        };
+        quoteRecords.unshift(quote);
+        return structuredClone(toBuyerQuote(quote));
+      },
+      async listMine(params = {}, options) {
+        const member = await getCurrentMember();
+        await wait(config.mockLatencyMs, options?.signal);
+        if (config.mockScenario === 'error')
+          throw new ApiError('NETWORK', '목 API 오류 시나리오입니다.');
+        if (config.mockScenario === 'empty') return pageItems([], params);
+        const mine = quoteRecords
+          .filter((quote) => quote.memberId === member.id)
+          .sort(sortQuotesNewestFirst)
+          .map(toBuyerQuote);
+        return pageItems(mine, params);
+      },
+      async adminListPage(params: AdminQuoteListParams = {}, options) {
+        await wait(config.mockLatencyMs, options?.signal);
+        if (config.mockScenario === 'error')
+          throw new ApiError('NETWORK', '목 API 오류 시나리오입니다.');
+        if (config.mockScenario === 'empty') return pageItems([], params);
+        const filtered = quoteRecords
+          .filter((quote) => params.status === undefined || quote.status === params.status)
+          .sort(sortQuotesNewestFirst);
+        return pageItems(filtered, params);
+      },
+      async updateAdminStatus(quoteId, status: QuoteStatus, options) {
+        await prepareMutation(options, '견적 문의');
+        const quote = quoteRecords.find((item) => item.id === quoteId);
+        if (!quote) throw new ApiError('NOT_FOUND', '견적 문의를 찾을 수 없습니다.');
+        quote.status = status;
+        return structuredClone(quote);
       },
     },
     adminMembers: {
