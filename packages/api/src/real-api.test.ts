@@ -3338,6 +3338,17 @@ describe('real ShopApi stubs', () => {
     expect(suppliers[0]?.autoOrderEnabled).toBeUndefined();
   });
 
+  it('rejects an admin supplier whose orderDeadlineDays is null as an invalid response', async () => {
+    stubApiResponse([adminSupplierResponse({ id: 39, orderDeadlineDays: null })]);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.suppliers.adminList()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+
   it('maps the order deadline and auto-order settings and sends them only when set', async () => {
     const fetchMock = vi.fn<typeof fetch>(
       async () =>
@@ -5923,6 +5934,24 @@ describe('real ShopApi stubs', () => {
     await expect(api.adminOrders.cancel('7', { reason: '' })).rejects.toMatchObject({
       code: 'VALIDATION',
     });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects inherited object keys as order statuses before sending', async () => {
+    const fetchMock = stubApiResponse({});
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const updateWithUntrustedInput = api.adminOrders.update as unknown as (
+      orderId: string,
+      update: Record<string, unknown>,
+    ) => Promise<unknown>;
+
+    for (const inheritedKey of ['constructor', '__proto__', 'toString']) {
+      await expect(updateWithUntrustedInput('7', { status: inheritedKey })).rejects.toMatchObject({
+        code: 'VALIDATION',
+      });
+    }
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

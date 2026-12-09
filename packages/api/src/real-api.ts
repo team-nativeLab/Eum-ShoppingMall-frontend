@@ -71,6 +71,7 @@ import type {
   AdminApiPage,
   AdminOrderApiStatus,
   PurchaseLine,
+  OrderStatus,
   PurchaseLineKey,
   PurchaseOrderStatus,
   PurchaseStage,
@@ -3566,11 +3567,18 @@ function toPurchaseLineKeyRequest(key: PurchaseLineKey) {
 }
 
 /** 주문 상태 화면 값을 서버 enum으로 바꿉니다. 서버가 허용하는 전이 목표(준비중·배송중·배송완료)만 보냅니다. */
-const ADMIN_ORDER_UPDATE_STATUS_REQUEST: Partial<Record<string, string>> = {
+const ADMIN_ORDER_UPDATE_STATUS_REQUEST = {
   preparing: 'PREPARING',
   shipping: 'SHIPPED',
   delivered: 'DELIVERED',
-};
+} as const satisfies Partial<Record<OrderStatus, string>>;
+type AdminOrderUpdateStatus = keyof typeof ADMIN_ORDER_UPDATE_STATUS_REQUEST;
+
+/** 상속된 키(constructor, __proto__, toString 등)가 통과하지 않도록 객체 자기 키만 허용합니다. */
+function isAdminOrderUpdateStatus(value: string): value is AdminOrderUpdateStatus {
+  return Object.hasOwn(ADMIN_ORDER_UPDATE_STATUS_REQUEST, value);
+}
+
 const ADMIN_ORDER_INVOICE_MAX_LENGTH = 50;
 
 /** 주문 수정 요청 본문을 만듭니다. 허용하지 않은 키와 빈 요청은 보내기 전에 거절합니다. */
@@ -3584,14 +3592,14 @@ function toAdminOrderUpdateRequest(update: AdminOrderUpdate): JsonRecord {
   }
   const body: JsonRecord = {};
   if (update.status !== undefined) {
-    const apiStatus = ADMIN_ORDER_UPDATE_STATUS_REQUEST[update.status];
-    if (apiStatus === undefined) {
+    const screenStatus: string = update.status;
+    if (!isAdminOrderUpdateStatus(screenStatus)) {
       throw new ApiError(
         'VALIDATION',
         '이 화면에서는 준비중·배송중·배송완료 변경만 할 수 있습니다.',
       );
     }
-    body.status = apiStatus;
+    body.status = ADMIN_ORDER_UPDATE_STATUS_REQUEST[screenStatus];
   }
   for (const invoiceField of ['courier', 'trackingNumber'] as const) {
     const value = update[invoiceField];
