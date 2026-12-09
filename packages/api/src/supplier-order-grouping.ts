@@ -101,6 +101,7 @@ export function groupPurchaseLinesBySupplier(
         orderNumber: order.orderNumber,
         orderedAt: order.orderedAt,
         productName: line.productName,
+        optionName: line.optionLabel ?? '',
         quantity: line.quantity,
         orderStatus,
         sentAt,

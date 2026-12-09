@@ -51,6 +51,8 @@ import type {
   AdminProductInput,
   AdminSupplierInput,
   PurchaseMarkSentInput,
+  PurchaseMarkSentSkippedLine,
+  PurchaseSkipReason,
   ProductFacetParams,
   PageParams,
   FixedContent,
@@ -113,6 +115,7 @@ import type {
   ProductReviewSummary,
   ShopEvent,
   ServiceBenefit,
+  PurchaseLineKey,
   PurchaseSupplierGroup,
 } from './types';
 
@@ -787,6 +790,30 @@ export function createMockApi(
     }
     return products.find((product) => product.id === productId)?.supplierId ?? null;
   };
+  // 발주 전송 건너뜀 사유를 서버와 같은 순서로 판정합니다(없음 → 이미 전송 → 대기 아님 → 발주처 미지정 → 발주처 다름).
+  const resolveMarkSentSkipReason = ({
+    order,
+    hasLine,
+    lineIndex,
+    productId,
+    storageKey,
+    supplierId,
+  }: {
+    order: (typeof orders)[number] | undefined;
+    hasLine: boolean;
+    lineIndex: number;
+    productId: string | undefined;
+    storageKey: string;
+    supplierId: string;
+  }): PurchaseSkipReason | null => {
+    if (!order || !hasLine || productId === undefined) return 'NOT_FOUND';
+    const stage = getPurchaseStage(order.status, purchaseSentAtByLineKey.get(storageKey));
+    if (stage === 'sent') return 'ALREADY_SENT';
+    if (stage !== 'waiting') return 'NOT_WAITING';
+    const lineSupplierId = resolvePurchaseLineSupplierId(order.id, lineIndex, productId);
+    if (lineSupplierId === null) return 'SUPPLIER_UNASSIGNED';
+    return lineSupplierId === supplierId ? null : 'SUPPLIER_MISMATCH';
+  };
   const buildPurchaseCollection = (): PurchaseSupplierGroup[] => {
     const lineSupplierIds = new Map<string, string | null>();
     for (const order of orders) {
@@ -1171,27 +1198,37 @@ export function createMockApi(
         const supplier = suppliers.find((item) => item.id === input.supplierId);
         if (!supplier) throw new ApiError('NOT_FOUND', '발주처를 찾을 수 없습니다.');
         const sentAt = new Date().toISOString();
-        let updated = 0;
-        let skipped = 0;
+        const updatedLines: PurchaseLineKey[] = [];
+        const skippedLines: PurchaseMarkSentSkippedLine[] = [];
         for (const lineKey of input.lineKeys) {
           const order = orders.find((item) => item.id === lineKey.orderId);
           const line = order?.lines[lineKey.lineIndex];
           const storageKey = buildPurchaseLineKey(lineKey.orderId, lineKey.lineIndex);
-          // 대기(waiting) 상태이고 이 발주처 소속인 라인만 전송 처리합니다. 나머지는 건너뜁니다.
-          if (
-            !order ||
-            !line ||
-            getPurchaseStage(order.status, purchaseSentAtByLineKey.get(storageKey)) !== 'waiting' ||
-            resolvePurchaseLineSupplierId(order.id, lineKey.lineIndex, line.productId) !==
-              supplier.id
-          ) {
-            skipped += 1;
+          const skipReason = resolveMarkSentSkipReason({
+            order,
+            hasLine: line !== undefined,
+            lineIndex: lineKey.lineIndex,
+            productId: line?.productId,
+            storageKey,
+            supplierId: supplier.id,
+          });
+          if (skipReason !== null) {
+            skippedLines.push({
+              key: { orderId: lineKey.orderId, lineIndex: lineKey.lineIndex },
+              reason: skipReason,
+            });
             continue;
           }
           purchaseSentAtByLineKey.set(storageKey, sentAt);
-          updated += 1;
+          updatedLines.push({ orderId: lineKey.orderId, lineIndex: lineKey.lineIndex });
         }
-        return { updated, skipped };
+        return {
+          updated: updatedLines.length,
+          skipped: skippedLines.length,
+          sentAt: updatedLines.length > 0 ? sentAt : null,
+          updatedLines,
+          skippedLines,
+        };
       },
     },
     products: {

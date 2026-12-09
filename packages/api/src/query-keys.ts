@@ -74,7 +74,7 @@ export const queryKeys = {
     /** 관리자 주문 목록(AdminOrdersPage와 발주 관리가 같이 무효화합니다). */
     adminList: ['admin', 'orders', 'list'] as const,
   },
-  /** 관리자 발주 관리(목 전용). 발주 전송 처리 후 all을 무효화합니다. */
+  /** 관리자 발주 관리. 발주 전송 처리와 주문 상태 변경 후 all을 무효화합니다. */
   purchaseOrders: {
     all: ['admin', 'purchase-orders'] as const,
     collection: ['admin', 'purchase-orders', 'collection'] as const,

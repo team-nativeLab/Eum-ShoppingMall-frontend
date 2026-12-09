@@ -290,6 +290,73 @@ function adminBrandResponse(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function purchaseGroupResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    supplierId: 39,
+    supplierName: '한결 자재',
+    orderDeadlineDays: 2,
+    autoOrderEnabled: false,
+    windowStartedAt: '2026-12-07T10:00:00+09:00',
+    windowClosesAt: '2026-12-09T10:00:00+09:00',
+    windowState: 'waiting',
+    lines: [
+      {
+        orderId: 901,
+        lineIndex: 0,
+        orderNumber: 'ORD-901',
+        orderedAt: '2026-12-07T10:00:00+09:00',
+        productName: '안전모',
+        optionName: '흰색',
+        quantity: 2,
+        orderStatus: 'paid',
+        sentAt: null,
+        purchaseStage: 'waiting',
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function unassignedPurchaseGroupResponse() {
+  return {
+    supplierId: null,
+    supplierName: '발주처 미지정',
+    orderDeadlineDays: null,
+    autoOrderEnabled: false,
+    windowStartedAt: null,
+    windowClosesAt: null,
+    windowState: 'empty',
+    lines: [],
+  };
+}
+
+function adminOrderDetailResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 7,
+    orderNo: 'O-7',
+    memberId: 4,
+    status: 'PREPARING',
+    orderName: '안전모',
+    itemAmount: 12000,
+    discountAmount: 0,
+    shippingFee: 0,
+    totalAmount: 12000,
+    createdAt: '2026-01-01T00:00:00Z',
+    paidAt: null,
+    shippingAddress: null,
+    courier: null,
+    trackingNumber: null,
+    items: [],
+    payment: null,
+    cancelReason: null,
+    cancelledByMemberId: null,
+    cancelledAt: null,
+    adminMemo: null,
+    statusHistory: [],
+    ...overrides,
+  };
+}
+
 function adminSupplierResponse(overrides: Record<string, unknown> = {}) {
   return {
     id: 39,
@@ -3091,18 +3158,159 @@ describe('real ShopApi stubs', () => {
     });
   });
 
-  it('reports purchase order endpoints as NOT_IMPLEMENTED until the server contract exists', async () => {
-    const api = createRealApi(buildMockConfig());
+  it('maps the server purchase-order groups as-is without regrouping lines on the client', async () => {
+    const fetchMock = stubApiResponse([purchaseGroupResponse(), unassignedPurchaseGroupResponse()]);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
 
+    const groups = await api.purchaseOrders.getCollection();
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/admin/purchase-orders');
+    expect(groups).toEqual([
+      {
+        supplierId: '39',
+        supplierName: '한결 자재',
+        orderDeadlineDays: 2,
+        autoOrderEnabled: false,
+        windowStartedAt: '2026-12-07T10:00:00+09:00',
+        windowClosesAt: '2026-12-09T10:00:00+09:00',
+        windowState: 'waiting',
+        lines: [
+          {
+            key: { orderId: '901', lineIndex: 0 },
+            orderNumber: 'ORD-901',
+            orderedAt: '2026-12-07T10:00:00+09:00',
+            productName: '안전모',
+            optionName: '흰색',
+            quantity: 2,
+            orderStatus: 'paid',
+            sentAt: null,
+            purchaseStage: 'waiting',
+          },
+        ],
+      },
+      {
+        supplierId: null,
+        supplierName: '발주처 미지정',
+        orderDeadlineDays: null,
+        autoOrderEnabled: false,
+        windowStartedAt: null,
+        windowClosesAt: null,
+        windowState: 'empty',
+        lines: [],
+      },
+    ]);
+  });
+
+  it('rejects purchase-order groups with an unknown window state or a deadline outside 1-14', async () => {
+    stubApiResponse([purchaseGroupResponse({ windowState: 'pending' })]);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
     await expect(api.purchaseOrders.getCollection()).rejects.toMatchObject({
-      code: 'NOT_IMPLEMENTED',
+      code: 'INVALID_RESPONSE',
     });
+
+    stubApiResponse([purchaseGroupResponse({ orderDeadlineDays: 15 })]);
+    await expect(api.purchaseOrders.getCollection()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+
+  it('sends mark-sent with numeric ids and maps the server skipped reasons', async () => {
+    const fetchMock = stubApiResponse({
+      updated: 1,
+      skipped: 1,
+      sentAt: '2026-12-08T09:00:00+09:00',
+      updatedLines: [{ orderId: 901, lineIndex: 0 }],
+      skippedLines: [{ orderId: 902, lineIndex: 0, reason: 'NOT_WAITING' }],
+    });
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
     await expect(
       api.purchaseOrders.markSent({
         supplierId: '39',
-        lineKeys: [{ orderId: 'ord-1', lineIndex: 0 }],
+        lineKeys: [
+          { orderId: '901', lineIndex: 0 },
+          { orderId: '902', lineIndex: 0 },
+        ],
       }),
-    ).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
+    ).resolves.toEqual({
+      updated: 1,
+      skipped: 1,
+      sentAt: '2026-12-08T09:00:00+09:00',
+      updatedLines: [{ orderId: '901', lineIndex: 0 }],
+      skippedLines: [{ key: { orderId: '902', lineIndex: 0 }, reason: 'NOT_WAITING' }],
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+      '/api/v1/admin/purchase-orders/mark-sent',
+    );
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      supplierId: 39,
+      lineKeys: [
+        { orderId: 901, lineIndex: 0 },
+        { orderId: 902, lineIndex: 0 },
+      ],
+    });
+  });
+
+  it('rejects empty, oversized, or non-numeric mark-sent requests before sending', async () => {
+    const fetchMock = stubApiResponse({});
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(
+      api.purchaseOrders.markSent({ supplierId: '39', lineKeys: [] }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.purchaseOrders.markSent({
+        supplierId: '39',
+        lineKeys: Array.from({ length: 501 }, (_, lineIndex) => ({ orderId: '901', lineIndex })),
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.purchaseOrders.markSent({
+        supplierId: 'supplier-a',
+        lineKeys: [{ orderId: '901', lineIndex: 0 }],
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the SUPPLIER_NOT_FOUND server code when mark-sent targets a missing supplier', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(
+        async () =>
+          new Response(
+            JSON.stringify({
+              success: false,
+              code: 'SUPPLIER_NOT_FOUND',
+              message: '발주처를 찾을 수 없습니다.',
+            }),
+            { status: 404 },
+          ),
+      ),
+    );
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(
+      api.purchaseOrders.markSent({
+        supplierId: '39',
+        lineKeys: [{ orderId: '901', lineIndex: 0 }],
+      }),
+    ).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      status: 404,
+      serverCode: 'SUPPLIER_NOT_FOUND',
+    });
   });
 
   it('keeps mapping admin supplier responses that omit the mock-only purchase settings', async () => {
@@ -3128,6 +3336,75 @@ describe('real ShopApi stubs', () => {
     });
     expect(suppliers[0]?.orderDeadlineDays).toBeUndefined();
     expect(suppliers[0]?.autoOrderEnabled).toBeUndefined();
+  });
+
+  it('maps the order deadline and auto-order settings and sends them only when set', async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: adminSupplierResponse({ orderDeadlineDays: 14, autoOrderEnabled: true }),
+          }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const supplierInput = {
+      companyName: '안전 발주처',
+      contactName: '담당자',
+      contactPhone: '02-1234-5678',
+      contactEmail: 'contact@example.test',
+      orderChannel: 'email' as const,
+      orderEmail: 'orders@example.test',
+      orderFax: null,
+      address: '',
+      memo: '',
+    };
+
+    const saved = await api.suppliers.saveAdmin({
+      ...supplierInput,
+      orderDeadlineDays: 7,
+      autoOrderEnabled: true,
+    });
+    expect(saved).toMatchObject({ orderDeadlineDays: 14, autoOrderEnabled: true });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      orderDeadlineDays: 7,
+      autoOrderEnabled: true,
+    });
+
+    await api.suppliers.saveAdmin({ ...supplierInput, id: '39' });
+    const updateBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body));
+    expect(updateBody).not.toHaveProperty('orderDeadlineDays');
+    expect(updateBody).not.toHaveProperty('autoOrderEnabled');
+  });
+
+  it('rejects order deadlines outside 1-14 integers before sending a supplier request', async () => {
+    const fetchMock = stubApiResponse(adminSupplierResponse());
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const supplierInput = {
+      companyName: '안전 발주처',
+      contactName: '담당자',
+      contactPhone: '02-1234-5678',
+      contactEmail: 'contact@example.test',
+      orderChannel: 'email' as const,
+      orderEmail: 'orders@example.test',
+      orderFax: null,
+      address: '',
+      memo: '',
+    };
+
+    for (const orderDeadlineDays of [0, 15, 1.5]) {
+      await expect(
+        api.suppliers.saveAdmin({ ...supplierInput, orderDeadlineDays, autoOrderEnabled: false }),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('loads a buyer brand detail anonymously and maps the optional detail fields', async () => {
@@ -5588,7 +5865,36 @@ describe('real ShopApi stubs', () => {
     });
   });
 
-  it('rejects real order status and invoice mutations before sending requests', async () => {
+  it('sends Admin order status and invoice mutations as the server enum and invoice fields', async () => {
+    const fetchMock = stubApiResponse(adminOrderDetailResponse({ status: 'SHIPPED' }));
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await api.adminOrders.update('7', {
+      status: 'shipping',
+      courier: '한진택배',
+      trackingNumber: '123456789',
+    });
+    await api.adminOrders.update('7', { status: 'preparing' });
+    await api.adminOrders.update('7', { status: 'delivered' });
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/admin/orders/7');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      status: 'SHIPPED',
+      courier: '한진택배',
+      trackingNumber: '123456789',
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      status: 'PREPARING',
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({
+      status: 'DELIVERED',
+    });
+  });
+
+  it('rejects order statuses outside the screen transitions and blank invoice fields before sending', async () => {
     const fetchMock = stubApiResponse({});
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
@@ -5599,18 +5905,53 @@ describe('real ShopApi stubs', () => {
     ) => Promise<unknown>;
 
     await expect(updateWithUntrustedInput('7', { status: 'SHIPPED' })).rejects.toMatchObject({
-      code: 'NOT_IMPLEMENTED',
+      code: 'VALIDATION',
     });
-    await expect(updateWithUntrustedInput('7', { courier: '한진택배' })).rejects.toMatchObject({
-      code: 'NOT_IMPLEMENTED',
+    await expect(updateWithUntrustedInput('7', { status: 'paid' })).rejects.toMatchObject({
+      code: 'VALIDATION',
     });
     await expect(
-      updateWithUntrustedInput('7', { trackingNumber: '123456789' }),
-    ).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
+      api.adminOrders.update('7', { status: 'shipping', courier: '   ', trackingNumber: '1' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      api.adminOrders.update('7', {
+        status: 'shipping',
+        courier: '한진택배',
+        trackingNumber: 'x'.repeat(51),
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
     await expect(api.adminOrders.cancel('7', { reason: '' })).rejects.toMatchObject({
       code: 'VALIDATION',
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('passes the server order-transition error codes through ApiError.serverCode', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(
+        async () =>
+          new Response(
+            JSON.stringify({
+              success: false,
+              code: 'ORDER_CANCEL_CLAIM_PENDING',
+              message: '처리 중',
+            }),
+            { status: 409 },
+          ),
+      ),
+    );
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(
+      api.adminOrders.update('7', { status: 'shipping', courier: '한진택배', trackingNumber: '1' }),
+    ).rejects.toMatchObject({
+      code: 'HTTP',
+      status: 409,
+      serverCode: 'ORDER_CANCEL_CLAIM_PENDING',
+    });
   });
 
   it('connects Admin banners, recommended keywords, and MFA reset to the documented routes', async () => {
