@@ -6,7 +6,7 @@ import { AdminSidebar } from './AdminSidebar';
 
 const expectedGroups = {
   '상품 관리': ['상품 관리', '카테고리 관리', '브랜드 관리'],
-  '주문 관리': ['주문 관리', '발주 관리', '취소·반품·교환'],
+  '주문 관리': ['주문 관리', '발주 관리', '발주처 관리', '취소·반품·교환'],
   '회원 관리': ['회원 관리'],
   콘텐츠: [
     '배너 관리',
@@ -61,7 +61,7 @@ describe('관리자 사이드바 그룹 탐색', () => {
       }
     }
 
-    expect(screen.getAllByRole('link')).toHaveLength(24);
+    expect(screen.getAllByRole('link')).toHaveLength(25);
   });
 
   it('발주 관리 링크는 /purchase-orders로 이동하고 주문 관리 메뉴와 따로 활성화된다', () => {
@@ -106,17 +106,28 @@ describe('관리자 사이드바 그룹 탐색', () => {
     expect(screen.getByRole('link', { name: '대시보드' })).not.toHaveAttribute('aria-current');
   });
 
-  it('발주처 경로에서 상품 관리 하위 메뉴를 유지하고 발주처 관리를 활성화한다', () => {
+  it('발주처 경로에서 주문 관리 그룹의 발주처 관리를 활성화하고 상품 하위 메뉴는 펼치지 않는다', () => {
     renderSidebar('/suppliers/supplier-42');
 
-    const productGroup = screen.getByRole('region', { name: '상품 관리' });
-    expect(within(productGroup).getByRole('link', { name: '발주처 관리' })).toHaveAttribute(
+    const orderGroup = screen.getByRole('region', { name: '주문 관리' });
+    expect(within(orderGroup).getByRole('link', { name: '발주처 관리' })).toHaveAttribute(
+      'href',
+      '/suppliers',
+    );
+    expect(within(orderGroup).getByRole('link', { name: '발주처 관리' })).toHaveAttribute(
       'aria-current',
       'page',
     );
-    expect(within(productGroup).getByRole('link', { name: '상품 등록' })).not.toHaveAttribute(
+    expect(within(orderGroup).getByRole('link', { name: '발주 관리' })).not.toHaveAttribute(
       'aria-current',
     );
+
+    const productGroup = screen.getByRole('region', { name: '상품 관리' });
+    expect(within(productGroup).queryByRole('link', { name: '상품 등록' })).not.toBeInTheDocument();
+    expect(
+      within(productGroup).queryByRole('link', { name: '발주처 관리' }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '상품 관리' })).not.toHaveAttribute('aria-current');
   });
 
   it('브랜드 목록·등록·수정 경로를 브랜드 메뉴와 하위 메뉴에 반영한다', () => {
@@ -153,7 +164,27 @@ describe('관리자 사이드바 그룹 탐색', () => {
     renderSidebar('/');
 
     expect(screen.getByRole('link', { name: '대시보드' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getAllByRole('link')).toHaveLength(24);
+    expect(screen.getAllByRole('link')).toHaveLength(25);
+  });
+
+  it('콘텐츠 섹션을 노출 관리·공지·정보·고객 문의 소제목으로 나눈다', () => {
+    renderSidebar();
+
+    const contentGroup = screen.getByRole('region', { name: '콘텐츠' });
+    const subgroups = {
+      '노출 관리': ['배너 관리', '팝업 관리', '홈 편성', '이벤트 관리'],
+      '공지·정보': ['공지사항', 'FAQ 관리', '회사·정책 정보'],
+      '고객 문의': ['1:1 문의', '견적 문의', '상품 문의', '상품 리뷰'],
+    } as const;
+
+    for (const [subgroupName, menuLabels] of Object.entries(subgroups)) {
+      const subgroup = within(contentGroup).getByRole('region', { name: subgroupName });
+      expect(within(subgroup).getAllByRole('link')).toHaveLength(menuLabels.length);
+
+      for (const menuLabel of menuLabels) {
+        expect(within(subgroup).getAllByRole('link', { name: menuLabel })).toHaveLength(1);
+      }
+    }
   });
 
   it('Tab으로 링크에 초점을 이동하고 Enter로 라우트를 연다', async () => {

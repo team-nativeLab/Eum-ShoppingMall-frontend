@@ -27,6 +27,7 @@ import {
   Truck,
   FileText,
   Users,
+  Warehouse,
   type LucideIcon,
 } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router';
@@ -37,10 +38,17 @@ interface AdminMenuItem {
   icon: LucideIcon;
 }
 
-interface AdminMenuGroup {
+interface AdminMenuSubgroup {
   id: string;
   label: string;
   items: AdminMenuItem[];
+}
+
+interface AdminMenuGroup {
+  id: string;
+  label: string;
+  items?: AdminMenuItem[];
+  subgroups?: AdminMenuSubgroup[];
 }
 
 const DASHBOARD_MENU_ITEM: AdminMenuItem = {
@@ -66,6 +74,7 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
     items: [
       { label: '주문 관리', to: '/orders', icon: Receipt },
       { label: '발주 관리', to: '/purchase-orders', icon: ClipboardList },
+      { label: '발주처 관리', to: '/suppliers', icon: Warehouse },
       { label: '취소·반품·교환', to: '/claims', icon: RotateCcw },
     ],
   },
@@ -77,18 +86,36 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
   {
     id: 'content',
     label: '콘텐츠',
-    items: [
-      { label: '배너 관리', to: '/content/banners', icon: Image },
-      { label: '팝업 관리', to: '/content/popups', icon: Megaphone },
-      { label: '공지사항', to: '/content/notices', icon: Bell },
-      { label: 'FAQ 관리', to: '/content/faqs', icon: CircleHelp },
-      { label: '회사·정책 정보', to: '/settings/company-policies', icon: Building2 },
-      { label: '1:1 문의', to: '/content/inquiries', icon: MessagesSquare },
-      { label: '견적 문의', to: '/content/quotes', icon: FileText },
-      { label: '상품 문의', to: '/content/product-questions', icon: MessageCircleQuestion },
-      { label: '상품 리뷰', to: '/content/reviews', icon: Star },
-      { label: '홈 편성', to: '/home-content', icon: PanelsTopLeft },
-      { label: '이벤트 관리', to: '/events', icon: CalendarDays },
+    subgroups: [
+      {
+        id: 'exposure',
+        label: '노출 관리',
+        items: [
+          { label: '배너 관리', to: '/content/banners', icon: Image },
+          { label: '팝업 관리', to: '/content/popups', icon: Megaphone },
+          { label: '홈 편성', to: '/home-content', icon: PanelsTopLeft },
+          { label: '이벤트 관리', to: '/events', icon: CalendarDays },
+        ],
+      },
+      {
+        id: 'notice-info',
+        label: '공지·정보',
+        items: [
+          { label: '공지사항', to: '/content/notices', icon: Bell },
+          { label: 'FAQ 관리', to: '/content/faqs', icon: CircleHelp },
+          { label: '회사·정책 정보', to: '/settings/company-policies', icon: Building2 },
+        ],
+      },
+      {
+        id: 'customer-inquiry',
+        label: '고객 문의',
+        items: [
+          { label: '1:1 문의', to: '/content/inquiries', icon: MessagesSquare },
+          { label: '견적 문의', to: '/content/quotes', icon: FileText },
+          { label: '상품 문의', to: '/content/product-questions', icon: MessageCircleQuestion },
+          { label: '상품 리뷰', to: '/content/reviews', icon: Star },
+        ],
+      },
     ],
   },
   {
@@ -106,8 +133,7 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
 
 function AdminMenuLink({ menuItem }: { menuItem: AdminMenuItem }) {
   const location = useLocation();
-  const isProductSection =
-    location.pathname.startsWith('/products') || location.pathname.startsWith('/suppliers');
+  const isProductSection = location.pathname.startsWith('/products');
   const isBrandSection = location.pathname.startsWith('/brands');
   const hasSubmenu = menuItem.to === '/products' || menuItem.to === '/brands';
   const isCurrentSection =
@@ -160,19 +186,6 @@ function AdminMenuLink({ menuItem }: { menuItem: AdminMenuItem }) {
                   }
                 >
                   상품 등록
-                </NavLink>
-              </li>
-              <li>
-                <NavLink
-                  to="/suppliers"
-                  className={({ isActive }) =>
-                    cx(
-                      'flex min-h-36 items-center rounded-6 px-8 py-6 text-body-s focus-ring',
-                      isActive ? 'font-medium text-text-1' : 'text-text-3 hover:text-text-1',
-                    )
-                  }
-                >
-                  발주처 관리
                 </NavLink>
               </li>
             </>
@@ -242,11 +255,31 @@ export function AdminSidebar() {
               <h2 id={`admin-menu-${group.id}`} className="mb-4 px-12 text-label-s text-text-3">
                 {group.label}
               </h2>
-              <ul className="flex flex-col gap-4">
-                {group.items.map((menuItem) => (
-                  <AdminMenuLink key={menuItem.to} menuItem={menuItem} />
-                ))}
-              </ul>
+              {group.subgroups ? (
+                <div className="flex flex-col gap-16">
+                  {group.subgroups.map((subgroup) => (
+                    <section key={subgroup.id} aria-labelledby={`admin-menu-${subgroup.id}`}>
+                      <h2
+                        id={`admin-menu-${subgroup.id}`}
+                        className="mb-4 px-12 text-body-s font-medium text-text-3"
+                      >
+                        {subgroup.label}
+                      </h2>
+                      <ul className="flex flex-col gap-4">
+                        {subgroup.items.map((menuItem) => (
+                          <AdminMenuLink key={menuItem.to} menuItem={menuItem} />
+                        ))}
+                      </ul>
+                    </section>
+                  ))}
+                </div>
+              ) : (
+                <ul className="flex flex-col gap-4">
+                  {(group.items ?? []).map((menuItem) => (
+                    <AdminMenuLink key={menuItem.to} menuItem={menuItem} />
+                  ))}
+                </ul>
+              )}
             </section>
           ))}
         </div>
