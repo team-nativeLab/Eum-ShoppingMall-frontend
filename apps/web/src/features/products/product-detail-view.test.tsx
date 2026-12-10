@@ -1066,7 +1066,7 @@ describe('ProductDetailView API detail', () => {
     await waitFor(() =>
       expect(screen.getByRole('combobox', { name: '상품 옵션' })).toHaveValue(''),
     );
-    expect(screen.getByRole('option', { name: 'SKU를 선택해 주세요.' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '옵션을 선택해 주세요.' })).toBeInTheDocument();
   });
 
   it('hides the common shipping document section only for LEGAL_DOCUMENT_NOT_FOUND', async () => {

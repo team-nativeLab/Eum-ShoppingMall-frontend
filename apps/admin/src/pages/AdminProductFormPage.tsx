@@ -155,8 +155,8 @@ function RealAdminProductWriteForm({
         <h2 className="text-heading-s">{isNew ? '상품 등록' : '상품 정보 수정'}</h2>
         <p className="text-caption text-text-3">
           {isNew
-            ? '상품 기본 정보만 등록합니다. 옵션(SKU)과 재고는 등록한 뒤 상품 상세의 "옵션 / SKU"에서 추가합니다.'
-            : '상품 기본 정보만 수정합니다. 옵션(SKU)과 재고는 아래 "옵션 / SKU" 영역에서 관리합니다.'}
+            ? '상품 기본 정보만 등록합니다. 옵션과 재고는 등록한 뒤 상품 상세의 "옵션"에서 추가합니다.'
+            : '상품 기본 정보만 수정합니다. 옵션과 재고는 아래 "옵션" 영역에서 관리합니다.'}
         </p>
       </div>
       <AdminNotice tone="info">
@@ -353,7 +353,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
   const location = useLocation();
   const [skuMessage, setSkuMessage] = useState(() =>
     (location.state as { created?: boolean } | null)?.created
-      ? '상품을 등록했습니다. 아래 옵션 / SKU에서 옵션과 재고를 추가해 주세요.'
+      ? '상품을 등록했습니다. 아래 옵션에서 옵션과 재고를 추가해 주세요.'
       : '',
   );
   const [busy, setBusy] = useState(false);
@@ -415,7 +415,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
       setOptionName('');
       setPrice('');
       setStock('');
-      setSkuMessage('SKU를 추가했습니다.');
+      setSkuMessage('옵션을 추가했습니다.');
     } catch (cause) {
       setError(getAdminWriteErrorMessage(cause));
     } finally {
@@ -456,7 +456,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
         price: parsedPrice,
       });
       await refresh(detail);
-      setSkuMessage('SKU 정보를 저장했습니다.');
+      setSkuMessage('옵션 정보를 저장했습니다.');
     } catch (cause) {
       setError(getAdminWriteErrorMessage(cause));
     } finally {
@@ -510,7 +510,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
     }
   };
   const handleDeactivateSku = async (skuId: string) => {
-    if (!productId || skuMutationGuardRef.current || !window.confirm('이 SKU 판매를 중지할까요?'))
+    if (!productId || skuMutationGuardRef.current || !window.confirm('이 옵션 판매를 중지할까요?'))
       return;
     skuMutationGuardRef.current = true;
     setBusySkuId(skuId);
@@ -519,7 +519,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
     try {
       const detail = await (await getShopApi()).products.deactivateAdminSku(productId, skuId);
       await refresh(detail);
-      setSkuMessage('SKU 판매를 중지했습니다.');
+      setSkuMessage('옵션 판매를 중지했습니다.');
     } catch (cause) {
       setError(getAdminWriteErrorMessage(cause));
     } finally {
@@ -553,7 +553,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
     <section>
       <AdminPageHeader
         title={detail.name}
-        description="상품 기본 정보와 옵션(SKU)·재고를 관리합니다."
+        description="상품 기본 정보와 옵션·재고를 관리합니다."
         action={
           <Link to="/products" className={buttonClassName({ variant: 'secondary' })}>
             목록으로
@@ -576,7 +576,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
         aria-labelledby="admin-product-skus-heading"
       >
         <h2 id="admin-product-skus-heading" className="text-heading-s">
-          옵션 / SKU
+          옵션
         </h2>
         <p className="mt-4 text-body-s text-text-3">
           옵션은 그룹 없이 하나씩 표시합니다. 옵션마다 판매가와 재고를 따로 관리합니다.
@@ -586,7 +586,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
         </AdminNotice>
         {detail.skus.length === 0 ? (
           <AdminEmpty
-            title="등록된 SKU가 없습니다"
+            title="등록된 옵션이 없습니다"
             description="아래에서 옵션을 추가할 수 있습니다."
           />
         ) : (
@@ -650,7 +650,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                           />
                         </label>
                         <Button type="submit" size="s" disabled={pending}>
-                          {pending ? '저장 중' : 'SKU 저장'}
+                          {pending ? '저장 중' : '옵션 저장'}
                         </Button>
                         <Button
                           type="button"
@@ -710,7 +710,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                     </>
                   ) : (
                     <p className="mt-8 text-caption text-text-3">
-                      판매 중지된 SKU는 추가 변경을 할 수 없습니다.
+                      판매 중지된 옵션은 추가 변경을 할 수 없습니다.
                     </p>
                   )}
                 </article>
@@ -722,7 +722,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
           onSubmit={(event) => void handleCreateSku(event)}
           className="mt-16 rounded-8 border border-line bg-bg-subtle p-12"
         >
-          <h3 className="text-label-m">SKU 추가</h3>
+          <h3 className="text-label-m">옵션 추가</h3>
           <div className="mt-8 flex flex-wrap items-end gap-8">
             <label className="grid gap-4 text-caption">
               옵션명
@@ -763,7 +763,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
               />
             </label>
             <Button type="submit" disabled={busy}>
-              {busy ? '추가 중' : 'SKU 추가'}
+              {busy ? '추가 중' : '옵션 추가'}
             </Button>
           </div>
         </form>

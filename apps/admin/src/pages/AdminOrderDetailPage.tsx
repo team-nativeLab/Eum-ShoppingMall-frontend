@@ -19,7 +19,7 @@ import {
   formatAdminDateTime,
   getAdminLabel,
 } from '@/components/AdminUI';
-import { getNextOrderStatusStep } from '@/lib/order-status-transition';
+import { getNextOrderStatusStep, isCancelableOrderStatus } from '@/lib/order-status-transition';
 import { getShopApi } from '@/lib/shop-api';
 
 const REAL_STATUS_LABEL: Record<string, string> = {
@@ -34,9 +34,6 @@ const REAL_STATUS_LABEL: Record<string, string> = {
   CANCELED: '취소',
   EXPIRED: '결제 기한 만료',
 };
-
-/** 주문 취소 버튼을 활성화하는 상태(확정 기준). 그 밖의 상태는 화면에서 버튼을 막습니다. */
-const CANCELABLE_ORDER_STATUSES: readonly string[] = ['WAITING_DEPOSIT', 'PAID', 'PREPARING'];
 
 const ORDER_INVOICE_MAX_LENGTH = 50;
 
@@ -673,7 +670,7 @@ function RealAdminOrderDetailPage() {
           <Button
             type="button"
             variant="danger"
-            disabled={!CANCELABLE_ORDER_STATUSES.includes(order.status ?? '') || isCanceling}
+            disabled={!isCancelableOrderStatus(order.status) || isCanceling}
             onClick={openCancelConfirm}
           >
             주문 취소

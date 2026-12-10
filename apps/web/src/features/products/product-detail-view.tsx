@@ -432,7 +432,7 @@ function ApiProductDetailContent({
                 {priceDisplay?.text ??
                   (product.priceVisible
                     ? product.skus.length > 0
-                      ? 'SKU를 선택해 주세요.'
+                      ? '옵션을 선택해 주세요.'
                       : '구매할 수 없는 상품입니다.'
                     : '구매 불가')}
               </p>
@@ -466,7 +466,7 @@ function ApiProductDetailContent({
                       label: `${sku.optionName} · ${sku.price === null ? '구매 불가' : formatKrw(sku.price)}${sku.soldOut ? ' · 품절' : ''}`,
                       disabled: sku.soldOut,
                     }))}
-                    placeholder="SKU를 선택해 주세요."
+                    placeholder="옵션을 선택해 주세요."
                   />
                 ) : null}
                 <QuantityStepper
@@ -540,7 +540,7 @@ function ApiProductDetailContent({
               </NoticeInline>
             ) : product.skus.length === 0 ? (
               <NoticeInline tone="neutral" className="mt-12">
-                구매 가능한 SKU가 없습니다.
+                구매 가능한 옵션이 없습니다.
               </NoticeInline>
             ) : null}
           </div>
