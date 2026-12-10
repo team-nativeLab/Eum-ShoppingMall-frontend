@@ -3,6 +3,7 @@ import type { AdminOrderUpdate, PurchaseMarkSentResult } from '@eum/api/shop-api
 import type {
   PurchaseLine,
   PurchaseLineKey,
+  PurchaseStage,
   PurchaseSupplierGroup,
   PurchaseWindowState,
 } from '@eum/api/types';
@@ -54,6 +55,14 @@ const COURIER_INPUT_ID = 'purchase-shipment-courier';
 const TRACKING_INPUT_ID = 'purchase-shipment-tracking';
 const COURIER_ERROR_ID = 'purchase-shipment-courier-error';
 const TRACKING_ERROR_ID = 'purchase-shipment-tracking-error';
+
+// 전송 대상이 아닌 라인의 체크박스 aria-label에 붙이는 상태 문구입니다. 화면 표시 라벨(배송중 등)과 맞춥니다.
+// waiting은 전송 대상이라 여기 없습니다. 조회 결과에 없는 단계는 undefined가 되어 대기 라인 문구로 처리됩니다.
+const LINE_STAGE_ARIA_LABELS: Partial<Record<PurchaseStage, string>> = {
+  sent: '발주 전송 완료',
+  shipping: '배송중',
+  delivered: '배송 완료',
+};
 
 const WINDOW_STATE_TONES: Record<PurchaseWindowState, BadgeTone> = {
   waiting: 'neutral',
@@ -186,12 +195,16 @@ export function AdminPurchaseOrdersPage() {
   };
 
   // 상한은 실제 전송 대상(지금도 waiting인 선택) 개수로 셉니다. 재조회로 빠진 stale 선택은 세지 않습니다.
+  // 전송 대상이 아닌 라인(waiting이 아닌 라인)은 선택 상태만 바꾸고, 상한에 걸리지 않습니다.
   const handleToggleLineSelection = (
     group: PurchaseSupplierGroup,
-    lineKeyId: string,
+    line: PurchaseLine,
     isChecked: boolean,
   ) => {
+    // 전송 대상이 아닌 라인은 체크박스가 비활성이므로 여기서 선택 상태를 바꾸지 않습니다.
+    if (!isPurchaseLineSelectable(line)) return;
     const groupKey = getPurchaseGroupKey(group);
+    const lineKeyId = buildPurchaseLineKeyId(line.key);
     const currentSelection = selectedLineKeyIdsByGroup[groupKey] ?? EMPTY_SELECTION;
     const sendableCount = getSelectedPurchaseLines(group, currentSelection).length;
     if (isChecked && isSelectionAtLimit(sendableCount)) {
@@ -583,17 +596,24 @@ export function AdminPurchaseOrdersPage() {
               const isOrderActionLine = orderActionLineKeyIds.has(lineKeyId);
               const orderAction = getPurchaseOrderAction(line.orderStatus);
               const isSelectable = isPurchaseLineSelectable(line);
+              // 전송 대상이 아닌 라인은 이미 처리된 상태를 알리려고 항상 체크 표시하고 선택할 수 없게 합니다.
+              const linePlainLabel = describePurchaseLine(line);
+              const stageAriaLabel = LINE_STAGE_ARIA_LABELS[line.purchaseStage];
+              const lineCheckboxLabel =
+                stageAriaLabel === undefined
+                  ? `${linePlainLabel} 발주 전송 선택`
+                  : `${linePlainLabel} ${stageAriaLabel} (선택 불가)`;
               return (
                 <tr key={lineKeyId} className="border-b border-line">
                   {hasSendableLines ? (
                     <td className="p-12">
                       <input
                         type="checkbox"
-                        aria-label={`${describePurchaseLine(line)} 발주 전송 선택`}
-                        checked={isSelectable && selectedLineKeyIds.has(lineKeyId)}
+                        aria-label={lineCheckboxLabel}
+                        checked={isSelectable ? selectedLineKeyIds.has(lineKeyId) : true}
                         disabled={!isSelectable || isMutationPending}
                         onChange={(event) =>
-                          handleToggleLineSelection(group, lineKeyId, event.target.checked)
+                          handleToggleLineSelection(group, line, event.target.checked)
                         }
                       />
                     </td>

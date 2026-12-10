@@ -86,7 +86,7 @@ function RealAdminOrdersPage() {
             <table className="w-full min-w-700 border-collapse text-left text-body-s">
               <thead>
                 <tr>
-                  {['선택', '주문번호', '주문명', '상태', '결제금액', '주문일', ''].map((x) => (
+                  {['주문번호', '주문명', '상태', '결제금액', '주문일', ''].map((x) => (
                     <th key={x} className="px-12 py-10">
                       {x}
                     </th>
@@ -96,9 +96,6 @@ function RealAdminOrdersPage() {
               <tbody>
                 {data.content.map((o) => (
                   <tr key={o.id} className="border-t border-line">
-                    <td className="px-12 py-12">
-                      <input type="checkbox" aria-label={`${o.orderNo} 선택`} disabled />
-                    </td>
                     <td className="px-12 py-12">{o.orderNo}</td>
                     <td className="px-12 py-12">{o.orderName}</td>
                     <td className="px-12 py-12">{ADMIN_API_STATUS_LABEL[o.status]}</td>
@@ -194,15 +191,6 @@ function RealAdminOrdersPage() {
           </AdminSelect>
         </label>
       </form>
-      <div className="mb-12 flex items-center gap-8">
-        <Button type="button" variant="secondary" disabled>
-          선택 주문 송장 등록
-        </Button>
-        <AdminNotice tone="warning">
-          송장 등록은 아직 이 화면에서 사용할 수 없습니다. 주문 상태 변경 규칙이 확정된 뒤
-          제공됩니다.
-        </AdminNotice>
-      </div>
       <div aria-busy={query.isFetching || undefined}>{listContent}</div>
     </section>
   );
