@@ -209,7 +209,7 @@ export const adminRoutes: RouteObject[] = [
         },
         {
           path: 'suppliers',
-          handle: { title: '발주처 관리', section: '상품 관리' },
+          handle: { title: '발주처 관리', section: '주문 관리' },
           element: (
             <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
               <AdminSuppliersPage />
