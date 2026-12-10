@@ -170,7 +170,9 @@ function RealAdminMemberDetailPage() {
           </div>
           {withdrawn ? <p className="mt-8">탈퇴 계정 변경은 비활성화되어 있습니다.</p> : null}
           {!withdrawn && !canChangeStatus ? (
-            <p className="mt-8">회원 ID 또는 상태 정보가 응답에 없어 상태 변경을 사용할 수 없습니다.</p>
+            <p className="mt-8">
+              회원 ID 또는 상태 정보가 응답에 없어 상태 변경을 사용할 수 없습니다.
+            </p>
           ) : null}
           {message ? (
             <p role="status" className="mt-8">
