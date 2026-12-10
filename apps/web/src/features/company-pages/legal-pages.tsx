@@ -1,11 +1,9 @@
 'use client';
 
-import { Button } from '@eum/ui/components/Button';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { PageContainer } from '@/components/page-container';
 import { ChevronDown } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { AdminLegalDocument, ShippingPolicy } from '@eum/api/types';
 import { getShopApi } from '@/lib/shop-api';
@@ -13,7 +11,6 @@ import { getShopApi } from '@/lib/shop-api';
 type LegalDocument = 'terms' | 'privacy' | 'guide' | 'shipping';
 type PolicyDocument = Extract<LegalDocument, 'terms' | 'privacy'>;
 type GuideDocument = Extract<LegalDocument, 'guide' | 'shipping'>;
-type LegalVersion = 'current' | 'previous' | 'upcoming';
 
 interface DocumentSection {
   id: string;
@@ -24,7 +21,6 @@ interface DocumentSection {
 interface PolicyArticle {
   id: string;
   title: string;
-  hasList?: boolean;
 }
 
 interface TermsChapter {
@@ -33,21 +29,10 @@ interface TermsChapter {
   articles: PolicyArticle[];
 }
 
-interface PrivacyTable {
-  headers: string[];
-  rows: string[][];
-}
-
 interface PrivacySection {
   id: string;
   title: string;
-  hasList?: boolean;
-  table?: PrivacyTable;
-  isContact?: boolean;
 }
-
-const POLICY_SAMPLE_BODY = '조항 내용이 들어갑니다.';
-const POLICY_SAMPLE_ITEMS = ['① 항 내용이 들어갑니다.', '② 항 내용이 들어갑니다.'];
 
 const TERMS_CHAPTERS: TermsChapter[] = [
   {
@@ -55,7 +40,7 @@ const TERMS_CHAPTERS: TermsChapter[] = [
     title: '제1장 총칙',
     articles: [
       { id: 'term-1', title: '제1조(목적)' },
-      { id: 'term-2', title: '제2조(정의)', hasList: true },
+      { id: 'term-2', title: '제2조(정의)' },
       { id: 'term-3', title: '제3조(약관 등의 명시와 설명 및 개정)' },
       { id: 'term-4', title: '제4조(서비스의 제공 및 변경)' },
       { id: 'term-5', title: '제5조(서비스의 중단)' },
@@ -86,7 +71,7 @@ const TERMS_CHAPTERS: TermsChapter[] = [
     articles: [
       { id: 'term-13', title: '제13조(재화 등의 공급)' },
       { id: 'term-14', title: '제14조(환급)' },
-      { id: 'term-15', title: '제15조(청약철회 등)', hasList: true },
+      { id: 'term-15', title: '제15조(청약철회 등)' },
       { id: 'term-16', title: '제16조(청약철회 등의 효과)' },
     ],
   },
@@ -106,44 +91,17 @@ const TERMS_CHAPTERS: TermsChapter[] = [
 
 const PRIVACY_SECTIONS: PrivacySection[] = [
   { id: 'privacy-1', title: '1. 개인정보의 처리 목적' },
-  { id: 'privacy-2', title: '2. 처리하는 개인정보의 항목', hasList: true },
-  { id: 'privacy-3', title: '3. 개인정보의 처리 및 보유 기간', hasList: true },
-  {
-    id: 'privacy-4',
-    title: '4. 개인정보의 제3자 제공',
-    table: {
-      headers: ['제공받는 자', '제공 목적', '제공 항목', '보유·이용 기간'],
-      rows: [
-        ['000', '000', '000', '000'],
-        ['000', '000', '000', '000'],
-      ],
-    },
-  },
-  {
-    id: 'privacy-5',
-    title: '5. 개인정보 처리업무의 위탁',
-    table: {
-      headers: ['수탁자', '위탁 업무', '위탁 항목', '보유·이용 기간'],
-      rows: [
-        ['000', '000', '000', '000'],
-        ['000', '000', '000', '000'],
-      ],
-    },
-  },
+  { id: 'privacy-2', title: '2. 처리하는 개인정보의 항목' },
+  { id: 'privacy-3', title: '3. 개인정보의 처리 및 보유 기간' },
+  { id: 'privacy-4', title: '4. 개인정보의 제3자 제공' },
+  { id: 'privacy-5', title: '5. 개인정보 처리업무의 위탁' },
   { id: 'privacy-6', title: '6. 개인정보의 파기 절차 및 방법' },
   { id: 'privacy-7', title: '7. 정보주체와 법정대리인의 권리·의무 및 행사방법' },
   { id: 'privacy-8', title: '8. 개인정보의 안전성 확보조치' },
   { id: 'privacy-9', title: '9. 개인정보 자동 수집 장치의 설치·운영 및 거부' },
-  { id: 'privacy-10', title: '10. 개인정보 보호책임자', isContact: true },
+  { id: 'privacy-10', title: '10. 개인정보 보호책임자' },
   { id: 'privacy-11', title: '11. 권익침해 구제방법' },
   { id: 'privacy-12', title: '12. 개인정보 처리방침의 변경' },
-];
-
-const PRIVACY_CONTACT = [
-  ['성명', '000'],
-  ['직책', '000'],
-  ['연락처', '0000-0000'],
-  ['이메일', '000@000'],
 ];
 
 const GUIDE_DOCUMENTS: Record<GuideDocument, { title: string; sections: DocumentSection[] }> = {
@@ -245,7 +203,6 @@ export function LegalDocumentPage({ document }: { document: LegalDocument }) {
 }
 
 function PolicyDocumentPage({ document }: { document: PolicyDocument }) {
-  const [version, setVersion] = useState<LegalVersion>('current');
   const publicDocumentQuery = useQuery({
     queryKey: ['legal-document', document],
     queryFn: async ({ signal }) =>
@@ -253,8 +210,7 @@ function PolicyDocumentPage({ document }: { document: PolicyDocument }) {
   });
   if (publicDocumentQuery.data)
     return <PublishedLegalDocument document={publicDocumentQuery.data} />;
-  const isTerms = document === 'terms';
-  const title = isTerms ? '이용약관' : '개인정보처리방침';
+  const title = document === 'terms' ? '이용약관' : '개인정보처리방침';
 
   return (
     <PageContainer className="px-20 pt-24 pb-48 lg:pb-80">
@@ -276,14 +232,10 @@ function PolicyDocumentPage({ document }: { document: PolicyDocument }) {
       <PolicyDocumentTabs document={document} />
 
       <div className="grid gap-24 lg:grid-cols-[306px_minmax(0,1fr)] lg:gap-48 xl:grid-cols-[306px_856px] xl:justify-between">
-        <PolicyDocumentHeader document={document} version={version} onVersionChange={setVersion} />
+        <PolicyDocumentHeader title={title} />
         <PolicyTableOfContents document={document} />
         <div className="min-w-0 space-y-40 lg:col-start-2 lg:row-start-2 xl:max-w-[856px]">
-          {isTerms ? (
-            <TermsContent version={version} onVersionChange={setVersion} />
-          ) : (
-            <PrivacyContent />
-          )}
+          <PolicyUnavailableNotice document={document} isLoading={publicDocumentQuery.isPending} />
         </div>
       </div>
     </PageContainer>
@@ -357,63 +309,47 @@ function PolicyDocumentTabs({ document }: { document: PolicyDocument }) {
   );
 }
 
-function PolicyDocumentHeader({
-  document,
-  version,
-  onVersionChange,
-}: {
-  document: PolicyDocument;
-  version: LegalVersion;
-  onVersionChange: (version: LegalVersion) => void;
-}) {
-  const isTerms = document === 'terms';
-  const title = isTerms ? '이용약관' : '개인정보처리방침';
-  const versionDescription =
-    isTerms && version === 'previous'
-      ? '시행일 0000.00.00 · 버전 0.0 · 이전 약관'
-      : '시행일 0000.00.00 · 버전 0.0';
-
+function PolicyDocumentHeader({ title }: { title: string }) {
   return (
     <header className="border-b border-line-strong pb-20 lg:col-start-2 lg:row-start-1 lg:pb-24 xl:max-w-[856px]">
-      <div className="flex flex-col gap-16 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-col gap-4">
-          <h2 className="text-h2">{title}</h2>
-          <p className="text-caption text-text-3">{versionDescription}</p>
-        </div>
-        <div className="w-full lg:w-280">
-          <label htmlFor="legal-version" className="sr-only">
-            시행일
-          </label>
-          <select
-            id="legal-version"
-            className="h-48 w-full rounded-8 border border-line-control bg-bg px-14 text-body-m text-text-1 focus-ring"
-            value={isTerms ? version : 'current'}
-            onChange={(event) => {
-              const selectedVersion = event.currentTarget.value;
-              if (isLegalVersion(selectedVersion)) onVersionChange(selectedVersion);
-            }}
-          >
-            <option value="current">0000.00.00 시행 (현재)</option>
-            {isTerms ? (
-              <>
-                <option value="previous">0000.00.00 시행</option>
-                <option value="upcoming">0000.00.00 시행 (예정)</option>
-              </>
-            ) : null}
-          </select>
-        </div>
-      </div>
-      <p className="mt-16 text-body-m text-text-2">
-        {isTerms
-          ? '이 약관은 안전맛집 쇼핑몰 이용 조건과 절차를 정합니다. 조항 내용이 들어갑니다.'
-          : '안전맛집은 정보주체의 개인정보를 보호하고 관련 고충을 원활하게 처리하기 위해 다음과 같이 개인정보 처리방침을 수립·공개합니다. 내용이 들어갑니다.'}
-      </p>
+      <h2 className="text-h2">{title}</h2>
     </header>
   );
 }
 
-function isLegalVersion(value: string): value is LegalVersion {
-  return value === 'current' || value === 'previous' || value === 'upcoming';
+/** 게시본이 없을 때 본문 자리에 표시합니다. 샘플 조항이나 날짜 자리표시자는 보여 주지 않습니다. */
+function PolicyUnavailableNotice({
+  document,
+  isLoading,
+}: {
+  document: PolicyDocument;
+  isLoading: boolean;
+}) {
+  if (isLoading)
+    return (
+      <p role="status" className="text-body-m text-text-2">
+        불러오는 중입니다.
+      </p>
+    );
+
+  const message =
+    document === 'terms' ? '약관을 준비 중입니다.' : '개인정보처리방침을 준비 중입니다.';
+  return (
+    <NoticeInline tone="info" role="status">
+      <div className="flex flex-wrap items-center justify-between gap-12">
+        <div className="flex flex-col gap-4">
+          <p>{message}</p>
+          <p className="text-caption text-text-3">궁금한 점은 1:1 문의로 남겨 주세요.</p>
+        </div>
+        <Link
+          href="/support/inquiry"
+          className="inline-flex min-h-36 items-center text-label-m text-text-1 focus-ring"
+        >
+          1:1 문의
+        </Link>
+      </div>
+    </NoticeInline>
+  );
 }
 
 function PolicyTableOfContents({ document }: { document: PolicyDocument }) {
@@ -502,187 +438,6 @@ function PolicyTocList({ document }: { document: PolicyDocument }) {
         </a>
       </li>
     </ol>
-  );
-}
-
-function TermsContent({
-  version,
-  onVersionChange,
-}: {
-  version: LegalVersion;
-  onVersionChange: (version: LegalVersion) => void;
-}) {
-  return (
-    <>
-      {version === 'previous' ? (
-        <NoticeInline tone="info" role="status">
-          <div className="flex flex-wrap items-center justify-between gap-12">
-            <p>이전 약관입니다. 현재 약관은 0000.00.00부터 시행 중입니다.</p>
-            <Button size="s" variant="secondary" onClick={() => onVersionChange('current')}>
-              현재 약관 보기
-            </Button>
-          </div>
-        </NoticeInline>
-      ) : null}
-      {version === 'upcoming' ? (
-        <NoticeInline tone="info" role="status">
-          <div className="flex flex-wrap items-center justify-between gap-12">
-            <p>0000.00.00부터 개정 약관이 시행됩니다. 주요 변경: 개정 요약이 들어갑니다.</p>
-            <a
-              href="#term-1"
-              className="inline-flex min-h-36 items-center text-label-m text-text-1 focus-ring"
-            >
-              개정 약관 보기
-            </a>
-          </div>
-        </NoticeInline>
-      ) : null}
-      <div className="space-y-40">
-        {TERMS_CHAPTERS.map((chapter) => (
-          <section key={chapter.id} aria-labelledby={chapter.id} className="space-y-32">
-            <h2 id={chapter.id} className="pt-8 text-h3">
-              {chapter.title}
-            </h2>
-            {chapter.articles.map((article) => (
-              <PolicyArticle
-                key={article.id}
-                id={article.id}
-                title={article.title}
-                hasList={article.hasList}
-              />
-            ))}
-          </section>
-        ))}
-        <section
-          id="terms-addenda"
-          aria-labelledby="terms-addenda-title"
-          className="border-t border-line pt-24"
-        >
-          <h2 id="terms-addenda-title" className="pt-8 text-h3">
-            부칙
-          </h2>
-          <p className="mt-12 text-body-m text-text-2">
-            이 약관은 0000년 00월 00일부터 시행합니다.{version === 'previous' ? ' (이전 약관)' : ''}
-          </p>
-        </section>
-      </div>
-    </>
-  );
-}
-
-function PrivacyContent() {
-  return (
-    <div className="space-y-32">
-      {PRIVACY_SECTIONS.map((section) => (
-        <section
-          key={section.id}
-          id={section.id}
-          aria-labelledby={section.id + '-article-heading'}
-          className="space-y-16"
-        >
-          <PolicyArticle
-            id={section.id + '-article'}
-            title={section.title}
-            hasList={section.hasList}
-          />
-          {section.table ? <PrivacyDisclosureTable section={section} /> : null}
-          {section.isContact ? <PrivacyContactCard /> : null}
-        </section>
-      ))}
-      <section id="privacy-addenda" className="border-t border-line pt-24">
-        <h2 className="hidden pt-8 text-h3 lg:block">부칙</h2>
-        <p className="text-body-m text-text-2">
-          이 개인정보 처리방침은 0000년 00월 00일부터 적용합니다.
-        </p>
-      </section>
-    </div>
-  );
-}
-
-function PolicyArticle({ id, title, hasList }: { id: string; title: string; hasList?: boolean }) {
-  return (
-    <article id={id} className="scroll-mt-96 space-y-12">
-      <h3 id={id + '-heading'} className="text-body-l-medium text-text-1">
-        {title}
-      </h3>
-      <p className="text-body-m text-text-2">{POLICY_SAMPLE_BODY}</p>
-      {hasList ? (
-        <ol className="space-y-8 text-body-m text-text-2">
-          {POLICY_SAMPLE_ITEMS.map((item) => (
-            <li key={item}>{item}</li>
-          ))}
-        </ol>
-      ) : null}
-    </article>
-  );
-}
-
-function PrivacyDisclosureTable({ section }: { section: PrivacySection }) {
-  if (!section.table) return null;
-
-  return (
-    <>
-      <div className="space-y-8 lg:hidden">
-        {section.table.rows.slice(0, 1).map((row, rowIndex) => (
-          <dl
-            key={section.id + '-mobile-row-' + rowIndex}
-            className="space-y-8 rounded-12 border border-line p-16"
-          >
-            {section.table?.headers.map((header, index) => (
-              <div key={header} className="flex items-start gap-12">
-                <dt className="w-88 shrink-0 text-caption text-text-3">{header}</dt>
-                <dd className="min-w-0 text-body-s text-text-1">{row[index]}</dd>
-              </div>
-            ))}
-          </dl>
-        ))}
-      </div>
-      <div className="hidden overflow-x-auto lg:block">
-        <table className="w-full min-w-640 border-collapse text-left">
-          <caption className="sr-only">{section.title}</caption>
-          <thead className="border-y-2 border-text-1 bg-bg-subtle">
-            <tr>
-              {section.table.headers.map((header) => (
-                <th
-                  key={header}
-                  scope="col"
-                  className="h-44 px-16 py-12 text-label-s font-medium text-text-2"
-                >
-                  {header}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {section.table.rows.map((row, rowIndex) => (
-              <tr key={section.id + '-row-' + rowIndex} className="border-b border-line">
-                {row.map((cell, cellIndex) => (
-                  <td
-                    key={cell + '-' + cellIndex}
-                    className="h-52 px-16 py-16 text-body-s text-text-1"
-                  >
-                    {cell}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </>
-  );
-}
-
-function PrivacyContactCard() {
-  return (
-    <dl className="space-y-8 rounded-8 bg-bg-subtle p-16 lg:p-20">
-      {PRIVACY_CONTACT.map(([label, value]) => (
-        <div key={label} className="grid grid-cols-[88px_minmax(0,1fr)] gap-12">
-          <dt className="text-caption text-text-3">{label}</dt>
-          <dd className="min-w-0 text-body-s text-text-1">{value}</dd>
-        </div>
-      ))}
-    </dl>
   );
 }
 

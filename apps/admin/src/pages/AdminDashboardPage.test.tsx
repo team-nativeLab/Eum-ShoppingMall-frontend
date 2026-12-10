@@ -9,6 +9,8 @@ import { AdminDashboardPage } from './AdminDashboardPage';
 const dashboardMocks = vi.hoisted(() => ({
   getShopApi: vi.fn(),
   getAdminSummary: vi.fn(),
+  listAdminOrders: vi.fn(),
+  listAdminProducts: vi.fn(),
 }));
 const apiConfigMock = vi.hoisted(() => ({ mode: 'real' }));
 
@@ -55,8 +57,25 @@ describe('AdminDashboardPage real API', () => {
         from: period === 'MONTH' ? '2026-11-01T00:00:00.000Z' : defaultSummary.from,
       }),
     );
+    dashboardMocks.listAdminOrders.mockReset();
+    dashboardMocks.listAdminOrders.mockResolvedValue({
+      content: [],
+      page: 0,
+      size: 100,
+      totalElements: 0,
+      totalPages: 0,
+    });
+    dashboardMocks.listAdminProducts.mockReset();
+    dashboardMocks.listAdminProducts.mockResolvedValue({
+      items: [],
+      page: 1,
+      pageSize: 100,
+      totalCount: 0,
+    });
     dashboardMocks.getShopApi.mockResolvedValue({
       dashboard: { getAdminSummary: dashboardMocks.getAdminSummary },
+      adminOrders: { list: dashboardMocks.listAdminOrders },
+      products: { adminPage: dashboardMocks.listAdminProducts },
     });
   });
 
@@ -69,7 +88,10 @@ describe('AdminDashboardPage real API', () => {
     expect(screen.getByRole('link', { name: /신규 회원/ })).toHaveTextContent('4');
     expect(screen.getByRole('link', { name: /대기 문의/ })).toHaveTextContent('3');
     expect(screen.queryByText(/견적/)).toBeNull();
-    expect(screen.queryByText('일별 주문 건수')).toBeNull();
+    expect(await screen.findByText('일별 주문 건수')).toBeInTheDocument();
+    expect(await screen.findByText('일별 결제 금액')).toBeInTheDocument();
+    expect(await screen.findByText('최근 주문')).toBeInTheDocument();
+    expect(await screen.findByText('상품 재고 상태')).toBeInTheDocument();
     expect(
       screen.getByRole('region', {
         name: '운영 지표: 주문·매출·신규 회원 최근 7일, 대기 문의 현재 기준',

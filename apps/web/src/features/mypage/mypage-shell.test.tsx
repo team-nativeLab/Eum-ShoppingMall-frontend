@@ -3,11 +3,11 @@ import type { Member } from '@eum/api/types';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getMemberAuth } from '@/lib/member-auth';
+import { getMemberAuth, getUnifiedAuth } from '@/lib/member-auth';
 import { MemberSessionProvider, useMemberSession } from '@/features/auth/member-session';
 import { MyPageShell } from './mypage-shell';
 
-vi.mock('@/lib/member-auth', () => ({ getMemberAuth: vi.fn() }));
+vi.mock('@/lib/member-auth', () => ({ getMemberAuth: vi.fn(), getUnifiedAuth: vi.fn() }));
 const routerMock = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: routerMock.push }) }));
 
@@ -69,6 +69,9 @@ beforeEach(() => {
   routerMock.push.mockReset();
   vi.mocked(getMemberAuth).mockResolvedValue({
     getCurrentUser: vi.fn(async () => member),
+    logout: vi.fn(async () => undefined),
+  } as never);
+  vi.mocked(getUnifiedAuth).mockResolvedValue({
     logout: vi.fn(async () => undefined),
   } as never);
 });

@@ -15,7 +15,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { clearAcceptedOrderNoticeOf } from '@/features/checkout/accepted-order-notice';
 import { dropOrderIdempotencyForAllMembers } from '@/features/checkout/order-idempotency-storage';
-import { getMemberAuth } from '@/lib/member-auth';
+import { getMemberAuth, getUnifiedAuth } from '@/lib/member-auth';
 
 type MemberSessionStatus = 'loading' | 'ready' | 'error';
 
@@ -114,7 +114,8 @@ export function MemberSessionProvider({ children }: { children: ReactNode }) {
     const requestRevision = ++sessionRevisionRef.current;
     const previousMemberId = memberIdRef.current;
     try {
-      await (await getMemberAuth()).logout();
+      // 관리자 세션 쿠키가 남아 /admin이 다시 열리지 않도록 통합 로그아웃을 호출합니다.
+      await (await getUnifiedAuth()).logout();
     } finally {
       await clearMemberScopedQueries(queryClient);
       // 로그아웃 때 일반 재시도 키와 이전 회원의 접수 알림을 지웁니다. 확인 필요 표식은 같은 회원이 다시 들어올 때까지 남깁니다.

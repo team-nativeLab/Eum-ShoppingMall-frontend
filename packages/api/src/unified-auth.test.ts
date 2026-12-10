@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRealUnifiedAuth } from './unified-auth';
 import type { ApiConfig } from './config';
+import { ApiError } from './errors';
 
 const config: ApiConfig = {
   baseUrl: 'https://api.example.test',
@@ -72,5 +73,71 @@ describe('real unified login', () => {
       otpauthUri: 'otpauth://totp/admin?secret=manual-secret',
     });
     expect(fetcher.mock.calls.every(([, init]) => init?.credentials === 'include')).toBe(true);
+  });
+});
+
+describe('real unified logout', () => {
+  it('calls both member and admin logout', async () => {
+    const memberLogout = vi.fn(async () => undefined);
+    const adminLogout = vi.fn(async () => undefined);
+    const auth = createRealUnifiedAuth(config, { logout: memberLogout } as never, {
+      logout: adminLogout,
+    });
+    await expect(auth.logout()).resolves.toBeUndefined();
+    expect(memberLogout).toHaveBeenCalledOnce();
+    expect(adminLogout).toHaveBeenCalledOnce();
+  });
+
+  it('still calls admin logout when member logout fails and rethrows the member failure', async () => {
+    const memberFailure = new ApiError('HTTP', '회원 로그아웃 실패', { status: 500 });
+    const memberLogout = vi.fn(async () => {
+      throw memberFailure;
+    });
+    const adminLogout = vi.fn(async () => undefined);
+    const auth = createRealUnifiedAuth(config, { logout: memberLogout } as never, {
+      logout: adminLogout,
+    });
+    await expect(auth.logout()).rejects.toBe(memberFailure);
+    expect(adminLogout).toHaveBeenCalledOnce();
+  });
+
+  it('still calls member logout when admin logout fails and rethrows the admin failure', async () => {
+    const adminFailure = new ApiError('HTTP', '관리자 로그아웃 실패', { status: 500 });
+    const memberLogout = vi.fn(async () => undefined);
+    const adminLogout = vi.fn(async () => {
+      throw adminFailure;
+    });
+    const auth = createRealUnifiedAuth(config, { logout: memberLogout } as never, {
+      logout: adminLogout,
+    });
+    await expect(auth.logout()).rejects.toBe(adminFailure);
+    expect(memberLogout).toHaveBeenCalledOnce();
+  });
+
+  it('treats admin 401 as already signed out', async () => {
+    const memberLogout = vi.fn(async () => undefined);
+    const adminLogout = vi.fn(async () => {
+      throw new ApiError('HTTP', '인증 만료', { status: 401 });
+    });
+    const auth = createRealUnifiedAuth(config, { logout: memberLogout } as never, {
+      logout: adminLogout,
+    });
+    await expect(auth.logout()).resolves.toBeUndefined();
+    expect(memberLogout).toHaveBeenCalledOnce();
+  });
+
+  it('aggregates failures when both sides fail', async () => {
+    const memberLogout = vi.fn(async () => {
+      throw new Error('member down');
+    });
+    const adminLogout = vi.fn(async () => {
+      throw new Error('admin down');
+    });
+    const auth = createRealUnifiedAuth(config, { logout: memberLogout } as never, {
+      logout: adminLogout,
+    });
+    await expect(auth.logout()).rejects.toBeInstanceOf(AggregateError);
+    expect(memberLogout).toHaveBeenCalledOnce();
+    expect(adminLogout).toHaveBeenCalledOnce();
   });
 });

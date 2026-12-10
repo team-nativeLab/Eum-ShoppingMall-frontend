@@ -1,4 +1,8 @@
-import { createRealMemberAuth, type MemberAuthClientWithSignup } from '@eum/api/auth';
+import {
+  createRealAdminAuth,
+  createRealMemberAuth,
+  type MemberAuthClientWithSignup,
+} from '@eum/api/auth';
 import { createRealUnifiedAuth, type UnifiedAuthClient } from '@eum/api/unified-auth';
 import { getWebAuthApiConfig } from './auth-api-config';
 
@@ -37,7 +41,8 @@ export function getUnifiedAuth(): Promise<UnifiedAuthClient> {
         '인증 서버 주소가 설정되지 않았습니다. NEXT_PUBLIC_AUTH_API_BASE_URL을 확인해 주세요.',
       );
     }
-    return createRealUnifiedAuth(apiConfig, await getMemberAuth());
+    // 웹 로그아웃은 회원 세션과 함께 관리자 refresh 쿠키도 지워야 하므로 관리자 인스턴스를 함께 주입합니다.
+    return createRealUnifiedAuth(apiConfig, await getMemberAuth(), createRealAdminAuth(apiConfig));
   })().catch((loadError: unknown) => {
     unifiedAuthPromise = null;
     throw loadError;

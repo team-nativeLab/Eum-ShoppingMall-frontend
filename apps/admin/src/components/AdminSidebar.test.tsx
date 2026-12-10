@@ -15,6 +15,7 @@ const expectedGroups = {
     'FAQ 관리',
     '회사·정책 정보',
     '1:1 문의',
+    '견적 문의',
     '상품 문의',
     '상품 리뷰',
     '홈 편성',
@@ -60,7 +61,7 @@ describe('관리자 사이드바 그룹 탐색', () => {
       }
     }
 
-    expect(screen.getAllByRole('link')).toHaveLength(23);
+    expect(screen.getAllByRole('link')).toHaveLength(24);
   });
 
   it('발주 관리 링크는 /purchase-orders로 이동하고 주문 관리 메뉴와 따로 활성화된다', () => {
@@ -152,7 +153,7 @@ describe('관리자 사이드바 그룹 탐색', () => {
     renderSidebar('/');
 
     expect(screen.getByRole('link', { name: '대시보드' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getAllByRole('link')).toHaveLength(23);
+    expect(screen.getAllByRole('link')).toHaveLength(24);
   });
 
   it('Tab으로 링크에 초점을 이동하고 Enter로 라우트를 연다', async () => {
