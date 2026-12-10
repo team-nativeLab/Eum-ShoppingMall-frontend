@@ -30,6 +30,22 @@ export function getNextOrderStatusStep(
   return ORDER_STATUS_STEP_TABLE[currentStatus];
 }
 
+/**
+ * 주문 취소 버튼을 활성화하는 상태(확정 기준). 주문 상세와 클레임 화면이 이 목록을 함께 씁니다.
+ * 배송 이후 상태는 포함하지 않습니다.
+ */
+export const CANCELABLE_ORDER_STATUSES: readonly AdminOrderApiStatus[] = [
+  'WAITING_DEPOSIT',
+  'PAID',
+  'PREPARING',
+];
+
+/** 주문 상태가 취소 가능 단계인지 판정합니다. 값이 없으면 false입니다. */
+export function isCancelableOrderStatus(status: string | null | undefined): boolean {
+  if (status === null || status === undefined) return false;
+  return CANCELABLE_ORDER_STATUSES.some((cancelable) => cancelable === status);
+}
+
 /** 현재 상태에서 목표 상태로 바꾸는 것이 전이표에 있는지 판정합니다. */
 export function isAllowedOrderStatusTransition(
   currentStatus: AdminOrderApiStatus | null | undefined,

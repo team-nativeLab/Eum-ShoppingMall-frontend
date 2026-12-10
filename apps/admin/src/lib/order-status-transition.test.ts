@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { AdminOrderApiStatus } from '@eum/api/types';
-import { getNextOrderStatusStep, isAllowedOrderStatusTransition } from './order-status-transition';
+import {
+  getNextOrderStatusStep,
+  isAllowedOrderStatusTransition,
+  isCancelableOrderStatus,
+} from './order-status-transition';
 
 const ALL_STATUSES: readonly AdminOrderApiStatus[] = [
   'PENDING',
@@ -70,5 +74,30 @@ describe('isAllowedOrderStatusTransition', () => {
     expect(isAllowedOrderStatusTransition('DELIVERED', 'delivered')).toBe(false);
     expect(isAllowedOrderStatusTransition('CANCEL_REQUESTED', 'preparing')).toBe(false);
     expect(isAllowedOrderStatusTransition(undefined, 'preparing')).toBe(false);
+  });
+});
+
+describe('isCancelableOrderStatus', () => {
+  it('입금 대기·결제 완료·상품 준비중만 취소 가능으로 본다', () => {
+    expect(isCancelableOrderStatus('WAITING_DEPOSIT')).toBe(true);
+    expect(isCancelableOrderStatus('PAID')).toBe(true);
+    expect(isCancelableOrderStatus('PREPARING')).toBe(true);
+  });
+
+  it('배송 이후·이미 취소된 상태와 값이 없는 경우는 취소 불가로 본다', () => {
+    for (const status of [
+      'PENDING',
+      'PAYMENT_PROCESSING',
+      'CANCEL_REQUESTED',
+      'SHIPPED',
+      'DELIVERED',
+      'CANCELED',
+      'EXPIRED',
+    ]) {
+      expect(isCancelableOrderStatus(status), status).toBe(false);
+    }
+    expect(isCancelableOrderStatus(undefined)).toBe(false);
+    expect(isCancelableOrderStatus(null)).toBe(false);
+    expect(isCancelableOrderStatus('constructor')).toBe(false);
   });
 });

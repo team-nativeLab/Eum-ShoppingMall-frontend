@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError } from '@eum/api/errors';
 import { Button } from '@eum/ui/components/Button';
 import { Pagination } from '@eum/ui/components/Pagination';
 import { Modal } from '@eum/ui/components/Modal';
@@ -24,6 +25,7 @@ import {
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
 import { getAdminMutationErrorMessage } from '@/lib/admin-api-message';
+import { isCancelableOrderStatus } from '@/lib/order-status-transition';
 
 type ClaimTypeFilter = ClaimType | '';
 type ClaimStatusFilter = AdminClaimResponseStatus | '';
@@ -172,6 +174,32 @@ export function AdminClaimsPage() {
     },
     enabled: refundAccountRequired,
   });
+  const activeOrderId = active?.orderId ?? '';
+  // 취소 신청의 허용 여부는 주문 상세와 같은 캐시 키로 주문 상태를 읽어 판단합니다.
+  const cancelTargetOrderQuery = useQuery({
+    queryKey: ['admin', 'orders', 'contract-detail', activeOrderId],
+    queryFn: async ({ signal }) =>
+      (await getShopApi()).adminOrders.getById(activeOrderId, { signal }),
+    enabled: Boolean(activeId && active?.type === 'cancel' && activeOrderId),
+  });
+  const isCancelClaim = active?.type === 'cancel';
+  // 취소 사유는 상세 화면과 같은 기준(공백 제거 후 1~200자)입니다. 서버 검증과 맞춰 둡니다.
+  const cancelReasonLength = active?.reason.trim().length ?? 0;
+  const isCancelReasonValid = cancelReasonLength >= 1 && cancelReasonLength <= 200;
+  const isCancelOrderAllowed =
+    isCancelClaim && isCancelableOrderStatus(cancelTargetOrderQuery.data?.status);
+  const canSubmitCancel = isCancelOrderAllowed && isCancelReasonValid;
+  const cancelBlockedReason = !isCancelClaim
+    ? ''
+    : !isCancelReasonValid
+      ? '취소 사유는 1~200자여야 해서 주문 취소를 처리할 수 없습니다.'
+      : cancelTargetOrderQuery.isPending
+        ? '주문 상태를 확인하는 중입니다.'
+        : cancelTargetOrderQuery.isError
+          ? '주문 상태를 불러오지 못해 주문 취소를 처리할 수 없습니다.'
+          : isCancelOrderAllowed
+            ? ''
+            : '현재 주문 상태에서는 주문 취소를 처리할 수 없습니다. 입금 대기·결제 완료·상품 준비중 단계에서만 가능합니다.';
 
   const applyFilters = () => {
     const normalizedMemberId = memberIdInput.trim();
@@ -253,8 +281,62 @@ export function AdminClaimsPage() {
   const completeClaim = async () => {
     if (!completionTarget || isCompleting) return;
     if (completionTarget.type === 'cancel') {
-      setMessage('주문 취소는 허용 상태 조건이 확정될 때까지 실제 처리에 연결하지 않습니다.');
+      const cancelTarget = completionTarget;
       setCompletionTarget(null);
+      if (active?.id !== cancelTarget.id) {
+        setMessage('선택된 신청이 변경되었습니다. 대상 신청을 다시 열어 확인해 주세요.');
+        return;
+      }
+      // 취소 사유는 신청에 적힌 사유를 그대로 씁니다. 비어 있으면 서버를 호출하지 않습니다.
+      const cancelReason = cancelTarget.reason.trim();
+      if (!cancelReason) {
+        setMessage('취소 사유가 없어 주문 취소를 요청하지 않았습니다.');
+        return;
+      }
+      if (cancelReason.length > 200) {
+        setMessage('취소 사유는 200자 이하로 입력해 주세요. 주문 취소를 요청하지 않았습니다.');
+        return;
+      }
+      if (!isCancelOrderAllowed) {
+        setMessage('현재 주문 상태에서는 주문 취소를 처리할 수 없습니다.');
+        return;
+      }
+      const executeOrderCancel = async () => {
+        setIsCompleting(true);
+        setMessage('');
+        try {
+          let resultMessage: string;
+          try {
+            await (
+              await getShopApi()
+            ).adminOrders.cancel(cancelTarget.orderId, {
+              reason: cancelReason,
+            });
+            resultMessage = '주문 취소를 서버에 요청했습니다. 처리 상태를 다시 불러왔습니다.';
+          } catch (error) {
+            // 202(처리 확인 중)는 재전송하지 않고 안내만 합니다.
+            resultMessage =
+              error instanceof ApiError &&
+              (error.status === 202 || error.serverCode === 'CANCEL_PENDING_CONFIRMATION')
+                ? '취소 요청을 처리하고 있습니다. 잠시 후 주문 상태를 다시 확인해 주세요.'
+                : getAdminMutationErrorMessage(error, '주문', '취소');
+          }
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['admin', 'claims'] }),
+            queryClient.invalidateQueries({ queryKey: ['admin', 'orders'] }),
+            queryClient.invalidateQueries({ queryKey: ['claims'] }),
+          ]);
+          setMessage(resultMessage);
+        } finally {
+          setIsCompleting(false);
+        }
+      };
+      setPendingConfirm({
+        title: '주문 취소를 서버에 요청할까요?',
+        description: `${cancelTarget.orderId} 주문을 취소하도록 서버에 요청합니다. 취소 사유는 신청 사유를 그대로 사용합니다.`,
+        confirmLabel: '주문 취소 요청',
+        run: () => void executeOrderCancel(),
+      });
       return;
     }
     if (active?.id !== completionTarget.id) {
@@ -354,7 +436,7 @@ export function AdminClaimsPage() {
       : active?.status === 'processing'
         ? ['rejected']
         : [];
-  const canComplete = active?.status === 'processing' && active.type !== 'cancel';
+  const canComplete = active?.status === 'processing';
 
   return (
     <section aria-label="취소·반품·교환 관리">
@@ -589,10 +671,9 @@ export function AdminClaimsPage() {
 
             <section className="rounded-12 border border-line bg-bg p-20" aria-label="신청 처리">
               <h3 className="text-h3">처리 내용</h3>
-              {active.type === 'cancel' ? (
+              {cancelBlockedReason ? (
                 <AdminNotice tone="warning" className="mt-12">
-                  주문 취소는 허용 상태 조건이 확정될 때까지 실제 처리에 연결하지 않습니다. 이
-                  신청은 조회, 상태 변경, 내부 메모 저장만 가능합니다.
+                  {cancelBlockedReason}
                 </AdminNotice>
               ) : null}
               {allowedStatuses.length ? (
@@ -725,50 +806,52 @@ export function AdminClaimsPage() {
               {canComplete ? (
                 <div className="mt-20 border-t border-line pt-16">
                   <h4 className="text-label-m">완료 처리</h4>
-                  <div className="mt-12 grid gap-12 sm:grid-cols-2">
-                    <fieldset>
-                      <legend className="text-label-s">반품·교환 배송비 부담 주체</legend>
-                      <label className="mt-6 flex items-center gap-8 text-body-s">
-                        <input
-                          type="radio"
-                          name="claim-shipping-payer"
-                          checked={buyerPaysShipping === true}
-                          onChange={() => setBuyerPaysShipping(true)}
-                        />
-                        고객 부담
-                      </label>
-                      <label className="mt-6 flex items-center gap-8 text-body-s">
-                        <input
-                          type="radio"
-                          name="claim-shipping-payer"
-                          checked={buyerPaysShipping === false}
-                          onChange={() => setBuyerPaysShipping(false)}
-                        />
-                        판매자 부담
-                      </label>
-                    </fieldset>
-                    <fieldset>
-                      <legend className="text-label-s">회수 상품 재고 복귀</legend>
-                      <label className="mt-6 flex items-center gap-8 text-body-s">
-                        <input
-                          type="radio"
-                          name="claim-restock"
-                          checked={restock === true}
-                          onChange={() => setRestock(true)}
-                        />
-                        재고로 복귀
-                      </label>
-                      <label className="mt-6 flex items-center gap-8 text-body-s">
-                        <input
-                          type="radio"
-                          name="claim-restock"
-                          checked={restock === false}
-                          onChange={() => setRestock(false)}
-                        />
-                        재고로 복귀하지 않음
-                      </label>
-                    </fieldset>
-                  </div>
+                  {isCancelClaim ? null : (
+                    <div className="mt-12 grid gap-12 sm:grid-cols-2">
+                      <fieldset>
+                        <legend className="text-label-s">반품·교환 배송비 부담 주체</legend>
+                        <label className="mt-6 flex items-center gap-8 text-body-s">
+                          <input
+                            type="radio"
+                            name="claim-shipping-payer"
+                            checked={buyerPaysShipping === true}
+                            onChange={() => setBuyerPaysShipping(true)}
+                          />
+                          고객 부담
+                        </label>
+                        <label className="mt-6 flex items-center gap-8 text-body-s">
+                          <input
+                            type="radio"
+                            name="claim-shipping-payer"
+                            checked={buyerPaysShipping === false}
+                            onChange={() => setBuyerPaysShipping(false)}
+                          />
+                          판매자 부담
+                        </label>
+                      </fieldset>
+                      <fieldset>
+                        <legend className="text-label-s">회수 상품 재고 복귀</legend>
+                        <label className="mt-6 flex items-center gap-8 text-body-s">
+                          <input
+                            type="radio"
+                            name="claim-restock"
+                            checked={restock === true}
+                            onChange={() => setRestock(true)}
+                          />
+                          재고로 복귀
+                        </label>
+                        <label className="mt-6 flex items-center gap-8 text-body-s">
+                          <input
+                            type="radio"
+                            name="claim-restock"
+                            checked={restock === false}
+                            onChange={() => setRestock(false)}
+                          />
+                          재고로 복귀하지 않음
+                        </label>
+                      </fieldset>
+                    </div>
+                  )}
                   {active.type === 'return' ? (
                     <div className="mt-12 rounded-8 bg-surface p-12">
                       <fieldset>
@@ -916,11 +999,17 @@ export function AdminClaimsPage() {
                     <Button
                       type="button"
                       disabled={
-                        isCompleting || (active.type === 'return' && refundPreviewQuery.isPending)
+                        isCompleting ||
+                        (active.type === 'return' && refundPreviewQuery.isPending) ||
+                        (isCancelClaim && !canSubmitCancel)
                       }
                       onClick={() => setCompletionTarget(active)}
                     >
-                      {active.type === 'return' ? '반품 완료 및 환불 처리' : '신청 완료'}
+                      {active.type === 'return'
+                        ? '반품 완료 및 환불 처리'
+                        : active.type === 'cancel'
+                          ? '주문 취소 처리'
+                          : '신청 완료'}
                     </Button>
                   </div>
                 </div>
@@ -948,11 +1037,19 @@ export function AdminClaimsPage() {
           if (!isCompleting) setCompletionTarget(null);
         }}
         tone="danger"
-        title={completionTarget?.type === 'return' ? '환불을 시작할까요?' : '신청을 완료할까요?'}
+        title={
+          completionTarget?.type === 'return'
+            ? '환불을 시작할까요?'
+            : completionTarget?.type === 'cancel'
+              ? '주문을 취소할까요?'
+              : '신청을 완료할까요?'
+        }
         description={
-          completionTarget
-            ? `${CLAIM_TYPE_LABEL[completionTarget.type]} 신청을 서버에서 완료 처리합니다. 주문 ID ${completionTarget.orderId}을 확인해 주세요.`
-            : undefined
+          completionTarget?.type === 'cancel'
+            ? `주문 ID ${completionTarget.orderId} 주문의 취소를 서버에 요청합니다. 주문 ID를 확인해 주세요.`
+            : completionTarget
+              ? `${CLAIM_TYPE_LABEL[completionTarget.type]} 신청을 서버에서 완료 처리합니다. 주문 ID ${completionTarget.orderId}을 확인해 주세요.`
+              : undefined
         }
         actions={
           <>
