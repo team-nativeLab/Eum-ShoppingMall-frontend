@@ -2,7 +2,6 @@ import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 import { ApiError } from '@eum/api/errors';
-import type { AdminOrderApiStatus } from '@eum/api/types';
 import { Button } from '@eum/ui/components/Button';
 import { Modal } from '@eum/ui/components/Modal';
 import {
@@ -15,6 +14,7 @@ import {
   formatAdminCurrency,
   formatAdminDateTime,
 } from '@/components/AdminUI';
+import { getNextOrderStatusStep } from '@/lib/order-status-transition';
 import { getShopApi } from '@/lib/shop-api';
 
 const REAL_STATUS_LABEL: Record<string, string> = {
@@ -33,20 +33,6 @@ const REAL_STATUS_LABEL: Record<string, string> = {
 /** 주문 취소 버튼을 활성화하는 상태(확정 기준). 그 밖의 상태는 화면에서 버튼을 막습니다. */
 const CANCELABLE_ORDER_STATUSES: readonly string[] = ['WAITING_DEPOSIT', 'PAID', 'PREPARING'];
 
-/**
- * 상태 변경 화면이 한 번에 보여 주는 다음 단계 하나입니다. 서버 전이표(PAID→PREPARING→SHIPPED→DELIVERED)와 같고
- * 건너뛰기·되돌리기는 제공하지 않습니다. needsInvoice 단계는 택배사·송장번호를 같은 요청에 보냅니다.
- */
-const NEXT_ORDER_STATUS_STEP: Partial<
-  Record<
-    AdminOrderApiStatus,
-    { status: 'preparing' | 'shipping' | 'delivered'; label: string; needsInvoice: boolean }
-  >
-> = {
-  PAID: { status: 'preparing', label: '상품 준비중으로 변경', needsInvoice: false },
-  PREPARING: { status: 'shipping', label: '배송중으로 변경', needsInvoice: true },
-  SHIPPED: { status: 'delivered', label: '배송완료로 변경', needsInvoice: false },
-};
 const ORDER_INVOICE_MAX_LENGTH = 50;
 
 /** 송장 입력 초안. orderId가 현재 주문과 다르면 이 초안은 무시합니다. */
@@ -149,7 +135,7 @@ function RealAdminOrderDetailPage() {
       ...(previous.orderId === orderId ? previous : { orderId, courier: '', trackingNumber: '' }),
       ...patch,
     }));
-  const nextStep = order.status ? NEXT_ORDER_STATUS_STEP[order.status] : undefined;
+  const nextStep = getNextOrderStatusStep(order.status);
   const advanceStatus = async () => {
     if (!nextStep || orderIdForMemo === undefined || statusGuardRef.current) return;
     // 요청 시점의 입력값을 잡아 두고, 성공 시에는 이 값과 같을 때만 비웁니다(요청 중 새로 입력한 값은 유지).

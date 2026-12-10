@@ -134,14 +134,6 @@ function RealAdminOrdersPage() {
           </AdminSelect>
         </label>
       </form>
-      <div className="mb-12 flex items-center gap-8">
-        <Button type="button" variant="secondary" disabled>
-          선택 주문 송장 등록
-        </Button>
-        <AdminNotice tone="warning">
-          주문 상태 전이 규칙이 확인될 때까지 real 모드의 송장 등록은 사용할 수 없습니다.
-        </AdminNotice>
-      </div>
       {data.content.length === 0 ? (
         <AdminEmpty title="주문이 없습니다" description="검색 조건에 맞는 계약 응답이 없습니다." />
       ) : (
@@ -149,7 +141,7 @@ function RealAdminOrdersPage() {
           <table className="w-full min-w-700 border-collapse text-left text-body-s">
             <thead>
               <tr>
-                {['선택', '주문번호', '주문명', '상태', '결제금액', '주문일', ''].map((x) => (
+                {['주문번호', '주문명', '상태', '결제금액', '주문일', ''].map((x) => (
                   <th key={x} className="px-12 py-10">
                     {x}
                   </th>
@@ -159,9 +151,6 @@ function RealAdminOrdersPage() {
             <tbody>
               {data.content.map((o) => (
                 <tr key={o.id} className="border-t border-line">
-                  <td className="px-12 py-12">
-                    <input type="checkbox" aria-label={`${o.orderNo} 선택`} disabled />
-                  </td>
                   <td className="px-12 py-12">{o.orderNo}</td>
                   <td className="px-12 py-12">{o.orderName}</td>
                   <td className="px-12 py-12">{ADMIN_API_STATUS_LABEL[o.status]}</td>

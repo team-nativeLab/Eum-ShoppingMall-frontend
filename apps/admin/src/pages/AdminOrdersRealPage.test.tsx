@@ -410,7 +410,7 @@ describe('Admin orders real mode', () => {
     expect(mocks.update.mock.calls[0]?.[1]).not.toHaveProperty('status');
   });
 
-  it('does not send real bulk invoice updates while transition rules are pending', async () => {
+  it('목록에는 일괄 송장 컨트롤이 없다', async () => {
     mocks.list.mockResolvedValue({
       content: [
         {
@@ -439,14 +439,10 @@ describe('Admin orders real mode', () => {
       totalElements: 2,
       totalPages: 1,
     });
-    mocks.update.mockResolvedValueOnce(detail).mockRejectedValueOnce(new Error('서버 오류'));
     renderAt('/orders');
     await screen.findByText('ORD-7');
-    expect(screen.getByRole('button', { name: '선택 주문 송장 등록' })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: 'ORD-7 선택' })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: 'ORD-8 선택' })).toBeDisabled();
-    expect(screen.queryByRole('checkbox', { name: /전체 선택/ })).not.toBeInTheDocument();
-    expect(screen.getByText(/real 모드의 송장 등록은 사용할 수 없습니다/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '선택 주문 송장 등록' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(mocks.update).not.toHaveBeenCalled();
   });
 

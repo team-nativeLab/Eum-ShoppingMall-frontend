@@ -1,7 +1,7 @@
 import { ApiError } from '@eum/api/errors';
 import type { PurchaseLine, PurchaseSupplierGroup } from '@eum/api/types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminPurchaseOrdersPage } from './AdminPurchaseOrdersPage';
@@ -212,6 +212,93 @@ describe('Admin 발주 관리 화면', () => {
     );
   });
 
+  it('대기 라인을 선택한 뒤 재조회로 전송됨이 된 라인은 체크·비활성으로 보이고 전송 건수와 markSent 라인 키에서 빠진다', async () => {
+    const waitingLine2 = buildLine({
+      key: { orderId: 'ord-3', lineIndex: 0 },
+      orderNumber: 'ORD-3001',
+      productName: '단열재',
+    });
+    const refreshedLine2 = {
+      ...waitingLine2,
+      purchaseStage: 'sent' as const,
+      sentAt: '2026-12-08T09:00:00+09:00',
+    };
+    apiMocks.getCollection
+      .mockResolvedValueOnce([buildSupplierGroup({ lines: [waitingLine, waitingLine2] })])
+      .mockResolvedValue([buildSupplierGroup({ lines: [waitingLine, refreshedLine2] })]);
+    const user = userEvent.setup();
+    const queryClient = renderPage();
+
+    await user.click(
+      await screen.findByRole('checkbox', { name: /ORD-1001 · 안전모 \(흰색\) 발주 전송 선택/ }),
+    );
+    await user.click(
+      await screen.findByRole('checkbox', { name: /ORD-3001 · 단열재 \(흰색\) 발주 전송 선택/ }),
+    );
+    expect(
+      (await findSupplierPanel('한결 자재')).getByRole('button', {
+        name: '발주 전송 완료 처리 (2건)',
+      }),
+    ).toBeEnabled();
+
+    await act(async () => {
+      await queryClient.refetchQueries();
+    });
+
+    const panel = await findSupplierPanel('한결 자재');
+    const refreshedCheckbox = await panel.findByRole('checkbox', {
+      name: /ORD-3001 · 단열재 \(흰색\) 발주 전송 완료 \(선택 불가\)/,
+    });
+    expect(refreshedCheckbox).toBeChecked();
+    expect(refreshedCheckbox).toBeDisabled();
+    expect(panel.getByRole('button', { name: '발주 전송 완료 처리 (1건)' })).toBeEnabled();
+  });
+
+  it('선택 집합에 전송됨 키가 남아 있어도 markSent에는 대기 라인 키만 담긴다', async () => {
+    const waitingLine2 = buildLine({
+      key: { orderId: 'ord-3', lineIndex: 0 },
+      orderNumber: 'ORD-3001',
+      productName: '단열재',
+    });
+    const refreshedLine2 = {
+      ...waitingLine2,
+      purchaseStage: 'sent' as const,
+      sentAt: '2026-12-08T09:00:00+09:00',
+    };
+    apiMocks.getCollection
+      .mockResolvedValueOnce([buildSupplierGroup({ lines: [waitingLine, waitingLine2] })])
+      .mockResolvedValue([buildSupplierGroup({ lines: [waitingLine, refreshedLine2] })]);
+    const user = userEvent.setup();
+    const queryClient = renderPage();
+
+    await user.click(
+      await screen.findByRole('checkbox', { name: /ORD-1001 · 안전모 \(흰색\) 발주 전송 선택/ }),
+    );
+    await user.click(
+      await screen.findByRole('checkbox', { name: /ORD-3001 · 단열재 \(흰색\) 발주 전송 선택/ }),
+    );
+    await act(async () => {
+      await queryClient.refetchQueries();
+    });
+    await screen.findByRole('checkbox', {
+      name: /ORD-3001 · 단열재 \(흰색\) 발주 전송 완료 \(선택 불가\)/,
+    });
+
+    await user.click(
+      (await findSupplierPanel('한결 자재')).getByRole('button', { name: /발주 전송 완료 처리/ }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: '발주 전송 완료 처리' });
+    expect(within(dialog).getByText(/선택한 1건을/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/ORD-3001/)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: '1건 전송 완료로 기록' }));
+
+    await waitFor(() => expect(apiMocks.markSent).toHaveBeenCalledTimes(1));
+    expect(apiMocks.markSent).toHaveBeenCalledWith({
+      supplierId: '39',
+      lineKeys: [{ orderId: 'ord-1', lineIndex: 0 }],
+    });
+  });
+
   it('모달을 취소하면 markSent를 호출하지 않고 선택 상태를 유지한다', async () => {
     const user = userEvent.setup();
     renderPage();
@@ -335,9 +422,12 @@ describe('Admin 발주 관리 화면', () => {
     expect(
       await (await findSupplierPanel('한결 자재')).findByText('발주 전송됨'),
     ).toBeInTheDocument();
-    expect(
-      (await findSupplierPanel('한결 자재')).queryByRole('checkbox', { name: /ORD-1001/ }),
-    ).toBeDisabled();
+    // 전송 완료된 라인은 선택 상태와 무관하게 체크 표시되고 선택할 수 없습니다(disabled).
+    const sentCheckbox = (await findSupplierPanel('한결 자재')).getByRole('checkbox', {
+      name: /ORD-1001 · 안전모 \(흰색\) 발주 전송 완료 \(선택 불가\)/,
+    });
+    expect(sentCheckbox).toBeChecked();
+    expect(sentCheckbox).toBeDisabled();
   });
 
   it('발주 전송 시각이 잘못된 값이면 Invalid Date 대신 "—"를 보여 준다', async () => {
@@ -432,6 +522,160 @@ describe('Admin 발주 관리 화면', () => {
 
     const panel = await findSupplierPanel('한결 자재');
     expect(panel.getByRole('button', { name: '발주 전송 완료 처리 (0건)' })).toBeDisabled();
+  });
+
+  it('전송 대상이 아닌(sent) 라인은 체크된 상태로 고정되고 클릭해도 바뀌지 않으며 발주 전송 대상 수에도 세지 않는다', async () => {
+    const sentLine = buildLine({
+      key: { orderId: 'ord-2', lineIndex: 0 },
+      orderNumber: 'ORD-2001',
+      productName: '보온재',
+      orderStatus: 'preparing',
+      purchaseStage: 'sent',
+      sentAt: '2026-12-08T09:00:00+09:00',
+    });
+    apiMocks.getCollection.mockResolvedValue([
+      buildSupplierGroup({ lines: [waitingLine, sentLine] }),
+    ]);
+    renderPage();
+
+    const sentCheckbox = await screen.findByRole('checkbox', {
+      name: /ORD-2001 · 보온재 \(흰색\) 발주 전송 완료 \(선택 불가\)/,
+    });
+    expect(sentCheckbox).toBeChecked();
+    expect(sentCheckbox).toBeDisabled();
+    fireEvent.click(sentCheckbox);
+    expect(sentCheckbox).toBeChecked();
+    expect(
+      (await findSupplierPanel('한결 자재')).getByRole('button', {
+        name: '발주 전송 완료 처리 (0건)',
+      }),
+    ).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /ORD-1001 · 안전모/ }));
+    expect(
+      (await findSupplierPanel('한결 자재')).getByRole('button', {
+        name: '발주 전송 완료 처리 (1건)',
+      }),
+    ).toBeEnabled();
+
+    fireEvent.click(sentCheckbox);
+    expect(sentCheckbox).toBeChecked();
+    expect(sentCheckbox).toBeDisabled();
+    expect(
+      (await findSupplierPanel('한결 자재')).getByRole('button', {
+        name: '발주 전송 완료 처리 (1건)',
+      }),
+    ).toBeEnabled();
+  });
+
+  it('배송중·배송 완료 라인의 체크박스 이름은 발주 단계별 상태 문구를 붙인다', async () => {
+    const shippingLine = buildLine({
+      key: { orderId: 'ord-3', lineIndex: 0 },
+      orderNumber: 'ORD-3001',
+      productName: '단열재',
+      orderStatus: 'shipping',
+      purchaseStage: 'shipping',
+      sentAt: '2026-12-08T09:00:00+09:00',
+    });
+    const deliveredLine = buildLine({
+      key: { orderId: 'ord-4', lineIndex: 0 },
+      orderNumber: 'ORD-4001',
+      productName: '철근',
+      orderStatus: 'delivered',
+      purchaseStage: 'delivered',
+      sentAt: '2026-12-08T09:00:00+09:00',
+    });
+    apiMocks.getCollection.mockResolvedValue([
+      buildSupplierGroup({ lines: [shippingLine, deliveredLine] }),
+    ]);
+    renderPage();
+
+    const shippingCheckbox = await screen.findByRole('checkbox', {
+      name: /ORD-3001 · 단열재 \(흰색\) 배송중 \(선택 불가\)/,
+    });
+    const deliveredCheckbox = screen.getByRole('checkbox', {
+      name: /ORD-4001 · 철근 \(흰색\) 배송 완료 \(선택 불가\)/,
+    });
+    for (const checkbox of [shippingCheckbox, deliveredCheckbox]) {
+      expect(checkbox).toBeChecked();
+      expect(checkbox).toBeDisabled();
+    }
+  });
+
+  it('상한(500건)에 찼을 때 전송 대상이 아닌 라인을 클릭해도 체크 상태와 발주 전송 건수(500건)가 바뀌지 않고 상한 안내도 없다', async () => {
+    const manyWaitingLines = Array.from({ length: 500 }, (_, lineIndex) =>
+      buildLine({
+        key: { orderId: `ord-${lineIndex}`, lineIndex: 0 },
+        orderNumber: `ORD-${lineIndex}`,
+        productName: `상품${lineIndex}`,
+      }),
+    );
+    const sentLine = buildLine({
+      key: { orderId: 'ord-sent', lineIndex: 0 },
+      orderNumber: 'ORD-9999',
+      productName: '보온재',
+      purchaseStage: 'sent',
+      sentAt: '2026-12-08T09:00:00+09:00',
+    });
+    apiMocks.getCollection.mockResolvedValue([
+      buildSupplierGroup({ lines: [...manyWaitingLines, sentLine] }),
+    ]);
+    renderPage();
+
+    const checkboxes = await screen.findAllByRole('checkbox');
+    for (const checkbox of checkboxes.slice(0, 500)) fireEvent.click(checkbox);
+    expect(
+      (await findSupplierPanel('한결 자재')).getByRole('button', {
+        name: '발주 전송 완료 처리 (500건)',
+      }),
+    ).toBeEnabled();
+
+    const sentCheckbox = screen.getByRole('checkbox', { name: /ORD-9999 · 보온재/ });
+    expect(sentCheckbox).toBeDisabled();
+    fireEvent.click(sentCheckbox);
+    expect(sentCheckbox).toBeChecked();
+    expect(screen.getByRole('status')).not.toHaveTextContent('500개까지');
+    // 비대기 라인은 상한 검사 전에 걸러지므로 건수는 그대로 500건이어야 합니다.
+    expect(
+      (await findSupplierPanel('한결 자재')).getByRole('button', {
+        name: '발주 전송 완료 처리 (500건)',
+      }),
+    ).toBeEnabled();
+  }, 120000);
+
+  it('발주 처리 중에는 전송 대상이 아닌 라인의 체크박스도 비활성화된다', async () => {
+    const sentLine = buildLine({
+      key: { orderId: 'ord-2', lineIndex: 0 },
+      orderNumber: 'ORD-2001',
+      productName: '보온재',
+      orderStatus: 'preparing',
+      purchaseStage: 'sent',
+      sentAt: '2026-12-08T09:00:00+09:00',
+    });
+    apiMocks.getCollection.mockResolvedValue([
+      buildSupplierGroup({ lines: [waitingLine, sentLine] }),
+    ]);
+    apiMocks.markSent.mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole('checkbox', { name: /ORD-1001 · 안전모/ }));
+    await user.click(
+      (await findSupplierPanel('한결 자재')).getByRole('button', { name: /발주 전송 완료 처리/ }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: '발주 전송 완료 처리' });
+    await user.click(within(dialog).getByRole('button', { name: '1건 전송 완료로 기록' }));
+
+    await waitFor(() => expect(apiMocks.markSent).toHaveBeenCalledTimes(1));
+    expect(
+      screen.getByRole('checkbox', { name: /ORD-2001 · 보온재/, hidden: true }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('checkbox', {
+        name: /ORD-1001 · 안전모 \(흰색\) 발주 전송 선택/,
+        hidden: true,
+      }),
+    ).toBeDisabled();
   });
 
   it('선택은 발주 전송 상한 500건까지만 되고, 초과 선택은 안내만 보여 준다', async () => {

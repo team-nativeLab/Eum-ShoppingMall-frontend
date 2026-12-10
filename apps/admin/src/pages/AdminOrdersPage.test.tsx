@@ -37,7 +37,7 @@ function renderOrdersPage() {
 }
 
 describe('AdminOrdersPage real API 계약', () => {
-  it('서버 주문 DTO를 표시하고 상태 변경·송장 등록을 비활성화한다', async () => {
+  it('서버 주문 DTO를 표시하고 목록에는 일괄 송장 등록 컨트롤을 두지 않는다', async () => {
     const list = vi.fn().mockResolvedValue({ content: [order], totalElements: 1, totalPages: 1 });
     apiMocks.getShopApi.mockResolvedValue({ adminOrders: { list } });
 
@@ -46,8 +46,9 @@ describe('AdminOrdersPage real API 계약', () => {
     expect(await screen.findByText('ORDER-2026-001')).toBeInTheDocument();
     expect(screen.getByText('안전모 외 1건')).toBeInTheDocument();
     expect(screen.getAllByText('결제 완료').length).toBeGreaterThan(1);
-    expect(screen.getByRole('checkbox', { name: 'ORDER-2026-001 선택' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '선택 주문 송장 등록' })).toBeDisabled();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '선택 주문 송장 등록' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '상세' })).toHaveAttribute('href', '/orders/order-1');
     expect(list).toHaveBeenCalledWith(
       expect.objectContaining({ page: 0, size: 20 }),
       expect.anything(),
