@@ -60,8 +60,9 @@ describe('Admin 상품 목록 real API 계약', () => {
       expect.anything(),
     );
     expect(
-      screen.getByText(/상품 상태 변경과 옵션 가격 의미·재고 표시는 확인 전까지 보류합니다/),
+      screen.getByText(/목록의 재고 수량 표시는 목록 응답에 재고 필드가 없어 제공하지 않습니다/),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/확인 전까지 보류합니다/)).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /일괄|가격 표시/ })).not.toBeInTheDocument();
   });
