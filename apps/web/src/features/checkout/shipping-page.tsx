@@ -11,6 +11,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCart } from '@/features/cart/cart-context';
 import { useMemberSession } from '@/features/auth/member-session';
+import { validateAddressForm } from '@/features/mypage/address-form-validation';
 import { useCheckout } from './checkout-context';
 import {
   CheckoutOrderSummary,
@@ -36,6 +37,8 @@ interface ShippingFields {
   address1: string;
   address2: string;
 }
+
+type ShippingFieldErrors = Partial<Record<keyof ShippingFields, string>>;
 
 const EMPTY_SHIPPING_FIELDS: ShippingFields = {
   recipientName: '',
@@ -81,8 +84,21 @@ export function ShippingPageView() {
   const [isChoosingAddress, setIsChoosingAddress] = useState(false);
   const [deliveryRequest, setDeliveryRequest] = useState(checkout.deliveryRequest);
   const [formError, setFormError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<ShippingFieldErrors>({});
+  const newAddressFieldsRef = useRef<HTMLDivElement>(null);
+  // 제출로 생긴 오류일 때만 첫 번째 잘못된 필드로 포커스를 옮기기 위한 표시입니다.
+  const shouldFocusFirstErrorRef = useRef(false);
   const [formMemberId, setFormMemberId] = useState<string | null>(member?.id ?? null);
   const previousFormMemberId = useRef<string | null>(member?.id ?? null);
+
+  useEffect(() => {
+    if (!shouldFocusFirstErrorRef.current) return;
+    shouldFocusFirstErrorRef.current = false;
+    // 필드 순서(받는 분 → 연락처 → 우편번호 → 주소 → 상세 주소)가 화면 순서와 같습니다.
+    newAddressFieldsRef.current
+      ?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')
+      ?.focus();
+  }, [fieldErrors]);
 
   useEffect(() => {
     if (memberStatus === 'loading') return;
@@ -92,6 +108,7 @@ export function ShippingPageView() {
       setFormMemberId(nextMemberId);
       setSelectedAddress(null);
       setFields(EMPTY_SHIPPING_FIELDS);
+      setFieldErrors({});
       setDeliveryRequest('');
       setFormError('');
       setAddressMode('saved');
@@ -140,6 +157,19 @@ export function ShippingPageView() {
 
   const handleContinue = () => {
     if (!options || isOrderRequestPending) return;
+    if (addressMode === 'new') {
+      // 형식·글자 수 검사는 배송지 저장과 같은 규칙(address-form-validation)을 씁니다. 배송지명은 이 단계에 없어 고정 값으로 검사합니다.
+      const nextFieldErrors: ShippingFieldErrors = validateAddressForm({
+        label: '직접 입력',
+        ...fields,
+      });
+      if (Object.keys(nextFieldErrors).length > 0) {
+        setFieldErrors(nextFieldErrors);
+        setFormError('배송지 입력 내용을 확인해 주세요.');
+        shouldFocusFirstErrorRef.current = true;
+        return;
+      }
+    }
     const nextAddress: Address | null =
       addressMode === 'saved'
         ? selectedShipping
@@ -300,8 +330,11 @@ export function ShippingPageView() {
         ? '무료'
         : formatKrw(shippingPreview.data.shippingFee)
       : '운임 확인 중';
-  const updateField = (field: keyof ShippingFields, value: string) =>
+  const updateField = (field: keyof ShippingFields, value: string) => {
     setFields((current) => ({ ...current, [field]: value }));
+    // 고친 필드의 오류는 바로 지웁니다. 다른 필드의 오류는 다음 제출 때 다시 검사합니다.
+    setFieldErrors((current) => ({ ...current, [field]: undefined }));
+  };
 
   return (
     <CheckoutPageShell>
@@ -440,6 +473,7 @@ export function ShippingPageView() {
                     setAddressMode('new');
                     setSelectedAddress(null);
                     setFields(EMPTY_SHIPPING_FIELDS);
+                    setFieldErrors({});
                   }}
                 >
                   새 배송지 직접 입력
@@ -472,13 +506,14 @@ export function ShippingPageView() {
               />
             ) : null}
             {addressMode === 'new' ? (
-              <div className="grid gap-12 sm:grid-cols-2">
+              <div ref={newAddressFieldsRef} className="grid gap-12 sm:grid-cols-2">
                 <TextField
                   label="받는 분"
                   disabled={isOrderRequestPending}
                   value={fields.recipientName}
                   onChange={(event) => updateField('recipientName', event.target.value)}
                   autoComplete="name"
+                  errorMessage={fieldErrors.recipientName}
                 />
                 <TextField
                   label="연락처"
@@ -488,6 +523,7 @@ export function ShippingPageView() {
                   value={fields.phone}
                   onChange={(event) => updateField('phone', event.target.value)}
                   autoComplete="tel"
+                  errorMessage={fieldErrors.phone}
                 />
                 <TextField
                   label="우편번호"
@@ -495,6 +531,7 @@ export function ShippingPageView() {
                   value={fields.postalCode}
                   onChange={(event) => updateField('postalCode', event.target.value)}
                   autoComplete="postal-code"
+                  errorMessage={fieldErrors.postalCode}
                 />
                 <TextField
                   label="기본 주소"
@@ -502,6 +539,7 @@ export function ShippingPageView() {
                   value={fields.address1}
                   onChange={(event) => updateField('address1', event.target.value)}
                   autoComplete="address-line1"
+                  errorMessage={fieldErrors.address1}
                 />
                 <TextField
                   label="상세 주소"
@@ -509,6 +547,7 @@ export function ShippingPageView() {
                   value={fields.address2}
                   onChange={(event) => updateField('address2', event.target.value)}
                   autoComplete="address-line2"
+                  errorMessage={fieldErrors.address2}
                   className="sm:col-span-2"
                 />
               </div>

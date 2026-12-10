@@ -1,7 +1,7 @@
 import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { Pagination } from '@eum/ui/components/Pagination';
 import { Modal } from '@eum/ui/components/Modal';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import {
@@ -58,6 +58,8 @@ function RealAdminProductsPage() {
       pageSize,
       sort,
     ],
+    // 필터·페이지를 바꿔도 이전 결과를 유지해 검색 폼이 로딩 화면으로 바뀌지 않게 합니다.
+    placeholderData: keepPreviousData,
     queryFn: async ({ signal }) =>
       (await getShopApi()).products.adminPage(
         {
@@ -85,17 +87,9 @@ function RealAdminProductsPage() {
     void queryClient.invalidateQueries({ queryKey: ['admin', 'products', 'real'] });
   };
 
-  if (productsQuery.isPending || categoriesQuery.isPending)
-    return <AdminLoading label="상품 목록을 불러오고 있습니다." />;
-  if (productsQuery.isError || categoriesQuery.isError)
-    return (
-      <AdminError
-        onRetry={() => {
-          void productsQuery.refetch();
-          void categoriesQuery.refetch();
-        }}
-      />
-    );
+  // 로딩·오류는 검색 폼 아래 목록 영역에만 표시해 검색 입력의 포커스와 입력 값을 유지합니다.
+  const isListLoading = productsQuery.isPending || categoriesQuery.isPending;
+  const isListFailed = productsQuery.isError || categoriesQuery.isError;
   return (
     <section>
       <AdminPageHeader
@@ -227,7 +221,16 @@ function RealAdminProductsPage() {
             </AdminSelect>
           </div>
         </div>
-        {products.length === 0 ? (
+        {isListLoading ? (
+          <AdminLoading label="상품 목록을 불러오고 있습니다." />
+        ) : isListFailed ? (
+          <AdminError
+            onRetry={() => {
+              void productsQuery.refetch();
+              void categoriesQuery.refetch();
+            }}
+          />
+        ) : products.length === 0 ? (
           <AdminEmpty
             title="검색 결과가 없습니다"
             description="검색 조건을 바꿔 다시 확인해 주세요."

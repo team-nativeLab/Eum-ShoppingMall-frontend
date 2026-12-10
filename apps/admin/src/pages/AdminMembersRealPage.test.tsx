@@ -185,6 +185,9 @@ describe('Admin members real mode', () => {
     expect(suspend).toBeDisabled();
     await user.type(screen.getByLabelText(/정지 사유/), '정책 위반');
     await user.click(suspend);
+    // 정지는 확인 모달을 거쳐야 요청이 나갑니다.
+    const confirmDialog = await screen.findByRole('dialog', { name: '회원을 정지할까요?' });
+    await user.click(within(confirmDialog).getByRole('button', { name: '정지 저장' }));
     await waitFor(() => expect(suspend).toBeDisabled());
     await user.click(suspend);
     expect(mocks.updateStatus).toHaveBeenCalledTimes(1);
@@ -200,7 +203,8 @@ describe('Admin members real mode', () => {
       withdrawnAt: '2026-03-01T00:00:00Z',
     });
     renderMember('/members/21');
-    await screen.findByText('WITHDRAWN');
+    // 상태는 운영자용 한글 라벨(탈퇴)로 보여 줍니다.
+    await screen.findByText('탈퇴');
     expect(screen.getByRole('button', { name: '정지' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '정상 전환' })).toBeDisabled();
   });

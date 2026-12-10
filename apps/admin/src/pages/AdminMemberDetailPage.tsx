@@ -3,6 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 import { Button } from '@eum/ui/components/Button';
 import {
+  ADMIN_MEMBER_ROLE_LABEL,
+  ADMIN_MEMBER_STATUS_LABEL,
+  ADMIN_ORDER_STATUS_LABEL,
+  AdminConfirmDialog,
   AdminEmpty,
   AdminError,
   AdminLoading,
@@ -11,6 +15,7 @@ import {
   AdminPanel,
   formatAdminCurrency,
   formatAdminDate,
+  getAdminLabel,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
 
@@ -21,6 +26,10 @@ function RealAdminMemberDetailPage() {
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
+  // 상태 변경은 확인 모달을 거친 뒤에만 요청합니다. null이면 모달이 닫혀 있습니다.
+  const [pendingStatusChange, setPendingStatusChange] = useState<'ACTIVE' | 'SUSPENDED' | null>(
+    null,
+  );
   const pendingRef = useRef(false);
   const query = useQuery({
     queryKey: ['admin', 'members', 'contract-detail', memberId],
@@ -85,8 +94,7 @@ function RealAdminMemberDetailPage() {
         }
       />
       <AdminNotice className="mb-16">
-        회원 권한은 role API의 권한 의미가 확인될 때까지 조회 전용입니다. 탈퇴 회원은 상태와 권한을
-        변경할 수 없습니다.
+        회원 권한은 현재 조회 전용입니다. 탈퇴 회원은 상태와 권한을 변경할 수 없습니다.
       </AdminNotice>
       <div className="grid gap-16 lg:grid-cols-2">
         <AdminPanel title="회원 정보">
@@ -106,13 +114,13 @@ function RealAdminMemberDetailPage() {
             {member.role !== undefined ? (
               <>
                 <dt>권한</dt>
-                <dd>{member.role}</dd>
+                <dd>{getAdminLabel(ADMIN_MEMBER_ROLE_LABEL, member.role)}</dd>
               </>
             ) : null}
             {member.status !== undefined ? (
               <>
                 <dt>상태</dt>
-                <dd>{member.status}</dd>
+                <dd>{getAdminLabel(ADMIN_MEMBER_STATUS_LABEL, member.status)}</dd>
               </>
             ) : null}
             {member.createdAt !== undefined ? (
@@ -148,23 +156,21 @@ function RealAdminMemberDetailPage() {
           <div className="mt-12 flex gap-8">
             <Button
               disabled={!canChangeStatus || pending || !reason.trim()}
-              onClick={() => void update('SUSPENDED')}
+              onClick={() => setPendingStatusChange('SUSPENDED')}
             >
               정지
             </Button>
             <Button
               variant="secondary"
               disabled={!canChangeStatus || pending || member.status === 'ACTIVE'}
-              onClick={() => void update('ACTIVE')}
+              onClick={() => setPendingStatusChange('ACTIVE')}
             >
               정상 전환
             </Button>
           </div>
           {withdrawn ? <p className="mt-8">탈퇴 계정 변경은 비활성화되어 있습니다.</p> : null}
           {!withdrawn && !canChangeStatus ? (
-            <p className="mt-8">
-              회원 ID 또는 상태 정보가 응답에 없어 상태 변경을 사용할 수 없습니다.
-            </p>
+            <p className="mt-8">회원 ID 또는 상태 정보가 응답에 없어 상태 변경을 사용할 수 없습니다.</p>
           ) : null}
           {message ? (
             <p role="status" className="mt-8">
@@ -173,6 +179,26 @@ function RealAdminMemberDetailPage() {
           ) : null}
         </AdminPanel>
       </div>
+      <AdminConfirmDialog
+        isOpen={pendingStatusChange !== null}
+        title={
+          pendingStatusChange === 'SUSPENDED'
+            ? '회원을 정지할까요?'
+            : '회원을 정상 상태로 바꿀까요?'
+        }
+        description={`${member.name ?? '이 회원'}의 상태를 ${
+          pendingStatusChange === 'SUSPENDED' ? '정지' : '정상'
+        }으로 서버에 저장합니다.`}
+        confirmLabel={pendingStatusChange === 'SUSPENDED' ? '정지 저장' : '정상 전환 저장'}
+        tone={pendingStatusChange === 'SUSPENDED' ? 'danger' : 'confirm'}
+        isPending={pending}
+        onCancel={() => setPendingStatusChange(null)}
+        onConfirm={() => {
+          const nextStatus = pendingStatusChange;
+          setPendingStatusChange(null);
+          if (nextStatus) void update(nextStatus);
+        }}
+      />
       {member.recentOrders !== undefined ? (
         <AdminPanel
           title={`최근 주문 (${member.recentOrders.length})`}
@@ -205,7 +231,9 @@ function RealAdminMemberDetailPage() {
                       )}
                     </td>
                     <td className="px-12 py-12">{o.orderName}</td>
-                    <td className="px-12 py-12">{o.status}</td>
+                    <td className="px-12 py-12">
+                      {getAdminLabel(ADMIN_ORDER_STATUS_LABEL, o.status)}
+                    </td>
                     <td className="px-12 py-12">
                       {o.totalAmount !== undefined ? formatAdminCurrency(o.totalAmount) : null}
                     </td>

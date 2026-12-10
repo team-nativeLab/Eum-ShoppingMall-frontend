@@ -1,9 +1,11 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useState, type ReactNode } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { Button } from '@eum/ui/components/Button';
 import { Pagination } from '@eum/ui/components/Pagination';
 import {
+  ADMIN_MEMBER_ROLE_LABEL,
+  ADMIN_MEMBER_STATUS_LABEL,
   AdminEmpty,
   AdminError,
   AdminLoading,
@@ -11,6 +13,7 @@ import {
   AdminPageHeader,
   AdminSelect,
   formatAdminDate,
+  getAdminLabel,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
 import type { AdminMemberSummaryDto } from '@eum/api/types';
@@ -29,34 +32,95 @@ function RealAdminMembersPage() {
   const [size, setSize] = useState(20);
   const query = useQuery({
     queryKey: ['admin', 'members', 'contract-list', page, size, keyword, memberStatus],
-    queryFn: ({ signal }) =>
-      getShopApi().then((api) =>
-        api.adminMembers.list(
-          {
-            page: page - 1,
-            size,
-            keyword: keyword || undefined,
-            status: memberStatus === 'ALL' ? undefined : memberStatus,
-          },
-          { signal },
-        ),
+    queryFn: async ({ signal }) =>
+      (await getShopApi()).adminMembers.list(
+        {
+          page: page - 1,
+          size,
+          keyword: keyword || undefined,
+          status: memberStatus === 'ALL' ? undefined : memberStatus,
+        },
+        { signal },
       ),
+    // 필터·페이지를 바꿔도 이전 결과를 유지해, 검색 폼이 로딩 화면으로 바뀌며 포커스를 잃지 않게 합니다.
+    placeholderData: keepPreviousData,
   });
-  if (query.isPending) return <AdminLoading label="회원 목록을 불러오고 있습니다." />;
-  if (query.isError)
-    return (
+  const result = query.data;
+  let listContent: ReactNode;
+  if (query.isPending) {
+    listContent = <AdminLoading label="회원 목록을 불러오고 있습니다." />;
+  } else if (query.isError || !result) {
+    listContent = (
       <AdminError
         title="회원 목록을 불러오지 못했습니다"
-        description="회원 조회 권한과 API 연결을 확인해 주세요."
+        description="회원 조회 권한과 연결 상태를 확인해 주세요."
         onRetry={() => void query.refetch()}
       />
     );
-  const result = query.data;
+  } else {
+    listContent = (
+      <>
+        {query.isPlaceholderData ? (
+          <p role="status" className="mb-8 text-caption text-text-3">
+            목록을 갱신하고 있습니다.
+          </p>
+        ) : null}
+        {result.content.length === 0 ? (
+          <AdminEmpty title="회원이 없습니다" />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-650 border-collapse text-left text-body-s">
+              <thead>
+                <tr>
+                  {['이름', '이메일', '권한', '상태', '가입일'].map((x) => (
+                    <th key={x} className="px-12 py-10">
+                      {x}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {result.content.map((m) => (
+                  <tr key={m.id} className="border-t border-line">
+                    <td className="px-12 py-12">
+                      <Link to={`/members/${m.id}`} className="text-primary underline">
+                        {m.name ?? MISSING_MEMBER_FIELD}
+                      </Link>
+                    </td>
+                    <td className="px-12 py-12">{m.email ?? MISSING_MEMBER_FIELD}</td>
+                    <td className="px-12 py-12">
+                      {m.role
+                        ? getAdminLabel(ADMIN_MEMBER_ROLE_LABEL, m.role)
+                        : MISSING_MEMBER_FIELD}
+                    </td>
+                    <td className="px-12 py-12">
+                      {m.status
+                        ? getAdminLabel(ADMIN_MEMBER_STATUS_LABEL, m.status)
+                        : MISSING_MEMBER_FIELD}
+                    </td>
+                    <td className="px-12 py-12">{formatAdminDate(m.createdAt ?? null)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <Pagination
+          currentPage={page}
+          totalPages={Math.max(1, result.totalPages)}
+          onPageChange={setPage}
+          className="mt-20 flex justify-center"
+        />
+      </>
+    );
+  }
   return (
     <section aria-label="회원 관리">
       <AdminPageHeader
         title="회원 관리"
-        description={`현재 조건 전체 ${result.totalElements.toLocaleString('ko-KR')}명`}
+        description={
+          result ? `현재 조건 전체 ${result.totalElements.toLocaleString('ko-KR')}명` : undefined
+        }
         descriptionPlacement="inline"
       />
       <AdminNotice tone="warning" className="mb-16">
@@ -117,44 +181,7 @@ function RealAdminMembersPage() {
           </AdminSelect>
         </label>
       </form>
-      {result.content.length === 0 ? (
-        <AdminEmpty title="회원이 없습니다" />
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-650 border-collapse text-left text-body-s">
-            <thead>
-              <tr>
-                {['이름', '이메일', '권한', '상태', '가입일'].map((x) => (
-                  <th key={x} className="px-12 py-10">
-                    {x}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {result.content.map((m) => (
-                <tr key={m.id} className="border-t border-line">
-                  <td className="px-12 py-12">
-                    <Link to={`/members/${m.id}`} className="text-primary underline">
-                      {m.name ?? MISSING_MEMBER_FIELD}
-                    </Link>
-                  </td>
-                  <td className="px-12 py-12">{m.email ?? MISSING_MEMBER_FIELD}</td>
-                  <td className="px-12 py-12">{m.role ?? MISSING_MEMBER_FIELD}</td>
-                  <td className="px-12 py-12">{m.status ?? MISSING_MEMBER_FIELD}</td>
-                  <td className="px-12 py-12">{formatAdminDate(m.createdAt ?? null)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <Pagination
-        currentPage={page}
-        totalPages={Math.max(1, result.totalPages)}
-        onPageChange={setPage}
-        className="mt-20 flex justify-center"
-      />
+      <div aria-busy={query.isFetching || undefined}>{listContent}</div>
     </section>
   );
 }

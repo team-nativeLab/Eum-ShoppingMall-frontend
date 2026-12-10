@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useState, type ReactNode } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { Button } from '@eum/ui/components/Button';
 import { Pagination } from '@eum/ui/components/Pagination';
@@ -47,35 +47,95 @@ function RealAdminOrdersPage() {
   const [size, setSize] = useState(20);
   const query = useQuery({
     queryKey: ['admin', 'orders', 'contract-list', page, size, keyword, status],
-    queryFn: ({ signal }) =>
-      getShopApi().then((api) =>
-        api.adminOrders.list(
-          { page: page - 1, size, orderNo: keyword || undefined, status: status || undefined },
-          { signal },
-        ),
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }) =>
+      (await getShopApi()).adminOrders.list(
+        { page: page - 1, size, orderNo: keyword || undefined, status: status || undefined },
+        { signal },
       ),
   });
   const data = query.data;
-  if (query.isPending) return <AdminLoading label="주문 목록을 불러오고 있습니다." />;
-  if (query.isError)
-    return (
+  // 목록 영역만 로딩·오류로 바꾸고, 검색 폼과 안내는 항상 그대로 둡니다(필터 변경 시 포커스 유지).
+  // 이전 결과는 placeholderData로 유지하므로 필터를 바꿔도 목록이 빈 화면으로 바뀌지 않습니다.
+  let listContent: ReactNode;
+  if (query.isPending) {
+    listContent = <AdminLoading label="주문 목록을 불러오고 있습니다." />;
+  } else if (query.isError || !data) {
+    listContent = (
       <AdminError
         title="주문 목록을 불러오지 못했습니다"
-        description="주문 조회 권한과 API 연결을 확인해 주세요."
+        description="주문 조회 권한과 연결 상태를 확인해 주세요."
         onRetry={() => void query.refetch()}
       />
     );
-  if (!data) return <AdminLoading label="주문 목록을 불러오고 있습니다." />;
+  } else {
+    listContent = (
+      <>
+        {query.isPlaceholderData ? (
+          <p role="status" className="mb-8 text-caption text-text-3">
+            목록을 갱신하고 있습니다.
+          </p>
+        ) : null}
+        {data.content.length === 0 ? (
+          <AdminEmpty
+            title="주문이 없습니다"
+            description="검색 조건을 바꾸어 다시 확인해 주세요."
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-700 border-collapse text-left text-body-s">
+              <thead>
+                <tr>
+                  {['선택', '주문번호', '주문명', '상태', '결제금액', '주문일', ''].map((x) => (
+                    <th key={x} className="px-12 py-10">
+                      {x}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {data.content.map((o) => (
+                  <tr key={o.id} className="border-t border-line">
+                    <td className="px-12 py-12">
+                      <input type="checkbox" aria-label={`${o.orderNo} 선택`} disabled />
+                    </td>
+                    <td className="px-12 py-12">{o.orderNo}</td>
+                    <td className="px-12 py-12">{o.orderName}</td>
+                    <td className="px-12 py-12">{ADMIN_API_STATUS_LABEL[o.status]}</td>
+                    <td className="px-12 py-12 text-right">{formatAdminCurrency(o.totalAmount)}</td>
+                    <td className="px-12 py-12">{formatAdminDateTime(o.createdAt)}</td>
+                    <td className="px-12 py-12">
+                      <Link to={`/orders/${o.id}`} className="text-primary underline">
+                        상세
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <Pagination
+          currentPage={page}
+          totalPages={Math.max(1, data.totalPages)}
+          onPageChange={setPage}
+          className="mt-20 flex justify-center"
+        />
+      </>
+    );
+  }
   return (
     <section aria-label="주문 관리">
       <AdminPageHeader
         title="주문 관리"
-        description={`현재 조건 전체 ${data.totalElements.toLocaleString('ko-KR')}건`}
+        description={
+          data ? `현재 조건 전체 ${data.totalElements.toLocaleString('ko-KR')}건` : undefined
+        }
         descriptionPlacement="inline"
       />
       <AdminNotice className="mb-16">
-        실제 모드에서는 주문번호 검색과 서버 기본 정렬(id,DESC)을 사용합니다. 날짜 필터와 정렬
-        선택은 API가 지원하지 않습니다.
+        주문번호 검색과 최신 주문순 정렬만 지원합니다. 날짜 필터와 정렬 선택은 아직 제공되지
+        않습니다.
       </AdminNotice>
       <form
         className="mb-16 flex flex-wrap items-end gap-8"
@@ -139,51 +199,11 @@ function RealAdminOrdersPage() {
           선택 주문 송장 등록
         </Button>
         <AdminNotice tone="warning">
-          주문 상태 전이 규칙이 확인될 때까지 real 모드의 송장 등록은 사용할 수 없습니다.
+          송장 등록은 아직 이 화면에서 사용할 수 없습니다. 주문 상태 변경 규칙이 확정된 뒤
+          제공됩니다.
         </AdminNotice>
       </div>
-      {data.content.length === 0 ? (
-        <AdminEmpty title="주문이 없습니다" description="검색 조건에 맞는 계약 응답이 없습니다." />
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-700 border-collapse text-left text-body-s">
-            <thead>
-              <tr>
-                {['선택', '주문번호', '주문명', '상태', '결제금액', '주문일', ''].map((x) => (
-                  <th key={x} className="px-12 py-10">
-                    {x}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {data.content.map((o) => (
-                <tr key={o.id} className="border-t border-line">
-                  <td className="px-12 py-12">
-                    <input type="checkbox" aria-label={`${o.orderNo} 선택`} disabled />
-                  </td>
-                  <td className="px-12 py-12">{o.orderNo}</td>
-                  <td className="px-12 py-12">{o.orderName}</td>
-                  <td className="px-12 py-12">{ADMIN_API_STATUS_LABEL[o.status]}</td>
-                  <td className="px-12 py-12 text-right">{formatAdminCurrency(o.totalAmount)}</td>
-                  <td className="px-12 py-12">{formatAdminDateTime(o.createdAt)}</td>
-                  <td className="px-12 py-12">
-                    <Link to={`/orders/${o.id}`} className="text-primary underline">
-                      상세
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <Pagination
-        currentPage={page}
-        totalPages={Math.max(1, data.totalPages)}
-        onPageChange={setPage}
-        className="mt-20 flex justify-center"
-      />
+      <div aria-busy={query.isFetching || undefined}>{listContent}</div>
     </section>
   );
 }

@@ -12,6 +12,7 @@ import type {
 } from '@eum/api/types';
 import type { RefundAccountInput } from '@eum/api/shop-api';
 import {
+  AdminConfirmDialog,
   AdminEmpty,
   AdminError,
   AdminLoading,
@@ -80,6 +81,13 @@ export function AdminClaimsPage() {
   const [message, setMessage] = useState('');
   const [isUpdating, setIsUpdating] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
+  // window.confirm 대신 쓰는 확인 모달. run은 확인 버튼을 눌렀을 때만 실행됩니다.
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    run: () => void;
+  } | null>(null);
   const [completionTarget, setCompletionTarget] = useState<AdminClaim | null>(null);
 
   const claimsQuery = useQuery({
@@ -209,32 +217,37 @@ export function AdminClaimsPage() {
       'returnTrackingNumber' in update ||
       'exchangeCourier' in update ||
       'exchangeTrackingNumber' in update;
-    if (
-      (statusChanged || trackingChanged) &&
-      !window.confirm(
-        `${statusChanged && statusDraft ? `${CLAIM_STATUS_LABEL[statusDraft]} 상태` : '클레임 처리 정보'}${trackingChanged ? ' 및 송장 정보' : ''}를 변경할까요?`,
-      )
-    ) {
+    const confirmDescription = `${statusChanged && statusDraft ? `${CLAIM_STATUS_LABEL[statusDraft]} 상태` : '클레임 처리 정보'}${trackingChanged ? ' 및 송장 정보' : ''}를 변경할까요?`;
+    const runUpdate = async () => {
+      setIsUpdating(true);
+      setMessage('');
+      try {
+        await (await getShopApi()).claims.updateAdmin(active.id, update);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['admin', 'claims'] }),
+          queryClient.invalidateQueries({ queryKey: ['claims'] }),
+        ]);
+        setMemoClaimId('');
+        setTrackingClaimId('');
+        setStatusDraftState(null);
+        setMessage('클레임 변경 내용을 서버에 저장했습니다.');
+      } catch (error) {
+        setMessage(getAdminMutationErrorMessage(error, '클레임', '저장'));
+        await detailQuery.refetch();
+      } finally {
+        setIsUpdating(false);
+      }
+    };
+    if (statusChanged || trackingChanged) {
+      setPendingConfirm({
+        title: '클레임 변경을 저장할까요?',
+        description: confirmDescription,
+        confirmLabel: '변경 저장',
+        run: () => void runUpdate(),
+      });
       return;
     }
-    setIsUpdating(true);
-    setMessage('');
-    try {
-      await (await getShopApi()).claims.updateAdmin(active.id, update);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['admin', 'claims'] }),
-        queryClient.invalidateQueries({ queryKey: ['claims'] }),
-      ]);
-      setMemoClaimId('');
-      setTrackingClaimId('');
-      setStatusDraftState(null);
-      setMessage('클레임 변경 내용을 서버에 저장했습니다.');
-    } catch (error) {
-      setMessage(getAdminMutationErrorMessage(error, '클레임', '저장'));
-      await detailQuery.refetch();
-    } finally {
-      setIsUpdating(false);
-    }
+    await runUpdate();
   };
 
   const completeClaim = async () => {
@@ -279,44 +292,49 @@ export function AdminClaimsPage() {
       return;
     }
     const action = completionTarget.type === 'return' ? '반품 환불을 시작' : '교환 신청을 완료';
-    if (!window.confirm(`${completionTarget.orderId} 주문의 ${action}할까요? 서버에서 처리됩니다.`))
-      return;
-
-    setIsCompleting(true);
-    setMessage('');
-    try {
-      await (
-        await getShopApi()
-      ).claims.completeAdmin(completionTarget.id, {
-        claimType: completionTarget.type,
-        buyerPaysShipping,
-        restock,
-        ...(targetRefundAccountRequired
-          ? {
-              refundAccount: {
-                bankCode: targetRefundAccount.bankCode,
-                accountNumber: targetRefundAccount.accountNumber.trim(),
-                holderName: targetRefundAccount.holderName.trim(),
-              },
-            }
-          : {}),
-      });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['admin', 'claims'] }),
-        queryClient.invalidateQueries({ queryKey: ['admin', 'orders'] }),
-        queryClient.invalidateQueries({ queryKey: ['claims'] }),
-      ]);
-      setCompletionTarget(null);
-      setBuyerPaysShipping(null);
-      setRestock(null);
-      setRefundAccountDraft(null);
-      setMessage('클레임 처리를 서버에 요청했습니다. 처리 상태를 다시 불러왔습니다.');
-    } catch (error) {
-      setMessage(getAdminMutationErrorMessage(error, '클레임', '완료'));
-      await Promise.all([detailQuery.refetch(), refundPreviewQuery.refetch()]);
-    } finally {
-      setIsCompleting(false);
-    }
+    const executeCompletion = async () => {
+      setIsCompleting(true);
+      setMessage('');
+      try {
+        await (
+          await getShopApi()
+        ).claims.completeAdmin(completionTarget.id, {
+          claimType: completionTarget.type,
+          buyerPaysShipping,
+          restock,
+          ...(targetRefundAccountRequired
+            ? {
+                refundAccount: {
+                  bankCode: targetRefundAccount.bankCode,
+                  accountNumber: targetRefundAccount.accountNumber.trim(),
+                  holderName: targetRefundAccount.holderName.trim(),
+                },
+              }
+            : {}),
+        });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['admin', 'claims'] }),
+          queryClient.invalidateQueries({ queryKey: ['admin', 'orders'] }),
+          queryClient.invalidateQueries({ queryKey: ['claims'] }),
+        ]);
+        setCompletionTarget(null);
+        setBuyerPaysShipping(null);
+        setRestock(null);
+        setRefundAccountDraft(null);
+        setMessage('클레임 처리를 서버에 요청했습니다. 처리 상태를 다시 불러왔습니다.');
+      } catch (error) {
+        setMessage(getAdminMutationErrorMessage(error, '클레임', '완료'));
+        await Promise.all([detailQuery.refetch(), refundPreviewQuery.refetch()]);
+      } finally {
+        setIsCompleting(false);
+      }
+    };
+    setPendingConfirm({
+      title: `${action}할까요?`,
+      description: `${completionTarget.orderId} 주문의 ${action}할까요? 서버에서 처리됩니다.`,
+      confirmLabel: '처리 요청',
+      run: () => void executeCompletion(),
+    });
   };
 
   if (claimsQuery.isPending) return <AdminLoading label="클레임 목록을 불러오고 있습니다." />;
@@ -345,7 +363,7 @@ export function AdminClaimsPage() {
         description={`전체 ${totalElements.toLocaleString('ko-KR')}건`}
       />
       <AdminNotice className="mb-16">
-        상태 변경·환불·재고 복귀는 서버 계약에 따라 처리합니다. 완료 처리 전 주문과 부담 조건을
+        상태 변경·환불·재고 복귀는 서버 정책에 따라 처리합니다. 완료 처리 전 주문과 부담 조건을
         확인해 주세요.
       </AdminNotice>
       {message ? (
@@ -911,6 +929,19 @@ export function AdminClaimsPage() {
           </div>
         ) : null}
       </div>
+      <AdminConfirmDialog
+        isOpen={pendingConfirm !== null}
+        title={pendingConfirm?.title ?? ''}
+        description={pendingConfirm?.description}
+        confirmLabel={pendingConfirm?.confirmLabel ?? '확인'}
+        isPending={isUpdating || isCompleting}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          const run = pendingConfirm?.run;
+          setPendingConfirm(null);
+          run?.();
+        }}
+      />
       <Modal
         isOpen={completionTarget !== null}
         onClose={() => {

@@ -1319,6 +1319,30 @@ describe('SiteHeader mega menu and header trigger layout', () => {
     return { user, desktopMenuButton, menu };
   }
 
+  it('shows a loading notice while the category list is pending', async () => {
+    apiMocks.listCategories.mockReturnValue(new Promise(() => {}));
+    const { menu } = await openDesktopMenu();
+
+    expect(within(menu).getByText('카테고리를 불러오는 중입니다.')).toBeInTheDocument();
+    expect(within(menu).queryByRole('region', { name: '개인보호장비' })).not.toBeInTheDocument();
+  });
+
+  it('shows a failure notice with a retry button and refetches categories on click', async () => {
+    apiMocks.listCategories.mockRejectedValueOnce(new Error('network down'));
+    const { user, menu } = await openDesktopMenu();
+
+    expect(await within(menu).findByRole('alert')).toHaveTextContent(
+      '카테고리를 불러오지 못했습니다.',
+    );
+    expect(apiMocks.listCategories).toHaveBeenCalledTimes(1);
+
+    await user.click(within(menu).getByRole('button', { name: '다시 시도' }));
+
+    await waitFor(() => expect(apiMocks.listCategories).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(within(menu).queryByRole('alert')).not.toBeInTheDocument());
+    expect(within(menu).getByRole('region', { name: '개인보호장비' })).toBeInTheDocument();
+  });
+
   it('lists 전체 제품 and one column per representative category in 8 columns', async () => {
     const { menu } = await openDesktopMenu();
 

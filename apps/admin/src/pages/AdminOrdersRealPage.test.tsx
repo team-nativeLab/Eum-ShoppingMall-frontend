@@ -1,11 +1,17 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from '@eum/api/errors';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminOrderDetailPage } from './AdminOrderDetailPage';
 import { AdminOrdersPage } from './AdminOrdersPage';
+
+/** 상태 전진 버튼을 누른 뒤 확인 모달에서 저장을 누릅니다. */
+async function confirmStatusChange(user: ReturnType<typeof userEvent.setup>) {
+  const confirmDialog = await screen.findByRole('dialog', { name: /변경할까요/ });
+  await user.click(within(confirmDialog).getByRole('button', { name: '상태 변경 저장' }));
+}
 
 const mocks = vi.hoisted(() => ({
   mode: 'real' as 'real' | 'mock',
@@ -143,6 +149,8 @@ describe('Admin orders real mode', () => {
       totalPages: 2,
     });
     renderAt('/orders');
+    // 검색 폼의 상태 옵션은 로딩 중에도 보이므로, 목록 요약이 나온 뒤에 셉니다.
+    await screen.findByText(/현재 조건 전체 21건/);
     expect((await screen.findAllByText('입금 대기')).length).toBeGreaterThan(1);
     expect((await screen.findAllByText('결제 기한 만료')).length).toBeGreaterThan(1);
     expect(screen.getAllByText('결제 확인 중').length).toBeGreaterThan(1);
@@ -282,6 +290,7 @@ describe('Admin orders real mode', () => {
     mocks.update.mockResolvedValue({ ...detail, status: 'PREPARING' as const });
     renderAt('/orders/7');
     await user.click(await screen.findByRole('button', { name: '상품 준비중으로 변경' }));
+    await confirmStatusChange(user);
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('7', { status: 'preparing' }));
     expect(screen.queryByRole('button', { name: '배송중으로 변경' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('송장번호')).not.toBeInTheDocument();
@@ -300,6 +309,7 @@ describe('Admin orders real mode', () => {
     await user.type(screen.getByLabelText('택배사'), '한진택배');
     await user.type(screen.getByLabelText('송장번호'), '1234567890');
     await user.click(screen.getByRole('button', { name: '배송중으로 변경' }));
+    await confirmStatusChange(user);
     await waitFor(() =>
       expect(mocks.update).toHaveBeenCalledWith('7', {
         status: 'shipping',
@@ -319,6 +329,7 @@ describe('Admin orders real mode', () => {
     await user.type(await screen.findByLabelText('택배사'), '한진택배');
     await user.type(screen.getByLabelText('송장번호'), '1234567890');
     await user.click(screen.getByRole('button', { name: '배송중으로 변경' }));
+    await confirmStatusChange(user);
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '취소 처리 중인 주문이라 상태를 바꿀 수 없습니다',
     );
@@ -340,6 +351,7 @@ describe('Admin orders real mode', () => {
     await user.type(await screen.findByLabelText('택배사'), '한진택배');
     await user.type(screen.getByLabelText('송장번호'), '1234567890');
     await user.click(screen.getByRole('button', { name: '배송중으로 변경' }));
+    await confirmStatusChange(user);
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '배송중으로 바꾸려면 택배사와 송장번호를 입력해 주세요.',
     );
@@ -377,6 +389,7 @@ describe('Admin orders real mode', () => {
     await user.type(await screen.findByLabelText('택배사'), '한진택배');
     await user.type(screen.getByLabelText('송장번호'), '123');
     await user.click(screen.getByRole('button', { name: '배송중으로 변경' }));
+    await confirmStatusChange(user);
     await user.type(screen.getByLabelText('송장번호'), '4');
     resolveUpdate({ ...detail, status: 'SHIPPED' as const });
     expect(await screen.findByText('주문 상태를 변경했습니다.')).toBeInTheDocument();
@@ -446,7 +459,7 @@ describe('Admin orders real mode', () => {
     expect(screen.getByRole('checkbox', { name: 'ORD-7 선택' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: 'ORD-8 선택' })).toBeDisabled();
     expect(screen.queryByRole('checkbox', { name: /전체 선택/ })).not.toBeInTheDocument();
-    expect(screen.getByText(/real 모드의 송장 등록은 사용할 수 없습니다/)).toBeInTheDocument();
+    expect(screen.getByText(/송장 등록은 아직 이 화면에서 사용할 수 없습니다/)).toBeInTheDocument();
     expect(mocks.update).not.toHaveBeenCalled();
   });
 

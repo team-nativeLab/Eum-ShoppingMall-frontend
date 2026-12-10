@@ -3,11 +3,71 @@ import { useRef, type ReactNode, type SelectHTMLAttributes } from 'react';
 import { Badge, type BadgeTone } from '@eum/ui/components/Badge';
 import { Button } from '@eum/ui/components/Button';
 import { Icon } from '@eum/ui/components/Icon';
+import { Modal } from '@eum/ui/components/Modal';
 import { SelectableTabs } from '@eum/ui/components/SelectableTabs';
 import { Link } from 'react-router';
 import { cx } from '@eum/ui/lib/cx';
+import type { AdminMemberRole, AdminMemberStatus } from '@eum/api/types';
 
 export const adminPanelClassName = 'rounded-12 border border-line bg-bg';
+
+/** 운영자 화면에 보이는 한글 라벨. 필터 옵션 라벨(정상·정지·탈퇴)과 같은 말을 씁니다. */
+export const ADMIN_MEMBER_ROLE_LABEL: Readonly<Record<AdminMemberRole, string>> = {
+  USER: '일반 회원',
+  ADMIN: '관리자',
+  SUPER_ADMIN: '최고 관리자',
+};
+export const ADMIN_MEMBER_STATUS_LABEL: Readonly<Record<AdminMemberStatus, string>> = {
+  ACTIVE: '정상',
+  SUSPENDED: '정지',
+  WITHDRAWN: '탈퇴',
+};
+export const ADMIN_PAYMENT_METHOD_LABEL: Readonly<Record<string, string>> = {
+  creditCard: '신용카드',
+  bankTransfer: '계좌이체',
+  virtualAccount: '가상계좌',
+  simpleA: '간편결제',
+  simpleB: '간편결제',
+  mobile: '휴대폰 결제',
+};
+export const ADMIN_PAYMENT_STATUS_LABEL: Readonly<Record<string, string>> = {
+  READY: '결제 준비',
+  WAITING_DEPOSIT: '입금 대기',
+  DONE: '결제 완료',
+  CANCELED: '결제 취소',
+  FAILED: '결제 실패',
+};
+export const ADMIN_ORDER_STATUS_LABEL: Readonly<Record<string, string>> = {
+  PENDING: '결제 전',
+  PAYMENT_PROCESSING: '결제 확인 중',
+  WAITING_DEPOSIT: '입금 대기',
+  PAID: '결제 완료',
+  PREPARING: '상품 준비중',
+  CANCEL_REQUESTED: '취소 처리 중',
+  SHIPPED: '배송중',
+  DELIVERED: '배송완료',
+  CANCELED: '취소',
+  EXPIRED: '결제 기한 만료',
+};
+export const ADMIN_ORDER_ITEM_STATUS_LABEL: Readonly<Record<string, string>> = {
+  ORDERED: '주문 완료',
+  CANCELED: '취소',
+  RETURNED: '반품',
+};
+
+/**
+ * 라벨 맵에서 한글 이름을 찾습니다. 값이 없으면 '미제공', 맵에 없는 값(서버가 새로 보낸 코드)은
+ * 원문 대신 '확인 필요'로 보여 주어 내부 코드가 운영자 화면에 노출되지 않게 합니다.
+ */
+export function getAdminLabel(
+  labels: Readonly<Record<string, string>>,
+  value: string | null | undefined,
+): string {
+  if (value === null || value === undefined || value === '') return '미제공';
+  return Object.prototype.hasOwnProperty.call(labels, value)
+    ? (labels[value] ?? '확인 필요')
+    : '확인 필요';
+}
 
 interface AdminPageHeaderProps {
   title: string;
@@ -214,6 +274,60 @@ export function AdminEmpty({ title, description, className = '' }: AdminEmptyPro
       <p className="text-title">{title}</p>
       {description ? <p className="mt-8 text-body-s text-text-3">{description}</p> : null}
     </div>
+  );
+}
+
+interface AdminConfirmDialogProps {
+  isOpen: boolean;
+  title: string;
+  description?: ReactNode;
+  confirmLabel: string;
+  tone?: 'confirm' | 'danger';
+  isPending?: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+/**
+ * 상태 변경·삭제 전에 운영자의 명시적 확인을 받는 모달입니다.
+ * 네이티브 window.confirm 대신 쓰며, 확인 버튼을 눌러야만 onConfirm이 호출됩니다.
+ */
+export function AdminConfirmDialog({
+  isOpen,
+  title,
+  description,
+  confirmLabel,
+  tone = 'confirm',
+  isPending = false,
+  onCancel,
+  onConfirm,
+}: AdminConfirmDialogProps) {
+  if (!isOpen) return null;
+  return (
+    <Modal
+      isOpen
+      tone={tone}
+      title={title}
+      description={description}
+      onClose={() => {
+        if (!isPending) onCancel();
+      }}
+      actions={
+        <>
+          <Button type="button" variant="secondary" disabled={isPending} onClick={onCancel}>
+            취소
+          </Button>
+          <Button
+            type="button"
+            variant={tone === 'danger' ? 'danger' : 'primary'}
+            disabled={isPending}
+            onClick={onConfirm}
+          >
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    />
   );
 }
 
