@@ -54,14 +54,20 @@ describe('Admin real product form API integration', () => {
 
   it('creates a product with the server create endpoint and does not invent SKU data', async () => {
     const createAdmin = vi.fn().mockResolvedValue(detail);
-    shopMocks.getShopApi.mockResolvedValue({ products: { createAdmin } });
+    shopMocks.getShopApi.mockResolvedValue({
+      categories: {
+        adminList: vi.fn().mockResolvedValue([{ id: '3', name: '안전용품', parentId: null }]),
+      },
+      products: { createAdmin },
+    });
     const user = userEvent.setup();
     renderProductForm();
 
     await user.type(await screen.findByLabelText('상품명'), '안전모');
     await user.clear(screen.getByLabelText('기본 가격'));
     await user.type(screen.getByLabelText('기본 가격'), '12000');
-    await user.type(screen.getByLabelText('카테고리 ID'), '3');
+    await waitFor(() => expect(screen.getByLabelText('카테고리')).toBeEnabled());
+    await user.selectOptions(screen.getByLabelText('카테고리'), '3');
     await user.click(screen.getByRole('button', { name: '상품 등록' }));
 
     await waitFor(() => expect(createAdmin).toHaveBeenCalledOnce());
@@ -79,7 +85,12 @@ describe('Admin real product form API integration', () => {
   it('loads and updates a product through getAdminById and updateAdmin', async () => {
     const getAdminById = vi.fn().mockResolvedValue(detail);
     const updateAdmin = vi.fn().mockResolvedValue({ ...detail, name: '수정된 안전모' });
-    shopMocks.getShopApi.mockResolvedValue({ products: { getAdminById, updateAdmin } });
+    shopMocks.getShopApi.mockResolvedValue({
+      categories: {
+        adminList: vi.fn().mockResolvedValue([{ id: '3', name: '안전용품', parentId: null }]),
+      },
+      products: { getAdminById, updateAdmin },
+    });
     const user = userEvent.setup();
     renderProductForm('/products/product-12');
 
@@ -101,7 +112,12 @@ describe('Admin real product form API integration', () => {
   it('sends the selected sales status when editing an existing product', async () => {
     const getAdminById = vi.fn().mockResolvedValue(detail);
     const updateAdmin = vi.fn().mockResolvedValue({ ...detail, status: 'SOLD_OUT' });
-    shopMocks.getShopApi.mockResolvedValue({ products: { getAdminById, updateAdmin } });
+    shopMocks.getShopApi.mockResolvedValue({
+      categories: {
+        adminList: vi.fn().mockResolvedValue([{ id: '3', name: '안전용품', parentId: null }]),
+      },
+      products: { getAdminById, updateAdmin },
+    });
     const user = userEvent.setup();
     renderProductForm('/products/product-12');
 
@@ -121,7 +137,12 @@ describe('Admin real product form API integration', () => {
     const deletedDetail: AdminProductDetailResponse = { ...detail, status: 'DELETED' };
     const getAdminById = vi.fn().mockResolvedValue(deletedDetail);
     const updateAdmin = vi.fn().mockResolvedValue(deletedDetail);
-    shopMocks.getShopApi.mockResolvedValue({ products: { getAdminById, updateAdmin } });
+    shopMocks.getShopApi.mockResolvedValue({
+      categories: {
+        adminList: vi.fn().mockResolvedValue([{ id: '3', name: '안전용품', parentId: null }]),
+      },
+      products: { getAdminById, updateAdmin },
+    });
     const user = userEvent.setup();
     renderProductForm('/products/product-12');
 
