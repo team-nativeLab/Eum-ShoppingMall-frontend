@@ -3,7 +3,13 @@ import type { RouteObject } from 'react-router';
 import { AdminLayout } from './layouts/AdminLayout';
 import { SharedLoginRedirect } from './components/SharedLoginRedirect';
 import { getAdminWebBaseUrl } from './lib/api-config';
-import { AdminDashboardPage } from './pages/AdminDashboardPage';
+
+// 대시보드는 차트 라이브러리(recharts)를 쓰므로 관리자 최초 번들에서 분리합니다.
+const AdminDashboardPage = lazy(() =>
+  import('./pages/AdminDashboardPage').then((module) => ({
+    default: module.AdminDashboardPage,
+  })),
+);
 
 const AdminCategoriesPage = lazy(() =>
   import('./pages/AdminCategoriesPage').then((module) => ({ default: module.AdminCategoriesPage })),
@@ -150,7 +156,11 @@ export const adminRoutes: RouteObject[] = [
         {
           index: true,
           handle: { title: '대시보드' },
-          element: <AdminDashboardPage />,
+          element: (
+            <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
+              <AdminDashboardPage />
+            </Suspense>
+          ),
         },
         {
           path: 'products',

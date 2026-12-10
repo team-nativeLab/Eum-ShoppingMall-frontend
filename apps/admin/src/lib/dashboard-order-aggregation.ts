@@ -15,6 +15,22 @@ export const DASHBOARD_PAID_AMOUNT_STATUSES: readonly AdminOrderApiStatus[] = [
   'SHIPPED',
   'DELIVERED',
 ];
+/** 상태 분포 그래프의 고정 표시 순서(서버 enum 순서와 같습니다). */
+export const DASHBOARD_ORDER_STATUS_ORDER: readonly AdminOrderApiStatus[] = [
+  'PENDING',
+  'PAYMENT_PROCESSING',
+  'WAITING_DEPOSIT',
+  'PAID',
+  'PREPARING',
+  'CANCEL_REQUESTED',
+  'SHIPPED',
+  'DELIVERED',
+  'CANCELED',
+  'EXPIRED',
+];
+/** 상태 분포·시간대 패널에서 고를 수 있는 기간(일). 일별 그래프는 항상 DASHBOARD_CHART_DAYS입니다. */
+export const DASHBOARD_BREAKDOWN_DAY_OPTIONS = [14, 30] as const;
+export type DashboardBreakdownDays = (typeof DASHBOARD_BREAKDOWN_DAY_OPTIONS)[number];
 
 const PAID_AMOUNT_STATUS_SET = new Set<AdminOrderApiStatus>(DASHBOARD_PAID_AMOUNT_STATUSES);
 
@@ -35,10 +51,31 @@ export interface DashboardOrderCollection {
   isPartial: boolean;
 }
 
+/** 열거되지 않은 주문 상태를 모으는 버킷 이름입니다. */
+export const DASHBOARD_UNKNOWN_STATUS = 'UNKNOWN' as const;
+
+export interface DashboardStatusCount {
+  status: AdminOrderApiStatus | typeof DASHBOARD_UNKNOWN_STATUS;
+  count: number;
+  /** 전체 건수 대비 비율(0~1). 전체가 0건이면 0입니다. */
+  ratio: number;
+}
+
+export interface DashboardHourlyCount {
+  /** 로컬 시각 기준 0–23시. */
+  hour: number;
+  count: number;
+}
+
 export interface DashboardOrderSnapshot {
+  /** 집계한 기간(일). 일별 그래프 길이와 같습니다. */
+  days: number;
   series: DashboardDailyPoint[];
   recentOrders: AdminOrderSummaryDto[];
+  /** 집계 기간 안의 주문 수(상태와 무관). */
   collectedOrderCount: number;
+  statusDistribution: DashboardStatusCount[];
+  hourlyDistribution: DashboardHourlyCount[];
   isPartial: boolean;
 }
 
@@ -49,21 +86,22 @@ export function toDashboardDateKey(date: Date): string {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-/** 오늘 포함 14일 중 가장 이른 날의 로컬 자정을 돌려줍니다. */
-export function getDashboardWindowStart(now: Date): Date {
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - (DASHBOARD_CHART_DAYS - 1));
+/** 오늘 포함 days일 중 가장 이른 날의 로컬 자정을 돌려줍니다. */
+export function getDashboardWindowStart(now: Date, days: number = DASHBOARD_CHART_DAYS): Date {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1));
 }
 
 /**
- * 14일 막대 그래프용 일별 집계입니다. 주문이 없는 날도 0으로 채워 항상 14개를 반환합니다.
+ * 일별 집계입니다. 주문이 없는 날도 0으로 채워 항상 days개를 반환합니다.
  * 건수는 상태와 무관한 전체 주문 수, 금액은 결제 완료 이후 상태 주문의 totalAmount 합계입니다.
  */
 export function buildDailyOrderSeries(
   orders: readonly AdminOrderSummaryDto[],
   now: Date,
+  days: number = DASHBOARD_CHART_DAYS,
 ): DashboardDailyPoint[] {
-  const windowStart = getDashboardWindowStart(now);
-  const series: DashboardDailyPoint[] = Array.from({ length: DASHBOARD_CHART_DAYS }, (_, index) => {
+  const windowStart = getDashboardWindowStart(now, days);
+  const series: DashboardDailyPoint[] = Array.from({ length: days }, (_, index) => {
     const date = new Date(
       windowStart.getFullYear(),
       windowStart.getMonth(),
@@ -138,15 +176,75 @@ export function pickRecentOrders(
     .slice(0, limit);
 }
 
+/**
+ * 주문 상태별 건수를 DASHBOARD_ORDER_STATUS_ORDER 순서로 돌려주고, 마지막에 열거되지 않은 상태 버킷을 붙입니다.
+ * 전체 건수(비율 분모)는 모든 주문 수이므로, 열거되지 않은 상태도 합계와 빈 상태 판정에 포함됩니다.
+ * 전체가 0건이면 비율은 모두 0이며, 비율 계산에서 0으로 나누지 않습니다.
+ */
+export function buildStatusDistribution(
+  orders: readonly AdminOrderSummaryDto[],
+): DashboardStatusCount[] {
+  const knownStatuses = new Set<string>(DASHBOARD_ORDER_STATUS_ORDER);
+  const counts = new Map<AdminOrderApiStatus, number>(
+    DASHBOARD_ORDER_STATUS_ORDER.map((status) => [status, 0] as const),
+  );
+  let unknownCount = 0;
+  for (const order of orders) {
+    if (knownStatuses.has(order.status)) {
+      counts.set(order.status, (counts.get(order.status) ?? 0) + 1);
+    } else {
+      unknownCount += 1;
+    }
+  }
+  const total = orders.length;
+  const toRatio = (count: number) => (total === 0 ? 0 : count / total);
+  const rows: DashboardStatusCount[] = DASHBOARD_ORDER_STATUS_ORDER.map((status) => {
+    const count = counts.get(status) ?? 0;
+    return { status, count, ratio: toRatio(count) };
+  });
+  rows.push({
+    status: DASHBOARD_UNKNOWN_STATUS,
+    count: unknownCount,
+    ratio: toRatio(unknownCount),
+  });
+  return rows;
+}
+
+/**
+ * 로컬 시각 기준 0–23시 24칸 건수를 만듭니다. 주문이 없는 시간대도 0으로 포함합니다.
+ * 날짜 경계는 호출 전에 기간으로 거른 주문에만 적용합니다.
+ */
+export function buildHourlyDistribution(
+  orders: readonly AdminOrderSummaryDto[],
+): DashboardHourlyCount[] {
+  const counts = Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 }));
+  for (const order of orders) {
+    const createdAt = new Date(order.createdAt);
+    if (Number.isNaN(createdAt.getTime())) continue;
+    const bucket = counts[createdAt.getHours()];
+    if (bucket) bucket.count += 1;
+  }
+  return counts;
+}
+
 /** 수집 결과를 화면이 쓰는 그래프 데이터와 최근 주문 목록으로 바꿉니다. */
 export function buildDashboardOrderSnapshot(
   collection: DashboardOrderCollection,
   now: Date,
+  days: number = DASHBOARD_CHART_DAYS,
 ): DashboardOrderSnapshot {
+  // 수집이 더 긴 기간으로 되어 있어도 요청한 기간 밖 주문은 집계에서 뺍니다.
+  const windowStartTime = getDashboardWindowStart(now, days).getTime();
+  const windowOrders = collection.windowOrders.filter(
+    (order) => Date.parse(order.createdAt) >= windowStartTime,
+  );
   return {
-    series: buildDailyOrderSeries(collection.windowOrders, now),
+    days,
+    series: buildDailyOrderSeries(windowOrders, now, days),
     recentOrders: pickRecentOrders(collection.newestOrders),
-    collectedOrderCount: collection.windowOrders.length,
+    collectedOrderCount: windowOrders.length,
+    statusDistribution: buildStatusDistribution(windowOrders),
+    hourlyDistribution: buildHourlyDistribution(windowOrders),
     isPartial: collection.isPartial,
   };
 }
