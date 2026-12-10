@@ -245,7 +245,7 @@ export function AdminSuppliersPage() {
           className="h-40 w-full rounded-6 border border-line-control px-12"
         />
       </label>
-      <label className="flex items-center gap-8 self-end text-label-s">
+      <label className="flex h-40 items-center gap-8 self-end text-label-s">
         <input
           type="checkbox"
           checked={draft.autoOrderEnabled}

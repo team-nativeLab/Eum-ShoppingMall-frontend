@@ -109,16 +109,22 @@ describe('Admin products API integration', () => {
 
   it('creates a product with supported server fields and keeps SKU registration deferred', async () => {
     const createAdmin = vi.fn().mockResolvedValue(detail);
-    mocks.getShopApi.mockResolvedValue({ products: { createAdmin } });
+    mocks.getShopApi.mockResolvedValue({
+      categories: {
+        adminList: vi.fn().mockResolvedValue([{ id: '3', name: '안전용품', parentId: null }]),
+      },
+      products: { createAdmin },
+    });
     const user = userEvent.setup();
     renderRoute('/products/new');
     await screen.findByRole('heading', { level: 1, name: '상품 등록' });
     await user.type(screen.getByLabelText('상품명'), '안전모');
     await user.clear(screen.getByLabelText('기본 가격'));
     await user.type(screen.getByLabelText('기본 가격'), '12000');
-    await user.type(screen.getByLabelText('카테고리 ID'), '3');
+    await waitFor(() => expect(screen.getByLabelText('카테고리')).toBeEnabled());
+    await user.selectOptions(screen.getByLabelText('카테고리'), '3');
     await user.type(screen.getByLabelText('이미지 URL'), '/uploads/helmet.png');
-    expect(screen.getByText(/SKU 필드 의미가 확정되기 전까지/)).toBeInTheDocument();
+    expect(screen.getByText(/옵션\(SKU\)과 재고는 등록한 뒤/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '상품 등록' }));
     await waitFor(() =>
       expect(createAdmin).toHaveBeenCalledWith(
@@ -137,7 +143,12 @@ describe('Admin products API integration', () => {
   it('updates the product loaded from getAdminById through the Swagger PATCH method', async () => {
     const updateAdmin = vi.fn().mockResolvedValue({ ...detail, name: '수정된 안전모' });
     const getAdminById = vi.fn().mockResolvedValue(detail);
-    mocks.getShopApi.mockResolvedValue({ products: { getAdminById, updateAdmin } });
+    mocks.getShopApi.mockResolvedValue({
+      categories: {
+        adminList: vi.fn().mockResolvedValue([{ id: '3', name: '안전용품', parentId: null }]),
+      },
+      products: { getAdminById, updateAdmin },
+    });
     const user = userEvent.setup();
     renderRoute('/products/12');
     const nameInput = await screen.findByLabelText('상품명');

@@ -1,7 +1,7 @@
 import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import {
   AdminError,
   AdminLoading,
@@ -11,7 +11,7 @@ import {
   AdminSelect,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
-import type { AdminProductDetailResponse } from '@eum/api/types';
+import type { AdminProductDetailResponse, Category } from '@eum/api/types';
 import type { AdminProductCreateInput, AdminProductUpdateInput } from '@eum/api/shop-api';
 import { ApiError } from '@eum/api/errors';
 
@@ -51,6 +51,28 @@ const SKU_CREATE_RANGE_MESSAGE =
 const SKU_UPDATE_RANGE_MESSAGE =
   '옵션명은 100자 이내, 판매가는 0~1조 원 사이의 정수로 입력해 주세요.';
 
+/** 카테고리 선택지를 만듭니다. 하위 카테고리는 "상위 > 하위"로 표시하고, 목록에 없는 현재 값도 잃지 않게 넣습니다. */
+function buildCategoryOptions(
+  categories: Category[],
+  currentCategoryId: string | number | null | undefined,
+): { value: string; label: string }[] {
+  const byId = new Map(categories.map((category) => [category.id, category]));
+  const options = categories.map((category) => {
+    const parent = category.parentId ? byId.get(category.parentId) : undefined;
+    return {
+      value: category.id,
+      label: parent ? `${parent.name} > ${category.name}` : category.name,
+    };
+  });
+  if (currentCategoryId != null && !byId.has(String(currentCategoryId))) {
+    options.unshift({
+      value: String(currentCategoryId),
+      label: `현재 카테고리 (ID ${currentCategoryId})`,
+    });
+  }
+  return options;
+}
+
 function RealAdminProductWriteForm({
   product,
   productId,
@@ -66,8 +88,18 @@ function RealAdminProductWriteForm({
   const isNew = !productId;
   // 삭제된 상품은 판매 상태 select에 옵션이 없어 보내면 다른 상태로 되살아날 수 있으므로 상태를 보내지 않습니다.
   const isStatusEditable = isNew || product?.status !== 'DELETED';
+  // 카테고리는 자유 입력 대신 관리자 카테고리 목록에서 고릅니다.
+  const categoriesQuery = useQuery({
+    queryKey: ['admin', 'categories', 'list'],
+    queryFn: async ({ signal }) => (await getShopApi()).categories.adminList({ signal }),
+  });
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    // 목록을 못 받은 상태에서 저장하면 기존 카테고리가 비워질 수 있어 막습니다(신규 등록 실패 시에는 비워 둘 수 있습니다).
+    if (categoriesQuery.isPending || (categoriesQuery.isError && !isNew)) {
+      setError('카테고리 목록을 불러온 뒤 다시 저장해 주세요.');
+      return;
+    }
     const data = new FormData(event.currentTarget);
     const name = String(data.get('name') ?? '').trim();
     const basePrice = Number(data.get('basePrice'));
@@ -107,7 +139,7 @@ function RealAdminProductWriteForm({
         queryClient.invalidateQueries({ queryKey: ['home', 'content'] }),
       ]);
       setSuccess(isNew ? '상품을 등록했습니다.' : '상품 정보를 수정했습니다.');
-      if (isNew) navigate(`/products/${saved.id}`);
+      if (isNew) navigate(`/products/${saved.id}`, { state: { created: true } });
     } catch (cause) {
       setError(getAdminWriteErrorMessage(cause));
     } finally {
@@ -117,138 +149,170 @@ function RealAdminProductWriteForm({
   return (
     <form
       onSubmit={(event) => void submit(event)}
-      className="mt-16 grid gap-12 rounded-12 border border-line bg-bg p-16"
+      className="mt-16 grid gap-16 rounded-12 border border-line bg-bg p-16"
     >
-      <h2 className="text-heading-s">{isNew ? '상품 등록' : '상품 정보 수정'}</h2>
-      <AdminNotice tone="warning">
-        Swagger DTO에 배송비·배송정책과 파일 업로드가 없습니다. 이미지에는 업로드 API가 반환한 URL만
-        입력할 수 있습니다.
-      </AdminNotice>
-      <label className="grid gap-4 text-caption">
-        상품명
-        <input
-          name="name"
-          required
-          maxLength={200}
-          defaultValue={product?.name ?? ''}
-          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-        />
-      </label>
-      <label className="grid gap-4 text-caption">
-        기본 가격
-        <input
-          name="basePrice"
-          type="number"
-          min="0"
-          required
-          defaultValue={product?.basePrice ?? ''}
-          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-        />
-      </label>
-      <label className="grid gap-4 text-caption">
-        상태
-        <AdminSelect
-          name="status"
-          disabled={!isStatusEditable}
-          wrapperClassName="w-full"
-          defaultValue={product?.status ?? 'HIDDEN'}
-          className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
-        >
-          <option value="ON_SALE">판매중</option>
-          <option value="SOLD_OUT">품절</option>
-          <option value="HIDDEN">비공개</option>
-          {isStatusEditable ? null : <option value="DELETED">삭제됨</option>}
-        </AdminSelect>
-      </label>
-      {isStatusEditable ? null : (
+      <div className="grid gap-4">
+        <h2 className="text-heading-s">{isNew ? '상품 등록' : '상품 정보 수정'}</h2>
         <p className="text-caption text-text-3">
-          삭제된 상품의 판매 상태는 이 화면에서 바꿀 수 없습니다.
+          {isNew
+            ? '상품 기본 정보만 등록합니다. 옵션(SKU)과 재고는 등록한 뒤 상품 상세의 "옵션 / SKU"에서 추가합니다.'
+            : '상품 기본 정보만 수정합니다. 옵션(SKU)과 재고는 아래 "옵션 / SKU" 영역에서 관리합니다.'}
         </p>
-      )}
-      <label className="grid gap-4 text-caption">
-        카테고리 ID
-        <input
-          name="categoryId"
-          defaultValue={product?.categoryId ?? ''}
-          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-        />
-      </label>
-      <label className="grid gap-4 text-caption">
-        브랜드
-        <input
-          name="brand"
-          defaultValue={product?.brand ?? ''}
-          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-        />
-      </label>
-      <label className="grid gap-4 text-caption">
-        이미지 URL
-        <input
-          name="imageUrl"
-          type="text"
-          defaultValue={product?.imageUrl ?? ''}
-          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-        />
-      </label>
-      <label className="grid gap-4 text-caption">
-        설명
-        <textarea
-          name="description"
-          defaultValue={product?.description ?? ''}
-          className="rounded-8 border border-line-control p-8 text-body-s"
-        />
-      </label>
-      <label className="grid gap-4 text-caption">
-        모델명
-        <input
-          name="modelName"
-          defaultValue={product?.modelName ?? ''}
-          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-        />
-      </label>
-      <label className="grid gap-4 text-caption">
-        요약
-        <input
-          name="summary"
-          defaultValue={product?.summary ?? ''}
-          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-        />
-      </label>
-      <label className="grid gap-4 text-caption">
-        원산지
-        <input
-          name="countryOfOrigin"
-          defaultValue={product?.countryOfOrigin ?? ''}
-          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-        />
-      </label>
-      <label className="grid gap-4 text-caption">
-        배송 예상
-        <input
-          name="shippingEstimate"
-          defaultValue={product?.shippingEstimate ?? ''}
-          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-        />
-      </label>
-      <label className="grid gap-4 text-caption">
-        정가
-        <input
-          name="listPrice"
-          type="number"
-          min="0"
-          defaultValue={product?.listPrice ?? ''}
-          className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-        />
-      </label>
-      <label className="flex items-center gap-8">
-        <input name="priceVisible" type="checkbox" defaultChecked={product?.priceVisible ?? true} />
-        금액 표시
-      </label>
-      {isNew ? (
-        <AdminNotice tone="info">
-          SKU 필드 의미가 확정되기 전까지 이 화면에서 SKU를 등록할 수 없습니다.
-        </AdminNotice>
-      ) : null}
+      </div>
+      <AdminNotice tone="info">
+        배송비·배송 정책과 이미지 파일 업로드는 이 화면에서 지원하지 않습니다. 이미지는 업로드해
+        발급받은 URL만 입력할 수 있습니다.
+      </AdminNotice>
+      <fieldset className="grid min-w-0 gap-12">
+        <legend className="mb-4 text-label-m">기본 정보</legend>
+        <label className="grid gap-4 text-caption">
+          상품명
+          <input
+            name="name"
+            required
+            maxLength={200}
+            defaultValue={product?.name ?? ''}
+            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+          />
+        </label>
+        <label className="grid gap-4 text-caption">
+          판매 상태
+          <AdminSelect
+            name="status"
+            disabled={!isStatusEditable}
+            wrapperClassName="w-full"
+            defaultValue={product?.status ?? 'HIDDEN'}
+            className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
+          >
+            <option value="ON_SALE">판매중</option>
+            <option value="SOLD_OUT">품절</option>
+            <option value="HIDDEN">비공개</option>
+            {isStatusEditable ? null : <option value="DELETED">삭제됨</option>}
+          </AdminSelect>
+        </label>
+        {isStatusEditable ? null : (
+          <p className="text-caption text-text-3">
+            삭제된 상품의 판매 상태는 이 화면에서 바꿀 수 없습니다.
+          </p>
+        )}
+        <label className="grid gap-4 text-caption">
+          카테고리
+          {/* 목록이 도착하면 key가 바뀌어 defaultValue가 다시 적용됩니다. */}
+          <AdminSelect
+            key={categoriesQuery.data ? 'categories-loaded' : 'categories-pending'}
+            name="categoryId"
+            wrapperClassName="w-full"
+            disabled={categoriesQuery.isPending}
+            defaultValue={product?.categoryId != null ? String(product.categoryId) : ''}
+            className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
+          >
+            <option value="">
+              {categoriesQuery.isPending
+                ? '카테고리 불러오는 중'
+                : categoriesQuery.isError
+                  ? '카테고리를 불러오지 못했습니다'
+                  : '선택 안 함'}
+            </option>
+            {buildCategoryOptions(categoriesQuery.data ?? [], product?.categoryId).map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </AdminSelect>
+        </label>
+        <label className="grid gap-4 text-caption">
+          브랜드
+          <input
+            name="brand"
+            defaultValue={product?.brand ?? ''}
+            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+          />
+        </label>
+        <label className="grid gap-4 text-caption">
+          모델명
+          <input
+            name="modelName"
+            defaultValue={product?.modelName ?? ''}
+            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+          />
+        </label>
+      </fieldset>
+      <fieldset className="grid min-w-0 gap-12">
+        <legend className="mb-4 text-label-m">가격</legend>
+        <label className="grid gap-4 text-caption">
+          기본 가격
+          <input
+            name="basePrice"
+            type="number"
+            min="0"
+            required
+            defaultValue={product?.basePrice ?? ''}
+            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+          />
+        </label>
+        <label className="grid gap-4 text-caption">
+          정가
+          <input
+            name="listPrice"
+            type="number"
+            min="0"
+            defaultValue={product?.listPrice ?? ''}
+            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+          />
+        </label>
+        <label className="flex h-40 items-center gap-8 text-body-s">
+          <input
+            name="priceVisible"
+            type="checkbox"
+            defaultChecked={product?.priceVisible ?? true}
+          />
+          금액 표시
+        </label>
+      </fieldset>
+      <fieldset className="grid min-w-0 gap-12">
+        <legend className="mb-4 text-label-m">상품 설명</legend>
+        <label className="grid gap-4 text-caption">
+          요약
+          <input
+            name="summary"
+            defaultValue={product?.summary ?? ''}
+            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+          />
+        </label>
+        <label className="grid gap-4 text-caption">
+          설명
+          <textarea
+            name="description"
+            defaultValue={product?.description ?? ''}
+            className="rounded-8 border border-line-control p-8 text-body-s"
+          />
+        </label>
+        <label className="grid gap-4 text-caption">
+          원산지
+          <input
+            name="countryOfOrigin"
+            defaultValue={product?.countryOfOrigin ?? ''}
+            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+          />
+        </label>
+        <label className="grid gap-4 text-caption">
+          배송 예상
+          <input
+            name="shippingEstimate"
+            defaultValue={product?.shippingEstimate ?? ''}
+            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+          />
+        </label>
+        <label className="grid gap-4 text-caption">
+          이미지 URL
+          <input
+            name="imageUrl"
+            type="text"
+            defaultValue={product?.imageUrl ?? ''}
+            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+          />
+        </label>
+      </fieldset>
       {error ? (
         <p role="alert" className="text-body-s text-danger">
           {error}
@@ -285,7 +349,13 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
     {},
   );
   const [error, setError] = useState('');
-  const [skuMessage, setSkuMessage] = useState('');
+  // 상품 등록 직후에는 옵션을 추가할 차례임을 안내합니다(등록 화면에서 넘어온 상태만 사용).
+  const location = useLocation();
+  const [skuMessage, setSkuMessage] = useState(() =>
+    (location.state as { created?: boolean } | null)?.created
+      ? '상품을 등록했습니다. 아래 옵션 / SKU에서 옵션과 재고를 추가해 주세요.'
+      : '',
+  );
   const [busy, setBusy] = useState(false);
   const [busySkuId, setBusySkuId] = useState<string | null>(null);
   // 연타로 같은 SKU 변경이 두 번 나가지 않도록 state 갱신 전에 재진입을 막습니다(주문 화면과 같은 방식).
@@ -463,9 +533,11 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
       <section>
         <AdminPageHeader title="상품 등록" />
         <RealAdminProductWriteForm />
-        <Link to="/products" className={buttonClassName({ variant: 'secondary' })}>
-          상품 목록으로
-        </Link>
+        <div className="mt-12">
+          <Link to="/products" className={buttonClassName({ variant: 'secondary' })}>
+            상품 목록으로
+          </Link>
+        </div>
       </section>
     );
   if (detailQuery.isPending) return <AdminLoading label="상품 상세를 불러오고 있습니다." />;
@@ -481,7 +553,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
     <section>
       <AdminPageHeader
         title={detail.name}
-        description="Swagger 상세 응답으로 조회한 SKU와 재고를 관리합니다."
+        description="상품 기본 정보와 옵션(SKU)·재고를 관리합니다."
         action={
           <Link to="/products" className={buttonClassName({ variant: 'secondary' })}>
             목록으로
@@ -507,7 +579,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
           옵션 / SKU
         </h2>
         <p className="mt-4 text-body-s text-text-3">
-          단일 SKU 행으로 표시합니다. 옵션 그룹 의미는 제공되지 않습니다.
+          옵션은 그룹 없이 하나씩 표시합니다. 옵션마다 판매가와 재고를 따로 관리합니다.
         </p>
         <AdminNotice tone="info" className="mt-12">
           가격은 옵션의 최종 판매가로 저장하고, 재고는 입고·차감 수량으로만 조정합니다.
