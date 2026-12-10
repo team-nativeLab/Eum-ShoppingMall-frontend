@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { AdminEmpty, AdminError, AdminLoading, AdminPageHeader } from '@/components/AdminUI';
+import { parseBrandSortOrder } from '@/lib/brand-sort-order';
 import { getShopApi } from '@/lib/shop-api';
 import type { AdminBrand } from '@eum/api/types';
 
@@ -141,9 +142,15 @@ export function AdminBrandsPage() {
                       type="number"
                       defaultValue={brand.sortOrder ?? 0}
                       onBlur={(event) => {
-                        const sortOrder = Number(event.currentTarget.value);
-                        if (Number.isFinite(sortOrder) && sortOrder !== (brand.sortOrder ?? 0)) {
-                          void saveBrand(brand, { sortOrder });
+                        const sortOrderResult = parseBrandSortOrder(event.currentTarget.value);
+                        if (!sortOrderResult.ok) {
+                          // 잘못된 값은 저장하지 않고 원래 값으로 되돌립니다.
+                          event.currentTarget.value = String(brand.sortOrder ?? 0);
+                          setMessage(`${brand.name} 정렬 순서: ${sortOrderResult.message}`);
+                          return;
+                        }
+                        if (sortOrderResult.value !== (brand.sortOrder ?? 0)) {
+                          void saveBrand(brand, { sortOrder: sortOrderResult.value });
                         }
                       }}
                       className="h-32 w-72 rounded-6 border border-line-control px-6"

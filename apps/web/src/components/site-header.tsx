@@ -608,6 +608,9 @@ export function SiteHeader() {
             <AllMenuDropdown
               closeButtonRef={menuCloseButtonRef}
               categories={categoryList}
+              isCategoriesPending={categoriesQuery.isPending}
+              isCategoriesError={categoriesQuery.isError}
+              onRetryCategories={() => void categoriesQuery.refetch()}
               pathname={pathname}
               onClose={() => closeMenu(true)}
               onNavigate={() => closeMenu()}
@@ -898,12 +901,20 @@ function HeaderSearch({
 /** W-16 전체 메뉴 dropdown. */
 function AllMenuDropdown({
   categories,
+  isCategoriesPending,
+  isCategoriesError,
+  onRetryCategories,
   pathname,
   closeButtonRef,
   onClose,
   onNavigate,
 }: {
   categories: readonly Category[];
+  /** 카테고리를 처음 불러오는 중이면 true입니다. */
+  isCategoriesPending: boolean;
+  /** 카테고리 조회가 실패했으면 true입니다. 이전 데이터가 있어도 실패 안내를 보여 줍니다. */
+  isCategoriesError: boolean;
+  onRetryCategories: () => void;
   pathname: string;
   closeButtonRef: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
@@ -981,6 +992,24 @@ function AllMenuDropdown({
           <Icon icon={ChevronRight} size={20} />
         </Link>
       </div>
+      {isCategoriesError || isCategoriesPending ? (
+        <div className="px-18 pt-14 lg:px-28 lg:pt-28">
+          {isCategoriesError ? (
+            <div className="flex flex-wrap items-center gap-12">
+              <p role="alert" className="text-body-s text-danger">
+                카테고리를 불러오지 못했습니다.
+              </p>
+              <Button variant="secondary" size="s" onClick={onRetryCategories}>
+                다시 시도
+              </Button>
+            </div>
+          ) : (
+            <p role="status" className="text-body-s text-text-2">
+              카테고리를 불러오는 중입니다.
+            </p>
+          )}
+        </div>
+      ) : null}
       <div className="grid grid-cols-1 content-start gap-x-18 gap-y-9 px-18 py-14 lg:grid-cols-4 lg:gap-x-28 lg:gap-y-0 lg:px-28 lg:py-28">
         {menuSections.map((menuSection) => (
           <MenuColumn

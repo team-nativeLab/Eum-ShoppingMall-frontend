@@ -527,7 +527,7 @@ function ApiProductDetailContent({
                   actionNotice?.tone === 'success' && 'text-success',
                   actionNotice?.tone === 'danger' && 'text-danger',
                   actionNotice?.tone === 'neutral' && 'text-text-2',
-                  actionNotice && 'shadow-lg fixed inset-x-20 bottom-80 z-40 rounded-8 bg-bg p-12',
+                  actionNotice && 'fixed inset-x-20 bottom-80 z-40 rounded-8 bg-bg p-12 shadow-2',
                   'lg:static lg:z-auto lg:bg-transparent lg:p-0 lg:shadow-none',
                 )}
               >

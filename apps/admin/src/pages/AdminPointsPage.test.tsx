@@ -1,10 +1,23 @@
 import { ApiError } from '@eum/api/errors';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminPointsPage } from './AdminPointsPage';
+
+/**
+ * window.confirm 대신 여는 확인 모달에서 지정한 버튼을 누릅니다.
+ * 조정 폼 모달이 열린 채로 확인 모달이 뜨므로, 두 dialog를 구분하려고 모달 제목으로 찾습니다.
+ */
+async function confirmInDialog(
+  user: ReturnType<typeof userEvent.setup>,
+  title: string,
+  name: string,
+) {
+  const dialog = await screen.findByRole('dialog', { name: title });
+  await user.click(within(dialog).getByRole('button', { name }));
+}
 
 const mocks = vi.hoisted(() => ({
   getShopApi: vi.fn(),
@@ -77,7 +90,6 @@ describe('AdminPointsPage 재요청 안전 안내', () => {
     '%s 응답 뒤에는 결과를 확인할 때까지 계정별 잠금을 유지하고 수동 확인으로만 해제한다',
     async (status) => {
       const user = userEvent.setup();
-      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
       mocks.adjustAdmin.mockRejectedValueOnce(
         new ApiError('HTTP', 'request outcome unknown', { status }),
       );
@@ -90,6 +102,7 @@ describe('AdminPointsPage 재요청 안전 안내', () => {
       await user.type(screen.getByLabelText(/금액/), '100');
       await user.type(screen.getByLabelText('관리자 조정 사유'), '테스트 조정');
       await user.click(screen.getByRole('button', { name: '조정 적용' }));
+      await confirmInDialog(user, '적립금을 조정할까요?', '조정 적용');
 
       await waitFor(() => expect(mocks.adjustAdmin).toHaveBeenCalledTimes(1));
       expect(
@@ -102,7 +115,7 @@ describe('AdminPointsPage 재요청 안전 안내', () => {
       expect(screen.getByRole('button', { name: '미반영 확인 · 잠금 해제' })).toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: '미반영 확인 · 잠금 해제' }));
-      expect(confirm).toHaveBeenCalledTimes(2);
+      await confirmInDialog(user, '미반영을 확인했나요?', '미반영 확인 · 잠금 해제');
       await waitFor(() =>
         expect(JSON.parse(window.localStorage.getItem(lockKey) ?? '{}')).toEqual({ entries: [] }),
       );
@@ -117,7 +130,6 @@ describe('AdminPointsPage 재요청 안전 안내', () => {
     '$field가 API 범위를 벗어나면 전송 전에 요청과 잠금을 만들지 않는다',
     async ({ field, value }) => {
       const user = userEvent.setup();
-      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
       render(<AdminPointsPage />, { wrapper: createWrapper() });
 
       await user.click(await screen.findByRole('button', { name: '적립금 조정' }));
@@ -135,7 +147,6 @@ describe('AdminPointsPage 재요청 안전 안내', () => {
       expect(await screen.findByRole('status')).toHaveTextContent(
         field === '회원 ID' ? '안전한 정수' : '10억 원까지',
       );
-      expect(confirm).not.toHaveBeenCalled();
       expect(mocks.adjustAdmin).not.toHaveBeenCalled();
       expect(
         window.localStorage.getItem('admin.points.unresolvedAdjustmentMemberIds.v2.admin%2F10'),
@@ -145,7 +156,6 @@ describe('AdminPointsPage 재요청 안전 안내', () => {
 
   it('상태 코드 없는 adapter 입력 검증 오류는 전송 전 거부로 처리해 예약 잠금을 해제한다', async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     mocks.adjustAdmin.mockRejectedValueOnce(new ApiError('VALIDATION', 'input validation'));
     render(<AdminPointsPage />, { wrapper: createWrapper() });
 
@@ -154,6 +164,7 @@ describe('AdminPointsPage 재요청 안전 안내', () => {
     await user.type(screen.getByLabelText(/금액/), '100');
     await user.type(screen.getByLabelText('관리자 조정 사유'), '테스트 조정');
     await user.click(screen.getByRole('button', { name: '조정 적용' }));
+    await confirmInDialog(user, '적립금을 조정할까요?', '조정 적용');
 
     expect(await screen.findByRole('status')).toHaveTextContent('전송 전 입력 검증');
     expect(mocks.adjustAdmin).toHaveBeenCalledTimes(1);
@@ -164,7 +175,6 @@ describe('AdminPointsPage 재요청 안전 안내', () => {
 
   it('상태 없는 네트워크 오류는 결과 불명으로 잠금을 유지한다', async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     mocks.adjustAdmin.mockRejectedValueOnce(new ApiError('NETWORK', 'request timed out'));
     render(<AdminPointsPage />, { wrapper: createWrapper() });
 
@@ -173,6 +183,7 @@ describe('AdminPointsPage 재요청 안전 안내', () => {
     await user.type(screen.getByLabelText(/금액/), '100');
     await user.type(screen.getByLabelText('관리자 조정 사유'), '테스트 조정');
     await user.click(screen.getByRole('button', { name: '조정 적용' }));
+    await confirmInDialog(user, '적립금을 조정할까요?', '조정 적용');
 
     expect(
       await screen.findByText(/결과가 확인될 때까지 미확정 잠금을 유지합니다/),

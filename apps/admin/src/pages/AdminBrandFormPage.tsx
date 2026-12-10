@@ -12,6 +12,7 @@ import {
   AdminPanel,
   AdminSelect,
 } from '@/components/AdminUI';
+import { parseBrandSortOrder } from '@/lib/brand-sort-order';
 import { getShopApi } from '@/lib/shop-api';
 import type { AdminBrandInput } from '@eum/api/shop-api';
 import type { BrandImageSettings } from '@eum/api/types';
@@ -135,8 +136,9 @@ export function AdminBrandFormPage() {
     const tagline = value('tagline');
     const storyTitle = value('storyTitle');
     const storyBody = value('storyBody');
-    const sortOrderValue = value('sortOrder');
-    const sortOrder = sortOrderValue ? Number(sortOrderValue) : 0;
+    // 빈 입력은 기본 정렬 순서 0으로 저장합니다(등록 폼의 기존 동작).
+    const sortOrderResult = parseBrandSortOrder(value('sortOrder') || '0');
+    const sortOrder = sortOrderResult.ok ? sortOrderResult.value : 0;
     const duplicate = brandsQuery.data.some(
       (item) =>
         item.id !== brand?.id &&
@@ -158,8 +160,8 @@ export function AdminBrandFormPage() {
       setMessage('상품에 연결된 브랜드명은 변경할 수 없습니다. 상품 연결을 먼저 정리해 주세요.');
       return;
     }
-    if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) {
-      setMessage('정렬 순서는 0에서 9999 사이의 정수로 입력해 주세요.');
+    if (!sortOrderResult.ok) {
+      setMessage(sortOrderResult.message);
       return;
     }
     if (

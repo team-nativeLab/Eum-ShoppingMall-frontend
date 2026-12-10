@@ -7,6 +7,7 @@ import { Modal } from '@eum/ui/components/Modal';
 import { Pagination } from '@eum/ui/components/Pagination';
 import type { AdminUser } from '@eum/api/types';
 import {
+  AdminConfirmDialog,
   AdminEmpty,
   AdminError,
   AdminLoading,
@@ -133,6 +134,13 @@ export function AdminPointsPage() {
   const [page, setPage] = useState(1);
   const [draft, setDraft] = useState<PointDraft | null>(null);
   const [message, setMessage] = useState('');
+  // window.confirm 대신 쓰는 확인 모달. run은 확인 버튼을 눌렀을 때만 실행됩니다.
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    run: () => void;
+  } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const { memberIds: uncertainMemberIds, storageAvailable } = uncertainAdjustmentState;
   useEffect(() => {
@@ -241,191 +249,192 @@ export function AdminPointsPage() {
     const amount = draft.direction === 'add' ? amountInput : -amountInput;
     const expiresAt = draft.expiresAt ? new Date(draft.expiresAt).toISOString() : null;
     const amountText = `${draft.direction === 'add' ? '지급' : '차감'} ${formatAdminCurrency(amountInput)}`;
-    if (
-      !window.confirm(
-        `회원 ID ${memberId}에게 적립금 ${amountText}을(를) 적용할까요? 이 변경은 서버 원장에 기록됩니다.`,
-      )
-    ) {
-      return;
-    }
+    const confirmDescription = `회원 ID ${memberId}에게 적립금 ${amountText}을(를) 적용할까요? 이 변경은 서버 원장에 기록됩니다.`;
+    const executeAdjustment = async () => {
+      let adjustmentLockManager: LockManager | null = null;
+      try {
+        if (typeof navigator !== 'undefined') adjustmentLockManager = navigator.locks;
+      } catch {
+        adjustmentLockManager = null;
+      }
+      if (!adjustmentLockManager) {
+        setMessage(
+          '이 브라우저에서 탭 간 적립금 조정 잠금을 사용할 수 없어 요청을 보내지 않았습니다.',
+        );
+        return;
+      }
+      setIsSaving(true);
+      setMessage('');
+      try {
+        await adjustmentLockManager.request(
+          POINTS_ADJUSTMENT_LOCK_NAME,
+          { mode: 'exclusive' },
+          async (lock) => {
+            if (!lock) {
+              setMessage('탭 간 적립금 조정 잠금을 얻지 못해 요청을 보내지 않았습니다.');
+              return;
+            }
 
-    let adjustmentLockManager: LockManager | null = null;
-    try {
-      if (typeof navigator !== 'undefined') adjustmentLockManager = navigator.locks;
-    } catch {
-      adjustmentLockManager = null;
-    }
-    if (!adjustmentLockManager) {
-      setMessage(
-        '이 브라우저에서 탭 간 적립금 조정 잠금을 사용할 수 없어 요청을 보내지 않았습니다.',
-      );
-      return;
-    }
-    setIsSaving(true);
-    setMessage('');
-    try {
-      await adjustmentLockManager.request(
-        POINTS_ADJUSTMENT_LOCK_NAME,
-        { mode: 'exclusive' },
-        async (lock) => {
-          if (!lock) {
-            setMessage('탭 간 적립금 조정 잠금을 얻지 못해 요청을 보내지 않았습니다.');
-            return;
-          }
-
-          const latestUncertainAdjustmentState = readUncertainAdjustmentState(
-            uncertainAdjustmentStorageKey,
-          );
-          setUncertainAdjustmentState(latestUncertainAdjustmentState);
-          if (!latestUncertainAdjustmentState.storageAvailable) {
-            setMessage(
-              '브라우저에서 최신 미확정 조정 잠금 상태를 확인할 수 없어 적립금 조정을 시작하지 않았습니다.',
-            );
-            return;
-          }
-          if (latestUncertainAdjustmentState.memberIds.includes(memberId)) {
-            setMessage(
-              '다른 탭에서 이 회원의 조정 요청 결과를 확인 중입니다. 적립금 내역을 확인하기 전까지 재조정할 수 없습니다.',
-            );
-            return;
-          }
-
-          const reservedMemberIds = [...latestUncertainAdjustmentState.memberIds, memberId];
-          if (
-            !persistUncertainAdjustmentMemberIds(
+            const latestUncertainAdjustmentState = readUncertainAdjustmentState(
               uncertainAdjustmentStorageKey,
-              reservedMemberIds,
-              latestUncertainAdjustmentState.createdAtByMemberId,
-            )
-          ) {
-            setUncertainAdjustmentState({
-              memberIds: latestUncertainAdjustmentState.memberIds,
-              createdAtByMemberId: latestUncertainAdjustmentState.createdAtByMemberId,
-              storageAvailable: false,
-            });
-            setMessage(
-              '브라우저에서 미확정 조정 잠금을 저장할 수 없어 적립금 조정을 시작하지 않았습니다.',
             );
-            return;
-          }
-          const reservedState = readUncertainAdjustmentState(uncertainAdjustmentStorageKey);
-          setUncertainAdjustmentState(reservedState);
+            setUncertainAdjustmentState(latestUncertainAdjustmentState);
+            if (!latestUncertainAdjustmentState.storageAvailable) {
+              setMessage(
+                '브라우저에서 최신 미확정 조정 잠금 상태를 확인할 수 없어 적립금 조정을 시작하지 않았습니다.',
+              );
+              return;
+            }
+            if (latestUncertainAdjustmentState.memberIds.includes(memberId)) {
+              setMessage(
+                '다른 탭에서 이 회원의 조정 요청 결과를 확인 중입니다. 적립금 내역을 확인하기 전까지 재조정할 수 없습니다.',
+              );
+              return;
+            }
 
-          try {
-            await (
-              await getShopApi()
-            ).points.adjustAdmin({
-              memberId,
-              amount,
-              reason: draft.reason.trim(),
-              description: draft.description.trim() || undefined,
-              expiresAt,
-            });
-            setMemberIdInput(memberId);
-            setMemberIdFilter(memberId);
-            setPage(1);
-            await queryClient.invalidateQueries({ queryKey: ['admin', 'points'] });
-            const remainingMemberIds = reservedMemberIds.filter(
-              (lockedMemberId) => lockedMemberId !== memberId,
-            );
-            const isStorageAvailable = persistUncertainAdjustmentMemberIds(
-              uncertainAdjustmentStorageKey,
-              remainingMemberIds,
-              reservedState.createdAtByMemberId,
-            );
-            if (isStorageAvailable) {
+            const reservedMemberIds = [...latestUncertainAdjustmentState.memberIds, memberId];
+            if (
+              !persistUncertainAdjustmentMemberIds(
+                uncertainAdjustmentStorageKey,
+                reservedMemberIds,
+                latestUncertainAdjustmentState.createdAtByMemberId,
+              )
+            ) {
               setUncertainAdjustmentState({
-                memberIds: remainingMemberIds,
-                createdAtByMemberId: Object.fromEntries(
-                  Object.entries(reservedState.createdAtByMemberId).filter(([lockedMemberId]) =>
-                    remainingMemberIds.includes(lockedMemberId),
-                  ),
-                ),
-                storageAvailable: true,
-              });
-            } else {
-              setUncertainAdjustmentState({
-                memberIds: reservedMemberIds,
-                createdAtByMemberId: reservedState.createdAtByMemberId,
+                memberIds: latestUncertainAdjustmentState.memberIds,
+                createdAtByMemberId: latestUncertainAdjustmentState.createdAtByMemberId,
                 storageAvailable: false,
               });
+              setMessage(
+                '브라우저에서 미확정 조정 잠금을 저장할 수 없어 적립금 조정을 시작하지 않았습니다.',
+              );
+              return;
             }
-            setDraft(null);
-            setMessage(
-              isStorageAvailable
-                ? `회원 ID ${memberId} 적립금 ${amountText}을 서버 원장에 기록했습니다.`
-                : `회원 ID ${memberId} 적립금 ${amountText}은 서버 원장에 기록됐지만 안전 잠금을 정리할 수 없습니다. 적립금 내역을 확인해 잠금을 해제해 주세요.`,
-            );
-          } catch (error) {
-            if (
-              error instanceof ApiError &&
-              error.code === 'VALIDATION' &&
-              error.status === undefined
-            ) {
+            const reservedState = readUncertainAdjustmentState(uncertainAdjustmentStorageKey);
+            setUncertainAdjustmentState(reservedState);
+
+            try {
+              await (
+                await getShopApi()
+              ).points.adjustAdmin({
+                memberId,
+                amount,
+                reason: draft.reason.trim(),
+                description: draft.description.trim() || undefined,
+                expiresAt,
+              });
+              setMemberIdInput(memberId);
+              setMemberIdFilter(memberId);
+              setPage(1);
+              await queryClient.invalidateQueries({ queryKey: ['admin', 'points'] });
               const remainingMemberIds = reservedMemberIds.filter(
                 (lockedMemberId) => lockedMemberId !== memberId,
-              );
-              const remainingCreatedAtByMemberId = Object.fromEntries(
-                Object.entries(reservedState.createdAtByMemberId).filter(([lockedMemberId]) =>
-                  remainingMemberIds.includes(lockedMemberId),
-                ),
               );
               const isStorageAvailable = persistUncertainAdjustmentMemberIds(
                 uncertainAdjustmentStorageKey,
                 remainingMemberIds,
-                remainingCreatedAtByMemberId,
+                reservedState.createdAtByMemberId,
               );
+              if (isStorageAvailable) {
+                setUncertainAdjustmentState({
+                  memberIds: remainingMemberIds,
+                  createdAtByMemberId: Object.fromEntries(
+                    Object.entries(reservedState.createdAtByMemberId).filter(([lockedMemberId]) =>
+                      remainingMemberIds.includes(lockedMemberId),
+                    ),
+                  ),
+                  storageAvailable: true,
+                });
+              } else {
+                setUncertainAdjustmentState({
+                  memberIds: reservedMemberIds,
+                  createdAtByMemberId: reservedState.createdAtByMemberId,
+                  storageAvailable: false,
+                });
+              }
+              setDraft(null);
+              setMessage(
+                isStorageAvailable
+                  ? `회원 ID ${memberId} 적립금 ${amountText}을 서버 원장에 기록했습니다.`
+                  : `회원 ID ${memberId} 적립금 ${amountText}은 서버 원장에 기록됐지만 안전 잠금을 정리할 수 없습니다. 적립금 내역을 확인해 잠금을 해제해 주세요.`,
+              );
+            } catch (error) {
+              if (
+                error instanceof ApiError &&
+                error.code === 'VALIDATION' &&
+                error.status === undefined
+              ) {
+                const remainingMemberIds = reservedMemberIds.filter(
+                  (lockedMemberId) => lockedMemberId !== memberId,
+                );
+                const remainingCreatedAtByMemberId = Object.fromEntries(
+                  Object.entries(reservedState.createdAtByMemberId).filter(([lockedMemberId]) =>
+                    remainingMemberIds.includes(lockedMemberId),
+                  ),
+                );
+                const isStorageAvailable = persistUncertainAdjustmentMemberIds(
+                  uncertainAdjustmentStorageKey,
+                  remainingMemberIds,
+                  remainingCreatedAtByMemberId,
+                );
+                setUncertainAdjustmentState({
+                  memberIds: isStorageAvailable ? remainingMemberIds : reservedMemberIds,
+                  createdAtByMemberId: isStorageAvailable
+                    ? remainingCreatedAtByMemberId
+                    : reservedState.createdAtByMemberId,
+                  storageAvailable: isStorageAvailable,
+                });
+                setMessage(
+                  isStorageAvailable
+                    ? '전송 전 입력 검증에서 요청이 거부되어 잠금을 해제했습니다. 입력값을 확인해 주세요.'
+                    : '전송 전 요청은 거부됐지만 브라우저 잠금을 정리하지 못했습니다. 저장소와 잠금 상태를 확인해 주세요.',
+                );
+                return;
+              }
+              const isStorageAvailable = persistUncertainAdjustmentMemberIds(
+                uncertainAdjustmentStorageKey,
+                reservedMemberIds,
+                reservedState.createdAtByMemberId,
+              );
+              setMemberIdInput(memberId);
+              setMemberIdFilter(memberId);
+              setPage(1);
+              setDraft(null);
               setUncertainAdjustmentState({
-                memberIds: isStorageAvailable ? remainingMemberIds : reservedMemberIds,
-                createdAtByMemberId: isStorageAvailable
-                  ? remainingCreatedAtByMemberId
-                  : reservedState.createdAtByMemberId,
+                memberIds: reservedMemberIds,
+                createdAtByMemberId: reservedState.createdAtByMemberId,
                 storageAvailable: isStorageAvailable,
               });
               setMessage(
                 isStorageAvailable
-                  ? '전송 전 입력 검증에서 요청이 거부되어 잠금을 해제했습니다. 입력값을 확인해 주세요.'
-                  : '전송 전 요청은 거부됐지만 브라우저 잠금을 정리하지 못했습니다. 저장소와 잠금 상태를 확인해 주세요.',
+                  ? error instanceof ApiError && error.serverCode === 'POINTS_INSUFFICIENT'
+                    ? `회원 ID ${memberId}의 서버 응답은 차감 불가를 알렸지만, 결과 확인 전까지 미확정 잠금을 유지합니다. 원장과 운영 기록을 확인해 주세요.`
+                    : `회원 ID ${memberId}의 조정 요청 이후 오류가 발생했습니다. 상태 코드와 관계없이 결과가 확인될 때까지 미확정 잠금을 유지합니다. 원장과 운영 기록을 확인해 주세요.`
+                  : `회원 ID ${memberId}의 조정 결과가 불명확하고 잠금 저장도 확인되지 않습니다. 추가 조정을 중단하고 원장과 운영 기록을 확인해 주세요.`,
               );
-              return;
+              await queryClient.invalidateQueries({ queryKey: ['admin', 'points'] });
             }
-            const isStorageAvailable = persistUncertainAdjustmentMemberIds(
-              uncertainAdjustmentStorageKey,
-              reservedMemberIds,
-              reservedState.createdAtByMemberId,
-            );
-            setMemberIdInput(memberId);
-            setMemberIdFilter(memberId);
-            setPage(1);
-            setDraft(null);
-            setUncertainAdjustmentState({
-              memberIds: reservedMemberIds,
-              createdAtByMemberId: reservedState.createdAtByMemberId,
-              storageAvailable: isStorageAvailable,
-            });
-            setMessage(
-              isStorageAvailable
-                ? error instanceof ApiError && error.serverCode === 'POINTS_INSUFFICIENT'
-                  ? `회원 ID ${memberId}의 서버 응답은 차감 불가를 알렸지만, 결과 확인 전까지 미확정 잠금을 유지합니다. 원장과 운영 기록을 확인해 주세요.`
-                  : `회원 ID ${memberId}의 조정 요청 이후 오류가 발생했습니다. 상태 코드와 관계없이 결과가 확인될 때까지 미확정 잠금을 유지합니다. 원장과 운영 기록을 확인해 주세요.`
-                : `회원 ID ${memberId}의 조정 결과가 불명확하고 잠금 저장도 확인되지 않습니다. 추가 조정을 중단하고 원장과 운영 기록을 확인해 주세요.`,
-            );
-            await queryClient.invalidateQueries({ queryKey: ['admin', 'points'] });
-          }
-        },
-      );
-    } catch {
-      setUncertainAdjustmentState({
-        memberIds: uncertainMemberIds,
-        createdAtByMemberId: uncertainAdjustmentState.createdAtByMemberId,
-        storageAvailable: false,
-      });
-      setMessage(
-        '탭 간 적립금 잠금을 처리하지 못해 요청을 보내지 않았습니다. 새로고침 후 다시 확인해 주세요.',
-      );
-    } finally {
-      setIsSaving(false);
-    }
+          },
+        );
+      } catch {
+        setUncertainAdjustmentState({
+          memberIds: uncertainMemberIds,
+          createdAtByMemberId: uncertainAdjustmentState.createdAtByMemberId,
+          storageAvailable: false,
+        });
+        setMessage(
+          '탭 간 적립금 잠금을 처리하지 못해 요청을 보내지 않았습니다. 새로고침 후 다시 확인해 주세요.',
+        );
+      } finally {
+        setIsSaving(false);
+      }
+    };
+    setPendingConfirm({
+      title: '적립금을 조정할까요?',
+      description: confirmDescription,
+      confirmLabel: '조정 적용',
+      run: () => void executeAdjustment(),
+    });
   };
 
   if (pointsQuery.isPending) return <AdminLoading label="적립금 내역을 불러오고 있습니다." />;
@@ -494,43 +503,43 @@ export function AdminPointsPage() {
                       isSaving || !storageAvailable || pointsQuery.isFetching || pointsQuery.isError
                     }
                     onClick={() => {
-                      if (
-                        !window.confirm(
-                          `회원 ID ${uncertainMemberId}의 최신 원장에서 이전 조정이 반영된 것을 확인했습니까? 확인 후 잠금을 해제하면 다음 조정 요청을 새로 보낼 수 있습니다.`,
-                        )
-                      ) {
-                        return;
-                      }
-                      const remainingMemberIds = uncertainMemberIds.filter(
-                        (memberId) => memberId !== uncertainMemberId,
-                      );
-                      const remainingCreatedAtByMemberId = Object.fromEntries(
-                        Object.entries(uncertainAdjustmentState.createdAtByMemberId).filter(
-                          ([memberId]) => remainingMemberIds.includes(memberId),
-                        ),
-                      );
-                      if (
-                        !uncertainAdjustmentStorageKey ||
-                        !persistUncertainAdjustmentMemberIds(
-                          uncertainAdjustmentStorageKey,
-                          remainingMemberIds,
-                          remainingCreatedAtByMemberId,
-                        )
-                      ) {
-                        setUncertainAdjustmentState({
-                          memberIds: uncertainMemberIds,
-                          createdAtByMemberId: uncertainAdjustmentState.createdAtByMemberId,
-                          storageAvailable: false,
-                        });
-                        setMessage('브라우저 저장소를 쓸 수 없어 잠금을 해제하지 않았습니다.');
-                        return;
-                      }
-                      setUncertainAdjustmentState({
-                        memberIds: remainingMemberIds,
-                        createdAtByMemberId: remainingCreatedAtByMemberId,
-                        storageAvailable: true,
+                      setPendingConfirm({
+                        title: '반영을 확인했나요?',
+                        description: `회원 ID ${uncertainMemberId}의 최신 원장에서 이전 조정이 반영된 것을 확인했습니까? 확인 후 잠금을 해제하면 다음 조정 요청을 새로 보낼 수 있습니다.`,
+                        confirmLabel: '반영 확인 · 잠금 해제',
+                        run: () => {
+                          const remainingMemberIds = uncertainMemberIds.filter(
+                            (memberId) => memberId !== uncertainMemberId,
+                          );
+                          const remainingCreatedAtByMemberId = Object.fromEntries(
+                            Object.entries(uncertainAdjustmentState.createdAtByMemberId).filter(
+                              ([memberId]) => remainingMemberIds.includes(memberId),
+                            ),
+                          );
+                          if (
+                            !uncertainAdjustmentStorageKey ||
+                            !persistUncertainAdjustmentMemberIds(
+                              uncertainAdjustmentStorageKey,
+                              remainingMemberIds,
+                              remainingCreatedAtByMemberId,
+                            )
+                          ) {
+                            setUncertainAdjustmentState({
+                              memberIds: uncertainMemberIds,
+                              createdAtByMemberId: uncertainAdjustmentState.createdAtByMemberId,
+                              storageAvailable: false,
+                            });
+                            setMessage('브라우저 저장소를 쓸 수 없어 잠금을 해제하지 않았습니다.');
+                            return;
+                          }
+                          setUncertainAdjustmentState({
+                            memberIds: remainingMemberIds,
+                            createdAtByMemberId: remainingCreatedAtByMemberId,
+                            storageAvailable: true,
+                          });
+                          setMessage('원장 내역을 확인해 미확정 조정을 해제했습니다.');
+                        },
                       });
-                      setMessage('원장 내역을 확인해 미확정 조정을 해제했습니다.');
                     }}
                   >
                     반영 확인 · 잠금 해제
@@ -541,45 +550,45 @@ export function AdminPointsPage() {
                       isSaving || !storageAvailable || pointsQuery.isFetching || pointsQuery.isError
                     }
                     onClick={() => {
-                      if (
-                        !window.confirm(
-                          `회원 ID ${uncertainMemberId}의 최신 원장 내역을 확인했고, 이전 조정이 반영되지 않은 것을 확인했습니까?`,
-                        )
-                      ) {
-                        return;
-                      }
-                      const remainingMemberIds = uncertainMemberIds.filter(
-                        (memberId) => memberId !== uncertainMemberId,
-                      );
-                      const remainingCreatedAtByMemberId = Object.fromEntries(
-                        Object.entries(uncertainAdjustmentState.createdAtByMemberId).filter(
-                          ([memberId]) => remainingMemberIds.includes(memberId),
-                        ),
-                      );
-                      if (
-                        !uncertainAdjustmentStorageKey ||
-                        !persistUncertainAdjustmentMemberIds(
-                          uncertainAdjustmentStorageKey,
-                          remainingMemberIds,
-                          remainingCreatedAtByMemberId,
-                        )
-                      ) {
-                        setUncertainAdjustmentState({
-                          memberIds: uncertainMemberIds,
-                          createdAtByMemberId: uncertainAdjustmentState.createdAtByMemberId,
-                          storageAvailable: false,
-                        });
-                        setMessage('브라우저 저장소를 쓸 수 없어 잠금을 해제하지 않았습니다.');
-                        return;
-                      }
-                      setUncertainAdjustmentState({
-                        memberIds: remainingMemberIds,
-                        createdAtByMemberId: remainingCreatedAtByMemberId,
-                        storageAvailable: true,
+                      setPendingConfirm({
+                        title: '미반영을 확인했나요?',
+                        description: `회원 ID ${uncertainMemberId}의 최신 원장 내역을 확인했고, 이전 조정이 반영되지 않은 것을 확인했습니까?`,
+                        confirmLabel: '미반영 확인 · 잠금 해제',
+                        run: () => {
+                          const remainingMemberIds = uncertainMemberIds.filter(
+                            (memberId) => memberId !== uncertainMemberId,
+                          );
+                          const remainingCreatedAtByMemberId = Object.fromEntries(
+                            Object.entries(uncertainAdjustmentState.createdAtByMemberId).filter(
+                              ([memberId]) => remainingMemberIds.includes(memberId),
+                            ),
+                          );
+                          if (
+                            !uncertainAdjustmentStorageKey ||
+                            !persistUncertainAdjustmentMemberIds(
+                              uncertainAdjustmentStorageKey,
+                              remainingMemberIds,
+                              remainingCreatedAtByMemberId,
+                            )
+                          ) {
+                            setUncertainAdjustmentState({
+                              memberIds: uncertainMemberIds,
+                              createdAtByMemberId: uncertainAdjustmentState.createdAtByMemberId,
+                              storageAvailable: false,
+                            });
+                            setMessage('브라우저 저장소를 쓸 수 없어 잠금을 해제하지 않았습니다.');
+                            return;
+                          }
+                          setUncertainAdjustmentState({
+                            memberIds: remainingMemberIds,
+                            createdAtByMemberId: remainingCreatedAtByMemberId,
+                            storageAvailable: true,
+                          });
+                          setMessage(
+                            '미반영 내역 확인을 기록했습니다. 필요하면 새 조정을 진행할 수 있습니다.',
+                          );
+                        },
                       });
-                      setMessage(
-                        '미반영 내역 확인을 기록했습니다. 필요하면 새 조정을 진행할 수 있습니다.',
-                      );
                     }}
                   >
                     미반영 확인 · 잠금 해제
@@ -813,6 +822,19 @@ export function AdminPointsPage() {
           </form>
         ) : null}
       </Modal>
+      <AdminConfirmDialog
+        isOpen={pendingConfirm !== null}
+        title={pendingConfirm?.title ?? ''}
+        description={pendingConfirm?.description}
+        confirmLabel={pendingConfirm?.confirmLabel ?? '확인'}
+        isPending={isSaving}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          const run = pendingConfirm?.run;
+          setPendingConfirm(null);
+          run?.();
+        }}
+      />
     </section>
   );
 }

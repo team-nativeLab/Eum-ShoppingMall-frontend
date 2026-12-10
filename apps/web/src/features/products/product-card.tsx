@@ -112,15 +112,19 @@ function FullProductCard({
     }
     setIsAddingToCart(true);
     setCartAnnouncement('');
-    const wasAdded = await addToCart(product);
-    setIsAddingToCart(false);
-    setCartAnnouncement(
-      wasAdded.status === 'added'
-        ? `${product.name}을(를) 장바구니에 담았습니다.`
-        : wasAdded.status === 'unknown'
-          ? '장바구니 반영 여부를 확인하지 못했습니다. 장바구니에서 확인해 주세요.'
-          : '장바구니에 추가하지 못했습니다. 다시 시도해 주세요.',
-    );
+    try {
+      const wasAdded = await addToCart(product);
+      setCartAnnouncement(
+        wasAdded.status === 'added'
+          ? `${product.name}을(를) 장바구니에 담았습니다.`
+          : wasAdded.status === 'unknown'
+            ? '장바구니 반영 여부를 확인하지 못했습니다. 장바구니에서 확인해 주세요.'
+            : '장바구니에 추가하지 못했습니다. 다시 시도해 주세요.',
+      );
+    } finally {
+      // addToCart가 던져도 담기 버튼이 영구 비활성화되지 않도록 항상 해제합니다.
+      setIsAddingToCart(false);
+    }
   };
 
   return (
