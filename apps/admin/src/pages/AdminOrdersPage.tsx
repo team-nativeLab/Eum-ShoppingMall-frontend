@@ -78,46 +78,50 @@ function RealAdminOrdersPage() {
         선택은 API가 지원하지 않습니다.
       </AdminNotice>
       <form
-        className="mb-16 flex items-center gap-8"
+        className="mb-16 flex flex-wrap items-end gap-8"
         onSubmit={(e) => {
           e.preventDefault();
           setKeyword(searchInput.trim());
           setPage(1);
         }}
       >
-        <label className="sr-only" htmlFor="admin-order-no-search">
+        <label className="grid gap-4 text-label-s" htmlFor="admin-order-no-search">
           주문번호 검색
+          <input
+            id="admin-order-no-search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="주문번호 검색"
+            className="h-48 w-200 rounded-8 border border-line-control bg-bg px-12 text-body-s"
+          />
         </label>
-        <input
-          id="admin-order-no-search"
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-          placeholder="주문번호 검색"
-          className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
-        />
         <Button type="submit">검색</Button>
-        <AdminSelect
-          aria-label="주문 상태"
-          wrapperClassName="w-160"
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value as typeof status);
-            setPage(1);
-          }}
-          className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
-        >
-          <option value="">전체 상태</option>
-          {ADMIN_API_ORDER_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {ADMIN_API_STATUS_LABEL[s]}
-            </option>
-          ))}
-        </AdminSelect>
-        <label className="flex shrink-0 items-center gap-8 text-body-s text-text-2">
+        <label className="grid gap-4 text-label-s" htmlFor="admin-order-status">
+          주문 상태
+          <AdminSelect
+            id="admin-order-status"
+            wrapperClassName="w-160"
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value as typeof status);
+              setPage(1);
+            }}
+            className="h-48 rounded-8 border border-line-control bg-bg px-12 text-body-s"
+          >
+            <option value="">전체 상태</option>
+            {ADMIN_API_ORDER_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {ADMIN_API_STATUS_LABEL[s]}
+              </option>
+            ))}
+          </AdminSelect>
+        </label>
+        <label className="grid gap-4 text-label-s" htmlFor="admin-order-size">
           페이지 크기
           <AdminSelect
+            id="admin-order-size"
             wrapperClassName="w-96"
-            className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
+            className="h-48 rounded-8 border border-line-control bg-bg px-12 text-body-s"
             value={size}
             onChange={(e) => {
               setSize(Number(e.target.value));

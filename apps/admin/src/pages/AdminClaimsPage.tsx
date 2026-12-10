@@ -17,6 +17,7 @@ import {
   AdminLoading,
   AdminNotice,
   AdminPageHeader,
+  AdminSelect,
   formatAdminCurrency,
   formatAdminDateTime,
 } from '@/components/AdminUI';
@@ -361,31 +362,33 @@ export function AdminClaimsPage() {
       >
         <label className="grid gap-4 text-label-s" htmlFor="admin-claim-type">
           유형
-          <select
+          <AdminSelect
             id="admin-claim-type"
             value={typeFilter}
             onChange={(event) => {
               setTypeFilter(event.target.value as ClaimTypeFilter);
               setPage(1);
             }}
-            className="h-40 rounded-8 border border-line-control px-10"
+            wrapperClassName="w-120"
+            className="h-48 rounded-8 border border-line-control bg-bg px-12 text-body-s"
           >
             <option value="">전체</option>
             <option value="cancel">취소</option>
             <option value="return">반품</option>
             <option value="exchange">교환</option>
-          </select>
+          </AdminSelect>
         </label>
         <label className="grid gap-4 text-label-s" htmlFor="admin-claim-status">
           상태
-          <select
+          <AdminSelect
             id="admin-claim-status"
             value={statusFilter}
             onChange={(event) => {
               setStatusFilter(event.target.value as ClaimStatusFilter);
               setPage(1);
             }}
-            className="h-40 rounded-8 border border-line-control px-10"
+            wrapperClassName="w-120"
+            className="h-48 rounded-8 border border-line-control bg-bg px-12 text-body-s"
           >
             <option value="">전체</option>
             {Object.entries(SERVER_STATUS_LABEL).map(([status, label]) => (
@@ -393,7 +396,7 @@ export function AdminClaimsPage() {
                 {label}
               </option>
             ))}
-          </select>
+          </AdminSelect>
         </label>
         <label className="grid gap-4 text-label-s" htmlFor="admin-claim-order-no">
           주문번호
@@ -401,7 +404,7 @@ export function AdminClaimsPage() {
             id="admin-claim-order-no"
             value={orderNoInput}
             onChange={(event) => setOrderNoInput(event.target.value)}
-            className="h-40 rounded-8 border border-line-control px-10"
+            className="h-48 w-200 rounded-8 border border-line-control bg-bg px-12 text-body-s"
           />
         </label>
         <label className="grid gap-4 text-label-s" htmlFor="admin-claim-member-id">
@@ -411,7 +414,7 @@ export function AdminClaimsPage() {
             inputMode="numeric"
             value={memberIdInput}
             onChange={(event) => setMemberIdInput(event.target.value)}
-            className="h-40 w-140 rounded-8 border border-line-control px-10"
+            className="h-48 w-140 rounded-8 border border-line-control bg-bg px-12 text-body-s"
           />
         </label>
         <Button type="submit" variant="secondary">

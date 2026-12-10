@@ -85,7 +85,7 @@ describe('AdminSelect', () => {
     const selectWrapper = categorySelect.parentElement;
     expect(selectWrapper).toHaveClass('relative', 'inline-block', 'w-160');
     expect(selectWrapper).not.toHaveClass('h-40');
-    expect(categorySelect).toHaveClass('w-full', 'appearance-none', 'pr-56', 'h-40', 'px-12');
+    expect(categorySelect).toHaveClass('w-full', 'appearance-none', 'pr-40', 'h-40', 'px-12');
     expect(categorySelect).toHaveAttribute('data-custom-chevron', 'true');
     expect(categorySelect).not.toHaveClass('w-160');
   });
@@ -113,7 +113,7 @@ describe('AdminSelect', () => {
     expect(typeSelect.parentElement?.querySelector('svg')).toHaveClass('text-text-disabled');
   });
 
-  it('활성 상태의 화살표는 장식용이며 클릭을 가로채지 않고 테두리에서 약 32px 간격으로 띄운다', () => {
+  it('활성 상태의 화살표는 장식용이며 클릭을 가로채지 않고 테두리에서 약 14px 간격으로 띄운다', () => {
     render(
       <AdminSelect aria-label="정렬 기준">
         <option value="recent">최근 주문순</option>
@@ -123,8 +123,8 @@ describe('AdminSelect', () => {
     const sortSelect = screen.getByRole('combobox', { name: '정렬 기준' });
     const arrowIcon = sortSelect.parentElement?.querySelector('svg');
     expect(arrowIcon).toHaveAttribute('aria-hidden', 'true');
-    expect(arrowIcon).toHaveClass('pointer-events-none', 'right-32', 'text-text-1');
-    expect(sortSelect).toHaveClass('appearance-none', 'pr-56', 'focus-ring');
+    expect(arrowIcon).toHaveClass('pointer-events-none', 'right-14', 'text-text-1');
+    expect(sortSelect).toHaveClass('appearance-none', 'pr-40', 'focus-ring');
     expect(arrowIcon).not.toHaveClass('text-text-disabled');
   });
 });

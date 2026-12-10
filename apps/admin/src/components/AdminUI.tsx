@@ -275,7 +275,7 @@ export function AdminSelect({
         {...selectProps}
         data-custom-chevron="true"
         disabled={disabled}
-        className={cx('w-full appearance-none pr-56 focus-ring', className)}
+        className={cx('w-full appearance-none pr-40 focus-ring', className)}
       >
         {children}
       </select>
@@ -283,7 +283,7 @@ export function AdminSelect({
         icon={ChevronDown}
         size={16}
         className={cx(
-          'pointer-events-none absolute top-1/2 right-32 -translate-y-1/2',
+          'pointer-events-none absolute top-1/2 right-14 -translate-y-1/2',
           disabled ? 'text-text-disabled' : 'text-text-1',
         )}
       />

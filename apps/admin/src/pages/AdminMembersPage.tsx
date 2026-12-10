@@ -63,29 +63,30 @@ function RealAdminMembersPage() {
         목록은 서버에서 받은 현재 페이지이며 전체 명단을 의미하지 않습니다.
       </AdminNotice>
       <form
-        className="mb-16 flex items-center gap-8"
+        className="mb-16 flex flex-wrap items-end gap-8"
         onSubmit={(e) => {
           e.preventDefault();
           setKeyword(input.trim());
           setPage(1);
         }}
       >
-        <label className="sr-only" htmlFor="admin-member-keyword">
+        <label className="grid gap-4 text-label-s" htmlFor="admin-member-keyword">
           회원 이름 또는 이메일 검색
+          <input
+            id="admin-member-keyword"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="이름 또는 이메일 검색"
+            className="h-48 w-240 rounded-8 border border-line-control bg-bg px-12 text-body-s"
+          />
         </label>
-        <input
-          id="admin-member-keyword"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="이름 또는 이메일 검색"
-          className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
-        />
         <Button type="submit">검색</Button>
-        <label className="flex shrink-0 items-center gap-8 text-body-s text-text-2">
+        <label className="grid gap-4 text-label-s" htmlFor="admin-member-status">
           회원 상태
           <AdminSelect
+            id="admin-member-status"
             wrapperClassName="w-132"
-            className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
+            className="h-48 rounded-8 border border-line-control bg-bg px-12 text-body-s"
             value={memberStatus}
             onChange={(event) => {
               setMemberStatus(event.target.value as MemberStatusFilter);
@@ -98,11 +99,12 @@ function RealAdminMembersPage() {
             <option value="WITHDRAWN">탈퇴</option>
           </AdminSelect>
         </label>
-        <label className="flex shrink-0 items-center gap-8 text-body-s text-text-2">
+        <label className="grid gap-4 text-label-s" htmlFor="admin-member-size">
           페이지 크기
           <AdminSelect
+            id="admin-member-size"
             wrapperClassName="w-96"
-            className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
+            className="h-48 rounded-8 border border-line-control bg-bg px-12 text-body-s"
             value={size}
             onChange={(e) => {
               setSize(Number(e.target.value));
