@@ -10,7 +10,7 @@ import {
   DASHBOARD_LOW_STOCK_THRESHOLD,
   DASHBOARD_PRODUCT_LIST_LIMIT,
   DASHBOARD_STOCK_PRODUCT_LIMIT,
-  getActiveSkuStockTotal,
+  hasLowStockActiveSku,
   selectStockCandidates,
   summarizeLowStock,
 } from './dashboard-product-aggregation';
@@ -136,21 +136,61 @@ describe('collectDashboardProducts', () => {
   });
 });
 
-describe('stock aggregation', () => {
-  it('sums only active SKUs and returns null when no SKU is active', () => {
+describe('SKU-level low stock', () => {
+  it('flags a product when one active SKU has 1 to 5 units', () => {
     expect(
-      getActiveSkuStockTotal(
+      hasLowStockActiveSku(
         detail(product(1), [
+          { stock: 0, active: true },
           { stock: 3, active: true },
-          { stock: 10, active: false },
-          { stock: 4, active: true },
+          { stock: 40, active: true },
         ]),
       ),
-    ).toBe(7);
-    expect(getActiveSkuStockTotal(detail(product(2), [{ stock: 0, active: false }]))).toBeNull();
+    ).toBe(true);
   });
 
-  it('counts products at or below the threshold and ignores products without active SKUs', () => {
+  it('flags a product when an individual SKU is at the threshold even if the total is above it', () => {
+    expect(
+      hasLowStockActiveSku(
+        detail(product(1), [
+          { stock: DASHBOARD_LOW_STOCK_THRESHOLD, active: true },
+          { stock: 50, active: true },
+        ]),
+      ),
+    ).toBe(true);
+  });
+
+  it('does not flag a product whose only low-count SKU is out of stock (0)', () => {
+    expect(
+      hasLowStockActiveSku(
+        detail(product(1), [
+          { stock: 0, active: true },
+          { stock: 30, active: true },
+        ]),
+      ),
+    ).toBe(false);
+  });
+
+  it('ignores inactive SKUs even when their stock is low', () => {
+    expect(
+      hasLowStockActiveSku(
+        detail(product(1), [
+          { stock: 2, active: false },
+          { stock: 30, active: true },
+        ]),
+      ),
+    ).toBe(false);
+  });
+
+  it('does not flag a SKU just above the threshold', () => {
+    expect(
+      hasLowStockActiveSku(
+        detail(product(1), [{ stock: DASHBOARD_LOW_STOCK_THRESHOLD + 1, active: true }]),
+      ),
+    ).toBe(false);
+  });
+
+  it('counts products per SKU check, excludes failed detail lookups, and reports the threshold', () => {
     const results: PromiseSettledResult<AdminProductDetailResponse>[] = [
       {
         status: 'fulfilled',
@@ -158,14 +198,24 @@ describe('stock aggregation', () => {
       },
       {
         status: 'fulfilled',
-        value: detail(product(2), [{ stock: DASHBOARD_LOW_STOCK_THRESHOLD + 1, active: true }]),
+        value: detail(product(2), [
+          { stock: 0, active: true },
+          { stock: 12, active: true },
+        ]),
       },
-      { status: 'fulfilled', value: detail(product(3), [{ stock: 0, active: false }]) },
+      {
+        status: 'fulfilled',
+        value: detail(product(3), [
+          { stock: 0, active: true },
+          { stock: 2, active: false },
+        ]),
+      },
       { status: 'rejected', reason: new Error('detail failed') },
     ];
 
     const lowStock = summarizeLowStock(4, results, true);
 
+    expect(lowStock.thresholdQuantity).toBe(DASHBOARD_LOW_STOCK_THRESHOLD);
     expect(lowStock.thresholdQuantity).toBe(5);
     expect(lowStock.candidateCount).toBe(4);
     expect(lowStock.checkedCount).toBe(3);
@@ -173,7 +223,9 @@ describe('stock aggregation', () => {
     expect(lowStock.lowStockCount).toBe(1);
     expect(lowStock.isPartial).toBe(true);
   });
+});
 
+describe('stock candidates', () => {
   it('keeps only the newest 100 products and then only ON_SALE or SOLD_OUT ones', () => {
     const products = [
       product(1, { status: 'HIDDEN' }),

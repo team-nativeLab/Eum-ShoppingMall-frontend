@@ -338,7 +338,7 @@ function AdminDashboardProductSection({
   return (
     <AdminPanel
       title="상품 재고 상태"
-      description={`${summary.isPartial ? `첫 ${summary.collectedCount.toLocaleString('ko-KR')}개 조회분 · ` : ''}재고 부족: 판매 대상 상품의 활성 SKU 재고 합계 ${lowStock.thresholdQuantity}개 이하 (숨김·삭제 제외)`}
+      description={`${summary.isPartial ? `첫 ${summary.collectedCount.toLocaleString('ko-KR')}개 조회분 · ` : ''}재고 부족: 판매 중 상품의 옵션 하나라도 재고 ${lowStock.thresholdQuantity}개 이하(재고 0 옵션 제외)`}
       action={
         <Link to="/products" className="text-label-s hover:underline">
           전체 보기

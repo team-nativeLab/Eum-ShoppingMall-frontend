@@ -11,7 +11,7 @@ export const DASHBOARD_PRODUCT_PAGE_SIZE = 100;
 export const DASHBOARD_PRODUCT_MAX_PAGES = 20;
 /** 상품 재고 패널의 목록 행 수. */
 export const DASHBOARD_PRODUCT_LIST_LIMIT = 5;
-/** 재고 부족 기준: 상품의 활성 SKU 재고 합계가 이 값 이하이면 재고 부족입니다. */
+/** 재고 부족 기준: 활성 SKU 하나의 재고가 1 이상 이 값 이하이면 그 상품을 재고 부족으로 셉니다. */
 export const DASHBOARD_LOW_STOCK_THRESHOLD = 5;
 /** 재고 부족 집계에 쓰는 최근 등록순 상품 수(상품 상세 호출 수의 상한). */
 export const DASHBOARD_STOCK_PRODUCT_LIMIT = 100;
@@ -75,11 +75,14 @@ export function selectStockCandidates(
     .filter((product) => STOCK_ELIGIBLE_STATUSES.has(product.status));
 }
 
-/** 활성 SKU 재고 합계입니다. 활성 SKU가 없으면 null이라 재고 부족으로 세지 않습니다. */
-export function getActiveSkuStockTotal(detail: AdminProductDetailResponse): number | null {
-  const activeSkus = detail.skus.filter((sku) => sku.active);
-  if (activeSkus.length === 0) return null;
-  return activeSkus.reduce((sum, sku) => sum + sku.stock, 0);
+/**
+ * 옵션(SKU) 단위로 재고 부족 여부를 봅니다. 활성 옵션 중 재고가 1 이상 임계값 이하인 옵션이
+ * 하나라도 있으면 true입니다. 재고 0 옵션(품절)과 비활성 옵션은 제외하고, 옵션 합계는 쓰지 않습니다.
+ */
+export function hasLowStockActiveSku(detail: AdminProductDetailResponse): boolean {
+  return detail.skus.some(
+    (sku) => sku.active && sku.stock >= 1 && sku.stock <= DASHBOARD_LOW_STOCK_THRESHOLD,
+  );
 }
 
 /** 상세 조회 결과(성공·실패 포함)를 재고 부족 개수로 요약합니다. */
@@ -93,8 +96,7 @@ export function summarizeLowStock(
   for (const result of detailResults) {
     if (result.status === 'rejected') continue;
     checkedCount += 1;
-    const stockTotal = getActiveSkuStockTotal(result.value);
-    if (stockTotal !== null && stockTotal <= DASHBOARD_LOW_STOCK_THRESHOLD) lowStockCount += 1;
+    if (hasLowStockActiveSku(result.value)) lowStockCount += 1;
   }
   return {
     thresholdQuantity: DASHBOARD_LOW_STOCK_THRESHOLD,
