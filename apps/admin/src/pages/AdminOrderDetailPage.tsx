@@ -5,6 +5,10 @@ import { ApiError } from '@eum/api/errors';
 import { Button } from '@eum/ui/components/Button';
 import { Modal } from '@eum/ui/components/Modal';
 import {
+  ADMIN_ORDER_ITEM_STATUS_LABEL,
+  ADMIN_PAYMENT_METHOD_LABEL,
+  ADMIN_PAYMENT_STATUS_LABEL,
+  AdminConfirmDialog,
   AdminEmpty,
   AdminError,
   AdminLoading,
@@ -13,6 +17,7 @@ import {
   AdminPanel,
   formatAdminCurrency,
   formatAdminDateTime,
+  getAdminLabel,
 } from '@/components/AdminUI';
 import { getNextOrderStatusStep } from '@/lib/order-status-transition';
 import { getShopApi } from '@/lib/shop-api';
@@ -34,6 +39,18 @@ const REAL_STATUS_LABEL: Record<string, string> = {
 const CANCELABLE_ORDER_STATUSES: readonly string[] = ['WAITING_DEPOSIT', 'PAID', 'PREPARING'];
 
 const ORDER_INVOICE_MAX_LENGTH = 50;
+
+/** 배송중 단계의 택배사·송장번호 입력 오류 문구입니다. 입력이 정상이면 null을 돌려줍니다. */
+function getInvoiceInputError(courier: string, trackingNumber: string): string | null {
+  if (!courier || !trackingNumber) return '배송중으로 바꾸려면 택배사와 송장번호를 입력해 주세요.';
+  if (
+    courier.length > ORDER_INVOICE_MAX_LENGTH ||
+    trackingNumber.length > ORDER_INVOICE_MAX_LENGTH
+  ) {
+    return '택배사와 송장번호는 50자 이하로 입력해 주세요.';
+  }
+  return null;
+}
 
 /** 송장 입력 초안. orderId가 현재 주문과 다르면 이 초안은 무시합니다. */
 type InvoiceDraft = { orderId: string | undefined; courier: string; trackingNumber: string };
@@ -100,6 +117,8 @@ function RealAdminOrderDetailPage() {
     trackingNumber: '',
   });
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  // 상태 전진은 확인 모달을 거쳐야 실행됩니다.
+  const [isAdvanceConfirmOpen, setIsAdvanceConfirmOpen] = useState(false);
   const statusGuardRef = useRef(false);
   const query = useQuery({
     queryKey: ['admin', 'orders', 'contract-detail', orderId],
@@ -144,15 +163,9 @@ function RealAdminOrderDetailPage() {
     const courier = requestedCourier.trim();
     const trackingNumber = requestedTrackingNumber.trim();
     if (nextStep.needsInvoice) {
-      if (!courier || !trackingNumber) {
-        setError('배송중으로 바꾸려면 택배사와 송장번호를 입력해 주세요.');
-        return;
-      }
-      if (
-        courier.length > ORDER_INVOICE_MAX_LENGTH ||
-        trackingNumber.length > ORDER_INVOICE_MAX_LENGTH
-      ) {
-        setError('택배사와 송장번호는 50자 이하로 입력해 주세요.');
+      const invoiceError = getInvoiceInputError(courier, trackingNumber);
+      if (invoiceError) {
+        setError(invoiceError);
         return;
       }
     }
@@ -275,7 +288,7 @@ function RealAdminOrderDetailPage() {
       {order.status !== undefined || order.memberId !== undefined ? (
         <AdminNotice className="mb-16">
           {order.status !== undefined
-            ? `상태: ${REAL_STATUS_LABEL[order.status] ?? order.status}`
+            ? `상태: ${REAL_STATUS_LABEL[order.status] ?? '확인 필요'}`
             : null}
           {order.status !== undefined && order.memberId !== undefined ? ' · ' : null}
           {order.memberId !== undefined ? (
@@ -409,13 +422,13 @@ function RealAdminOrderDetailPage() {
               {order.payment.method !== undefined ? (
                 <>
                   <dt>결제 수단</dt>
-                  <dd>{order.payment.method}</dd>
+                  <dd>{getAdminLabel(ADMIN_PAYMENT_METHOD_LABEL, order.payment.method)}</dd>
                 </>
               ) : null}
               {order.payment.status !== undefined ? (
                 <>
                   <dt>결제 상태</dt>
-                  <dd>{order.payment.status}</dd>
+                  <dd>{getAdminLabel(ADMIN_PAYMENT_STATUS_LABEL, order.payment.status)}</dd>
                 </>
               ) : null}
               {order.payment.approvedAmount !== undefined ? (
@@ -490,7 +503,7 @@ function RealAdminOrderDetailPage() {
                 {[i.productName, i.optionName].filter(Boolean).join(' ')}
                 {i.quantity !== undefined ? ` · ${i.quantity}개` : ''}
                 {i.orderPrice !== undefined ? ` · ${formatAdminCurrency(i.orderPrice)}` : ''}
-                {i.status ? ` · ${i.status}` : ''}
+                {i.status ? ` · ${getAdminLabel(ADMIN_ORDER_ITEM_STATUS_LABEL, i.status)}` : ''}
               </p>
             ))
           )}
@@ -528,7 +541,7 @@ function RealAdminOrderDetailPage() {
                       {history.status !== undefined ? (
                         <td className="px-20 py-12">
                           {REAL_STATUS_LABEL[history.status as keyof typeof REAL_STATUS_LABEL] ??
-                            history.status}
+                            '확인 필요'}
                         </td>
                       ) : (
                         <td />
@@ -590,7 +603,20 @@ function RealAdminOrderDetailPage() {
                 <Button
                   type="button"
                   disabled={isUpdatingStatus}
-                  onClick={() => void advanceStatus()}
+                  onClick={() => {
+                    // 입력이 틀리면 확인 모달 없이 오류를 보여 줍니다.
+                    const invoiceError = nextStep.needsInvoice
+                      ? getInvoiceInputError(
+                          invoiceDraft.courier.trim(),
+                          invoiceDraft.trackingNumber.trim(),
+                        )
+                      : null;
+                    if (invoiceError) {
+                      setError(invoiceError);
+                      return;
+                    }
+                    setIsAdvanceConfirmOpen(true);
+                  }}
                 >
                   {nextStep.label}
                 </Button>
@@ -656,6 +682,22 @@ function RealAdminOrderDetailPage() {
           {message ? <p role="status">{message}</p> : null}
         </div>
       </AdminPanel>
+      <AdminConfirmDialog
+        isOpen={isAdvanceConfirmOpen && nextStep !== undefined}
+        title={`${nextStep?.label ?? '주문 상태를 바꿀까요?'}할까요?`}
+        description={
+          nextStep?.needsInvoice
+            ? '입력한 택배사와 송장번호가 함께 저장됩니다. 상태는 한 단계씩만 바뀌며, 이 화면에서는 이전 단계로 되돌릴 수 없습니다.'
+            : '상태는 한 단계씩만 바뀌며, 이 화면에서는 이전 단계로 되돌릴 수 없습니다.'
+        }
+        confirmLabel="상태 변경 저장"
+        isPending={isUpdatingStatus}
+        onCancel={() => setIsAdvanceConfirmOpen(false)}
+        onConfirm={() => {
+          setIsAdvanceConfirmOpen(false);
+          void advanceStatus();
+        }}
+      />
       <Modal
         isOpen={isCancelConfirmOpen}
         onClose={() => {

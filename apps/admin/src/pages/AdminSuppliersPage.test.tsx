@@ -182,6 +182,8 @@ describe('Admin 발주처 관리 real API 계약', () => {
 
     expect(await screen.findByText('한결 자재')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '삭제' }));
+    const confirmDialog = await screen.findByRole('dialog', { name: '발주처를 삭제할까요?' });
+    await user.click(within(confirmDialog).getByRole('button', { name: '발주처 삭제' }));
 
     await waitFor(() => expect(apiMocks.deleteAdmin).toHaveBeenCalledWith('supplier-42'));
     expect(await screen.findByRole('status')).toHaveTextContent('발주처를 삭제했습니다.');

@@ -6,6 +6,7 @@ import type { AdminSupplier, SupplierOrderChannel } from '@eum/api/types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import {
+  AdminConfirmDialog,
   AdminEmpty,
   AdminError,
   AdminLoading,
@@ -130,6 +131,9 @@ export function AdminSuppliersPage() {
   const [editMessage, setEditMessage] = useState('');
   const [isCreating, setIsCreating] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
+  // 삭제는 확인 모달에서 확인한 뒤에만 요청합니다. null이면 모달이 닫혀 있습니다.
+  const [deleteTarget, setDeleteTarget] = useState<AdminSupplier | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const suppliers = suppliersQuery.data ?? [];
   const createHandlers = createDraftHandlers((change) => setCreateDraft(change));
@@ -194,6 +198,8 @@ export function AdminSuppliersPage() {
     setEditDraft(toSupplierDraft(supplier));
   };
   const remove = async (supplier: AdminSupplier) => {
+    if (isDeleting) return;
+    setIsDeleting(true);
     setMessage('');
     try {
       await (await getShopApi()).suppliers.deleteAdmin(supplier.id);
@@ -201,6 +207,9 @@ export function AdminSuppliersPage() {
       setMessage('발주처를 삭제했습니다.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '발주처를 삭제하지 못했습니다.');
+    } finally {
+      setIsDeleting(false);
+      setDeleteTarget(null);
     }
   };
   const field = (
@@ -373,7 +382,7 @@ export function AdminSuppliersPage() {
                             type="button"
                             variant="secondary"
                             size="s"
-                            onClick={() => void remove(supplier)}
+                            onClick={() => setDeleteTarget(supplier)}
                           >
                             삭제
                           </Button>
@@ -402,6 +411,24 @@ export function AdminSuppliersPage() {
         description="상품 발주처와 주문 정보 수신 방식을 관리합니다."
       />
       {listContent}
+      <AdminConfirmDialog
+        isOpen={deleteTarget !== null}
+        title="발주처를 삭제할까요?"
+        description={
+          deleteTarget
+            ? `${deleteTarget.companyName} 발주처를 서버에서 삭제합니다. 삭제한 발주처는 되돌릴 수 없습니다.`
+            : undefined
+        }
+        confirmLabel="발주처 삭제"
+        tone="danger"
+        isPending={isDeleting}
+        onCancel={() => {
+          if (!isDeleting) setDeleteTarget(null);
+        }}
+        onConfirm={() => {
+          if (deleteTarget) void remove(deleteTarget);
+        }}
+      />
       <Modal
         isOpen={editDraft !== null}
         onClose={closeEditModal}

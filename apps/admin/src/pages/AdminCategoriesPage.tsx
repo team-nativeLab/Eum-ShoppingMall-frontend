@@ -18,6 +18,7 @@ import type { Category } from '@eum/api/types';
 import { Button } from '@eum/ui/components/Button';
 import { Icon } from '@eum/ui/components/Icon';
 import {
+  AdminConfirmDialog,
   AdminEmpty,
   AdminError,
   AdminLoading,
@@ -238,6 +239,9 @@ export function AdminCategoriesPage() {
   const [filterDrafts, setFilterDrafts] = useState<Record<string, string>>({});
   const [sortDrafts, setSortDrafts] = useState<Record<string, number>>({});
   const [reorderingCategoryId, setReorderingCategoryId] = useState<string | null>(null);
+  // 삭제는 확인 모달에서 확인한 뒤에만 요청합니다.
+  const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
+  const [isDeletingCategory, setIsDeletingCategory] = useState(false);
   const isReorderingCategoryRef = useRef(false);
   const isSavingNewCategoryRef = useRef(false);
   const [isSavingNewCategory, setIsSavingNewCategory] = useState(false);
@@ -378,6 +382,29 @@ export function AdminCategoriesPage() {
     setNewCategorySlug('');
     setNewCategoryDescription('');
     setNewCategoryParentId(parentCategoryId);
+  };
+
+  const deleteActiveCategory = async () => {
+    if (!activeCategory || reorderingCategoryId || isDeletingCategory) return;
+    setIsDeletingCategory(true);
+    try {
+      const api = await getShopApi();
+      await api.categories.delete(activeCategory.id);
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'categories'] });
+      await queryClient.invalidateQueries({ queryKey: ['categories'] });
+      await queryClient.invalidateQueries({ queryKey: ['products'] });
+      setSelectedCategoryId(null);
+      showPreviewMessage(
+        '카테고리를 삭제했습니다. 연결된 하위 분류나 상품이 있으면 삭제되지 않습니다.',
+      );
+    } catch (deleteError) {
+      showPreviewMessage(
+        deleteError instanceof Error ? deleteError.message : '카테고리를 삭제하지 못했습니다.',
+      );
+    } finally {
+      setIsDeletingCategory(false);
+      setIsDeleteConfirmOpen(false);
+    }
   };
 
   return (
@@ -735,25 +762,9 @@ export function AdminCategoriesPage() {
                   variant="danger"
                   size="s"
                   disabled={isReordering}
-                  onClick={async () => {
+                  onClick={() => {
                     if (reorderingCategoryId) return;
-                    try {
-                      const api = await getShopApi();
-                      await api.categories.delete(activeCategory.id);
-                      await queryClient.invalidateQueries({ queryKey: ['admin', 'categories'] });
-                      await queryClient.invalidateQueries({ queryKey: ['categories'] });
-                      await queryClient.invalidateQueries({ queryKey: ['products'] });
-                      setSelectedCategoryId(null);
-                      showPreviewMessage(
-                        '카테고리를 삭제했습니다. 연결된 하위 분류나 상품이 있으면 삭제되지 않습니다.',
-                      );
-                    } catch (deleteError) {
-                      showPreviewMessage(
-                        deleteError instanceof Error
-                          ? deleteError.message
-                          : '카테고리를 삭제하지 못했습니다.',
-                      );
-                    }
+                    setIsDeleteConfirmOpen(true);
                   }}
                 >
                   삭제
@@ -823,6 +834,22 @@ export function AdminCategoriesPage() {
           ) : null}
         </div>
       ) : null}
+      <AdminConfirmDialog
+        isOpen={isDeleteConfirmOpen}
+        title="카테고리를 삭제할까요?"
+        description={
+          activeCategory
+            ? `‘${activeCategory.name}’ 카테고리를 서버에서 삭제합니다. 하위 분류나 상품이 연결되어 있으면 서버가 삭제를 거부합니다.`
+            : undefined
+        }
+        confirmLabel="카테고리 삭제"
+        tone="danger"
+        isPending={isDeletingCategory}
+        onCancel={() => {
+          if (!isDeletingCategory) setIsDeleteConfirmOpen(false);
+        }}
+        onConfirm={() => void deleteActiveCategory()}
+      />
     </section>
   );
 }
