@@ -83,3 +83,44 @@ describe('LocalCollectionsProvider recent products', () => {
     });
   });
 });
+
+function PruneProbe() {
+  const { wishlistIds, recentIds, toggleWishlist, recordRecent, pruneProductIds } =
+    useLocalCollections();
+  return (
+    <div>
+      <p data-testid="wishlist-ids">{wishlistIds.join(',')}</p>
+      <p data-testid="recent-ids">{recentIds.join(',')}</p>
+      <button type="button" onClick={() => toggleWishlist('product-a')}>
+        찜 추가
+      </button>
+      <button type="button" onClick={() => recordRecent('product-a')}>
+        최근 a
+      </button>
+      <button type="button" onClick={() => recordRecent('product-b')}>
+        최근 b
+      </button>
+      <button type="button" onClick={() => pruneProductIds(['product-a', 'missing'])}>
+        삭제 상품 정리
+      </button>
+    </div>
+  );
+}
+
+describe('pruneProductIds', () => {
+  it('removes deleted product IDs from wishlist and recent lists together', async () => {
+    const user = userEvent.setup();
+    render(
+      <LocalCollectionsProvider>
+        <PruneProbe />
+      </LocalCollectionsProvider>,
+    );
+    await user.click(screen.getByRole('button', { name: '찜 추가' }));
+    await user.click(screen.getByRole('button', { name: '최근 a' }));
+    await user.click(screen.getByRole('button', { name: '최근 b' }));
+    await user.click(screen.getByRole('button', { name: '삭제 상품 정리' }));
+
+    expect(screen.getByTestId('wishlist-ids')).toHaveTextContent(/^$/);
+    expect(screen.getByTestId('recent-ids')).toHaveTextContent(/^product-b$/);
+  });
+});

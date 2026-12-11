@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ApiError } from '@eum/api/errors';
 import { queryKeys } from '@eum/api/query-keys';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ApiProductDetail } from '@eum/api/types';
@@ -125,6 +126,39 @@ describe('useMyPageData', () => {
     expect(result.current.data?.loadWarnings).toContain(
       '일부 상품 정보를 불러오지 못했습니다. 다시 시도하거나 해당 항목을 목록에서 삭제할 수 있습니다.',
     );
+  });
+
+  it('confirms a 404 with one re-query before marking the product as a prune candidate', async () => {
+    const calls = new Map<string, number>();
+    apiMocks.productDetailById.mockImplementation(async (productId: string) => {
+      const count = (calls.get(productId) ?? 0) + 1;
+      calls.set(productId, count);
+      if (productId === 'product-deleted') {
+        throw new ApiError('NOT_FOUND', '상품 없음', { status: 404 });
+      }
+      if (productId === 'product-flaky' && count === 1) {
+        throw new ApiError('NOT_FOUND', '일시 404', { status: 404 });
+      }
+      if (productId === 'product-down') throw new ApiError('HTTP', '서버 오류', { status: 500 });
+      return { id: productId, name: `목 ${productId}` };
+    });
+
+    const { Wrapper } = createWrapper();
+    const { result } = renderHook(
+      () =>
+        useMyPageData(['product-deleted', 'product-down', 'product-flaky'], 'recent', 'member-a'),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    // 404가 두 번 이어진 상품만 삭제 후보입니다. 재조회에서 성공하면 정상 상품입니다.
+    expect(calls.get('product-deleted')).toBe(2);
+    expect(calls.get('product-flaky')).toBe(2);
+    expect(result.current.data?.deletedProductIds).toEqual(['product-deleted']);
+    expect(result.current.data?.unavailableProductIds).toEqual(['product-down']);
+    expect(result.current.data?.products).toEqual([
+      { id: 'product-flaky', name: '목 product-flaky' },
+    ]);
   });
 
   it('a relevant buyer-order endpoint failure reaches the query error state', async () => {

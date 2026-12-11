@@ -13,6 +13,7 @@ import { PageErrorState, PageLoadingState } from './mypage-ui';
 import { AddressesView, ProfileView } from './mypage-account-sections';
 import { ClaimsView, ClaimFormView } from './mypage-claim-sections';
 import { ProductCollectionView } from './mypage-collection-section';
+import { MyPageReviewableSection } from './mypage-review-section';
 import { CouponsView, PointsView } from './mypage-benefit-sections';
 import {
   DashboardSummary,
@@ -71,6 +72,8 @@ function MyPageContent({
           mode={section}
           products={data.products}
           unavailableProductIds={data.unavailableProductIds}
+          deletedProductIds={data.deletedProductIds ?? []}
+          onRetry={() => void query.refetch()}
         />
       );
     }
@@ -92,7 +95,12 @@ function MyPageContent({
         const orderPage = Array.isArray(page)
           ? { items: page, page: 0, pageSize: page.length, totalCount: page.length }
           : (page ?? { items: [], page: 0, pageSize: 20, totalCount: 0 });
-        return <BuyerOrdersView orderPage={orderPage} />;
+        return (
+          <>
+            <MyPageReviewableSection memberId={memberData.member.id} />
+            <BuyerOrdersView orderPage={orderPage} />
+          </>
+        );
       }
       case 'order-detail':
         return <BuyerOrderDetailView order={data.buyerOrderDetail ?? null} />;
@@ -181,7 +189,8 @@ function MyPageContent({
         <PageErrorState onRetry={() => void query.refetch()} />
       ) : (
         <>
-          {query.data.loadWarnings.length ? (
+          {/* 찜·최근 본 화면은 목록 안에서 한 번만 다시 시도를 안내합니다(중복 버튼 방지). */}
+          {query.data.loadWarnings.length && section !== 'wishlist' && section !== 'recent' ? (
             <NoticeInline tone="warning" role="status" className="mb-16">
               <div className="flex flex-wrap items-center justify-between gap-8">
                 <span>{query.data.loadWarnings.join(' ')}</span>

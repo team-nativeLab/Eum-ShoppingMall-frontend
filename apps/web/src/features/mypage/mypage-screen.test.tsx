@@ -172,6 +172,7 @@ beforeEach(() => {
     recordRecent: vi.fn(),
     removeRecent: vi.fn(),
     clearRecent: vi.fn(),
+    pruneProductIds: vi.fn(),
   });
 });
 
@@ -184,6 +185,12 @@ describe('MyPageScreen signed-out entry', () => {
       setMember: vi.fn(),
       clearMember: async () => undefined,
     });
+    vi.mocked(useMyPageData).mockReturnValue({
+      data: undefined,
+      isPending: true,
+      isError: false,
+      refetch: vi.fn(),
+    } as never);
     render(<MyPageScreen section="points" />);
 
     expect(
@@ -226,9 +233,7 @@ describe('MyPageScreen claim application', () => {
 
     renderMyPageSection('addresses');
     expect(
-      screen.getByText(
-        '배송 요청사항은 서버 주소록 필드에 없어 저장하지 않습니다. 기본 배송지는 삭제할 수 없습니다.',
-      ),
+      screen.getByText(/기본 배송지는 삭제할 수 없습니다\. .*기본 배송지로 설정/),
     ).toBeInTheDocument();
     const addressLabel = screen.getAllByText(address.label)[0];
     if (!addressLabel) throw new Error('배송지 이름을 찾지 못했습니다.');
