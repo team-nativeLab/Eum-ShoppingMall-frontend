@@ -10,14 +10,12 @@ import { Store } from 'lucide-react';
 import Link from 'next/link';
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { PageContainer } from '@/components/page-container';
-import { buildBrandDetailHref } from '@/features/products/product-navigation';
 import {
   DESKTOP_QUERY,
   getScrollBehavior,
   useMediaQuery,
   usePrefersReducedMotion,
 } from '@/lib/use-media-query';
-import { BRAND_LIST_LINK_CLASS } from './brand-link-classes';
 import { BRAND_LOAD_ERROR_COPY } from './brand-load-error';
 import { BrandLogo } from './brand-media';
 import { BrandProductsCarousel } from './brand-products-carousel';
@@ -60,7 +58,6 @@ function measureStickyHeaderBottom(isDesktop: boolean): number {
 /**
  * 브랜드 목록 화면(/brands)입니다. 브랜드 카드 그리드를 보여 주며, 카드를 누르면 그 카드가 속한 행 바로 아래에
  * 그 브랜드의 상품 영역이 펼쳐집니다. 같은 카드를 다시 누르면 접힙니다.
- * 브랜드 상세 페이지(/brands/[brandId])로는 펼친 영역의 「전체 보기」 링크로 갑니다.
  */
 export function BrandDirectoryView() {
   const brandsQuery = useBrandsQuery();
@@ -254,8 +251,8 @@ function BrandCardDirectory({ brands }: { brands: BrandSummary[] }) {
 /**
  * 펼친 브랜드의 상품 영역입니다. 그리드 안의 전체 너비 항목으로 들어가므로 여백 컨테이너를 두지 않습니다.
  * 열릴 때만 마운트하므로 접힌 카드는 상품 목록을 요청하지 않습니다.
- * 상품이 0개인 브랜드는 상품 조회를 시작하지 않고, 상세 페이지와 같은 빈 상태 문구를 보여 줍니다.
- * 로딩·오류 상태는 BrandProductsCarousel이 맡습니다. 「전체 보기」는 브랜드 상세 페이지로 가는 링크입니다.
+ * 상품이 0개인 브랜드는 상품 조회를 시작하지 않고, 빈 상태 문구를 보여 줍니다.
+ * 로딩·오류 상태는 BrandProductsCarousel이 맡습니다.
  */
 function BrandProductsPanel({
   brand,
@@ -283,25 +280,13 @@ function BrandProductsPanel({
         >
           {brand.name} 제품
         </h2>
-        <Link
-          href={buildBrandDetailHref(brand.id)}
-          aria-label={`${brand.name} 전체 보기`}
-          className={BRAND_LIST_LINK_CLASS}
-        >
-          전체 보기
-        </Link>
       </div>
       {brand.productCount === 0 ? (
         <div className="pt-16">
           <EmptyState icon={Store} title="이 브랜드의 상품이 없습니다" headingLevel="h3" />
         </div>
       ) : (
-        <BrandProductsCarousel
-          brandName={brand.name}
-          className="mt-16 lg:mt-24"
-          contained={false}
-          showOtherBrandsLink={false}
-        />
+        <BrandProductsCarousel brandName={brand.name} className="mt-16 lg:mt-24" />
       )}
     </div>
   );

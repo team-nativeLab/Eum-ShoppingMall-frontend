@@ -6,9 +6,7 @@ import { Icon } from '@eum/ui/components/Icon';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { cx } from '@eum/ui/lib/cx';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import Link from 'next/link';
 import type { CSSProperties } from 'react';
-import { PageContainer } from '@/components/page-container';
 import {
   getHomeCarouselCardWidth,
   ProductCarouselTrack,
@@ -16,7 +14,6 @@ import {
   useHomeCarouselLayout,
 } from '@/features/products/product-carousel';
 import { useCatalogProductsQuery } from '@/features/products/use-catalog-products-query';
-import { BRAND_LIST_LINK_CLASS } from './brand-link-classes';
 
 const BRAND_CAROUSEL_HEADING_ID = 'brand-products-heading';
 /** 브랜드 상품은 상위 10개만 가져옵니다(홈 와이드 데스크톱 5열×2줄 한 페이지 분량). */
@@ -42,26 +39,19 @@ const PRODUCTS_LOAD_ERROR_COPY: Record<ApiFailureKind, { title: string; descript
 };
 
 /**
- * 브랜드 페이지의 상품 캐러셀입니다. 홈 상품 섹션(HomeProductShowcase)과 같은 레이아웃·카드·버튼·스켈레톤을 씁니다.
- * 차이는 두 가지입니다. 시각 제목 대신 sr-only 제목을 두고, 「전체 보기」 링크를 두지 않습니다.
- * 목록이 로드되어 0개이면(상품 수는 0보다 크지만 구매 가능한 목록이 비는 경우) 안내 한 줄과 「다른 브랜드 보기」 링크를 둡니다.
+ * 브랜드 목록 펼침 영역의 상품 캐러셀입니다. 홈 상품 섹션(HomeProductShowcase)과 같은 레이아웃·카드·버튼·스켈레톤을 씁니다.
+ * 시각 제목 대신 sr-only 제목을 두고, 상세 페이지나 「전체 보기」 링크는 두지 않습니다.
+ * 목록이 로드되어 0개이면(상품 수는 0보다 크지만 구매 가능한 목록이 비는 경우) 안내 문장만 둡니다.
  * 로딩 중에는 스켈레톤을 유지합니다. 상품 수가 0인 브랜드는 호출하는 쪽이 0개 안내로 막습니다.
- * className은 바깥 여백을 호출하는 쪽에 맞춥니다(브랜드 페이지는 히어로 아래, 목록 펼침은 그리드 아래).
- * showOtherBrandsLink가 false면 0개 안내에서 「다른 브랜드 보기」 링크를 빼고 안내 문장만 둡니다(목록 페이지 안에서 /brands로 가는 링크를 피합니다).
- * contained가 false면 바깥 PageContainer를 두지 않습니다. 이미 여백이 있는 목록 그리드 안에 들어갈 때 좌우 여백이 두 번 쌓이지 않게 합니다.
+ * className은 바깥 여백을 호출하는 쪽이 정합니다(목록 펼침은 그리드 아래).
  */
 export function BrandProductsCarousel({
   brandName,
-  className = 'mt-48 lg:mt-64',
-  showOtherBrandsLink = true,
-  contained = true,
+  className,
 }: {
   brandName: string;
-  className?: string;
-  showOtherBrandsLink?: boolean;
-  contained?: boolean;
+  className: string;
 }) {
-  const Wrapper = contained ? PageContainer : 'div';
   const productsQuery = useCatalogProductsQuery({
     brand: [brandName],
     pageSize: BRAND_CAROUSEL_PAGE_SIZE,
@@ -75,7 +65,7 @@ export function BrandProductsCarousel({
   const title = `${brandName} 제품`;
 
   return (
-    <Wrapper className={className}>
+    <div className={className}>
       <section aria-labelledby={BRAND_CAROUSEL_HEADING_ID}>
         <h2 id={BRAND_CAROUSEL_HEADING_ID} className="sr-only">
           {title}
@@ -126,11 +116,6 @@ export function BrandProductsCarousel({
         ) : products.length === 0 ? (
           <div className="mt-16 flex flex-wrap items-center gap-16 lg:mt-24">
             <p className="text-body-m text-text-2">지금 구매할 수 있는 제품이 없습니다</p>
-            {showOtherBrandsLink ? (
-              <Link href="/brands" className={BRAND_LIST_LINK_CLASS}>
-                다른 브랜드 보기
-              </Link>
-            ) : null}
           </div>
         ) : (
           <div className="relative mt-16 lg:mt-24">
@@ -177,7 +162,7 @@ export function BrandProductsCarousel({
           </div>
         )}
       </section>
-    </Wrapper>
+    </div>
   );
 }
 

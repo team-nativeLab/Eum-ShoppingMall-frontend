@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildBrandDetailHref,
   buildBrandHref,
   buildBrandSelectionHref,
   getBrandFilterValues,
@@ -34,11 +33,8 @@ describe('product and brand navigation', () => {
     expect(getPrimaryNavigationItems()).toHaveLength(6);
   });
 
-  it('builds the brand directory and brand page destinations by brand id', () => {
+  it('builds the brand directory destination', () => {
     expect(buildBrandHref()).toBe('/brands');
-    expect(buildBrandDetailHref('brd-workfit')).toBe('/brands/brd-workfit');
-    expect(buildBrandDetailHref('3M & Co')).toBe('/brands/3M%20%26%20Co');
-    expect(buildBrandDetailHref('브랜드/1')).toBe('/brands/%EB%B8%8C%EB%9E%9C%EB%93%9C%2F1');
   });
 
   it('reads repeated brand parameters as unique selected filters', () => {
