@@ -92,6 +92,7 @@ function ProductReviewsPanel() {
   if (reviewsQuery.isError)
     return (
       <AdminError
+        title="상품 리뷰를 불러오지 못했습니다"
         onRetry={() => {
           void reviewsQuery.refetch();
         }}

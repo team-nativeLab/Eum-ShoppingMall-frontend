@@ -15,13 +15,26 @@ export function ProductCollectionView({
   mode,
   products,
   unavailableProductIds,
+  deletedProductIds = [],
+  onRetry,
 }: {
   mode: 'wishlist' | 'recent';
   products: Product[];
   unavailableProductIds: string[];
+  /** 재조회까지 404인 삭제·판매 중지 후보입니다. 사용자가 정리를 누를 때만 목록에서 뺍니다. */
+  deletedProductIds?: string[];
+  /** 일시 실패한 항목을 다시 불러옵니다. 목록 상단 한 곳에서만 제공합니다. */
+  onRetry?: () => void;
 }) {
-  const { wishlistIds, recentIds, recentViewedAt, toggleWishlist, removeRecent, clearRecent } =
-    useLocalCollections();
+  const {
+    wishlistIds,
+    recentIds,
+    recentViewedAt,
+    toggleWishlist,
+    removeRecent,
+    clearRecent,
+    pruneProductIds,
+  } = useLocalCollections();
   const productIds = mode === 'wishlist' ? wishlistIds : recentIds;
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const productById = new Map(products.map((product) => [product.id, product]));
@@ -117,7 +130,27 @@ export function ProductCollectionView({
           최근 본 상품은 최대 20개까지 브라우저에 보관됩니다. 삭제 내용은 이 브라우저에 저장됩니다.
         </NoticeInline>
       ) : null}
-      {!orderedProducts.length && !unavailableProductIds.length ? (
+      {deletedProductIds.length > 0 ? (
+        <NoticeInline tone="warning" role="status" className="mb-16">
+          <div className="flex flex-wrap items-center justify-between gap-8">
+            <span>삭제되었거나 판매 중지된 상품 {deletedProductIds.length}개가 있습니다.</span>
+            <Button size="s" variant="secondary" onClick={() => pruneProductIds(deletedProductIds)}>
+              목록에서 정리
+            </Button>
+          </div>
+        </NoticeInline>
+      ) : null}
+      {unavailableProductIds.length > 0 && onRetry ? (
+        <NoticeInline tone="warning" role="status" className="mb-16">
+          <div className="flex flex-wrap items-center justify-between gap-8">
+            <span>일부 상품 정보를 불러오지 못했습니다. 다시 시도해 주세요.</span>
+            <Button size="s" variant="secondary" onClick={onRetry}>
+              다시 시도
+            </Button>
+          </div>
+        </NoticeInline>
+      ) : null}
+      {!orderedProducts.length && !unavailableProductIds.length && !deletedProductIds.length ? (
         <EmptyState
           icon={isWishlist ? Heart : Clock3}
           title={isWishlist ? '찜한 상품이 없습니다.' : '최근 본 상품이 없습니다.'}
@@ -193,7 +226,7 @@ export function ProductCollectionView({
                   <Package size={28} aria-hidden="true" className="text-text-3" />
                   <p className="mt-12 text-label-m">상품 정보를 불러오지 못했습니다.</p>
                   <p className="mt-4 text-caption text-text-3">
-                    다시 시도하거나 목록에서 삭제할 수 있습니다.
+                    상단에서 다시 시도하거나 목록에서 삭제할 수 있습니다.
                   </p>
                   <Button
                     className="mt-16"

@@ -103,11 +103,12 @@ function getAuditLogErrorMessage(error: unknown): string {
     if (error.status === 400 || error.code === 'VALIDATION') {
       return '조회 조건(관리자 회원 ID, 날짜 형식)을 확인한 뒤 다시 시도해 주세요.';
     }
-    if (error.code === 'INVALID_RESPONSE') {
-      return '서버 응답 형식이 예상과 달라 감사 로그를 표시하지 못했습니다.';
-    }
+    // 5xx는 본문이 JSON이 아니면 INVALID_RESPONSE로도 올라오므로, 형식 문구보다 먼저 검사합니다.
     if (error.status !== undefined && error.status >= 500) {
       return '서버에서 감사 로그를 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+    }
+    if (error.code === 'INVALID_RESPONSE') {
+      return '서버 응답 형식이 예상과 달라 감사 로그를 표시하지 못했습니다.';
     }
   }
   return '잠시 후 다시 시도해 주세요.';

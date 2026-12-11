@@ -22,6 +22,8 @@ interface LocalCollectionsValue {
   recordRecent: (productId: string) => void;
   removeRecent: (productId: string) => void;
   clearRecent: () => void;
+  /** 서버에서 삭제된 상품 ID를 찜·최근 본 목록에서 함께 지웁니다. 이미 없는 ID는 무시합니다. */
+  pruneProductIds: (productIds: string[]) => void;
 }
 
 interface LocalCollectionsState {
@@ -41,6 +43,7 @@ type LocalCollectionsAction =
   | { type: 'toggleWishlist'; productId: string }
   | { type: 'recordRecent'; productId: string; viewedAt: string }
   | { type: 'removeRecent'; productId: string }
+  | { type: 'pruneProductIds'; productIds: string[] }
   | { type: 'clearRecent' };
 
 const INITIAL_STATE: LocalCollectionsState = {
@@ -81,6 +84,21 @@ function collectionsReducer(
       ...state,
       recentIds: state.recentIds.filter((productId) => productId !== action.productId),
       recentViewedAt,
+    };
+  }
+  if (action.type === 'pruneProductIds') {
+    const goneIds = new Set(action.productIds);
+    const hasChange =
+      state.wishlistIds.some((productId) => goneIds.has(productId)) ||
+      state.recentIds.some((productId) => goneIds.has(productId));
+    if (!hasChange) return state;
+    return {
+      ...state,
+      wishlistIds: state.wishlistIds.filter((productId) => !goneIds.has(productId)),
+      recentIds: state.recentIds.filter((productId) => !goneIds.has(productId)),
+      recentViewedAt: Object.fromEntries(
+        Object.entries(state.recentViewedAt).filter(([productId]) => !goneIds.has(productId)),
+      ),
     };
   }
   if (action.type === 'clearRecent') return { ...state, recentIds: [], recentViewedAt: {} };
@@ -171,6 +189,10 @@ export function LocalCollectionsProvider({ children }: { children: ReactNode }) 
     dispatch({ type: 'clearRecent' });
   }, []);
 
+  const pruneProductIds = useCallback((productIds: string[]) => {
+    dispatch({ type: 'pruneProductIds', productIds });
+  }, []);
+
   const value = useMemo<LocalCollectionsValue>(
     () => ({
       wishlistIds,
@@ -180,9 +202,11 @@ export function LocalCollectionsProvider({ children }: { children: ReactNode }) 
       recordRecent,
       removeRecent,
       clearRecent,
+      pruneProductIds,
     }),
     [
       clearRecent,
+      pruneProductIds,
       recentIds,
       recentViewedAt,
       recordRecent,

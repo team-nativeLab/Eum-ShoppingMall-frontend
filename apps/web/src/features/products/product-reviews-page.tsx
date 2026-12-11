@@ -63,10 +63,17 @@ function Failure({ onRetry, message }: { onRetry?: () => void; message: string }
   );
 }
 
-export function ProductReviewsPage({ productId }: { productId: string }) {
+export function ProductReviewsPage({
+  productId,
+  initialOrderItemId,
+}: {
+  productId: string;
+  /** 주문 내역 등에서 넘어온 구매 품목 ID. 작성 가능한 품목일 때만 선택됩니다. */
+  initialOrderItemId?: string;
+}) {
   const [page, setPage] = useState(1);
   const [photoOnly, setPhotoOnly] = useState(false);
-  const [orderItemId, setOrderItemId] = useState('');
+  const [orderItemId, setOrderItemId] = useState(initialOrderItemId ?? '');
   const [rating, setRating] = useState('5');
   const [reviewContent, setReviewContent] = useState('');
   const [reviewNotice, setReviewNotice] = useState('');
@@ -178,6 +185,10 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
   const reviews = reviewsQuery.data?.items ?? [];
   const eligibleItems =
     reviewableItems.data?.filter((item) => String(item.productId) === product.id) ?? [];
+  // 넘어온 ID가 이 상품의 작성 가능 품목이 아니면 선택하지 않습니다(화면 표시와 제출 값을 일치시킵니다).
+  const selectedOrderItemId = eligibleItems.some((item) => String(item.orderItemId) === orderItemId)
+    ? orderItemId
+    : '';
 
   // 필터를 바꾸면 1페이지로 돌아갑니다. 새 필터의 결과를 받기 전까지 이전 결과는 보여 주지 않습니다.
   function selectReviewFilter(nextPhotoOnly: boolean) {
@@ -188,11 +199,11 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
 
   function submitReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!orderItemId || !reviewContent.trim() || reviewSubmitLock.current) return;
+    if (!selectedOrderItemId || !reviewContent.trim() || reviewSubmitLock.current) return;
     reviewSubmitLock.current = true;
     setReviewNotice('');
     createReview.mutate({
-      orderItemId: Number(orderItemId),
+      orderItemId: Number(selectedOrderItemId),
       rating: Number(rating),
       content: reviewContent.trim(),
       files: photoFiles,
@@ -293,7 +304,7 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
                 구매 상품
                 <select
                   required
-                  value={orderItemId}
+                  value={selectedOrderItemId}
                   onChange={(event) => setOrderItemId(event.target.value)}
                   className="mt-8 min-h-44 w-full rounded-8 border border-line-strong px-12 focus-ring"
                 >
@@ -381,7 +392,7 @@ export function ProductReviewsPage({ productId }: { productId: string }) {
               <div className="sm:col-span-2 sm:justify-self-end">
                 <Button
                   type="submit"
-                  disabled={!orderItemId || !reviewContent.trim() || createReview.isPending}
+                  disabled={!selectedOrderItemId || !reviewContent.trim() || createReview.isPending}
                 >
                   {createReview.isPending ? '등록 중…' : '리뷰 등록'}
                 </Button>

@@ -382,6 +382,8 @@ export function AddressesView({
       )}
       <p className="mt-12 text-caption text-text-3">
         배송 요청사항은 서버 주소록 필드에 없어 저장하지 않습니다. 기본 배송지는 삭제할 수 없습니다.
+        다른 배송지를 수정하면서 &apos;기본 배송지로 설정&apos;을 선택하면 기본 배송지가 바뀌고,
+        이전 기본 배송지는 삭제할 수 있습니다.
       </p>
       {addresses.length >= 7 ? (
         <NoticeInline className="mt-8" tone="warning">

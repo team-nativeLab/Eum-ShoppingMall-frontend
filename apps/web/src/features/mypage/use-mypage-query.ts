@@ -1,9 +1,14 @@
 'use client';
+import { ApiError } from '@eum/api/errors';
 import { queryKeys } from '@eum/api/query-keys';
 import { useQuery } from '@tanstack/react-query';
 import type { ApiProductDetail, Product, ProductDetailItem } from '@eum/api/types';
 import { getShopApi } from '@/lib/shop-api';
 import type { MyPageData, MyPageDataScope } from './mypage-data';
+
+function isProductGone(reason: unknown): boolean {
+  return reason instanceof ApiError && reason.code === 'NOT_FOUND';
+}
 
 function mapApiProductDetailToProduct(detail: ApiProductDetail): Product {
   const optionId = 'server-sku';
@@ -88,8 +93,17 @@ export function useMyPageData(
       const uniqueProductIds = [...new Set(productIds)];
 
       if (isCollection) {
+        // 404 한 번만으로 삭제라고 단정하지 않습니다. 404면 한 번 더 조회하고, 다시 404일 때만 삭제 후보로 봅니다.
+        const fetchCollectionProduct = async (productId: string) => {
+          try {
+            return await api.products.getDetailById(productId, { signal });
+          } catch (error) {
+            if (!isProductGone(error) || signal.aborted) throw error;
+            return api.products.getDetailById(productId, { signal });
+          }
+        };
         const productResults = await Promise.allSettled(
-          uniqueProductIds.map((productId) => api.products.getDetailById(productId, { signal })),
+          uniqueProductIds.map((productId) => fetchCollectionProduct(productId)),
         );
         if (signal.aborted) {
           const rejectedProduct = productResults.find((result) => result.status === 'rejected');
@@ -97,14 +111,19 @@ export function useMyPageData(
         }
         const products: Product[] = [];
         const unavailableProductIds: string[] = [];
+        const deletedProductIds: string[] = [];
         productResults.forEach((result, index) => {
           const productId = uniqueProductIds[index];
+          if (!productId) return;
           if (result.status === 'rejected') {
-            if (productId) unavailableProductIds.push(productId);
+            // 재조회까지 404인 상품은 삭제·판매 중지 후보입니다(사용자가 정리를 누를 때만 목록에서 빠집니다).
+            // 그 밖의 실패(네트워크·서버 오류)는 다시 시도할 수 있도록 남깁니다.
+            if (isProductGone(result.reason)) deletedProductIds.push(productId);
+            else unavailableProductIds.push(productId);
             return;
           }
           if ('kind' in result.value && result.value.skus.length === 0) {
-            if (productId) unavailableProductIds.push(productId);
+            unavailableProductIds.push(productId);
             return;
           }
           products.push(toCollectionProduct(result.value));
@@ -120,6 +139,7 @@ export function useMyPageData(
           addresses: [],
           products,
           unavailableProductIds,
+          deletedProductIds,
           loadWarnings: unavailableProductIds.length
             ? [
                 '일부 상품 정보를 불러오지 못했습니다. 다시 시도하거나 해당 항목을 목록에서 삭제할 수 있습니다.',

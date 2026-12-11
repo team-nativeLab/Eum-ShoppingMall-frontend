@@ -43,7 +43,10 @@ export interface MyPageData {
   pointsBalance?: number;
   addresses: Address[];
   products: Product[];
+  /** 일시 실패로 불러오지 못한 상품 ID. 다시 시도할 수 있습니다. */
   unavailableProductIds: string[];
+  /** 재조회까지 404인 삭제·판매 중지 후보 ID. 화면이 안내하고, 사용자가 정리를 누를 때만 목록에서 뺍니다. */
+  deletedProductIds?: string[];
   loadWarnings: string[];
 }
 
