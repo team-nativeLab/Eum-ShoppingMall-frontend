@@ -150,6 +150,27 @@ describe('AdminAuditLogsPage', () => {
     expect(failure).not.toHaveTextContent('raw server text');
   });
 
+  it('shows the server-failure message for a non-JSON 5xx instead of the format message', async () => {
+    mocks.listPage.mockRejectedValue(
+      new ApiError('INVALID_RESPONSE', '서버 응답 형식이 올바르지 않습니다.', { status: 502 }),
+    );
+    renderPage();
+
+    const failure = await screen.findByRole('alert');
+    expect(failure).toHaveTextContent('서버에서 감사 로그를 처리하지 못했습니다');
+    expect(failure).not.toHaveTextContent('서버 응답 형식이 예상과 달라');
+  });
+
+  it('keeps the format message for a malformed 2xx response', async () => {
+    mocks.listPage.mockRejectedValue(
+      new ApiError('INVALID_RESPONSE', '서버 응답 형식이 올바르지 않습니다.', { status: 200 }),
+    );
+    renderPage();
+
+    const failure = await screen.findByRole('alert');
+    expect(failure).toHaveTextContent('서버 응답 형식이 예상과 달라');
+  });
+
   it('shows the empty state when no log matches', async () => {
     mocks.listPage.mockResolvedValue({
       content: [],
