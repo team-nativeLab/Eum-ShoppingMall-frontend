@@ -45,6 +45,7 @@ const memberQuotes: Quote[] = [
 const quotesApi = {
   create: vi.fn<(input: QuoteSubmitInput) => Promise<Quote>>(),
   listMine: vi.fn(),
+  cancelMine: vi.fn(),
 };
 
 function mockMemberSession(value: Member | null, status: 'ready' | 'loading' | 'error' = 'ready') {
@@ -78,6 +79,7 @@ beforeEach(() => {
   routerMock.search = '';
   quotesApi.create.mockReset();
   quotesApi.listMine.mockReset();
+  quotesApi.cancelMine.mockReset();
   quotesApi.listMine.mockResolvedValue({
     items: [],
     page: 1,
@@ -226,5 +228,82 @@ describe('견적 문의 페이지', () => {
     expect(
       within(historySection as HTMLElement).getByRole('button', { name: '다시 시도' }),
     ).toBeInTheDocument();
+  });
+});
+
+describe('견적 문의 취소', () => {
+  it('접수 상태 견적은 취소 API가 준비 중(405)이면 준비 중 안내를 보여 줍니다', async () => {
+    mockMemberSession(member);
+    quotesApi.listMine.mockResolvedValue({
+      items: [{ ...createdQuote, id: 'quote-1', status: 'received', content: '접수 견적' }],
+      page: 1,
+      pageSize: 20,
+      totalCount: 1,
+    });
+    quotesApi.cancelMine.mockRejectedValue(new ApiError('HTTP', 'no', { status: 405 }));
+    renderQuotePage();
+
+    fireEvent.click(await screen.findByRole('button', { name: '견적 문의 취소' }));
+    fireEvent.click(screen.getByRole('button', { name: '견적 문의 취소' }));
+
+    expect(await screen.findByText('취소 기능 준비 중입니다.')).toBeInTheDocument();
+    expect(quotesApi.cancelMine).toHaveBeenCalledWith('quote-1');
+  });
+
+  it('404는 일반 실패 안내를 보여 주고 목록은 그대로 두어 다시 시도할 수 있게 합니다', async () => {
+    mockMemberSession(member);
+    quotesApi.listMine.mockResolvedValue({
+      items: [{ ...createdQuote, id: 'quote-1', status: 'received', content: '접수 견적' }],
+      page: 1,
+      pageSize: 20,
+      totalCount: 1,
+    });
+    quotesApi.cancelMine.mockRejectedValue(new ApiError('NOT_FOUND', 'no', { status: 404 }));
+    renderQuotePage();
+
+    fireEvent.click(await screen.findByRole('button', { name: '견적 문의 취소' }));
+    fireEvent.click(screen.getByRole('button', { name: '견적 문의 취소' }));
+
+    expect(
+      await screen.findByText('견적 문의를 취소하지 못했습니다. 다시 시도해 주세요.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('취소 기능 준비 중입니다.')).not.toBeInTheDocument();
+    expect(screen.getByText('접수 견적')).toBeInTheDocument();
+    expect(quotesApi.listMine).toHaveBeenCalledTimes(1);
+  });
+
+  it('취소에 성공하면 목록을 다시 받아 해당 견적 행을 제거합니다', async () => {
+    mockMemberSession(member);
+    const received = {
+      ...createdQuote,
+      id: 'quote-1',
+      status: 'received' as const,
+      content: '접수 견적',
+    };
+    quotesApi.listMine
+      .mockResolvedValueOnce({ items: [received], page: 1, pageSize: 20, totalCount: 1 })
+      .mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 });
+    quotesApi.cancelMine.mockResolvedValue(undefined);
+    renderQuotePage();
+
+    fireEvent.click(await screen.findByRole('button', { name: '견적 문의 취소' }));
+    fireEvent.click(screen.getByRole('button', { name: '견적 문의 취소' }));
+
+    await waitFor(() => expect(screen.queryByText('접수 견적')).not.toBeInTheDocument());
+    expect(quotesApi.cancelMine).toHaveBeenCalledWith('quote-1');
+  });
+
+  it('처리 중 견적은 취소 버튼을 보여 주지 않습니다', async () => {
+    mockMemberSession(member);
+    quotesApi.listMine.mockResolvedValue({
+      items: [{ ...createdQuote, id: 'quote-2', status: 'inProgress', content: '처리 견적' }],
+      page: 1,
+      pageSize: 20,
+      totalCount: 1,
+    });
+    renderQuotePage();
+
+    expect(await screen.findByText('처리 견적')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '견적 문의 취소' })).not.toBeInTheDocument();
   });
 });

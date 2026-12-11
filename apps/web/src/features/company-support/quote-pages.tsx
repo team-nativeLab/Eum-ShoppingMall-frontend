@@ -13,6 +13,7 @@ import { useSearchParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { useMemberSession } from '@/features/auth/member-session';
 import { getShopApi } from '@/lib/shop-api';
+import { CANCEL_UNAVAILABLE_MESSAGE, isCancelEndpointUnavailable } from '@/lib/cancel-unavailable';
 import { SupportQueryError, SupportShell } from './support-shell';
 
 const QUOTE_PHONE_PATTERN = /^\d{2,3}-?\d{3,4}-?\d{4}$/;
@@ -90,6 +91,112 @@ function toQuoteSubmitFailureMessage(error: unknown): string {
   return '견적 문의 접수에 실패했습니다. 다시 시도해 주세요.';
 }
 
+/** 접수 상태(received)인 견적만 취소합니다. 서버 취소 API가 없으면 준비 중 안내를 보여 줍니다. */
+function MemberQuoteRow({ quote, memberId }: { quote: Quote; memberId: string }) {
+  const queryClient = useQueryClient();
+  const [isConfirming, setIsConfirming] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function handleCancelConfirm() {
+    if (isCancelling) return;
+    setIsCancelling(true);
+    setNotice(null);
+    try {
+      const api = await getShopApi();
+      if (!api.quotes.cancelMine) {
+        setNotice(CANCEL_UNAVAILABLE_MESSAGE);
+        return;
+      }
+      await api.quotes.cancelMine(quote.id);
+      await queryClient.invalidateQueries({ queryKey: quoteListQueryKey(memberId) });
+      setIsConfirming(false);
+    } catch (error) {
+      // 실패하면 목록은 그대로 두고 확인 단계를 유지해 같은 버튼으로 다시 시도할 수 있게 합니다.
+      setNotice(
+        isCancelEndpointUnavailable(error)
+          ? CANCEL_UNAVAILABLE_MESSAGE
+          : '견적 문의를 취소하지 못했습니다. 다시 시도해 주세요.',
+      );
+    } finally {
+      setIsCancelling(false);
+    }
+  }
+
+  return (
+    <li className="py-16">
+      <div className="mb-8 flex items-center justify-between gap-8">
+        {quote.status === 'completed' ? (
+          <Badge tone="success">{QUOTE_STATUS_LABEL[quote.status]}</Badge>
+        ) : (
+          <span className="rounded-capsule border border-line-strong px-10 py-4 text-caption text-text-2">
+            {QUOTE_STATUS_LABEL[quote.status]}
+          </span>
+        )}
+        <time className="text-caption text-text-3" dateTime={quote.createdAt}>
+          {formatQuoteDate(quote.createdAt)}
+        </time>
+      </div>
+      <p className="text-body-s font-medium break-words">{quote.companyName}</p>
+      <p className="mt-4 text-body-s break-words whitespace-pre-wrap text-text-2">
+        {quote.content}
+      </p>
+      {quote.status === 'received' ? (
+        <div className="mt-12">
+          {isConfirming ? (
+            <div className="flex flex-col items-start gap-8 sm:flex-row sm:items-center">
+              <p className="text-body-s text-text-2">취소하면 되돌릴 수 없습니다. 취소할까요?</p>
+              <div className="flex gap-8">
+                <Button
+                  type="button"
+                  size="s"
+                  variant="secondary"
+                  disabled={isCancelling}
+                  onClick={() => setIsConfirming(false)}
+                >
+                  닫기
+                </Button>
+                <Button
+                  type="button"
+                  size="s"
+                  disabled={isCancelling}
+                  onClick={() => void handleCancelConfirm()}
+                >
+                  {isCancelling ? '취소 중…' : '견적 문의 취소'}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              size="s"
+              variant="secondary"
+              onClick={() => {
+                setNotice(null);
+                setIsConfirming(true);
+              }}
+            >
+              견적 문의 취소
+            </Button>
+          )}
+        </div>
+      ) : null}
+      {notice ? (
+        <p
+          role="status"
+          className={
+            notice === CANCEL_UNAVAILABLE_MESSAGE
+              ? 'mt-8 text-body-s text-text-2'
+              : 'mt-8 text-body-s text-danger'
+          }
+        >
+          {notice}
+        </p>
+      ) : null}
+    </li>
+  );
+}
+
 function MemberQuoteHistory({ memberId }: { memberId: string }) {
   const quotesQuery = useQuery({
     queryKey: quoteListQueryKey(memberId),
@@ -121,24 +228,7 @@ function MemberQuoteHistory({ memberId }: { memberId: string }) {
         ) : (
           <ul className="divide-y divide-line border-y border-line">
             {quotesQuery.data.items.map((quote: Quote) => (
-              <li key={quote.id} className="py-16">
-                <div className="mb-8 flex items-center justify-between gap-8">
-                  {quote.status === 'completed' ? (
-                    <Badge tone="success">{QUOTE_STATUS_LABEL[quote.status]}</Badge>
-                  ) : (
-                    <span className="rounded-capsule border border-line-strong px-10 py-4 text-caption text-text-2">
-                      {QUOTE_STATUS_LABEL[quote.status]}
-                    </span>
-                  )}
-                  <time className="text-caption text-text-3" dateTime={quote.createdAt}>
-                    {formatQuoteDate(quote.createdAt)}
-                  </time>
-                </div>
-                <p className="text-body-s font-medium break-words">{quote.companyName}</p>
-                <p className="mt-4 text-body-s break-words whitespace-pre-wrap text-text-2">
-                  {quote.content}
-                </p>
-              </li>
+              <MemberQuoteRow key={quote.id} quote={quote} memberId={memberId} />
             ))}
           </ul>
         )

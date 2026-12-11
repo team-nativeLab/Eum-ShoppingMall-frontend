@@ -4,11 +4,15 @@ import { queryKeys } from '@eum/api/query-keys';
 import type { Inquiry } from '@eum/api/types';
 import { Badge } from '@eum/ui/components/Badge';
 import { Button } from '@eum/ui/components/Button';
-import { useQuery } from '@tanstack/react-query';
+import { NoticeInline } from '@eum/ui/components/NoticeInline';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
 import { useMemberSession } from '@/features/auth/member-session';
 import { MyPageShell } from './mypage-shell';
 import { getShopApi } from '@/lib/shop-api';
+import { CANCEL_UNAVAILABLE_MESSAGE, isCancelEndpointUnavailable } from '@/lib/cancel-unavailable';
 
 function formatInquiryDate(value: string) {
   const date = new Date(value);
@@ -262,6 +266,9 @@ export function MemberInquiryDetailPage({ inquiryId }: { inquiryId: string }) {
               </p>
             </section>
           ) : null}
+          {inquiry.status === 'waiting' ? (
+            <MemberInquiryCancelControl inquiryId={inquiry.id} memberId={member.id} />
+          ) : null}
         </article>
       ) : null}
       <div className="mt-20">
@@ -270,6 +277,91 @@ export function MemberInquiryDetailPage({ inquiryId }: { inquiryId: string }) {
         </Link>
       </div>
     </MyPageShell>
+  );
+}
+
+/** 답변 전 문의만 취소합니다. 서버 취소 API가 없으면 준비 중 안내를 보여 줍니다. */
+function MemberInquiryCancelControl({
+  inquiryId,
+  memberId,
+}: {
+  inquiryId: string;
+  memberId: string;
+}) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const [isConfirming, setIsConfirming] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function handleCancelConfirm() {
+    if (isCancelling) return;
+    setIsCancelling(true);
+    setNotice(null);
+    try {
+      const api = await getShopApi();
+      if (!api.inquiries.cancelMine) {
+        setNotice(CANCEL_UNAVAILABLE_MESSAGE);
+        setIsCancelling(false);
+        return;
+      }
+      await api.inquiries.cancelMine(inquiryId);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.inquiries.byMember(memberId) });
+      router.push('/mypage/inquiries');
+    } catch (error) {
+      // 실패하면 목록은 그대로 두고 확인 단계를 유지해 같은 버튼으로 다시 시도할 수 있게 합니다.
+      setIsCancelling(false);
+      setNotice(
+        isCancelEndpointUnavailable(error)
+          ? CANCEL_UNAVAILABLE_MESSAGE
+          : '문의를 취소하지 못했습니다. 다시 시도해 주세요.',
+      );
+    }
+  }
+
+  return (
+    <section aria-labelledby="inquiry-cancel-heading" className="mt-20 border-t border-line pt-20">
+      <h3 id="inquiry-cancel-heading" className="sr-only">
+        문의 취소
+      </h3>
+      {isConfirming ? (
+        <div className="flex flex-col items-start gap-8 sm:flex-row sm:items-center">
+          <p className="text-body-s text-text-2">취소하면 되돌릴 수 없습니다. 문의를 취소할까요?</p>
+          <div className="flex gap-8">
+            <Button
+              type="button"
+              size="s"
+              variant="secondary"
+              disabled={isCancelling}
+              onClick={() => setIsConfirming(false)}
+            >
+              닫기
+            </Button>
+            <Button
+              type="button"
+              size="s"
+              disabled={isCancelling}
+              onClick={() => void handleCancelConfirm()}
+            >
+              {isCancelling ? '취소 중…' : '문의 취소'}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button type="button" size="s" variant="secondary" onClick={() => setIsConfirming(true)}>
+          문의 취소
+        </Button>
+      )}
+      {notice ? (
+        <NoticeInline
+          tone={notice === CANCEL_UNAVAILABLE_MESSAGE ? 'info' : 'danger'}
+          role="status"
+          className="mt-12"
+        >
+          {notice}
+        </NoticeInline>
+      ) : null}
+    </section>
   );
 }
 

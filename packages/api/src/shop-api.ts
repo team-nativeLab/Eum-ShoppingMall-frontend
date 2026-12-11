@@ -928,6 +928,10 @@ export interface ShopApi {
     listByMember(memberId: string, options?: RequestOptions): Promise<Inquiry[]>;
     listBuyerPage?(options?: RequestOptions): Promise<PagedResult<Inquiry>>;
     getBuyerById?(inquiryId: string, memberId: string, options?: RequestOptions): Promise<Inquiry>;
+    /**
+     * 회원 본인 1:1 문의 취소(DELETE). 405는 서버 취소 API가 아직 없다는 뜻이라 준비 중으로 처리하고, 그 밖의 실패(404 포함)는 일반 실패로 처리합니다.
+     */
+    cancelMine?(inquiryId: string, options?: RequestOptions): Promise<void>;
     adminList(options?: RequestOptions): Promise<AdminInquiry[]>;
     adminListPage(
       params?: AdminInquiryListParams,
@@ -945,6 +949,8 @@ export interface ShopApi {
     create(input: QuoteSubmitInput, options?: RequestOptions): Promise<Quote>;
     /** 로그인한 회원 본인의 견적 문의 내역(페이지 단위, 1부터 시작). */
     listMine(params?: PageParams, options?: RequestOptions): Promise<PagedResult<Quote>>;
+    /** 회원 본인 견적 문의 취소(DELETE). 405는 준비 중, 그 밖의 실패(404 포함)는 일반 실패로 처리합니다. */
+    cancelMine?(quoteId: string, options?: RequestOptions): Promise<void>;
     adminListPage(
       params?: AdminQuoteListParams,
       options?: RequestOptions,

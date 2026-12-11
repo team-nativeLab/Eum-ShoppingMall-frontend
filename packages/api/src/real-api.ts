@@ -6062,6 +6062,17 @@ export function createRealApi(
           ),
           memberId,
         ),
+      cancelMine: async (inquiryId, options): Promise<void> => {
+        // 405는 취소 API 미구현(준비 중)이고, 그 밖의 실패는 ApiError.status 그대로 화면에서 일반 실패로 처리합니다.
+        // 취소 응답은 204·빈 본문일 수 있어 envelope를 요구하지 않습니다. 2xx면 성공이고, 실패 상태와 success:false는 http-client가 던집니다.
+        await requestAuthenticated(
+          `/api/v1/support/inquiries/${encodeAdminId(inquiryId, '문의')}`,
+          {
+            method: 'DELETE',
+            signal: options?.signal,
+          },
+        );
+      },
       adminList: notImplemented('inquiries.adminList'),
       adminListPage: async (params, options): Promise<PagedResult<AdminInquirySummary>> => {
         const query = buildAdminPageQuery(params);
@@ -6100,6 +6111,14 @@ export function createRealApi(
       },
     },
     quotes: {
+      cancelMine: async (quoteId, options): Promise<void> => {
+        // 405는 취소 API 미구현(준비 중)이고, 그 밖의 실패는 ApiError.status 그대로 화면에서 일반 실패로 처리합니다.
+        // 204·빈 본문 성공을 허용하려고 envelope를 요구하지 않습니다(위 inquiries.cancelMine과 같은 이유).
+        await requestAuthenticated(`/api/v1/quotes/${encodeAdminId(quoteId, '견적 문의')}`, {
+          method: 'DELETE',
+          signal: options?.signal,
+        });
+      },
       create: async (input, options): Promise<Quote> => {
         const requestBody = toQuoteSubmitRequest(input);
         const path = '/api/v1/quotes';
