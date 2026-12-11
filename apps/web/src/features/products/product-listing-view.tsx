@@ -142,7 +142,7 @@ export function ProductListingView({
     const normalizedBrands = withLockedBrand(nextBrands);
     setSelectedBrands(normalizedBrands);
     setPage(1);
-    // 고정 브랜드 목록은 브랜드를 경로(/brands/[brandId])가 정하므로 쿼리를 바꾸지 않습니다.
+    // 고정 브랜드 목록은 브랜드를 경로가 정하므로 쿼리를 바꾸지 않습니다.
     if (lockedBrandName) return;
     const nextHref = buildBrandSelectionHref(pathname, initialSearchParams, normalizedBrands);
     const currentHref = initialSearchParams ? pathname + '?' + initialSearchParams : pathname;

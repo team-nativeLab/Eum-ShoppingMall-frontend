@@ -201,7 +201,7 @@ describe('BrandDirectoryView', () => {
     expect(firstButton).toHaveAttribute('aria-expanded', 'false');
     expect(firstButton).not.toHaveAttribute('aria-controls');
     expect(await brandButton('세이프원')).toHaveAttribute('aria-expanded', 'false');
-    // 카드는 브랜드 페이지 링크가 아닙니다. 상세 이동은 펼친 영역의 「전체 보기」가 맡습니다.
+    // 카드는 브랜드 페이지 링크가 아닙니다.
     expect(screen.queryByRole('link', { name: /제품 \d+개$/ })).not.toBeInTheDocument();
     expect(getPanel()).toBeNull();
   });
@@ -309,7 +309,7 @@ describe('BrandDirectoryView', () => {
   });
 
   describe('expanding a brand', () => {
-    it('opens the panel with the brand top 10 products, a labelled region, and a 전체 보기 link', async () => {
+    it('opens the panel with the brand top 10 products and a labelled region', async () => {
       const user = userEvent.setup();
       apiMocks.listProducts.mockResolvedValue({
         items: buildProducts('한결&안전', 3),
@@ -331,9 +331,6 @@ describe('BrandDirectoryView', () => {
       expect(
         await within(panel as HTMLElement).findByRole('list', { name: '한결&안전 제품' }),
       ).toBeVisible();
-      expect(
-        within(panel as HTMLElement).getByRole('link', { name: '한결&안전 전체 보기' }),
-      ).toHaveAttribute('href', '/brands/brand-one');
 
       await vi.waitFor(() => expect(apiMocks.listProducts).toHaveBeenCalledTimes(1));
       const [params] = apiMocks.listProducts.mock.calls[0] as [ProductListParams];
@@ -392,7 +389,6 @@ describe('BrandDirectoryView', () => {
       expect(card).toHaveAttribute('aria-expanded', 'false');
       expect(getPanel()).toBeNull();
       expect(screen.queryByRole('list', { name: '한결&안전 제품' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: '한결&안전 전체 보기' })).not.toBeInTheDocument();
     });
 
     it('places the panel after the row of the clicked card and moves it when a card in another row is opened', async () => {
@@ -472,10 +468,6 @@ describe('BrandDirectoryView', () => {
       expect(secondCard).toHaveAttribute('aria-expanded', 'true');
       expect(await screen.findByRole('list', { name: '세이프원 제품' })).toBeVisible();
       expect(screen.queryByRole('list', { name: '한결&안전 제품' })).not.toBeInTheDocument();
-      expect(screen.getByRole('link', { name: '세이프원 전체 보기' })).toHaveAttribute(
-        'href',
-        '/brands/brand-two',
-      );
     });
 
     it('shows a skeleton while the opened brand products load', async () => {
@@ -520,13 +512,9 @@ describe('BrandDirectoryView', () => {
 
       expect(await screen.findByText('지금 구매할 수 있는 제품이 없습니다')).toBeVisible();
       expect(screen.queryByRole('link', { name: '다른 브랜드 보기' })).not.toBeInTheDocument();
-      expect(screen.getByRole('link', { name: '한결&안전 전체 보기' })).toHaveAttribute(
-        'href',
-        '/brands/brand-one',
-      );
     });
 
-    it('does not query products for a brand with zero products and shows the detail page empty copy', async () => {
+    it('does not query products for a brand with zero products and shows the empty copy', async () => {
       const user = userEvent.setup();
       apiMocks.listBrands.mockResolvedValue([
         buildBrandSummary('brand-zero', '빈브랜드', { productCount: 0 }),
@@ -538,6 +526,47 @@ describe('BrandDirectoryView', () => {
       expect(await screen.findByText('이 브랜드의 상품이 없습니다')).toBeVisible();
       expect(apiMocks.listProducts).not.toHaveBeenCalled();
       expect(screen.queryByTestId('brand-products-skeleton')).not.toBeInTheDocument();
+    });
+
+    // 펼친 영역은 모바일 레이아웃(한 페이지 4개)으로 그려지므로, 5개는 두 페이지, 3개는 한 페이지입니다.
+    it('shows previous and next arrows only when the products span more than one page, and moves to the next page', async () => {
+      const user = userEvent.setup();
+      apiMocks.listProducts.mockResolvedValue({
+        items: buildProducts('한결&안전', 5),
+        page: 1,
+        pageSize: 10,
+        totalCount: 5,
+      });
+      renderDirectory();
+
+      await user.click(await brandButton('한결&안전'));
+
+      const previousButton = await screen.findByRole('button', { name: '이전 한결&안전 제품' });
+      const nextButton = screen.getByRole('button', { name: '다음 한결&안전 제품' });
+      expect(previousButton).toBeDisabled();
+      expect(nextButton).toBeEnabled();
+
+      await user.click(nextButton);
+
+      expect(await screen.findByText('2페이지 중 2페이지')).toBeInTheDocument();
+      expect(nextButton).toBeDisabled();
+      expect(previousButton).toBeEnabled();
+    });
+
+    it('shows no arrows when all brand products fit on one page', async () => {
+      const user = userEvent.setup();
+      apiMocks.listProducts.mockResolvedValue({
+        items: buildProducts('한결&안전', 3),
+        page: 1,
+        pageSize: 10,
+        totalCount: 3,
+      });
+      renderDirectory();
+
+      await user.click(await brandButton('한결&안전'));
+
+      await within(getPanel() as HTMLElement).findByRole('list', { name: '한결&안전 제품' });
+      expect(screen.queryByRole('button', { name: '다음 한결&안전 제품' })).not.toBeInTheDocument();
     });
   });
 
