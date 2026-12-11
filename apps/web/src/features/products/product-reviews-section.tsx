@@ -140,12 +140,20 @@ export function ProductReviewsSection({
         <h2 id="reviews-heading" ref={headingRef} tabIndex={-1} className="text-h3 focus-ring">
           리뷰 ({totalCount.toLocaleString('ko-KR')})
         </h2>
-        <Link
-          href={`/products/${encodeURIComponent(productId)}/reviews`}
-          className="rounded-4 text-label-s underline focus-ring"
-        >
-          리뷰 전체 보기
-        </Link>
+        <div className="flex flex-wrap items-center gap-16">
+          <Link
+            href={`/products/${encodeURIComponent(productId)}/reviews#write-review-heading`}
+            className="rounded-4 text-label-s underline focus-ring"
+          >
+            리뷰 작성
+          </Link>
+          <Link
+            href={`/products/${encodeURIComponent(productId)}/reviews`}
+            className="rounded-4 text-label-s underline focus-ring"
+          >
+            리뷰 전체 보기
+          </Link>
+        </div>
       </div>
       {brand ? <p className="-mt-8 text-caption text-text-3">브랜드: {brand}</p> : null}
       {reviewsQuery.isPending ? (
