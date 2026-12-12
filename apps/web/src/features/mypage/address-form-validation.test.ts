@@ -4,6 +4,7 @@ import {
   ADDRESS_LABEL_MAX_LENGTH,
   ADDRESS_LINE_MAX_LENGTH,
   ADDRESS_RECIPIENT_MAX_LENGTH,
+  formatAddressPhoneNumber,
   getAddressSaveErrorMessage,
   validateAddressForm,
   type AddressFormValues,
@@ -17,6 +18,25 @@ const validValues: AddressFormValues = {
   address1: '서울시 강남구 테헤란로 1',
   address2: '3층',
 };
+
+describe('formatAddressPhoneNumber', () => {
+  it('adds separators during typing and when a number is pasted', () => {
+    expect(formatAddressPhoneNumber('010')).toBe('010');
+    expect(formatAddressPhoneNumber('0101234')).toBe('010-1234');
+    expect(formatAddressPhoneNumber('01012345678')).toBe('010-1234-5678');
+    expect(formatAddressPhoneNumber('010-1234-5678')).toBe('010-1234-5678');
+  });
+
+  it('keeps supported Seoul and ten-digit numbers readable and strips other characters', () => {
+    expect(formatAddressPhoneNumber('0212345678')).toBe('02-1234-5678');
+    expect(formatAddressPhoneNumber('0101234567')).toBe('010-123-4567');
+    expect(formatAddressPhoneNumber('010 abc 1234 5678')).toBe('010-1234-5678');
+  });
+
+  it('limits formatting to eleven digits', () => {
+    expect(formatAddressPhoneNumber('010123456789')).toBe('010-1234-5678');
+  });
+});
 
 describe('validateAddressForm', () => {
   it('accepts a complete address with a hyphenated or plain phone number', () => {

@@ -102,6 +102,16 @@ beforeEach(() => {
 });
 
 describe('전체 상품 리뷰 화면', () => {
+  it('keeps a stable anchor for the review form and login return flow', async () => {
+    renderReviewsPage();
+
+    await screen.findByRole('link', { name: '로그인 후 구매한 상품의 리뷰를 작성할 수 있습니다.' });
+    expect(document.getElementById('write-review')).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: '로그인 후 구매한 상품의 리뷰를 작성할 수 있습니다.' }),
+    ).toHaveAttribute('href', '/login?redirect=%2Fproducts%2Fproduct-a%2Freviews%23write-review');
+  });
+
   it('포토 리뷰 필터를 켜진 상태로 보여 주고, 처음에는 전체 필터가 선택되어 있습니다', () => {
     renderReviewsPage();
 

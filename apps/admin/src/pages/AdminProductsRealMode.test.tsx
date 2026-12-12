@@ -109,11 +109,14 @@ describe('Admin products API integration', () => {
 
   it('creates a product with supported server fields and keeps SKU registration deferred', async () => {
     const createAdmin = vi.fn().mockResolvedValue(detail);
+    const uploadImage = vi.fn().mockResolvedValue('/uploads/helmet.png');
     mocks.getShopApi.mockResolvedValue({
       categories: {
         adminList: vi.fn().mockResolvedValue([{ id: '3', name: '안전용품', parentId: null }]),
       },
       products: { createAdmin },
+      adminUploads: { uploadImage },
+      brands: { adminList: vi.fn().mockResolvedValue([]) },
     });
     const user = userEvent.setup();
     renderRoute('/products/new');
@@ -123,7 +126,11 @@ describe('Admin products API integration', () => {
     await user.type(screen.getByLabelText('기본 가격'), '12000');
     await waitFor(() => expect(screen.getByLabelText('카테고리')).toBeEnabled());
     await user.selectOptions(screen.getByLabelText('카테고리'), '3');
-    await user.type(screen.getByLabelText('이미지 URL'), '/uploads/helmet.png');
+    await user.upload(
+      screen.getByLabelText('이미지 파일 선택'),
+      new File(['img'], 'helmet.png', { type: 'image/png' }),
+    );
+    await screen.findByRole('img', { name: '상품 대표 이미지 미리보기' });
     expect(screen.getByText(/옵션과 재고는 등록한 뒤/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '상품 등록' }));
     await waitFor(() =>
@@ -148,6 +155,7 @@ describe('Admin products API integration', () => {
         adminList: vi.fn().mockResolvedValue([{ id: '3', name: '안전용품', parentId: null }]),
       },
       products: { getAdminById, updateAdmin },
+      brands: { adminList: vi.fn().mockResolvedValue([]) },
     });
     const user = userEvent.setup();
     renderRoute('/products/12');
@@ -470,15 +478,15 @@ describe('Admin products API integration', () => {
     renderRoute('/products/12');
     const skuCard = await getSkuCard();
     await user.click(within(skuCard).getByRole('button', { name: '옵션 저장' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('옵션 정보를 저장했습니다.');
+    expect(await screen.findByText('옵션 정보를 저장했습니다.')).toHaveAttribute('role', 'status');
     await user.type(within(skuCard).getByLabelText('재고 증감'), '1');
     await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('재고를 조정했습니다.');
+    expect(await screen.findByText('재고를 조정했습니다.')).toHaveAttribute('role', 'status');
     const createForm = getCreateForm();
     await user.type(within(createForm).getByLabelText('옵션명'), '추가 옵션');
     await user.type(within(createForm).getByLabelText('최종 판매가'), '13000');
     await user.type(within(createForm).getByLabelText('초기 재고'), '5');
     await user.click(within(createForm).getByRole('button', { name: '옵션 추가' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('옵션을 추가했습니다.');
+    expect(await screen.findByText('옵션을 추가했습니다.')).toHaveAttribute('role', 'status');
   });
 });

@@ -106,6 +106,11 @@ describe('ShopApi 기반 브랜드 관리', () => {
     await user.type(screen.getByRole('spinbutton', { name: '로고 표시 너비' }), '180');
     await user.clear(screen.getByRole('spinbutton', { name: '커버 표시 너비' }));
     await user.type(screen.getByRole('spinbutton', { name: '커버 표시 너비' }), '640');
+    const uploadedLogoUrl = 'https://cdn.example.test/logo.png';
+    shopMocks.getShopApi.mockResolvedValue({
+      brands: { adminList: vi.fn().mockResolvedValue(brands), saveAdmin, deleteAdmin },
+      adminUploads: { uploadImage: vi.fn().mockResolvedValue(uploadedLogoUrl) },
+    });
     const file = new File(['logo'], 'logo.png', { type: 'image/png' });
     fireEvent.change(screen.getByLabelText(/로고 파일 선택/), { target: { files: [file] } });
     expect(await screen.findByRole('img', { name: '브랜드 로고 미리보기' })).toBeInTheDocument();
@@ -116,7 +121,7 @@ describe('ShopApi 기반 브랜드 관리', () => {
           name: '새 브랜드',
           tagline: '새 브랜드 소개',
           accentColor: '#466B9A',
-          logoUrl: expect.stringMatching(/^data:image\/png;base64,/),
+          logoUrl: uploadedLogoUrl,
           logoSettings: expect.objectContaining({ fit: 'cover', width: 180 }),
           coverSettings: expect.objectContaining({ fit: 'contain', width: 640 }),
         }),

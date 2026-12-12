@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MyPageReviewableSection } from './mypage-review-section';
 
@@ -45,6 +45,19 @@ describe('MyPageReviewableSection', () => {
   it('explains when there is nothing to review', async () => {
     apiMocks.listReviewableItems.mockResolvedValue([]);
     renderSection();
+
+    expect(
+      await screen.findByText('리뷰를 작성할 수 있는 구매 내역이 없습니다.'),
+    ).toBeInTheDocument();
+  });
+
+  it('offers a retry after the reviewable purchase request fails', async () => {
+    apiMocks.listReviewableItems
+      .mockRejectedValueOnce(new Error('temporary failure'))
+      .mockResolvedValueOnce([]);
+    renderSection();
+
+    fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
 
     expect(
       await screen.findByText('리뷰를 작성할 수 있는 구매 내역이 없습니다.'),

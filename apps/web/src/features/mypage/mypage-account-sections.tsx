@@ -9,7 +9,7 @@ import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { TextField } from '@eum/ui/components/TextField';
 import { MapPin, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { useMemberSession } from '@/features/auth/member-session';
 import { getShopApi } from '@/lib/shop-api';
 import { type MyPageData } from './mypage-data';
@@ -23,6 +23,7 @@ import {
   ADDRESS_PHONE_MAX_LENGTH,
   ADDRESS_POSTAL_CODE_LENGTH,
   ADDRESS_RECIPIENT_MAX_LENGTH,
+  formatAddressPhoneNumber,
   getAddressSaveErrorMessage,
   validateAddressForm,
   type AddressFormErrors,
@@ -201,6 +202,178 @@ interface LocalAddress extends Address {
   deliveryNote: string;
 }
 
+interface KakaoPostcodeResult {
+  zonecode: string;
+  userSelectedType: 'R' | 'J';
+  roadAddress: string;
+  jibunAddress: string;
+}
+
+interface KakaoPostcodeWidgetOptions {
+  oncomplete: (result: KakaoPostcodeResult) => void;
+  onclose: () => void;
+  width: string;
+  height: string;
+  maxSuggestItems: number;
+}
+
+interface KakaoPostcodeWidgetInstance {
+  embed(container: HTMLElement): void;
+}
+
+interface KakaoPostcodeWidgetConstructor {
+  new (options: KakaoPostcodeWidgetOptions): KakaoPostcodeWidgetInstance;
+}
+
+declare global {
+  interface Window {
+    kakao?: { Postcode?: KakaoPostcodeWidgetConstructor };
+  }
+}
+
+const KAKAO_POSTCODE_SCRIPT_URL =
+  'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
+let kakaoPostcodeScriptPromise: Promise<void> | null = null;
+
+function loadKakaoPostcodeScript(): Promise<void> {
+  if (window.kakao?.Postcode) return Promise.resolve();
+  if (kakaoPostcodeScriptPromise) return kakaoPostcodeScriptPromise;
+
+  const scriptPromise = new Promise<void>((resolve, reject) => {
+    const existingScript = document.querySelector<HTMLScriptElement>(
+      'script[data-kakao-postcode="true"]',
+    );
+    const scriptElement = existingScript ?? document.createElement('script');
+    const handleLoad = () => {
+      if (window.kakao?.Postcode) resolve();
+      else reject(new Error('Kakao Postcode API is unavailable.'));
+    };
+    const handleError = () => {
+      scriptElement.remove();
+      reject(new Error('Kakao Postcode API failed to load.'));
+    };
+
+    scriptElement.addEventListener('load', handleLoad, { once: true });
+    scriptElement.addEventListener('error', handleError, { once: true });
+    if (!existingScript) {
+      scriptElement.src = KAKAO_POSTCODE_SCRIPT_URL;
+      scriptElement.async = true;
+      scriptElement.dataset.kakaoPostcode = 'true';
+      scriptElement.referrerPolicy = 'no-referrer';
+      document.head.append(scriptElement);
+    }
+  }).catch((error: unknown) => {
+    kakaoPostcodeScriptPromise = null;
+    throw error;
+  });
+  kakaoPostcodeScriptPromise = scriptPromise;
+
+  return scriptPromise;
+}
+
+function KakaoPostcodeSearch({
+  onSelect,
+  onClose,
+}: {
+  onSelect: (address: { postalCode: string; address1: string }) => void;
+  onClose: () => void;
+}) {
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [retryCount, setRetryCount] = useState(0);
+  const [selectionError, setSelectionError] = useState(false);
+  const postcodeContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    void loadKakaoPostcodeScript()
+      .then(() => {
+        if (isMounted) setLoadState('ready');
+      })
+      .catch(() => {
+        if (isMounted) setLoadState('error');
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [retryCount]);
+
+  useEffect(() => {
+    const postcodeContainer = postcodeContainerRef.current;
+    const Postcode = window.kakao?.Postcode;
+    if (loadState !== 'ready' || !postcodeContainer || !Postcode) return;
+
+    let isActive = true;
+    const postcodeWidget = new Postcode({
+      oncomplete: (result) => {
+        if (!isActive) return;
+        const postalCode = result.zonecode.trim();
+        const address1 =
+          result.userSelectedType === 'R' ? result.roadAddress.trim() : result.jibunAddress.trim();
+        if (!/^\d{5}$/.test(postalCode) || !address1) {
+          setSelectionError(true);
+          return;
+        }
+        onSelect({ postalCode, address1 });
+      },
+      onclose: () => {
+        if (isActive) onClose();
+      },
+      width: '100%',
+      height: '100%',
+      maxSuggestItems: 5,
+    });
+    postcodeWidget.embed(postcodeContainer);
+
+    return () => {
+      isActive = false;
+      postcodeContainer.replaceChildren();
+    };
+  }, [loadState, onClose, onSelect]);
+
+  return (
+    <section aria-label="주소 검색" aria-busy={loadState === 'loading'} className="sm:col-span-2">
+      <div className="mb-8 flex items-center justify-between gap-8">
+        <p className="text-label-m">주소를 검색해 선택해 주세요.</p>
+        <Button size="s" variant="secondary" onClick={onClose}>
+          검색 닫기
+        </Button>
+      </div>
+      {loadState === 'loading' ? (
+        <p role="status" className="mb-8 text-body-s text-text-3">
+          주소 검색을 불러오는 중입니다.
+        </p>
+      ) : null}
+      {loadState === 'error' ? (
+        <NoticeInline tone="danger" role="alert" className="mb-8">
+          <div className="flex flex-wrap items-center justify-between gap-8">
+            <span>주소 검색을 불러오지 못했습니다.</span>
+            <Button
+              size="s"
+              variant="secondary"
+              onClick={() => {
+                setLoadState('loading');
+                setRetryCount((count) => count + 1);
+              }}
+            >
+              다시 시도
+            </Button>
+          </div>
+        </NoticeInline>
+      ) : null}
+      {selectionError ? (
+        <NoticeInline tone="danger" role="alert" className="mb-8">
+          선택한 주소 정보를 확인할 수 없습니다. 다시 검색해 주세요.
+        </NoticeInline>
+      ) : null}
+      <div
+        ref={postcodeContainerRef}
+        className="h-400 w-full overflow-hidden rounded-8 border border-line"
+      />
+      <p className="mt-8 text-caption text-text-3">Powered by Kakao</p>
+    </section>
+  );
+}
+
 interface AddressFormState {
   label: string;
   recipientName: string;
@@ -231,12 +404,17 @@ export function AddressesView({
   addAddressActionRef: { current: (() => void) | null };
 }) {
   const [addresses, setAddresses] = useState<LocalAddress[]>(() =>
-    initialAddresses.map((address) => ({ ...address, deliveryNote: '' })),
+    initialAddresses.map((address) => ({
+      ...address,
+      phone: formatAddressPhoneNumber(address.phone),
+      deliveryNote: '',
+    })),
   );
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const [form, setForm] = useState<AddressFormState>(EMPTY_ADDRESS_FORM);
   const [pendingDelete, setPendingDelete] = useState<LocalAddress | null>(null);
+  const [isAddressSearchOpen, setIsAddressSearchOpen] = useState(false);
   const [notice, setNotice] = useState<LocalNotice>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [formErrors, setFormErrors] = useState<AddressFormErrors>({});
@@ -249,6 +427,7 @@ export function AddressesView({
     setEditingAddressId(null);
     setForm(EMPTY_ADDRESS_FORM);
     setFormErrors({});
+    setIsAddressSearchOpen(false);
     setIsModalOpen(true);
   }, [addresses.length]);
   useEffect(() => {
@@ -259,7 +438,12 @@ export function AddressesView({
   }, [addAddressActionRef, openNew]);
   const openEdit = (address: LocalAddress) => {
     setEditingAddressId(address.id);
-    setForm({ ...address, isDefault: address.isDefault });
+    setIsAddressSearchOpen(false);
+    setForm({
+      ...address,
+      phone: formatAddressPhoneNumber(address.phone),
+      isDefault: address.isDefault,
+    });
     setFormErrors({});
     setIsModalOpen(true);
   };
@@ -273,7 +457,7 @@ export function AddressesView({
     const addressInput = {
       label: form.label.trim(),
       recipientName: form.recipientName.trim(),
-      phone: form.phone.trim(),
+      phone: formatAddressPhoneNumber(form.phone),
       postalCode: form.postalCode.trim(),
       address1: form.address1.trim(),
       address2: form.address2.trim(),
@@ -286,7 +470,11 @@ export function AddressesView({
         ? await addressApi.update?.(editingAddressId, addressInput)
         : await addressApi.create?.(addressInput);
       if (!savedAddress) throw new Error('배송지 API를 사용할 수 없습니다.');
-      const saved: LocalAddress = { ...savedAddress, deliveryNote: '' };
+      const saved: LocalAddress = {
+        ...savedAddress,
+        phone: formatAddressPhoneNumber(savedAddress.phone),
+        deliveryNote: '',
+      };
       setAddresses((previous) => {
         const normalized = saved.isDefault
           ? previous.map((address) => ({ ...address, isDefault: false }))
@@ -296,6 +484,7 @@ export function AddressesView({
           : [...normalized, saved];
       });
       setNotice({ tone: 'info', message: '배송지 정보를 서버에 저장했습니다.' });
+      setIsAddressSearchOpen(false);
       setIsModalOpen(false);
     } catch (error) {
       setNotice({ tone: 'warning', message: getAddressSaveErrorMessage(error) });
@@ -327,6 +516,42 @@ export function AddressesView({
     setForm((previous) => ({ ...previous, [key]: value }));
     // 고친 항목의 이전 오류 문구만 지웁니다. 나머지 항목은 다음 저장 시 다시 검사합니다.
     setFormErrors((previous) => ({ ...previous, [key]: undefined }));
+  };
+  const closeAddressSearch = useCallback(() => setIsAddressSearchOpen(false), []);
+  const closeAddressModal = useCallback(() => {
+    setIsAddressSearchOpen(false);
+    setIsModalOpen(false);
+  }, []);
+  const selectAddress = useCallback((selectedAddress: { postalCode: string; address1: string }) => {
+    setForm((previous) => {
+      const addressChanged =
+        previous.postalCode !== selectedAddress.postalCode ||
+        previous.address1 !== selectedAddress.address1;
+      return {
+        ...previous,
+        postalCode: selectedAddress.postalCode,
+        address1: selectedAddress.address1,
+        address2: addressChanged ? '' : previous.address2,
+      };
+    });
+    setFormErrors((previous) => ({ ...previous, postalCode: undefined, address1: undefined }));
+    setIsAddressSearchOpen(false);
+  }, []);
+  const handlePhoneChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const cursor = input.selectionStart ?? input.value.length;
+    const digitsBeforeCursor = input.value.slice(0, cursor).replace(/\D/g, '').length;
+    const formattedPhone = formatAddressPhoneNumber(input.value);
+    updateForm('phone', formattedPhone);
+    requestAnimationFrame(() => {
+      let nextCursor = 0;
+      let digitsSeen = 0;
+      while (nextCursor < formattedPhone.length && digitsSeen < digitsBeforeCursor) {
+        if (/\d/.test(formattedPhone[nextCursor] ?? '')) digitsSeen += 1;
+        nextCursor += 1;
+      }
+      input.setSelectionRange(nextCursor, nextCursor);
+    });
   };
   return (
     <div>
@@ -393,105 +618,110 @@ export function AddressesView({
       <NoticeResult notice={notice} />
       <Modal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        onClose={closeAddressModal}
         title={editingAddressId ? '배송지 수정' : '배송지 추가'}
         className="relative max-w-640"
         actions={
           <>
-            <Button variant="secondary" onClick={() => setIsModalOpen(false)} disabled={isSaving}>
+            <Button variant="secondary" onClick={closeAddressModal} disabled={isSaving}>
               취소
             </Button>
-            <Button onClick={() => void save()} disabled={isSaving}>
-              {isSaving ? '저장 중…' : '저장'}
-            </Button>
+            {!isAddressSearchOpen ? (
+              <Button onClick={() => void save()} disabled={isSaving}>
+                {isSaving ? '저장 중…' : '저장'}
+              </Button>
+            ) : null}
           </>
         }
       >
         <button
           type="button"
           aria-label="배송지 모달 닫기"
-          onClick={() => setIsModalOpen(false)}
+          onClick={closeAddressModal}
           className="absolute top-20 right-20 rounded-4 p-4 text-text-2 focus-ring hover:text-text-1"
         >
           <X size={20} aria-hidden="true" />
         </button>
-        <div className="mt-20 grid gap-12 sm:grid-cols-2">
-          <TextField
-            label="배송지명"
-            name="label"
-            value={form.label}
-            placeholder="예: 본사, 현장"
-            maxLength={ADDRESS_LABEL_MAX_LENGTH}
-            errorMessage={formErrors.label}
-            onChange={(event) => updateForm('label', event.target.value)}
-          />
-          <TextField
-            label="받는 분"
-            name="recipientName"
-            value={form.recipientName}
-            maxLength={ADDRESS_RECIPIENT_MAX_LENGTH}
-            errorMessage={formErrors.recipientName}
-            onChange={(event) => updateForm('recipientName', event.target.value)}
-          />
-          <TextField
-            label="휴대폰 번호"
-            name="phone"
-            value={form.phone}
-            inputMode="tel"
-            maxLength={ADDRESS_PHONE_MAX_LENGTH}
-            errorMessage={formErrors.phone}
-            onChange={(event) => updateForm('phone', event.target.value)}
-            className="sm:col-span-2"
-          />
-          <div className="flex items-end gap-8 sm:col-span-2">
+        {isAddressSearchOpen ? (
+          <div className="mt-20">
+            <KakaoPostcodeSearch onSelect={selectAddress} onClose={closeAddressSearch} />
+          </div>
+        ) : (
+          <div className="mt-20 grid gap-12 sm:grid-cols-2">
+            <TextField
+              label="배송지명"
+              name="label"
+              value={form.label}
+              placeholder="예: 본사, 현장"
+              maxLength={ADDRESS_LABEL_MAX_LENGTH}
+              errorMessage={formErrors.label}
+              onChange={(event) => updateForm('label', event.target.value)}
+            />
+            <TextField
+              label="받는 분"
+              name="recipientName"
+              value={form.recipientName}
+              maxLength={ADDRESS_RECIPIENT_MAX_LENGTH}
+              errorMessage={formErrors.recipientName}
+              onChange={(event) => updateForm('recipientName', event.target.value)}
+            />
+            <TextField
+              label="휴대폰 번호"
+              name="phone"
+              value={form.phone}
+              inputMode="tel"
+              maxLength={ADDRESS_PHONE_MAX_LENGTH}
+              errorMessage={formErrors.phone}
+              onChange={handlePhoneChange}
+              className="sm:col-span-2"
+            />
+            <div className="flex items-end gap-8 sm:col-span-2">
+              <TextField
+                label="주소"
+                name="address1"
+                value={form.address1}
+                readOnly
+                placeholder="주소 검색으로 선택해 주세요"
+                maxLength={ADDRESS_LINE_MAX_LENGTH}
+                errorMessage={formErrors.address1}
+                className="min-w-0 flex-1"
+              />
+              <Button
+                variant="secondary"
+                className="shrink-0"
+                onClick={() => setIsAddressSearchOpen(true)}
+              >
+                주소 검색
+              </Button>
+            </div>
             <TextField
               label="우편번호"
               name="postalCode"
               value={form.postalCode}
+              readOnly
+              placeholder="주소 검색 후 자동 입력"
               inputMode="numeric"
               maxLength={ADDRESS_POSTAL_CODE_LENGTH}
               errorMessage={formErrors.postalCode}
-              onChange={(event) => updateForm('postalCode', event.target.value)}
             />
-            <Button
-              variant="secondary"
-              className="shrink-0"
-              onClick={() =>
-                setNotice({
-                  tone: 'info',
-                  message: '주소 검색은 연결되어 있지 않습니다. 주소를 직접 입력해 주세요.',
-                })
-              }
+            <TextField
+              label="상세 주소"
+              name="address2"
+              value={form.address2}
+              maxLength={ADDRESS_LINE_MAX_LENGTH}
+              errorMessage={formErrors.address2}
+              onChange={(event) => updateForm('address2', event.target.value)}
+              className="sm:col-span-2"
+            />
+            <Checkbox
+              checked={form.isDefault}
+              onChange={(event) => updateForm('isDefault', event.target.checked)}
+              className="sm:col-span-2"
             >
-              주소 검색
-            </Button>
+              기본 배송지로 설정
+            </Checkbox>
           </div>
-          <TextField
-            label="주소"
-            name="address1"
-            value={form.address1}
-            maxLength={ADDRESS_LINE_MAX_LENGTH}
-            errorMessage={formErrors.address1}
-            onChange={(event) => updateForm('address1', event.target.value)}
-            className="sm:col-span-2"
-          />
-          <TextField
-            label="상세 주소"
-            name="address2"
-            value={form.address2}
-            maxLength={ADDRESS_LINE_MAX_LENGTH}
-            errorMessage={formErrors.address2}
-            onChange={(event) => updateForm('address2', event.target.value)}
-            className="sm:col-span-2"
-          />
-          <Checkbox
-            checked={form.isDefault}
-            onChange={(event) => updateForm('isDefault', event.target.checked)}
-            className="sm:col-span-2"
-          >
-            기본 배송지로 설정
-          </Checkbox>
-        </div>
+        )}
       </Modal>
       <Modal
         isOpen={pendingDelete !== null}

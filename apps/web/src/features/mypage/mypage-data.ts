@@ -17,6 +17,7 @@ import type {
 export type MyPageDataScope =
   | 'dashboard'
   | 'orders'
+  | 'reviews'
   | 'order-detail'
   | 'claims'
   | 'claim-new'

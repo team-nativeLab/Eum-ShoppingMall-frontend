@@ -1,6 +1,6 @@
 import type { Address, Claim, Coupon, Member, Order } from '@eum/api/types';
 import { ApiError } from '@eum/api/errors';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useMemberSession } from '@/features/auth/member-session';
 import { useLocalCollections } from '@/features/products/local-collections-context';
@@ -16,8 +16,21 @@ const apiMocks = vi.hoisted(() => ({
   listOrderDetailsPage: vi.fn(),
   listRefundBanks: vi.fn(),
   verifyRefundAccount: vi.fn(),
+  uploadImage: vi.fn(),
   updateCurrentProfile: vi.fn(),
+  updateAddress: vi.fn(),
+  createAddress: vi.fn(),
 }));
+type PostcodeMockOptions = {
+  oncomplete: (result: {
+    zonecode: string;
+    userSelectedType: 'R' | 'J';
+    roadAddress: string;
+    jibunAddress: string;
+  }) => void;
+  onclose: () => void;
+};
+const postcodeMock = vi.hoisted(() => ({ options: null as PostcodeMockOptions | null }));
 const queryClientMock = vi.hoisted(() => ({
   invalidateQueries: vi.fn().mockResolvedValue(undefined),
 }));
@@ -43,7 +56,11 @@ vi.mock('@/lib/shop-api', () => ({
       listRefundBanks: apiMocks.listRefundBanks,
       verifyRefundAccount: apiMocks.verifyRefundAccount,
     },
-    members: { updateCurrentProfile: apiMocks.updateCurrentProfile },
+    members: {
+      updateCurrentProfile: apiMocks.updateCurrentProfile,
+      uploadImage: apiMocks.uploadImage,
+    },
+    addresses: { update: apiMocks.updateAddress, create: apiMocks.createAddress },
   }),
 }));
 vi.mock('./mypage-data', () => ({
@@ -140,11 +157,21 @@ function getReasonCard(reason: string) {
 }
 
 beforeEach(() => {
+  postcodeMock.options = null;
   queryClientMock.invalidateQueries.mockReset().mockResolvedValue(undefined);
   routerMock.push.mockReset();
   routerMock.replace.mockReset();
   apiMocks.submitClaim.mockReset().mockResolvedValue({ id: 'claim-web-001' });
+  apiMocks.uploadImage
+    .mockReset()
+    .mockResolvedValue({ fileKey: 'claim-file-key', url: '/claim.jpg' });
   apiMocks.updateCurrentProfile.mockReset().mockResolvedValue(undefined);
+  apiMocks.updateAddress
+    .mockReset()
+    .mockImplementation(async (id, input) => ({ ...address, ...input, id }));
+  apiMocks.createAddress
+    .mockReset()
+    .mockImplementation(async (input) => ({ ...address, ...input, id: 'address-new' }));
   apiMocks.listClaims.mockReset().mockResolvedValue([{ ...claim, id: 'claim-web-001' }]);
   apiMocks.listClaimPage
     .mockReset()
@@ -292,6 +319,7 @@ describe('MyPageScreen claim application', () => {
     const fileInput = container.querySelector('input[type="file"]');
     if (!fileInput) throw new Error('클레임 첨부 입력을 찾을 수 없습니다.');
     fireEvent.change(fileInput, { target: { files: [attachment] } });
+    await screen.findByText('0.0 KB');
     fireEvent.change(screen.getByPlaceholderText('상세 사유를 입력해 주세요.'), {
       target: { value: '상품이 파손되어 도착했습니다.' },
     });
@@ -314,7 +342,14 @@ describe('MyPageScreen claim application', () => {
             address1: '서울시',
             address2: '마포구',
           },
-          attachments: [{ fileName: 'damage.jpg', mimeType: 'image/jpeg', sizeBytes: 6 }],
+          attachments: [
+            {
+              fileName: 'damage.jpg',
+              mimeType: 'image/jpeg',
+              sizeBytes: 6,
+              fileKey: 'claim-file-key',
+            },
+          ],
         },
         undefined,
       ),
@@ -617,7 +652,7 @@ describe('MyPageScreen claim application', () => {
 });
 
 describe('MyPageScreen address form validation', () => {
-  it('shows field errors and does not call the address API when the postal code is malformed', () => {
+  it('requires address selection and keeps address fields read-only', () => {
     renderMyPageSection('addresses');
     const addressLabel = screen.getAllByText(address.label)[0];
     if (!addressLabel) throw new Error('배송지 이름을 찾지 못했습니다.');
@@ -626,17 +661,72 @@ describe('MyPageScreen address form validation', () => {
     fireEvent.click(within(addressRow).getByRole('button', { name: '수정' }));
     const dialog = screen.getByRole('dialog', { name: '배송지 수정' });
 
-    fireEvent.change(within(dialog).getByRole('textbox', { name: '우편번호' }), {
-      target: { value: '1234' },
-    });
+    const postalCodeField = within(dialog).getByRole('textbox', { name: '우편번호' });
+    const addressField = within(dialog).getByRole('textbox', { name: '주소' });
+    expect(postalCodeField).toHaveAttribute('readonly');
+    expect(addressField).toHaveAttribute('readonly');
+    fireEvent.change(postalCodeField, { target: { value: '1234' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
 
-    expect(within(dialog).getByText('우편번호는 숫자 5자리로 입력해 주세요.')).toBeInTheDocument();
-    expect(within(dialog).getByRole('textbox', { name: '우편번호' })).toHaveAttribute(
-      'aria-invalid',
-      'true',
-    );
+    expect(postalCodeField).toHaveValue(address.postalCode);
+    expect(apiMocks.updateAddress).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog', { name: '배송지 수정' })).toBeInTheDocument();
+  });
+
+  it('uses the Kakao-selected address and preserves existing values when search is canceled', async () => {
+    class MockPostcode {
+      constructor(options: typeof postcodeMock.options) {
+        postcodeMock.options = options;
+      }
+      embed() {}
+    }
+    Object.defineProperty(window, 'kakao', {
+      configurable: true,
+      value: { Postcode: MockPostcode },
+    });
+    const originalRaf = window.requestAnimationFrame;
+    window.requestAnimationFrame = (callback) => window.setTimeout(callback, 0);
+
+    renderMyPageSection('addresses');
+    const addressLabel = screen.getAllByText(address.label)[0];
+    if (!addressLabel) throw new Error('배송지 이름을 찾지 못했습니다.');
+    const addressRow = addressLabel.closest('li');
+    if (!addressRow) throw new Error('배송지 행을 찾지 못했습니다.');
+    fireEvent.click(within(addressRow).getByRole('button', { name: '수정' }));
+    const dialog = screen.getByRole('dialog', { name: '배송지 수정' });
+    expect(within(dialog).getByRole('textbox', { name: '주소' })).toHaveValue('서울시');
+    fireEvent.click(within(dialog).getByRole('button', { name: '주소 검색' }));
+    await waitFor(() => expect(postcodeMock.options).not.toBeNull());
+    const canceledPostcodeOptions = postcodeMock.options as unknown as PostcodeMockOptions;
+    act(() => canceledPostcodeOptions.onclose());
+    expect(within(dialog).getByRole('textbox', { name: '주소' })).toHaveValue('서울시');
+    expect(within(dialog).getByRole('textbox', { name: '우편번호' })).toHaveValue('00000');
+
+    postcodeMock.options = null;
+    fireEvent.click(within(dialog).getByRole('button', { name: '주소 검색' }));
+    await waitFor(() => expect(postcodeMock.options).not.toBeNull());
+    const completedPostcodeOptions = postcodeMock.options as unknown as PostcodeMockOptions;
+    act(() =>
+      completedPostcodeOptions.oncomplete({
+        zonecode: '04524',
+        userSelectedType: 'R',
+        roadAddress: '서울특별시 중구 테스트로 1',
+        jibunAddress: '서울특별시 중구 테스트동 1',
+      }),
+    );
+    expect(within(dialog).getByRole('textbox', { name: '주소' })).toHaveValue(
+      '서울특별시 중구 테스트로 1',
+    );
+    expect(within(dialog).getByRole('textbox', { name: '우편번호' })).toHaveValue('04524');
+    expect(within(dialog).getByRole('textbox', { name: '상세 주소' })).toHaveValue('');
+
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '휴대폰 번호' }), {
+      target: { value: '01012345678' },
+    });
+    expect(within(dialog).getByRole('textbox', { name: '휴대폰 번호' })).toHaveValue(
+      '010-1234-5678',
+    );
+    window.requestAnimationFrame = originalRaf;
   });
 });
 

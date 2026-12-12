@@ -29,6 +29,21 @@ export interface AddressFormValues {
 export type AddressFormField = keyof AddressFormValues;
 export type AddressFormErrors = Partial<Record<AddressFormField, string>>;
 
+/** 주소록 연락처의 숫자 입력을 최대 11자리까지 하이픈 형식으로 표시합니다. */
+export function formatAddressPhoneNumber(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 11);
+  if (digits.length <= 3) return digits;
+
+  const areaCodeLength = digits.startsWith('02') ? 2 : 3;
+  const localNumber = digits.slice(areaCodeLength);
+  if (localNumber.length <= 4) {
+    return `${digits.slice(0, areaCodeLength)}-${localNumber}`;
+  }
+
+  const exchangeLength = localNumber.length - 4;
+  return `${digits.slice(0, areaCodeLength)}-${localNumber.slice(0, exchangeLength)}-${localNumber.slice(exchangeLength)}`;
+}
+
 /**
  * 배송지 입력을 저장 전에 검사합니다. 앞뒤 공백을 뗀 값으로 판단하며, 오류가 없으면 빈 객체입니다.
  * 필수 항목은 주소(address2 제외)·우편번호·연락처·받는 분·배송지명입니다.

@@ -1,7 +1,7 @@
 import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { Switch } from '@eum/ui/components/Switch';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useState, type DragEvent, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
   AdminEmpty,
@@ -37,19 +37,6 @@ function isValidImageSettings(settings: BrandImageSettings, maxWidth: number, ma
   );
 }
 
-function readImageFile(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener('load', () =>
-      typeof reader.result === 'string'
-        ? resolve(reader.result)
-        : reject(new Error('이미지를 읽지 못했습니다.')),
-    );
-    reader.addEventListener('error', () => reject(new Error('이미지를 읽지 못했습니다.')));
-    reader.readAsDataURL(file);
-  });
-}
-
 export function AdminBrandFormPage() {
   const logoImageTypes = REAL_BRAND_IMAGE_TYPES;
   const coverImageTypes = REAL_BRAND_IMAGE_TYPES;
@@ -60,6 +47,8 @@ export function AdminBrandFormPage() {
   const queryClient = useQueryClient();
   const [message, setMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [draggingImage, setDraggingImage] = useState<'logo' | 'cover' | null>(null);
   const [uploadedPreviews, setUploadedPreviews] = useState<{
     brandKey: string;
     logoUrl: string;
@@ -107,8 +96,6 @@ export function AdminBrandFormPage() {
       : '';
   const updateMediaDraft = (changes: Partial<typeof activeMediaDraft>) =>
     setMediaDraft({ ...activeMediaDraft, ...changes });
-  const setLogoUrl = (value: string) => updateMediaDraft({ logoUrl: value });
-  const setCoverImageUrl = (value: string) => updateMediaDraft({ coverImageUrl: value });
   const setLogoSettings = (settings: Partial<BrandImageSettings>) =>
     updateMediaDraft({ logoSettings: { ...logoSettings, ...settings } });
   const setCoverSettings = (settings: Partial<BrandImageSettings>) =>
@@ -129,7 +116,7 @@ export function AdminBrandFormPage() {
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (isSaving) return;
+    if (isSaving || isUploading) return;
     const form = new FormData(event.currentTarget);
     const value = (name: string) => String(form.get(name) ?? '').trim();
     const name = value('name');
@@ -223,27 +210,57 @@ export function AdminBrandFormPage() {
   };
 
   const handleImageFile = async (
-    event: ChangeEvent<HTMLInputElement>,
+    file: File,
     updateUrl: (url: string) => void,
+    updatePreview: (url: string) => void,
     maxBytes: number,
     allowedTypes: readonly string[],
   ) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
+    if (isSaving || isUploading) return;
     if (!allowedTypes.includes(file.type) || file.size > maxBytes) {
       setMessage(
         `이미지 형식 또는 크기를 확인해 주세요. 최대 ${Math.floor(maxBytes / 1024 / 1024)}MB입니다.`,
       );
-      event.target.value = '';
       return;
     }
+    setIsUploading(true);
     try {
-      updateUrl(await readImageFile(file));
-      setMessage(`${file.name} 이미지가 준비되었습니다. 저장 시 서버 API로 전송됩니다.`);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : '이미지를 읽지 못했습니다.');
+      const imageUrl = await (await getShopApi()).adminUploads.uploadImage(file);
+      updateUrl(imageUrl);
+      updatePreview(imageUrl);
+      setMessage(`${file.name} 이미지가 업로드되었습니다.`);
+    } catch {
+      setMessage('이미지를 업로드하지 못했습니다. 다시 선택해 주세요.');
+    } finally {
+      setIsUploading(false);
     }
   };
+  const uploadLogo = (file: File) =>
+    void handleImageFile(
+      file,
+      (url) => updateMediaDraft({ logoUrl: url }),
+      (url) =>
+        setUploadedPreviews((current) => ({
+          brandKey,
+          logoUrl: url,
+          coverImageUrl: current?.brandKey === brandKey ? current.coverImageUrl : '',
+        })),
+      logoImageMaxBytes,
+      logoImageTypes,
+    );
+  const uploadCover = (file: File) =>
+    void handleImageFile(
+      file,
+      (url) => updateMediaDraft({ coverImageUrl: url }),
+      (url) =>
+        setUploadedPreviews((current) => ({
+          brandKey,
+          logoUrl: current?.brandKey === brandKey ? current.logoUrl : '',
+          coverImageUrl: url,
+        })),
+      coverImageMaxBytes,
+      coverImageTypes,
+    );
 
   return (
     <section aria-label={isNew ? '브랜드 등록' : '브랜드 수정'}>
@@ -306,7 +323,7 @@ export function AdminBrandFormPage() {
               </label>
               <fieldset className="grid content-start gap-8 rounded-8 border border-line p-12">
                 <legend className="px-4 text-label-s">브랜드 대표 색상</legend>
-                <div className="flex items-center gap-12">
+                <div className="flex items-end gap-12">
                   <input
                     aria-label="대표 색상 선택"
                     type="color"
@@ -360,41 +377,74 @@ export function AdminBrandFormPage() {
                   )}
                 </div>
                 <label className="grid gap-4 text-caption text-text-2">
-                  로고 이미지 URL
-                  <input
-                    type="url"
-                    value={logoUrl.startsWith('data:') ? '' : logoUrl}
-                    onChange={(event) => setLogoUrl(event.target.value)}
-                    placeholder="https://…"
-                    className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
-                  />
+                  로고 이미지 URL (업로드 결과)
+                  <output className="min-h-40 rounded-8 border border-line-control bg-surface px-12 py-10 text-body-s break-all">
+                    {logoUrl || '파일을 업로드하면 서버 URL이 표시됩니다.'}
+                  </output>
                 </label>
-                <label htmlFor="brand-logo-file" className="grid gap-4 text-caption text-text-2">
-                  로고 파일 선택 (JPG, PNG, GIF, WebP · 5MB 이하)
-                  <input
-                    id="brand-logo-file"
-                    type="file"
-                    accept={logoImageTypes.join(',')}
-                    onChange={(event) =>
-                      void handleImageFile(
-                        event,
-                        (url) => {
-                          updateMediaDraft({ logoUrl: url });
-                          setUploadedPreviews((current) => ({
-                            brandKey,
-                            logoUrl: url,
-                            coverImageUrl:
-                              current?.brandKey === brandKey ? current.coverImageUrl : '',
-                          }));
-                        },
-                        logoImageMaxBytes,
-                        logoImageTypes,
-                      )
+                {logoUrl ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={isUploading || isSaving}
+                    onClick={() => {
+                      updateMediaDraft({ logoUrl: '' });
+                      setUploadedPreviews((current) =>
+                        current?.brandKey === brandKey ? { ...current, logoUrl: '' } : current,
+                      );
+                    }}
+                  >
+                    로고 이미지 제거
+                  </Button>
+                ) : null}
+                <div
+                  role="group"
+                  aria-label="브랜드 로고 업로드"
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    setDraggingImage('logo');
+                  }}
+                  onDragLeave={(event) => {
+                    const nextTarget = event.relatedTarget;
+                    if (
+                      !(nextTarget instanceof Node) ||
+                      !event.currentTarget.contains(nextTarget)
+                    ) {
+                      setDraggingImage(null);
                     }
-                    className="text-body-s"
-                  />
-                </label>
-                <div className="grid grid-cols-3 gap-8">
+                  }}
+                  onDrop={(event: DragEvent<HTMLDivElement>) => {
+                    event.preventDefault();
+                    setDraggingImage(null);
+                    if (isSaving || isUploading) return;
+                    const files = Array.from(event.dataTransfer.files);
+                    if (files.length === 1) uploadLogo(files[0]!);
+                    else setMessage('이미지 파일을 한 개씩 선택해 주세요.');
+                  }}
+                  className={`grid gap-8 rounded-8 border border-dashed p-12 transition-colors ${
+                    draggingImage === 'logo' ? 'border-info bg-info-tint' : 'border-line-strong'
+                  }`}
+                >
+                  <p className="text-caption text-text-2">
+                    로고 이미지를 끌어 놓거나 파일을 선택하세요. JPG, PNG, GIF, WebP · 5MB 이하
+                  </p>
+                  <label htmlFor="brand-logo-file" className="grid gap-4 text-caption text-text-2">
+                    로고 파일 선택
+                    <input
+                      id="brand-logo-file"
+                      type="file"
+                      accept={logoImageTypes.join(',')}
+                      disabled={isUploading || isSaving}
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0];
+                        event.currentTarget.value = '';
+                        if (file) uploadLogo(file);
+                      }}
+                      className="text-body-s"
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-8 sm:grid-cols-[minmax(0,1fr)_repeat(2,minmax(72px,0.8fr))]">
                   <label className="grid gap-4 text-caption text-text-2">
                     맞춤 방식
                     <AdminSelect
@@ -457,40 +507,76 @@ export function AdminBrandFormPage() {
                   )}
                 </div>
                 <label className="grid gap-4 text-caption text-text-2">
-                  커버 이미지 URL
-                  <input
-                    type="url"
-                    value={coverImageUrl.startsWith('data:') ? '' : coverImageUrl}
-                    onChange={(event) => setCoverImageUrl(event.target.value)}
-                    placeholder="https://…"
-                    className="h-40 rounded-8 border border-line-control bg-bg px-12 text-body-s"
-                  />
+                  커버 이미지 URL (업로드 결과)
+                  <output className="min-h-40 rounded-8 border border-line-control bg-surface px-12 py-10 text-body-s break-all">
+                    {coverImageUrl || '파일을 업로드하면 서버 URL이 표시됩니다.'}
+                  </output>
                 </label>
-                <label htmlFor="brand-cover-file" className="grid gap-4 text-caption text-text-2">
-                  커버 파일 선택 (JPG, PNG, GIF, WebP · 5MB 이하)
-                  <input
-                    id="brand-cover-file"
-                    type="file"
-                    accept={coverImageTypes.join(',')}
-                    onChange={(event) =>
-                      void handleImageFile(
-                        event,
-                        (url) => {
-                          updateMediaDraft({ coverImageUrl: url });
-                          setUploadedPreviews((current) => ({
-                            brandKey,
-                            logoUrl: current?.brandKey === brandKey ? current.logoUrl : '',
-                            coverImageUrl: url,
-                          }));
-                        },
-                        coverImageMaxBytes,
-                        coverImageTypes,
-                      )
+                {coverImageUrl ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={isUploading || isSaving}
+                    onClick={() => {
+                      updateMediaDraft({ coverImageUrl: '' });
+                      setUploadedPreviews((current) =>
+                        current?.brandKey === brandKey
+                          ? { ...current, coverImageUrl: '' }
+                          : current,
+                      );
+                    }}
+                  >
+                    커버 이미지 제거
+                  </Button>
+                ) : null}
+                <div
+                  role="group"
+                  aria-label="브랜드 커버 업로드"
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    setDraggingImage('cover');
+                  }}
+                  onDragLeave={(event) => {
+                    const nextTarget = event.relatedTarget;
+                    if (
+                      !(nextTarget instanceof Node) ||
+                      !event.currentTarget.contains(nextTarget)
+                    ) {
+                      setDraggingImage(null);
                     }
-                    className="text-body-s"
-                  />
-                </label>
-                <div className="grid grid-cols-3 gap-8">
+                  }}
+                  onDrop={(event: DragEvent<HTMLDivElement>) => {
+                    event.preventDefault();
+                    setDraggingImage(null);
+                    if (isSaving || isUploading) return;
+                    const files = Array.from(event.dataTransfer.files);
+                    if (files.length === 1) uploadCover(files[0]!);
+                    else setMessage('이미지 파일을 한 개씩 선택해 주세요.');
+                  }}
+                  className={`grid gap-8 rounded-8 border border-dashed p-12 transition-colors ${
+                    draggingImage === 'cover' ? 'border-info bg-info-tint' : 'border-line-strong'
+                  }`}
+                >
+                  <p className="text-caption text-text-2">
+                    커버 이미지를 끌어 놓거나 파일을 선택하세요. JPG, PNG, GIF, WebP · 5MB 이하
+                  </p>
+                  <label htmlFor="brand-cover-file" className="grid gap-4 text-caption text-text-2">
+                    커버 파일 선택
+                    <input
+                      id="brand-cover-file"
+                      type="file"
+                      accept={coverImageTypes.join(',')}
+                      disabled={isUploading || isSaving}
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0];
+                        event.currentTarget.value = '';
+                        if (file) uploadCover(file);
+                      }}
+                      className="text-body-s"
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-8 sm:grid-cols-[minmax(0,1fr)_repeat(2,minmax(72px,0.8fr))]">
                   <label className="grid gap-4 text-caption text-text-2">
                     맞춤 방식
                     <AdminSelect
@@ -601,7 +687,7 @@ export function AdminBrandFormPage() {
               <Link to="/brands" className={buttonClassName({ variant: 'secondary' })}>
                 취소
               </Link>
-              <Button type="submit" disabled={isSaving}>
+              <Button type="submit" disabled={isSaving || isUploading}>
                 {isSaving ? '저장 중…' : '저장'}
               </Button>
             </div>

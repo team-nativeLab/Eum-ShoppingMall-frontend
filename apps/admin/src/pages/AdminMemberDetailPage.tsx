@@ -141,44 +141,64 @@ function RealAdminMemberDetailPage() {
                 <dd>{member.withdrawnAt ? formatAdminDate(member.withdrawnAt) : '미제공'}</dd>
               </>
             ) : null}
+            {member.withdrawalReason !== undefined ? (
+              <>
+                <dt>탈퇴 사유</dt>
+                <dd>{member.withdrawalReason ?? '미제공'}</dd>
+              </>
+            ) : null}
+            {member.withdrawalReasonDetail !== undefined ? (
+              <>
+                <dt>탈퇴 상세 사유</dt>
+                <dd>{member.withdrawalReasonDetail ?? '미제공'}</dd>
+              </>
+            ) : null}
+            {member.pointBalance !== undefined ? (
+              <>
+                <dt>적립금 잔액</dt>
+                <dd>{formatAdminCurrency(member.pointBalance)}</dd>
+              </>
+            ) : null}
           </dl>
         </AdminPanel>
         <AdminPanel title="상태 변경">
-          <label htmlFor="member-suspension-reason">정지 사유 (200자 이내)</label>
-          <textarea
-            id="member-suspension-reason"
-            maxLength={200}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            disabled={!canChangeStatus}
-            className="mt-8 w-full rounded-8 border border-line-control p-12"
-          />
-          <div className="mt-12 flex gap-8">
-            <Button
-              disabled={!canChangeStatus || pending || !reason.trim()}
-              onClick={() => setPendingStatusChange('SUSPENDED')}
-            >
-              정지
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={!canChangeStatus || pending || member.status === 'ACTIVE'}
-              onClick={() => setPendingStatusChange('ACTIVE')}
-            >
-              정상 전환
-            </Button>
+          <div className="p-20">
+            <label htmlFor="member-suspension-reason">정지 사유 (200자 이내)</label>
+            <textarea
+              id="member-suspension-reason"
+              maxLength={200}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              disabled={!canChangeStatus}
+              className="mt-8 w-full rounded-8 border border-line-control p-12"
+            />
+            <div className="mt-12 flex gap-8">
+              <Button
+                disabled={!canChangeStatus || pending || !reason.trim()}
+                onClick={() => setPendingStatusChange('SUSPENDED')}
+              >
+                정지
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={!canChangeStatus || pending || member.status === 'ACTIVE'}
+                onClick={() => setPendingStatusChange('ACTIVE')}
+              >
+                정상 전환
+              </Button>
+            </div>
+            {withdrawn ? <p className="mt-8">탈퇴 계정 변경은 비활성화되어 있습니다.</p> : null}
+            {!withdrawn && !canChangeStatus ? (
+              <p className="mt-8">
+                회원 ID 또는 상태 정보가 응답에 없어 상태 변경을 사용할 수 없습니다.
+              </p>
+            ) : null}
+            {message ? (
+              <p role="status" className="mt-8">
+                {message}
+              </p>
+            ) : null}
           </div>
-          {withdrawn ? <p className="mt-8">탈퇴 계정 변경은 비활성화되어 있습니다.</p> : null}
-          {!withdrawn && !canChangeStatus ? (
-            <p className="mt-8">
-              회원 ID 또는 상태 정보가 응답에 없어 상태 변경을 사용할 수 없습니다.
-            </p>
-          ) : null}
-          {message ? (
-            <p role="status" className="mt-8">
-              {message}
-            </p>
-          ) : null}
         </AdminPanel>
       </div>
       <AdminConfirmDialog

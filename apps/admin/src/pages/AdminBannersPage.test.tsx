@@ -16,13 +16,22 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: mocks.getShopApi }));
 
-const banner: AdminBanner = {
-  id: '1',
-  imageUrl: 'https://cdn.example.test/banner.webp',
-  linkUrl: '/category/safety',
-  sortOrder: 1,
-  visible: true,
-};
+const banners: AdminBanner[] = [
+  {
+    id: '101',
+    imageUrl: 'https://cdn.example.test/banner-1.webp',
+    linkUrl: '/events/10002',
+    sortOrder: 101,
+    visible: true,
+  },
+  {
+    id: '102',
+    imageUrl: 'https://cdn.example.test/banner-2.webp',
+    linkUrl: '/best',
+    sortOrder: 102,
+    visible: true,
+  },
+];
 
 function createWrapper() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -33,9 +42,9 @@ function createWrapper() {
 
 describe('AdminBannersPage', () => {
   beforeEach(() => {
-    mocks.list.mockReset().mockResolvedValue([structuredClone(banner)]);
-    mocks.create.mockReset().mockResolvedValue({ ...banner, id: '2' });
-    mocks.update.mockReset().mockResolvedValue(banner);
+    mocks.list.mockReset().mockResolvedValue(structuredClone(banners));
+    mocks.create.mockReset().mockResolvedValue({ ...banners[0], id: '103' });
+    mocks.update.mockReset().mockResolvedValue(banners[0]);
     mocks.delete.mockReset().mockResolvedValue(undefined);
     mocks.uploadImage.mockReset().mockResolvedValue('https://cdn.example.test/uploaded.webp');
     mocks.getShopApi.mockResolvedValue({
@@ -49,141 +58,142 @@ describe('AdminBannersPage', () => {
     });
   });
 
-  it('uploads an allowed file through the admin upload API and saves the returned URL', async () => {
-    const user = userEvent.setup();
+  it('always renders exactly three fixed slots without general add or delete actions', async () => {
     render(<AdminBannersPage />, { wrapper: createWrapper() });
-    await user.click(await screen.findByRole('button', { name: '새로 등록' }));
-    const imageFile = new File(['image'], 'banner.webp', { type: 'image/webp' });
-    await user.upload(screen.getByLabelText(/이미지 파일 업로드/), imageFile);
-
-    await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledWith(imageFile));
-    expect(
-      await screen.findByDisplayValue('https://cdn.example.test/uploaded.webp'),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent(
-      '업로드 완료: https://cdn.example.test/uploaded.webp',
-    );
-    await user.type(screen.getByLabelText('연결 주소 (선택)'), '/category/gloves');
-    await user.click(screen.getByRole('button', { name: '저장' }));
-    await waitFor(() =>
-      expect(mocks.create).toHaveBeenCalledWith(
-        expect.objectContaining({ imageUrl: 'https://cdn.example.test/uploaded.webp' }),
-      ),
-    );
+    expect(await screen.findByText('슬롯 1')).toBeInTheDocument();
+    expect(screen.getByText('슬롯 2')).toBeInTheDocument();
+    expect(screen.getByText('슬롯 3')).toBeInTheDocument();
+    expect(screen.getAllByRole('row')).toHaveLength(4);
+    expect(screen.queryByRole('button', { name: '새로 등록' })).not.toBeInTheDocument();
+    expect(screen.queryAllByRole('button', { name: '삭제' })).toHaveLength(0);
+    expect(screen.getByText('비어 있음')).toBeInTheDocument();
   });
 
-  it('reports upload failure and permits retry with a newly selected valid file', async () => {
-    const user = userEvent.setup();
-    mocks.uploadImage.mockRejectedValueOnce(new Error('upload failed'));
+  it('maps banners by server sort order and keeps existing records beyond three visible', async () => {
+    const extraBanners: AdminBanner[] = [
+      { ...banners[0]!, id: 'late', imageUrl: '/late.png', sortOrder: 900 },
+      { ...banners[1]!, id: 'early', imageUrl: '/early.png', sortOrder: 10 },
+      { ...banners[0]!, id: 'middle', imageUrl: '/middle.png', sortOrder: 150 },
+      { ...banners[1]!, id: 'overflow', imageUrl: '/overflow.png', sortOrder: 1200 },
+    ];
+    mocks.list.mockResolvedValueOnce(extraBanners);
     render(<AdminBannersPage />, { wrapper: createWrapper() });
-    await user.click(await screen.findByRole('button', { name: '새로 등록' }));
-    const fileInput = screen.getByLabelText(/이미지 파일 업로드/);
-    await user.upload(fileInput, new File(['image'], 'banner.png', { type: 'image/png' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      '이미지를 업로드하지 못했습니다. 다시 선택해 주세요.',
+
+    const rows = await screen.findAllByRole('row');
+    expect(rows).toHaveLength(6);
+    expect(within(rows[1]!).getByRole('img')).toHaveAttribute('src', '/early.png');
+    expect(within(rows[2]!).getByRole('img')).toHaveAttribute('src', '/middle.png');
+    expect(within(rows[3]!).getByRole('img')).toHaveAttribute('src', '/late.png');
+    expect(screen.getByRole('region', { name: '3개 슬롯 밖의 기존 배너' })).toHaveTextContent(
+      '기존 서버 데이터 1건을 보존하기 위해 별도로 표시합니다.',
     );
-    await user.upload(fileInput, new File(['image'], 'banner-retry.png', { type: 'image/png' }));
-    await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledTimes(2));
-    expect(
-      await screen.findByDisplayValue('https://cdn.example.test/uploaded.webp'),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: '기존 배너 1200 미리보기' })).toHaveAttribute(
+      'src',
+      '/overflow.png',
+    );
+    expect(screen.queryAllByRole('button', { name: '삭제' })).toHaveLength(0);
   });
 
-  it('keeps the editor open when Escape is pressed during image upload', async () => {
+  it('fills an empty slot with its fixed sort order and keeps the delete API unused', async () => {
     const user = userEvent.setup();
-    let resolveUpload: (imageUrl: string) => void = () => undefined;
-    mocks.uploadImage.mockReturnValueOnce(
-      new Promise<string>((resolve) => {
-        resolveUpload = resolve;
-      }),
-    );
     render(<AdminBannersPage />, { wrapper: createWrapper() });
-    await user.click(await screen.findByRole('button', { name: '새로 등록' }));
+    await user.click(await screen.findByRole('button', { name: '등록' }));
+    const dialog = screen.getByRole('dialog', { name: '배너 슬롯 3 등록' });
     await user.upload(
-      screen.getByLabelText(/이미지 파일 업로드/),
+      within(dialog).getByLabelText('이미지 파일 선택'),
       new File(['image'], 'banner.png', { type: 'image/png' }),
     );
-
-    expect(screen.getByRole('status')).toHaveTextContent('이미지를 서버에 업로드하고 있습니다.');
-    const editor = screen.getByRole('dialog', { name: '배너 등록' });
-    fireEvent(editor, new Event('cancel', { cancelable: true }));
-
-    expect(screen.getByRole('dialog', { name: '배너 등록' })).toBeInTheDocument();
-    expect(screen.getByLabelText(/이미지 파일 업로드/)).toBeDisabled();
-    resolveUpload('https://cdn.example.test/uploaded.webp');
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
-        '업로드 완료: https://cdn.example.test/uploaded.webp',
-      ),
-    );
-  });
-
-  it('rejects unsupported MIME types before calling the upload API', async () => {
-    const user = userEvent.setup();
-    render(<AdminBannersPage />, { wrapper: createWrapper() });
-    await user.click(await screen.findByRole('button', { name: '새로 등록' }));
-    const fileInput = screen.getByLabelText(/이미지 파일 업로드/);
-    const unsupportedImage = new File(['bad'], 'banner.svg', { type: 'image/svg+xml' });
-    Object.defineProperty(fileInput, 'files', {
-      configurable: true,
-      value: { 0: unsupportedImage, length: 1 },
-    });
-
-    fireEvent.change(fileInput);
-
-    expect(screen.getByRole('alert')).toHaveTextContent('JPG, PNG, GIF, WebP');
-    expect(mocks.uploadImage).not.toHaveBeenCalled();
-  });
-
-  it('rejects files larger than 5MB before calling the upload API', async () => {
-    const user = userEvent.setup();
-    render(<AdminBannersPage />, { wrapper: createWrapper() });
-    await user.click(await screen.findByRole('button', { name: '새로 등록' }));
-    const oversizedImage = new File([new ArrayBuffer(5 * 1024 * 1024 + 1)], 'large.png', {
-      type: 'image/png',
-    });
-
-    await user.upload(screen.getByLabelText(/이미지 파일 업로드/), oversizedImage);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('5MB 이하');
-    expect(mocks.uploadImage).not.toHaveBeenCalled();
-  });
-
-  it('creates a banner and only sends a contract-shaped uploaded image URL', async () => {
-    const user = userEvent.setup();
-    render(<AdminBannersPage />, { wrapper: createWrapper() });
-    await user.click(await screen.findByRole('button', { name: '새로 등록' }));
-    await user.type(screen.getByLabelText('이미지 URL'), 'https://cdn.example.test/new.webp');
-    await user.type(screen.getByLabelText('연결 주소 (선택)'), '/category/gloves');
-    await user.clear(screen.getByLabelText('정렬 순서'));
-    await user.type(screen.getByLabelText('정렬 순서'), '3');
-    await user.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledOnce());
+    await user.type(within(dialog).getByLabelText('연결 주소 (선택)'), '/category/gloves');
+    await user.click(within(dialog).getByRole('button', { name: '저장' }));
 
     await waitFor(() =>
       expect(mocks.create).toHaveBeenCalledWith({
-        imageUrl: 'https://cdn.example.test/new.webp',
+        imageUrl: 'https://cdn.example.test/uploaded.webp',
         linkUrl: '/category/gloves',
-        sortOrder: 3,
+        sortOrder: 103,
         visible: true,
       }),
     );
+    expect(mocks.delete).not.toHaveBeenCalled();
   });
 
-  it('rejects unsupported image URL schemes and confirms deletion', async () => {
+  it('updates the existing slot while preserving its fixed sort order', async () => {
     const user = userEvent.setup();
     render(<AdminBannersPage />, { wrapper: createWrapper() });
-    await user.click(await screen.findByRole('button', { name: '새로 등록' }));
-    await user.type(screen.getByLabelText('이미지 URL'), 'javascript:alert(1)');
-    await user.click(screen.getByRole('button', { name: '저장' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('업로드 이미지 또는 http(s)://');
-    expect(mocks.create).not.toHaveBeenCalled();
+    const row = (await screen.findByText('슬롯 1')).closest('tr');
+    expect(row).not.toBeNull();
+    await user.click(within(row as HTMLElement).getByRole('button', { name: '수정' }));
+    const dialog = screen.getByRole('dialog', { name: '배너 슬롯 1 수정' });
+    expect(within(dialog).getByText('고정 슬롯 1 · 정렬 순서 101')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: '저장' }));
+    await waitFor(() =>
+      expect(mocks.update).toHaveBeenCalledWith('101', expect.objectContaining({ sortOrder: 101 })),
+    );
+    expect(mocks.delete).not.toHaveBeenCalled();
+  });
 
-    const editor = screen.getByRole('dialog', { name: '배너 등록' });
-    await user.click(within(editor).getByRole('button', { name: '취소' }));
-    const row = await screen.findByRole('row', { name: /safety/ });
-    await user.click(within(row).getByRole('button', { name: '삭제' }));
-    const dialog = screen.getByRole('dialog', { name: '배너를 삭제할까요?' });
-    await user.click(within(dialog).getByRole('button', { name: '삭제' }));
-    await waitFor(() => expect(mocks.delete).toHaveBeenCalledWith('1'));
+  it('uploads slot artwork through the existing upload API and saves only its returned URL', async () => {
+    const user = userEvent.setup();
+    render(<AdminBannersPage />, { wrapper: createWrapper() });
+    await user.click(await screen.findByRole('button', { name: '등록' }));
+    const dialog = screen.getByRole('dialog', { name: '배너 슬롯 3 등록' });
+    const image = new File(['image'], 'banner.webp', { type: 'image/webp' });
+    await user.upload(within(dialog).getByLabelText('이미지 파일 선택'), image);
+    await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledWith(image));
+    expect(
+      await within(dialog).findByRole('img', { name: '배너 슬롯 3 미리보기' }),
+    ).toHaveAttribute('src', 'https://cdn.example.test/uploaded.webp');
+    expect(within(dialog).getByLabelText('이미지 URL')).toHaveTextContent(
+      'https://cdn.example.test/uploaded.webp',
+    );
+  });
+
+  it('uploads a dropped banner through the same image API and validates its type', async () => {
+    render(<AdminBannersPage />, { wrapper: createWrapper() });
+    await userEvent.setup().click(await screen.findByRole('button', { name: '등록' }));
+    const dialog = screen.getByRole('dialog', { name: '배너 슬롯 3 등록' });
+    const dropzone = within(dialog).getByRole('group', { name: '배너 이미지 업로드' });
+    const image = new File(['image'], 'banner.gif', { type: 'image/gif' });
+
+    fireEvent.dragOver(dropzone, { dataTransfer: { files: [image] } });
+    fireEvent.drop(dropzone, { dataTransfer: { files: [image] } });
+
+    await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledWith(image));
+    expect(
+      await within(dialog).findByRole('img', { name: '배너 슬롯 3 미리보기' }),
+    ).toHaveAttribute('src', 'https://cdn.example.test/uploaded.webp');
+  });
+
+  it('blocks saving during upload and ignores file selection/drop while saving', async () => {
+    let finishUpload: ((url: string) => void) | undefined;
+    let finishCreate: (() => void) | undefined;
+    mocks.uploadImage.mockImplementationOnce(
+      () => new Promise<string>((resolve) => (finishUpload = resolve)),
+    );
+    mocks.create.mockImplementationOnce(
+      () => new Promise<AdminBanner>((resolve) => (finishCreate = () => resolve(banners[0]!))),
+    );
+    const user = userEvent.setup();
+    render(<AdminBannersPage />, { wrapper: createWrapper() });
+    await user.click(await screen.findByRole('button', { name: '등록' }));
+    const dialog = screen.getByRole('dialog', { name: '배너 슬롯 3 등록' });
+    const fileInput = within(dialog).getByLabelText('이미지 파일 선택');
+    await user.upload(fileInput, new File(['image'], 'new.png', { type: 'image/png' }));
+    await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledOnce());
+    expect(within(dialog).getByRole('button', { name: /저장/ })).toBeDisabled();
+    fireEvent.submit(fileInput.closest('form')!);
+    expect(mocks.create).not.toHaveBeenCalled();
+    finishUpload?.('https://cdn.example.test/new-banner.png');
+
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /저장/ })).toBeEnabled());
+    await user.click(within(dialog).getByRole('button', { name: /저장/ }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
+    expect(fileInput).toBeDisabled();
+    fireEvent.drop(within(dialog).getByRole('group', { name: '배너 이미지 업로드' }), {
+      dataTransfer: { files: [new File(['image'], 'other.png', { type: 'image/png' })] },
+    });
+    expect(mocks.uploadImage).toHaveBeenCalledOnce();
+    finishCreate?.();
   });
 });

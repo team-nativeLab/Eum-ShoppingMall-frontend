@@ -17,7 +17,6 @@ const SUPPORT_TABS = [
   { label: '공지사항', href: '/support/notices' },
   { label: 'FAQ', href: '/support/faq' },
   { label: '1:1 문의', href: '/support/inquiry' },
-  { label: '견적 문의', href: '/support/quote' },
 ] as const;
 
 /** 공통 고객지원 우측 상담 정보. 실제 값이 없는 경우 임의 값 대신 상태를 표시합니다. */
@@ -25,9 +24,7 @@ function SupportContactCard({ activePath }: { activePath: (typeof SUPPORT_TABS)[
   const companyQuery = useCompanyInfoQuery();
   const companyInfo = companyQuery.data;
   const contactLink =
-    activePath === '/support/notices' ||
-    activePath === '/support/faq' ||
-    activePath === '/support/quote'
+    activePath === '/support/notices' || activePath === '/support/faq'
       ? { label: '1:1 문의하기', href: '/support/inquiry' }
       : { label: '자주 묻는 질문', href: '/support/faq' };
 

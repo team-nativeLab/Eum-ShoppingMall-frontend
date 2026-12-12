@@ -124,7 +124,6 @@ describe('목 API 시나리오', () => {
       salesAmount: expect.any(Number),
       newMemberCount: expect.any(Number),
       pendingInquiryCount: expect.any(Number),
-      pendingQuoteCount: 0,
     });
 
     await expect(
@@ -964,24 +963,6 @@ describe('목 API 시나리오', () => {
     ).toBe(beforeStock);
   });
 
-  it('관리자 카테고리 삭제는 하위 분류·상품 참조를 보호합니다', async () => {
-    const api = createMockApi(testConfig);
-    await expect(api.categories.delete('cat-ppe')).rejects.toMatchObject({ code: 'VALIDATION' });
-    await expect(api.categories.delete('cat-head')).rejects.toMatchObject({ code: 'VALIDATION' });
-
-    const createdCategory = await api.categories.save({
-      slug: 'admin-test-category',
-      name: '관리자 테스트 분류',
-      parentId: null,
-      description: null,
-      iconKey: null,
-    });
-    await api.categories.delete(createdCategory.id);
-    await expect(api.categories.delete(createdCategory.id)).rejects.toMatchObject({
-      code: 'NOT_FOUND',
-    });
-  });
-
   it('숨김 가격은 범위 필터에서 빠지고, 가격 정렬에서도 별도 가격처럼 정렬되지 않습니다', async () => {
     const mockApi = createMockApi(testConfig);
     const priceFilteredPage = await mockApi.products.listCatalog({ minPrice: 1, maxPrice: 200000 });
@@ -1368,7 +1349,6 @@ describe('목 API 시나리오', () => {
     expect(() => createMockApi({ ...testConfig, isProduction: true })).toThrow(ApiConfigError);
   });
 });
-
 describe('목 브랜드 API', () => {
   it('목록은 노출 브랜드만 돌려주고, 상품 수는 브랜드 이름 필터의 전체 개수와 같습니다', async () => {
     const mockApi = createMockApi(testConfig);
@@ -1529,7 +1509,6 @@ describe('목 브랜드 API', () => {
     });
   });
 });
-
 describe('관리자 홈 편성·이벤트 목 API', () => {
   it('배송 혜택을 같은 Preview 저장소에서 공유하고 새 API 인스턴스에서도 읽습니다', async () => {
     const store = createMemoryStore();
@@ -3003,65 +2982,5 @@ describe('Swagger 신규 어댑터 목 구현', () => {
     await expect(api.adminAuditLogs.listPage()).rejects.toMatchObject({
       code: 'NOT_IMPLEMENTED',
     });
-  });
-});
-
-describe('견적 문의 mock(quotes)', () => {
-  const guestQuote = {
-    companyName: '이음건설',
-    managerName: '김담당',
-    phone: '010-1234-5678',
-    content: '현장 자재 견적 요청',
-  };
-
-  it('accepts guest quotes only with consent and keeps member quotes out of the guest path', async () => {
-    const api = createMockApi(testConfig);
-
-    await expect(api.quotes.create(guestQuote)).rejects.toMatchObject({ code: 'VALIDATION' });
-    await expect(
-      api.quotes.create({ ...guestQuote, phone: '12-34', privacyAgreed: true }),
-    ).rejects.toMatchObject({ code: 'VALIDATION' });
-
-    const created = await api.quotes.create({ ...guestQuote, privacyAgreed: true });
-    expect(created).toMatchObject({ companyName: '이음건설', status: 'received', email: null });
-    expect('memberId' in created).toBe(false);
-
-    const memberCreated = await api.quotes.create({
-      ...guestQuote,
-      memberId: 'mem-001',
-      email: 'buyer@example.test',
-    });
-    expect(memberCreated).toMatchObject({ email: 'buyer@example.test' });
-  });
-
-  it('lists only the current member quotes and lets Admin filter and move the status', async () => {
-    const api = createMockApi(testConfig);
-    await api.quotes.create({ ...guestQuote, privacyAgreed: true });
-    const memberQuote = await api.quotes.create({ ...guestQuote, memberId: 'mem-001' });
-
-    const mine = await api.quotes.listMine({ page: 1, pageSize: 20 });
-    expect(mine.items).toEqual([expect.objectContaining({ id: memberQuote.id })]);
-    expect(mine.totalCount).toBe(1);
-
-    await api.quotes.updateAdminStatus(memberQuote.id, 'completed');
-    const adminPage = await api.quotes.adminListPage({ status: 'completed' });
-    expect(adminPage.items).toEqual([
-      expect.objectContaining({ id: memberQuote.id, memberId: 'mem-001', status: 'completed' }),
-    ]);
-    const receivedPage = await api.quotes.adminListPage({ status: 'received' });
-    expect(receivedPage.items.every((quote) => quote.status === 'received')).toBe(true);
-    await expect(api.quotes.updateAdminStatus('missing', 'completed')).rejects.toMatchObject({
-      code: 'NOT_FOUND',
-    });
-  });
-
-  it('shows the error scenario on quote reads and keeps the empty scenario empty', async () => {
-    await expect(
-      createMockApi(buildMockConfig({ mockScenario: 'error' })).quotes.adminListPage(),
-    ).rejects.toMatchObject({ code: 'NETWORK' });
-    const emptyPage = await createMockApi(
-      buildMockConfig({ mockScenario: 'empty' }),
-    ).quotes.listMine();
-    expect(emptyPage.items).toEqual([]);
   });
 });

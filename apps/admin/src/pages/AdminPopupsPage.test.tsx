@@ -2,13 +2,13 @@ import type { AdminPopup } from '@eum/api/types';
 import type { AdminPopupInput } from '@eum/api/shop-api';
 import { ApiError } from '@eum/api/errors';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminPopupsPage } from './AdminPopupsPage';
 
-const shopMocks = vi.hoisted(() => ({ getShopApi: vi.fn() }));
+const shopMocks = vi.hoisted(() => ({ getShopApi: vi.fn(), uploadImage: vi.fn() }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: shopMocks.getShopApi }));
 
 const fixturePopup: AdminPopup = {
@@ -19,26 +19,6 @@ const fixturePopup: AdminPopup = {
   isVisible: true,
   sortOrder: 0,
 };
-
-const deferredFileReaders: DeferredFileReader[] = [];
-
-class DeferredFileReader {
-  result: string | null = null;
-  loadListener: (() => void) | null = null;
-
-  addEventListener(eventName: string, listener: () => void) {
-    if (eventName === 'load') this.loadListener = listener;
-  }
-
-  readAsDataURL() {
-    deferredFileReaders.push(this);
-  }
-
-  complete(imageUrl: string) {
-    this.result = imageUrl;
-    this.loadListener?.();
-  }
-}
 
 function createWrapper() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -61,11 +41,12 @@ describe('ShopApi 기반 팝업 관리', () => {
   });
 
   beforeEach(() => {
-    deferredFileReaders.length = 0;
     popups = [structuredClone(fixturePopup)];
     saveAdmin.mockClear();
     deleteAdmin.mockClear();
+    shopMocks.uploadImage.mockReset().mockResolvedValue('https://cdn.example.test/popup-new.png');
     shopMocks.getShopApi.mockResolvedValue({
+      adminUploads: { uploadImage: shopMocks.uploadImage },
       popups: {
         adminList: vi.fn(async () => structuredClone(popups)),
         saveAdmin,
@@ -83,14 +64,18 @@ describe('ShopApi 기반 팝업 관리', () => {
     render(<AdminPopupsPage />, { wrapper: createWrapper() });
     await user.click(await screen.findByRole('button', { name: '새로 등록' }));
     await user.type(screen.getByLabelText('제목'), '안전 캠페인');
-    await user.type(screen.getByLabelText('사진 URL'), '/assets/campaign.png');
+    await user.upload(
+      screen.getByLabelText('팝업 이미지 파일'),
+      new File(['image'], 'campaign.png', { type: 'image/png' }),
+    );
+    await waitFor(() => expect(shopMocks.uploadImage).toHaveBeenCalledOnce());
     await user.type(screen.getByLabelText('내용'), '현장 안전용품을 준비해 주세요.');
     expect(screen.getByRole('region', { name: '웹 팝업 미리보기' })).toHaveTextContent(
       '안전 캠페인',
     );
     expect(screen.getByRole('img', { name: '팝업 이미지 미리보기' })).toHaveAttribute(
       'src',
-      '/assets/campaign.png',
+      'https://cdn.example.test/popup-new.png',
     );
     expect(screen.getByLabelText('정렬 순서').className).toContain('w-full');
     expect(screen.getByRole('region', { name: '웹 팝업 미리보기' }).className).toContain('min-w-0');
@@ -101,7 +86,7 @@ describe('ShopApi 기반 팝업 관리', () => {
       expect(saveAdmin).toHaveBeenCalledWith(
         expect.objectContaining({
           title: '안전 캠페인',
-          imageUrl: '/assets/campaign.png',
+          imageUrl: 'https://cdn.example.test/popup-new.png',
           body: '현장 안전용품을 준비해 주세요.',
           isVisible: true,
           sortOrder: 0,
@@ -109,6 +94,43 @@ describe('ShopApi 기반 팝업 관리', () => {
       ),
     );
     expect(await screen.findByRole('row', { name: /안전 캠페인/ })).toBeInTheDocument();
+  });
+
+  it('blocks saving during upload and blocks picker/drop upload while saving', async () => {
+    let finishUpload: ((url: string) => void) | undefined;
+    let finishSave: ((popup: AdminPopup) => void) | undefined;
+    shopMocks.uploadImage.mockImplementationOnce(
+      () => new Promise<string>((resolve) => (finishUpload = resolve)),
+    );
+    saveAdmin.mockImplementationOnce(
+      (input) =>
+        new Promise<AdminPopup>((resolve) => {
+          finishSave = () => resolve({ ...input, id: input.id ?? 'popup-created' });
+        }),
+    );
+    const user = userEvent.setup();
+    render(<AdminPopupsPage />, { wrapper: createWrapper() });
+    await user.click(await screen.findByRole('button', { name: '새로 등록' }));
+    await user.type(screen.getByLabelText('제목'), '안전 안내');
+    await user.type(screen.getByLabelText('내용'), '안전 안내 내용');
+    const fileInput = screen.getByLabelText('팝업 이미지 파일');
+    await user.upload(fileInput, new File(['image'], 'popup.png', { type: 'image/png' }));
+    await waitFor(() => expect(shopMocks.uploadImage).toHaveBeenCalledOnce());
+    expect(screen.getByRole('button', { name: '업로드 중…' })).toBeDisabled();
+    fireEvent.submit(fileInput.closest('form')!);
+    expect(saveAdmin).not.toHaveBeenCalled();
+    finishUpload?.('https://cdn.example.test/popup-ready.png');
+
+    const saveButton = await screen.findByRole('button', { name: '저장' });
+    await waitFor(() => expect(saveButton).toBeEnabled());
+    await user.click(saveButton);
+    await waitFor(() => expect(saveAdmin).toHaveBeenCalledOnce());
+    expect(fileInput).toBeDisabled();
+    fireEvent.drop(screen.getByRole('group', { name: '팝업 이미지 업로드' }), {
+      dataTransfer: { files: [new File(['image'], 'other.png', { type: 'image/png' })] },
+    });
+    expect(shopMocks.uploadImage).toHaveBeenCalledOnce();
+    finishSave?.({ ...fixturePopup, title: '안전 안내' });
   });
 
   it('edits and deletes a popup through its row actions', async () => {
@@ -156,7 +178,7 @@ describe('ShopApi 기반 팝업 관리', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
-  it('requires title and body and rejects unsafe image URL schemes', async () => {
+  it('requires title and body and rejects unsupported image files before upload', async () => {
     const user = userEvent.setup();
     popups = [];
     render(<AdminPopupsPage />, { wrapper: createWrapper() });
@@ -166,13 +188,13 @@ describe('ShopApi 기반 팝업 관리', () => {
 
     await user.type(screen.getByLabelText('제목'), '안전 안내');
     await user.type(screen.getByLabelText('내용'), '안전 안내 내용입니다.');
-    fireEvent.change(screen.getByLabelText('사진 URL'), {
-      target: { value: 'javascript:alert(1)' },
+    fireEvent.change(screen.getByLabelText('팝업 이미지 파일'), {
+      target: { files: [new File(['document'], 'manual.svg', { type: 'image/svg+xml' })] },
     });
-    await user.click(screen.getByRole('button', { name: '저장' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      '서버에 등록된 이미지, /assets/ 경로 또는 이미지 파일을 사용해 주세요.',
+      'JPG, PNG, GIF, WebP 이미지 파일을 선택해 주세요.',
     );
+    expect(shopMocks.uploadImage).not.toHaveBeenCalled();
     expect(saveAdmin).not.toHaveBeenCalled();
   });
 
@@ -187,7 +209,9 @@ describe('ShopApi 기반 팝업 관리', () => {
       screen.getByLabelText('팝업 이미지 파일'),
       new File(['sample'], 'popup.png', { type: 'image/png' }),
     );
-    expect(screen.getByRole('status')).toHaveTextContent('popup.png');
+    expect(screen.getByLabelText('팝업 이미지 URL')).toHaveTextContent(
+      'https://cdn.example.test/popup-new.png',
+    );
     expect(screen.getByRole('button', { name: '파일 선택' })).toHaveAttribute(
       'aria-controls',
       'popup-image-file',
@@ -195,7 +219,7 @@ describe('ShopApi 기반 팝업 관리', () => {
 
     expect(await screen.findByRole('img', { name: '팝업 이미지 미리보기' })).toHaveAttribute(
       'src',
-      'data:image/png;base64,c2FtcGxl',
+      'https://cdn.example.test/popup-new.png',
     );
 
     await user.click(screen.getByRole('button', { name: '사진 제거' }));
@@ -205,7 +229,7 @@ describe('ShopApi 기반 팝업 관리', () => {
     );
   });
 
-  it('real mode rejects an arbitrary new remote image URL but preserves the server image URL', async () => {
+  it('saves the uploaded server URL and preserves the existing server image URL', async () => {
     const user = userEvent.setup();
     vi.stubEnv('VITE_API_MODE', 'real');
     popups = [];
@@ -213,17 +237,14 @@ describe('ShopApi 기반 팝업 관리', () => {
     await user.click(await screen.findByRole('button', { name: '새로 등록' }));
     await user.type(screen.getByLabelText('제목'), '새 팝업');
     await user.type(screen.getByLabelText('내용'), '새 안내');
-    await user.type(screen.getByLabelText('사진 URL'), 'https://images.example.test/new.png');
-    await user.click(screen.getByRole('button', { name: '저장' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('/assets/ 경로 또는 이미지 파일');
-    expect(saveAdmin).not.toHaveBeenCalled();
-
-    await user.clear(screen.getByLabelText('사진 URL'));
-    await user.type(screen.getByLabelText('사진 URL'), '/assets/popup.png');
+    await user.upload(
+      screen.getByLabelText('팝업 이미지 파일'),
+      new File(['image'], 'new.png', { type: 'image/png' }),
+    );
     await user.click(screen.getByRole('button', { name: '저장' }));
     await waitFor(() =>
       expect(saveAdmin).toHaveBeenCalledWith(
-        expect.objectContaining({ imageUrl: '/assets/popup.png' }),
+        expect.objectContaining({ imageUrl: 'https://cdn.example.test/popup-new.png' }),
       ),
     );
 
@@ -255,34 +276,21 @@ describe('ShopApi 기반 팝업 관리', () => {
     expect(screen.queryByText('내부 서버 세부정보')).not.toBeInTheDocument();
   });
 
-  it('keeps the most recently selected image when earlier reads finish later', async () => {
+  it('uploads a dropped image through the server API and previews its URL', async () => {
     const user = userEvent.setup();
-    vi.stubGlobal('FileReader', DeferredFileReader);
     popups = [];
     render(<AdminPopupsPage />, { wrapper: createWrapper() });
     await user.click(await screen.findByRole('button', { name: '새로 등록' }));
-    const fileInput = screen.getByLabelText('팝업 이미지 파일');
+    const dropzone = screen.getByRole('group', { name: '팝업 이미지 업로드' });
+    const file = new File(['image'], 'popup.webp', { type: 'image/webp' });
 
-    await user.upload(fileInput, new File(['first'], 'first.png', { type: 'image/png' }));
-    await user.upload(fileInput, new File(['second'], 'second.png', { type: 'image/png' }));
-    expect(deferredFileReaders).toHaveLength(2);
-    expect(screen.getByRole('status')).toHaveTextContent('second.png');
+    fireEvent.dragOver(dropzone, { dataTransfer: { files: [file] } });
+    fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
 
-    await act(async () => {
-      deferredFileReaders[1]?.complete('data:image/png;base64,c2Vjb25k');
-    });
+    await waitFor(() => expect(shopMocks.uploadImage).toHaveBeenCalledWith(file));
     expect(await screen.findByRole('img', { name: '팝업 이미지 미리보기' })).toHaveAttribute(
       'src',
-      'data:image/png;base64,c2Vjb25k',
+      'https://cdn.example.test/popup-new.png',
     );
-
-    await act(async () => {
-      deferredFileReaders[0]?.complete('data:image/png;base64,Zmlyc3Q=');
-    });
-    expect(screen.getByRole('img', { name: '팝업 이미지 미리보기' })).toHaveAttribute(
-      'src',
-      'data:image/png;base64,c2Vjb25k',
-    );
-    expect(screen.getByRole('status')).toHaveTextContent('second.png');
   });
 });

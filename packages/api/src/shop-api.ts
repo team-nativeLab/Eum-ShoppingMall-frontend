@@ -43,9 +43,6 @@ import type {
   AdminInquiry,
   AdminInquirySummary,
   InquiryStatus,
-  AdminQuote,
-  Quote,
-  QuoteStatus,
   AdminProductReview,
   AdminProductQuestion,
   AdminLegalDocument,
@@ -213,10 +210,6 @@ export interface WithdrawalCheck {
 
 export interface AdminInquiryListParams extends PageParams {
   status?: InquiryStatus;
-}
-
-export interface AdminQuoteListParams extends PageParams {
-  status?: QuoteStatus;
 }
 
 export interface AdminProductQuestionListParams extends PageParams {
@@ -387,7 +380,9 @@ export type AdminClaimUpdate = Partial<Pick<AdminClaim, 'adminMemo'>> & {
 export type AdminCouponInput = Omit<AdminCoupon, 'id' | 'issuedCount' | 'usedCount'> & {
   id?: string;
 };
-export type AdminNoticeInput = Omit<AdminNotice, 'id'> & { id?: string };
+export type AdminNoticeInput = Omit<AdminNotice, 'id' | 'status' | 'createdAt' | 'updatedAt'> & {
+  id?: string;
+};
 export type AdminPopupInput = Omit<AdminPopup, 'id'> & { id?: string };
 export type AdminFaqInput = Omit<AdminFaq, 'id'> & { id?: string };
 export type AdminInquiryUpdate = Partial<Pick<AdminInquiry, 'status' | 'answer' | 'adminMemo'>>;
@@ -402,22 +397,6 @@ export interface InquirySubmitInput {
   body: string;
   inquiryType?: string;
   contactEmail?: string;
-  privacyAgreed?: boolean;
-}
-
-/**
- * 견적 문의 접수 입력. memberId가 있으면 회원 토큰으로 보내고, 없으면 비회원 접수입니다.
- * 비회원 접수는 privacyAgreed(true)가 필요합니다. 연락 이메일은 서버 계약상 선택입니다.
- * 회원 접수는 memberId를 본문에 넣지 않습니다.
- */
-export interface QuoteSubmitInput {
-  memberId?: string;
-  productId?: string;
-  companyName: string;
-  managerName: string;
-  phone: string;
-  email?: string;
-  content: string;
   privacyAgreed?: boolean;
 }
 
@@ -687,11 +666,6 @@ export interface ShopApi {
   categories: {
     list(options?: RequestOptions): Promise<Category[]>;
     adminList(options?: RequestOptions): Promise<Category[]>;
-    save(
-      input: Omit<Category, 'id'> & { id?: string },
-      options?: RequestOptions,
-    ): Promise<Category>;
-    delete(categoryId: string, options?: RequestOptions): Promise<void>;
   };
   home: {
     getContent(options?: RequestOptions): Promise<HomeContent>;
@@ -943,23 +917,6 @@ export interface ShopApi {
       update: AdminInquiryUpdate,
       options?: RequestOptions,
     ): Promise<AdminInquiry>;
-  };
-  quotes: {
-    /** 견적 문의 접수. 비회원도 보낼 수 있습니다(privacyAgreed 필요). 재시도 방지 키는 서버 계약에 없습니다. */
-    create(input: QuoteSubmitInput, options?: RequestOptions): Promise<Quote>;
-    /** 로그인한 회원 본인의 견적 문의 내역(페이지 단위, 1부터 시작). */
-    listMine(params?: PageParams, options?: RequestOptions): Promise<PagedResult<Quote>>;
-    /** 회원 본인 견적 문의 취소(DELETE). 405는 준비 중, 그 밖의 실패(404 포함)는 일반 실패로 처리합니다. */
-    cancelMine?(quoteId: string, options?: RequestOptions): Promise<void>;
-    adminListPage(
-      params?: AdminQuoteListParams,
-      options?: RequestOptions,
-    ): Promise<PagedResult<AdminQuote>>;
-    updateAdminStatus(
-      quoteId: string,
-      status: QuoteStatus,
-      options?: RequestOptions,
-    ): Promise<AdminQuote>;
   };
   members: {
     /** Returns only the current buyer session member. The mock does not implement real authentication. */

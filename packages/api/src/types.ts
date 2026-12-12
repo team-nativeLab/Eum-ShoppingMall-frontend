@@ -18,7 +18,6 @@ export interface AdminDashboardSummary {
   salesAmount: number | null;
   newMemberCount: number | null;
   pendingInquiryCount: number | null;
-  pendingQuoteCount: number | null;
 }
 
 /** 상품 카테고리 */
@@ -1033,6 +1032,9 @@ export interface AdminMemberDetailDto extends Omit<
   createdAt?: string;
   phone?: string | null;
   withdrawnAt?: string | null;
+  withdrawalReason?: string | null;
+  withdrawalReasonDetail?: string | null;
+  pointBalance?: number;
   suspensionReason?: string | null;
   recentOrders?: {
     id?: string;
@@ -1066,6 +1068,11 @@ export interface ClaimAttachmentMetadata {
   fileName: string;
   mimeType: string;
   sizeBytes: number;
+}
+
+/** 신청 생성 요청 첨부 파일. 업로드한 파일이면 fileKey를 함께 보냅니다. */
+export interface ClaimAttachmentInput extends ClaimAttachmentMetadata {
+  fileKey?: string;
 }
 
 export type ClaimReturnAddress = Pick<
@@ -1110,7 +1117,7 @@ export interface ClaimSubmitInput {
   }[];
   returnMethod?: ClaimReturnMethod;
   returnAddress?: ClaimReturnAddress;
-  attachments?: ClaimAttachmentMetadata[];
+  attachments?: ClaimAttachmentInput[];
 }
 
 export interface AdminClaim extends Omit<Claim, 'status'> {
@@ -1342,9 +1349,12 @@ export interface Notice {
   }[];
 }
 
+export type AdminNoticeStatus = 'PUBLISHED' | 'SCHEDULED' | 'HIDDEN';
+
 export interface AdminNotice extends Omit<Notice, 'publishedAt'> {
-  /** Mock에서만 제공하는 예약 게시 시각. 실제 Admin API 계약에는 없습니다. */
+  /** 서버 시간대가 포함된 예약 게시 시각. 예약하지 않았으면 null입니다. */
   publishedAt?: string;
+  status?: AdminNoticeStatus;
   createdAt?: string;
   updatedAt?: string;
   isVisible: boolean;
@@ -1438,28 +1448,6 @@ export interface AdminInquirySummary {
   title: string;
   status: InquiryStatus;
   createdAt: string;
-}
-
-/** 견적 문의 처리 상태. 서버 RECEIVED·IN_PROGRESS·COMPLETED에 대응합니다. */
-export type QuoteStatus = 'received' | 'inProgress' | 'completed';
-
-/** 견적 문의(구매자 본인 내역과 접수 결과). */
-export interface Quote {
-  id: string;
-  /** 특정 상품과 무관한 문의면 null */
-  productId: string | null;
-  companyName: string;
-  managerName: string;
-  phone: string;
-  email: string | null;
-  content: string;
-  status: QuoteStatus;
-  createdAt: string;
-}
-
-/** 관리자 견적 문의. memberId가 null이면 비회원 접수입니다. */
-export interface AdminQuote extends Quote {
-  memberId: string | null;
 }
 
 export type ProductQuestionStatus = 'waiting' | 'answered';

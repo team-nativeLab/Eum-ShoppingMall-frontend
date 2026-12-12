@@ -1,7 +1,7 @@
 'use client';
 import type {
   Address,
-  ClaimAttachmentMetadata,
+  ClaimAttachmentInput,
   Claim,
   BuyerClaimStatus,
   ClaimType,
@@ -17,11 +17,13 @@ import { EmptyState } from '@eum/ui/components/EmptyState';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { Pagination } from '@eum/ui/components/Pagination';
 import { cx } from '@eum/ui/lib/cx';
-import { ArrowDownToLine, Check, ChevronDown, Info, Package } from 'lucide-react';
+import { ArrowDownToLine, Check, ChevronDown, Package, X } from 'lucide-react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { getShopApi } from '@/lib/shop-api';
+import { getClaimAttachmentError, MAX_CLAIM_ATTACHMENTS } from './claim-attachment';
 import { MyPageActionLink } from './mypage-shell';
 import { formatMyPageDate, formatMyPagePrice } from './mypage-data';
 import {
@@ -34,6 +36,14 @@ import {
 import { DateRangeFilter, StatusBadge, TabBar } from './mypage-ui';
 
 type ClaimTab = ClaimType | 'all';
+
+type ClaimAttachmentUpload = ClaimAttachmentInput & {
+  id: number;
+  file: File;
+  previewUrl: string;
+  status: 'uploading' | 'ready' | 'error';
+  url?: string;
+};
 
 const CLAIM_STATUS_META: Record<
   BuyerClaimStatus,
@@ -314,7 +324,12 @@ export function ClaimFormView({
   const [returnQuantities, setReturnQuantities] = useState<Record<string, number>>({});
   const [reason, setReason] = useState('');
   const [details, setDetails] = useState('');
-  const [attachment, setAttachment] = useState<ClaimAttachmentMetadata | null>(null);
+  const [attachments, setAttachments] = useState<ClaimAttachmentUpload[]>([]);
+  const attachmentsRef = useRef<ClaimAttachmentUpload[]>([]);
+  const nextAttachmentIdRef = useRef(0);
+  const [attachmentError, setAttachmentError] = useState('');
+  const [isDraggingAttachments, setIsDraggingAttachments] = useState(false);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
   const [returnMethod, setReturnMethod] = useState<'pickup' | 'direct'>('pickup');
   const [addressId, setAddressId] = useState(
     addresses.find((address) => address.isDefault)?.id ?? addresses[0]?.id ?? '',
@@ -368,6 +383,80 @@ export function ClaimFormView({
     setVerifiedRefundOrderId(null);
     setRefundAccountError('');
   };
+  const updateAttachments = (
+    updater: (current: ClaimAttachmentUpload[]) => ClaimAttachmentUpload[],
+  ) => {
+    const next = updater(attachmentsRef.current);
+    attachmentsRef.current = next;
+    setAttachments(next);
+  };
+  const uploadAttachment = async (attachment: ClaimAttachmentUpload) => {
+    updateAttachments((current) =>
+      current.map((item) => (item.id === attachment.id ? { ...item, status: 'uploading' } : item)),
+    );
+    try {
+      const api = await getShopApi();
+      if (!api.members.uploadImage)
+        throw new ApiError('NOT_IMPLEMENTED', '사진 첨부 기능을 사용할 수 없습니다.');
+      const uploaded = await api.members.uploadImage(attachment.file);
+      updateAttachments((current) =>
+        current.map((item) =>
+          item.id === attachment.id
+            ? { ...item, fileKey: uploaded.fileKey, url: uploaded.url, status: 'ready' }
+            : item,
+        ),
+      );
+      URL.revokeObjectURL(attachment.previewUrl);
+      setAttachmentError((current) =>
+        current === '사진을 업로드하지 못했습니다. 다시 시도해 주세요.' ? '' : current,
+      );
+    } catch (error) {
+      updateAttachments((current) =>
+        current.map((item) => (item.id === attachment.id ? { ...item, status: 'error' } : item)),
+      );
+      if (attachmentsRef.current.some((item) => item.id === attachment.id))
+        setAttachmentError(
+          error instanceof ApiError && error.code === 'NOT_IMPLEMENTED'
+            ? error.message
+            : '사진을 업로드하지 못했습니다. 다시 시도해 주세요.',
+        );
+    }
+  };
+  const addAttachmentFiles = (files: FileList | File[]) => {
+    setAttachmentError('');
+    for (const file of Array.from(files)) {
+      if (attachmentsRef.current.length >= MAX_CLAIM_ATTACHMENTS) {
+        setAttachmentError(`사진은 최대 ${MAX_CLAIM_ATTACHMENTS}장까지 첨부할 수 있습니다.`);
+        break;
+      }
+      const validationError = getClaimAttachmentError(file);
+      if (validationError) {
+        setAttachmentError(validationError);
+        continue;
+      }
+      const attachment: ClaimAttachmentUpload = {
+        id: nextAttachmentIdRef.current++,
+        file,
+        fileName: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        previewUrl: URL.createObjectURL(file),
+        status: 'uploading',
+      };
+      updateAttachments((current) => [...current, attachment]);
+      void uploadAttachment(attachment);
+    }
+  };
+  const removeAttachment = (attachment: ClaimAttachmentUpload) => {
+    updateAttachments((current) => current.filter((item) => item.id !== attachment.id));
+    URL.revokeObjectURL(attachment.previewUrl);
+  };
+  useEffect(
+    () => () => {
+      for (const attachment of attachmentsRef.current) URL.revokeObjectURL(attachment.previewUrl);
+    },
+    [],
+  );
   const refreshClaimsBeforeNavigation = async () => {
     await Promise.allSettled([
       queryClient.invalidateQueries({
@@ -465,6 +554,10 @@ export function ClaimFormView({
   };
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (needsReturnAddress && attachments.some((attachment) => attachment.status !== 'ready')) {
+      setAttachmentError('첨부 사진 업로드를 마친 뒤 신청해 주세요.');
+      return;
+    }
     if (
       isSubmitting ||
       !(
@@ -519,7 +612,16 @@ export function ClaimFormView({
               },
             }
           : {}),
-        ...(attachment ? { attachments: [attachment] } : {}),
+        ...(needsReturnAddress && attachments.length
+          ? {
+              attachments: attachments.map(({ fileName, mimeType, sizeBytes, fileKey }) => ({
+                fileName,
+                mimeType,
+                sizeBytes,
+                fileKey,
+              })),
+            }
+          : {}),
       };
       const claim = await api.claims.submitBuyer?.(
         order.id,
@@ -906,40 +1008,116 @@ export function ClaimFormView({
               ) : null}
             </ClaimFormSection>
           ) : null}
-          <ClaimFormSection title="사진 첨부">
-            <label className="mt-12 flex min-h-96 cursor-pointer flex-col items-center justify-center rounded-8 border border-dashed border-line-strong px-16 py-20 text-center focus-within:ring-2 focus-within:ring-text-1">
-              <ArrowDownToLine size={20} aria-hidden="true" className="text-text-2" />
-              <span className="mt-8 text-body-s">사진을 선택해 첨부할 수 있습니다.</span>
-              <span className="mt-4 text-caption text-text-3">
-                현재 서버는 실제 파일을 저장하지 않아 첨부 기능을 사용할 수 없습니다.
-              </span>
-              <input
-                type="file"
-                accept="image/*"
-                className="sr-only"
-                disabled={true}
-                onChange={(event) => {
-                  const selectedFile = event.target.files?.[0];
-                  setAttachment(
-                    selectedFile
-                      ? {
-                          fileName: selectedFile.name,
-                          mimeType: selectedFile.type,
-                          sizeBytes: selectedFile.size,
-                        }
-                      : null,
-                  );
+          {needsReturnAddress ? (
+            <ClaimFormSection title="사진 첨부">
+              <div
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  setIsDraggingAttachments(true);
                 }}
-              />
-            </label>
-            {attachment ? (
-              <p className="mt-8 flex items-center gap-6 text-caption text-text-2">
-                <Info size={14} aria-hidden="true" />
-                {attachment.fileName} · {attachment.mimeType || 'MIME type 미제공'} ·{' '}
-                {(attachment.sizeBytes / 1024).toFixed(1)} KB
-              </p>
-            ) : null}
-          </ClaimFormSection>
+                onDragLeave={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                    setIsDraggingAttachments(false);
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setIsDraggingAttachments(false);
+                  addAttachmentFiles(event.dataTransfer.files);
+                }}
+                className={cx(
+                  'mt-12 rounded-8 border border-dashed px-16 py-20 text-center',
+                  isDraggingAttachments ? 'border-text-1 bg-surface' : 'border-line-strong',
+                )}
+              >
+                <ArrowDownToLine size={20} aria-hidden="true" className="mx-auto text-text-2" />
+                <p className="mt-8 text-body-s">사진을 여기에 끌어 놓거나 파일을 선택해 주세요.</p>
+                <p className="mt-4 text-caption text-text-3">
+                  JPG, PNG, GIF, WEBP · 5MB 이하 · 최대 {MAX_CLAIM_ATTACHMENTS}장
+                </p>
+                <input
+                  ref={attachmentInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/gif,image/webp"
+                  multiple
+                  className="sr-only"
+                  disabled={isSubmitting || attachments.length >= MAX_CLAIM_ATTACHMENTS}
+                  aria-label="사진 파일 선택"
+                  onChange={(event) => {
+                    if (event.currentTarget.files) addAttachmentFiles(event.currentTarget.files);
+                    event.currentTarget.value = '';
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  type="button"
+                  className="mt-12"
+                  disabled={isSubmitting || attachments.length >= MAX_CLAIM_ATTACHMENTS}
+                  onClick={() => attachmentInputRef.current?.click()}
+                >
+                  파일 선택
+                </Button>
+              </div>
+              {attachmentError ? (
+                <p role="alert" className="mt-8 text-body-s text-danger">
+                  {attachmentError}
+                </p>
+              ) : null}
+              {attachments.length ? (
+                <ul className="mt-12 grid gap-8 sm:grid-cols-2">
+                  {attachments.map((attachment) => (
+                    <li
+                      key={attachment.id}
+                      className="flex min-w-0 items-center gap-12 rounded-8 border border-line p-12"
+                    >
+                      <Image
+                        src={attachment.url ?? attachment.previewUrl}
+                        alt=""
+                        width={56}
+                        height={56}
+                        unoptimized
+                        className="size-56 shrink-0 rounded-4 object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-body-s">{attachment.fileName}</p>
+                        <p
+                          role={attachment.status === 'uploading' ? 'status' : undefined}
+                          className={cx(
+                            'mt-4 text-caption',
+                            attachment.status === 'error' ? 'text-danger' : 'text-text-3',
+                          )}
+                        >
+                          {attachment.status === 'uploading'
+                            ? '업로드 중…'
+                            : attachment.status === 'error'
+                              ? '업로드 실패'
+                              : `${(attachment.sizeBytes / 1024).toFixed(1)} KB`}
+                        </p>
+                        {attachment.status === 'error' ? (
+                          <button
+                            type="button"
+                            className="mt-4 text-caption underline focus-ring"
+                            disabled={isSubmitting}
+                            onClick={() => void uploadAttachment(attachment)}
+                          >
+                            다시 업로드
+                          </button>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`${attachment.fileName} 첨부 제거`}
+                        disabled={isSubmitting || attachment.status === 'uploading'}
+                        onClick={() => removeAttachment(attachment)}
+                        className="rounded-4 p-4 text-text-2 focus-ring disabled:opacity-50"
+                      >
+                        <X size={18} aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </ClaimFormSection>
+          ) : null}
           {needsReturnAddress ? (
             <ClaimFormSection title="상품 회수 방법">
               <div className="mt-12 grid gap-8 sm:grid-cols-2">
@@ -1062,6 +1240,7 @@ export function ClaimFormView({
               disabled={
                 isSubmitting ||
                 submitUnconfirmed ||
+                attachments.some((attachment) => attachment.status !== 'ready') ||
                 activeSelectedLines.length === 0 ||
                 !isReasonValid ||
                 !details.trim() ||

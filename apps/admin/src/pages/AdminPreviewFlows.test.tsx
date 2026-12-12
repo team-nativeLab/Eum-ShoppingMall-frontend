@@ -151,13 +151,23 @@ describe('Admin real API 경계', () => {
     couponRouter.dispose();
   });
 
-  it('탈퇴 회원 상세 API 미지원 안내를 표시하고 회원 데이터를 요청하지 않는다', async () => {
-    mocks.getShopApi.mockClear();
+  it('탈퇴 회원 상세를 서버에서 조회하고 상태 변경을 비활성화한다', async () => {
+    const withdrawnMember: AdminMemberDetailDto = {
+      ...member,
+      status: 'WITHDRAWN',
+      withdrawnAt: '2026-12-01T00:00:00.000Z',
+      withdrawalReason: 'OTHER',
+      withdrawalReasonDetail: '계정 정리',
+      pointBalance: 0,
+    };
+    const getById = vi.fn().mockResolvedValue(withdrawnMember);
+    mocks.getShopApi.mockResolvedValue({ adminMembers: { getById, updateStatus: vi.fn() } });
     renderRoute('/members/withdrawn/member-1');
 
-    expect(
-      await screen.findByText(/탈퇴 회원 상세 조회는 서버 API에서 지원하지 않습니다/),
-    ).toBeInTheDocument();
-    expect(mocks.getShopApi).not.toHaveBeenCalled();
+    expect(await screen.findByRole('heading', { name: '테스트 회원' })).toBeInTheDocument();
+    expect(screen.getByText('계정 정리')).toBeInTheDocument();
+    expect(screen.getByText('탈퇴 계정 변경은 비활성화되어 있습니다.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '상태 저장' })).not.toBeInTheDocument();
+    expect(getById).toHaveBeenCalledWith('member-1', expect.anything());
   });
 });
