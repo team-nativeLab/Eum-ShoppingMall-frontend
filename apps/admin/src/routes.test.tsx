@@ -37,6 +37,18 @@ describe('관리자 페이지 로딩 실패', () => {
     expect(auditLogs?.route.handle).toEqual({ title: '감사 로그', section: '운영 설정' });
   });
 
+  it('견적 문의 route를 제거하고 나머지 고객 문의 route는 유지한다', () => {
+    expect(matchRoutes(adminRoutes, '/content/quotes')?.at(-1)?.route.handle).toEqual({
+      title: '페이지 없음',
+    });
+    expect(matchRoutes(adminRoutes, '/content/inquiries')?.at(-1)?.route.handle).toEqual({
+      title: '1:1 문의',
+      section: '고객 응대',
+    });
+    expect(matchRoutes(adminRoutes, '/content/product-questions')).not.toBeNull();
+    expect(matchRoutes(adminRoutes, '/content/reviews')).not.toBeNull();
+  });
+
   it('관리자 메뉴를 유지하며 새로고침 복구 방법을 보여줍니다', async () => {
     const router = createMemoryRouter(adminRoutes, { initialEntries: ['/products'] });
     render(<RouterProvider router={router} />);

@@ -5,7 +5,7 @@ import { Button } from '@eum/ui/components/Button';
 import { EmptyState } from '@eum/ui/components/EmptyState';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { PageContainer } from '@/components/page-container';
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { SearchX, Star } from 'lucide-react';
@@ -79,6 +79,7 @@ export function ProductReviewsPage({
   const [reviewNotice, setReviewNotice] = useState('');
   const [photoFiles, setPhotoFiles] = useState<File[]>([]);
   const [photoError, setPhotoError] = useState('');
+  const [isPhotoDragActive, setIsPhotoDragActive] = useState(false);
   // 등록 실패 뒤 재시도에서 이미 올라간 사진을 다시 올리지 않도록 fileKey를 보관합니다.
   const uploadedPhotoKeysRef = useRef(new Map<File, string>());
   const reviewSubmitLock = useRef(false);
@@ -210,12 +211,14 @@ export function ProductReviewsPage({
     });
   }
 
-  // 선택한 사진을 더합니다. 최대 개수를 넘으면 한 장도 더하지 않고 안내합니다.
-  function handlePhotoChange(event: ChangeEvent<HTMLInputElement>) {
-    const pickedFiles = Array.from(event.target.files ?? []);
-    // 같은 파일을 다시 고를 수 있도록 입력값을 비웁니다(목록은 pickedFiles에 복사해 둠).
-    event.target.value = '';
-    if (pickedFiles.length === 0) return;
+  // 선택하거나 끌어 놓은 사진을 더합니다. 최대 개수를 넘으면 한 장도 더하지 않고 안내합니다.
+  function handlePhotoFiles(pickedFiles: File[]) {
+    if (
+      pickedFiles.length === 0 ||
+      createReview.isPending ||
+      photoFiles.length >= REVIEW_IMAGE_MAX_COUNT
+    )
+      return;
     // 이미 첨부했거나 이번에 중복으로 고른 사진은 한 번만 첨부합니다.
     const selectedFiles = pickedFiles.filter(
       (file, index) =>
@@ -242,6 +245,32 @@ export function ProductReviewsPage({
     setPhotoFiles([...photoFiles, ...selectedFiles]);
   }
 
+  function handlePhotoChange(event: ChangeEvent<HTMLInputElement>) {
+    const pickedFiles = Array.from(event.target.files ?? []);
+    // 같은 파일을 다시 고를 수 있도록 입력값을 비웁니다(목록은 pickedFiles에 복사해 둠).
+    event.target.value = '';
+    handlePhotoFiles(pickedFiles);
+  }
+
+  function handlePhotoDragOver(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    if (!createReview.isPending && photoFiles.length < REVIEW_IMAGE_MAX_COUNT)
+      setIsPhotoDragActive(true);
+  }
+
+  function handlePhotoDragLeave(event: DragEvent<HTMLDivElement>) {
+    const relatedTarget = event.relatedTarget;
+    if (relatedTarget instanceof Node && event.currentTarget.contains(relatedTarget)) return;
+    setIsPhotoDragActive(false);
+  }
+
+  function handlePhotoDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setIsPhotoDragActive(false);
+    if (createReview.isPending || photoFiles.length >= REVIEW_IMAGE_MAX_COUNT) return;
+    handlePhotoFiles(Array.from(event.dataTransfer.files));
+  }
+
   function handlePhotoRemove(removeIndex: number) {
     const removedFile = photoFiles[removeIndex];
     if (removedFile) uploadedPhotoKeysRef.current.delete(removedFile);
@@ -265,19 +294,22 @@ export function ProductReviewsPage({
         <h1 className="mt-8 text-h1">{product.name} 리뷰</h1>
       </header>
       {memberStatus === 'ready' && !member ? (
-        <NoticeInline tone="neutral" className="mt-20">
-          <Link
-            href={`/login?redirect=${encodeURIComponent(`/products/${product.id}/reviews`)}`}
-            className="underline focus-ring"
-          >
-            로그인 후 구매한 상품의 리뷰를 작성할 수 있습니다.
-          </Link>
-        </NoticeInline>
+        <div id="write-review" className="mt-20 scroll-mt-24">
+          <NoticeInline tone="neutral">
+            <Link
+              href={`/login?redirect=${encodeURIComponent(`/products/${product.id}/reviews#write-review`)}`}
+              className="underline focus-ring"
+            >
+              로그인 후 구매한 상품의 리뷰를 작성할 수 있습니다.
+            </Link>
+          </NoticeInline>
+        </div>
       ) : null}
       {member ? (
         <section
+          id="write-review"
           aria-labelledby="write-review-heading"
-          className="mt-24 rounded-12 border border-line p-16 sm:p-24"
+          className="mt-24 scroll-mt-24 rounded-12 border border-line p-16 sm:p-24"
         >
           <h2 id="write-review-heading" className="text-h3">
             구매 리뷰 작성
@@ -343,17 +375,34 @@ export function ProductReviewsPage({
                 />
               </label>
               <div className="flex flex-col gap-8 text-body-s sm:col-span-2">
-                <label>
-                  사진 첨부 (선택, 최대 {REVIEW_IMAGE_MAX_COUNT}장)
-                  <input
-                    type="file"
-                    accept={REVIEW_IMAGE_ACCEPT_TYPES.join(',')}
-                    multiple
-                    disabled={photoFiles.length >= REVIEW_IMAGE_MAX_COUNT || createReview.isPending}
-                    onChange={handlePhotoChange}
-                    className="mt-8 block w-full text-caption focus-ring file:mr-12 file:min-h-36 file:rounded-8 file:border file:border-line-strong file:bg-surface file:px-12 file:text-label-m"
-                  />
-                </label>
+                <div
+                  role="group"
+                  aria-label="사진 파일 놓기 영역"
+                  aria-disabled={
+                    photoFiles.length >= REVIEW_IMAGE_MAX_COUNT || createReview.isPending
+                  }
+                  onDragOver={handlePhotoDragOver}
+                  onDragLeave={handlePhotoDragLeave}
+                  onDrop={handlePhotoDrop}
+                  className={`rounded-8 border border-dashed border-line-strong p-12 ${isPhotoDragActive ? 'bg-surface-2' : ''}`}
+                >
+                  <label className="block">
+                    사진 첨부 (선택, 최대 {REVIEW_IMAGE_MAX_COUNT}장)
+                    <span className="mt-8 block text-caption text-text-3">
+                      사진을 여기에 끌어 놓거나 파일 선택을 눌러 추가해 주세요.
+                    </span>
+                    <input
+                      type="file"
+                      accept={REVIEW_IMAGE_ACCEPT_TYPES.join(',')}
+                      multiple
+                      disabled={
+                        photoFiles.length >= REVIEW_IMAGE_MAX_COUNT || createReview.isPending
+                      }
+                      onChange={handlePhotoChange}
+                      className="mt-8 block w-full text-caption focus-ring file:mr-12 file:min-h-36 file:rounded-8 file:border file:border-line-strong file:bg-surface file:px-12 file:text-label-m"
+                    />
+                  </label>
+                </div>
                 {photoFiles.length > 0 ? (
                   <ul aria-label="첨부한 사진" className="flex flex-col gap-4 text-caption">
                     {photoFiles.map((file, index) => (

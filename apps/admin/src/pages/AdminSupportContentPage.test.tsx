@@ -40,7 +40,7 @@ describe('Admin notice and FAQ filters', () => {
     mocks.getAdminApiConfig.mockReturnValue({ mode: 'mock' });
   });
 
-  it('does not expose the mock-only reserved-publication filter or date input', async () => {
+  it('shows scheduled publication metadata returned by the API', async () => {
     const notice: AdminNotice = {
       id: 'notice-real',
       title: '서버 공지',
@@ -48,6 +48,8 @@ describe('Admin notice and FAQ filters', () => {
       isPinned: false,
       isVisible: true,
       sortOrder: 1,
+      publishedAt: '2026-11-01T09:00:00+09:00',
+      status: 'SCHEDULED',
     };
     mocks.getShopApi.mockResolvedValue({
       notices: {
@@ -59,11 +61,9 @@ describe('Admin notice and FAQ filters', () => {
     renderPage(<AdminNoticesPage />);
 
     expect(await screen.findByText('서버 공지')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /예약/ })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('게시일')).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/예약 게시 날짜와 예약 필터는 API에서 제공하지 않습니다/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/예약 ·/)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: '수정' }));
+    expect(screen.getByLabelText(/게시 예약 시각/)).toHaveValue('2026-11-01T09:00');
   });
 
   it('can select a FAQ category literally named 전체 separately from the all category', async () => {
@@ -100,7 +100,7 @@ describe('Admin notice and FAQ filters', () => {
     expect(screen.queryByText('배송 분류 질문')).not.toBeInTheDocument();
   });
 
-  it('disables only schedule controls in real notices while retaining pinned and visibility fields', async () => {
+  it('saves a timezone-qualified schedule while retaining pinned and visibility fields', async () => {
     mocks.getAdminApiConfig.mockReturnValue({ mode: 'real' });
     const saveAdmin = vi.fn(async (input: AdminNoticeInput) => ({
       ...input,
@@ -129,13 +129,15 @@ describe('Admin notice and FAQ filters', () => {
     renderPage(<AdminNoticesPage />);
 
     expect(await screen.findByText('실제 공지')).toBeInTheDocument();
-    expect(screen.queryByLabelText('게시일')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /예약/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '새로 등록' }));
     expect(screen.getByLabelText('상단 고정')).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('상단 고정'));
     fireEvent.change(screen.getByLabelText('제목'), { target: { value: '신규 공지' } });
     fireEvent.change(screen.getByLabelText('본문'), { target: { value: '신규 본문' } });
+    const schedule = '2026-12-02T10:00';
+    fireEvent.change(screen.getByLabelText(/게시 예약 시각/), {
+      target: { value: schedule },
+    });
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
 
     await waitFor(() => expect(saveAdmin).toHaveBeenCalled());
@@ -144,7 +146,41 @@ describe('Admin notice and FAQ filters', () => {
       isPinned: true,
       isVisible: true,
     });
-    expect(saveAdmin.mock.calls[0]?.[0]).not.toHaveProperty('publishedAt');
+    expect(saveAdmin.mock.calls[0]?.[0].publishedAt).toBe(new Date(schedule).toISOString());
+  });
+
+  it('clears an existing schedule by sending the current instant for immediate publication', async () => {
+    mocks.getAdminApiConfig.mockReturnValue({ mode: 'real' });
+    const saveAdmin = vi.fn(async (input: AdminNoticeInput) => ({ ...input, id: 'notice-real' }));
+    mocks.getShopApi.mockResolvedValue({
+      notices: {
+        adminListPage: vi.fn(async () =>
+          toAdminPage([
+            {
+              id: 'notice-real',
+              title: '예약 공지',
+              body: '본문',
+              isPinned: false,
+              isVisible: true,
+              sortOrder: 1,
+              publishedAt: '2026-12-20T10:00:00+09:00',
+              status: 'SCHEDULED',
+            },
+          ]),
+        ),
+        saveAdmin,
+        deleteAdmin: vi.fn(),
+      },
+    });
+    renderPage(<AdminNoticesPage />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: '수정' }));
+    fireEvent.change(screen.getByLabelText(/게시 예약 시각/), { target: { value: '' } });
+    const beforeSave = Date.now();
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(saveAdmin).toHaveBeenCalledOnce());
+    const sentAt = Date.parse(saveAdmin.mock.calls[0]?.[0].publishedAt ?? '');
+    expect(sentAt).toBeGreaterThanOrEqual(beforeSave);
+    expect(sentAt).toBeLessThanOrEqual(Date.now());
   });
 
   it('guards repeated FAQ saves while a create request is pending', async () => {
@@ -203,6 +239,14 @@ describe('Admin notice and FAQ filters', () => {
         sortOrder: 2,
         publishedAt: '2026-10-21T00:00:00.000Z',
       },
+      {
+        id: 'notice-pinned',
+        title: '고정 공지',
+        body: '항상 게시',
+        isPinned: true,
+        isVisible: true,
+        sortOrder: 0,
+      },
     ];
     mocks.getShopApi.mockResolvedValue({
       notices: {
@@ -218,6 +262,7 @@ describe('Admin notice and FAQ filters', () => {
     const user = userEvent.setup();
     const selectAll = screen.getByRole('checkbox', { name: '현재 목록 공지 전체 선택' });
     const firstNoticeCheckbox = screen.getByRole('checkbox', { name: '첫 번째 공지 선택' });
+    expect(screen.queryByRole('checkbox', { name: '고정 공지 선택' })).not.toBeInTheDocument();
     expect(selectAll.nextElementSibling).toHaveClass('peer-[:checked:enabled]:bg-info');
     expect(firstNoticeCheckbox.nextElementSibling).toHaveClass('peer-[:checked:enabled]:bg-info');
     await user.click(firstNoticeCheckbox);
@@ -293,7 +338,7 @@ describe('Admin notice and FAQ filters', () => {
     );
     expect(saveCalls).toEqual(['notice-success', 'notice-failure']);
     expect(adminList).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole('row', { name: /게시 성공 공지/ })).toHaveTextContent('노출');
+    expect(screen.getByRole('row', { name: /게시 성공 공지/ })).toHaveTextContent('게시 중');
     expect(screen.getByRole('row', { name: /게시 실패 공지/ })).toHaveTextContent('숨김');
   });
 

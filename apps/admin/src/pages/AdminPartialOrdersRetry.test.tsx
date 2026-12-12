@@ -16,7 +16,6 @@ const summary: AdminDashboardSummary = {
   salesAmount: 245000,
   newMemberCount: 3,
   pendingInquiryCount: 2,
-  pendingQuoteCount: 0,
 };
 
 /** 주문·상품 집계는 이 테스트의 대상이 아니므로 빈 목록을 돌려줍니다. */

@@ -95,13 +95,10 @@ function MyPageContent({
         const orderPage = Array.isArray(page)
           ? { items: page, page: 0, pageSize: page.length, totalCount: page.length }
           : (page ?? { items: [], page: 0, pageSize: 20, totalCount: 0 });
-        return (
-          <>
-            <MyPageReviewableSection memberId={memberData.member.id} />
-            <BuyerOrdersView orderPage={orderPage} />
-          </>
-        );
+        return <BuyerOrdersView orderPage={orderPage} />;
       }
+      case 'reviews':
+        return <MyPageReviewableSection memberId={memberData.member.id} />;
       case 'order-detail':
         return <BuyerOrderDetailView order={data.buyerOrderDetail ?? null} />;
       case 'claims':
@@ -210,6 +207,7 @@ function MyPageContent({
 const SECTION_TITLE: Record<MyPageSection, string> = {
   dashboard: '마이페이지',
   orders: '주문/배송 조회',
+  reviews: '리뷰 작성',
   'order-detail': '주문 상세',
   claims: '취소/반품 내역',
   'claim-new': '취소/반품/교환 신청',

@@ -9,7 +9,6 @@ import {
   CircleDollarSign,
   CircleHelp,
   ClipboardList,
-  FolderTree,
   Image,
   LayoutDashboard,
   Megaphone,
@@ -25,7 +24,6 @@ import {
   Tags,
   TicketPercent,
   Truck,
-  FileText,
   Users,
   Warehouse,
   type LucideIcon,
@@ -46,7 +44,7 @@ interface AdminMenuSubgroup {
 
 interface AdminMenuGroup {
   id: string;
-  label: string;
+  label?: string;
   items?: AdminMenuItem[];
   subgroups?: AdminMenuSubgroup[];
 }
@@ -64,7 +62,6 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
     label: '상품 관리',
     items: [
       { label: '상품 관리', to: '/products', icon: Package },
-      { label: '카테고리 관리', to: '/categories', icon: FolderTree },
       { label: '브랜드 관리', to: '/brands', icon: Tags },
     ],
   },
@@ -85,7 +82,6 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
   },
   {
     id: 'content',
-    label: '콘텐츠',
     subgroups: [
       {
         id: 'exposure',
@@ -111,7 +107,6 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
         label: '고객 문의',
         items: [
           { label: '1:1 문의', to: '/content/inquiries', icon: MessagesSquare },
-          { label: '견적 문의', to: '/content/quotes', icon: FileText },
           { label: '상품 문의', to: '/content/product-questions', icon: MessageCircleQuestion },
           { label: '상품 리뷰', to: '/content/reviews', icon: Star },
         ],
@@ -251,17 +246,26 @@ export function AdminSidebar() {
         </section>
         <div className="flex flex-col gap-20">
           {ADMIN_MENU_GROUPS.map((group) => (
-            <section key={group.id} aria-labelledby={`admin-menu-${group.id}`}>
-              <h2 id={`admin-menu-${group.id}`} className="mb-4 px-12 text-label-s text-text-3">
-                {group.label}
-              </h2>
+            <section
+              key={group.id}
+              aria-labelledby={group.label ? `admin-menu-${group.id}` : undefined}
+            >
+              {group.label ? (
+                <h2 id={`admin-menu-${group.id}`} className="mb-4 px-12 text-label-s text-text-3">
+                  {group.label}
+                </h2>
+              ) : null}
               {group.subgroups ? (
                 <div className="flex flex-col gap-16">
                   {group.subgroups.map((subgroup) => (
                     <section key={subgroup.id} aria-labelledby={`admin-menu-${subgroup.id}`}>
                       <h2
                         id={`admin-menu-${subgroup.id}`}
-                        className="mb-4 px-12 text-body-s font-medium text-text-3"
+                        className={
+                          subgroup.id === 'customer-inquiry'
+                            ? 'mb-4 px-12 text-label-s text-text-3'
+                            : 'mb-4 px-12 text-body-s font-medium text-text-3'
+                        }
                       >
                         {subgroup.label}
                       </h2>

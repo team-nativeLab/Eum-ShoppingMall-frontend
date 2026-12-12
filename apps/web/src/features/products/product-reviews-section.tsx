@@ -43,16 +43,26 @@ function ProductReviewCard({ productId, review }: { productId: string; review: P
         <Icon icon={UserRound} size={20} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-12">
-        <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
-          <span className="text-label-m">{review.authorName}</span>
-          <time
-            dateTime={
-              Number.isNaN(new Date(review.createdAt).getTime()) ? undefined : review.createdAt
-            }
-            className="text-caption text-text-3"
-          >
-            {formattedDate}
-          </time>
+        <div className="flex flex-wrap items-center justify-between gap-8">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-8 gap-y-4">
+            <span className="text-label-m">{review.authorName}</span>
+            <time
+              dateTime={
+                Number.isNaN(new Date(review.createdAt).getTime()) ? undefined : review.createdAt
+              }
+              className="text-caption text-text-3"
+            >
+              {formattedDate}
+            </time>
+          </div>
+          {review.isMine !== true ? (
+            <ProductReviewReportControl
+              productId={productId}
+              review={review}
+              authorName={review.authorName}
+              dateLabel={formattedDate}
+            />
+          ) : null}
         </div>
         <ProductRatingStars rating={review.rating} />
         <p className="text-body-m whitespace-pre-line">{review.content}</p>
@@ -67,16 +77,6 @@ function ProductReviewCard({ productId, review }: { productId: string; review: P
         ) : null}
         {review.isMine === true ? (
           <ProductReviewOwnerControls productId={productId} review={review} />
-        ) : null}
-        {review.isMine !== true ? (
-          <div className="flex justify-end border-t border-line pt-12">
-            <ProductReviewReportControl
-              productId={productId}
-              review={review}
-              authorName={review.authorName}
-              dateLabel={formattedDate}
-            />
-          </div>
         ) : null}
       </div>
     </li>
@@ -142,7 +142,7 @@ export function ProductReviewsSection({
         </h2>
         <div className="flex flex-wrap items-center gap-16">
           <Link
-            href={`/products/${encodeURIComponent(productId)}/reviews#write-review-heading`}
+            href={`/products/${encodeURIComponent(productId)}/reviews#write-review`}
             className="rounded-4 text-label-s underline focus-ring"
           >
             리뷰 작성

@@ -25,6 +25,7 @@ export const MYPAGE_NAV_GROUPS: MyPageNavGroup[] = [
     label: '쇼핑',
     links: [
       { key: 'orders', label: '주문/배송 조회', href: '/mypage/orders' },
+      { key: 'reviews', label: '리뷰 작성', href: '/mypage/reviews' },
       { key: 'claims', label: '취소/반품 내역', href: '/mypage/claims' },
       { key: 'claim-new', label: '취소/반품/교환 신청', href: '/mypage/claims/new' },
       { key: 'wishlist', label: '찜한 상품', href: '/mypage/wishlist' },
@@ -52,6 +53,7 @@ export const MYPAGE_NAV_GROUPS: MyPageNavGroup[] = [
 export type MyPageSection =
   | 'dashboard'
   | 'orders'
+  | 'reviews'
   | 'order-detail'
   | 'claims'
   | 'claim-new'
@@ -73,6 +75,7 @@ interface MyPageBreadcrumb {
 const SECTION_NAV_KEY: Record<MyPageShellSection, string> = {
   dashboard: 'dashboard',
   orders: 'orders',
+  reviews: 'reviews',
   'order-detail': 'orders',
   claims: 'claims',
   'claim-new': 'claim-new',

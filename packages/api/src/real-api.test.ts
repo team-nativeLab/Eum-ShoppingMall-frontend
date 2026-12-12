@@ -67,6 +67,68 @@ describe('Admin claim response mapping', () => {
   });
 });
 
+describe('buyer claim attachment request mapping', () => {
+  it('preserves the uploaded fileKey when submitting a buyer claim', async () => {
+    const claimResponse = {
+      id: 23,
+      orderNo: 'EUM-1',
+      type: 'RETURN',
+      status: 'REQUESTED',
+      reason: '상품 불량·파손',
+      description: '포장 손상',
+      requestedAt: '2026-12-12T09:00:00+09:00',
+      items: [],
+      returnMethod: 'PICKUP',
+      returnAddress: {
+        recipient: '회원',
+        recipientPhone: '01000000000',
+        zipCode: '00000',
+        address: '서울',
+        addressDetail: null,
+      },
+      attachments: [{ fileName: 'damage.jpg', mimeType: 'image/jpeg', sizeBytes: 512 }],
+    };
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _options?: RequestInit) =>
+        new Response(JSON.stringify({ success: true, data: claimResponse }), { status: 201 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      { getAuthorizationHeader: async () => 'Bearer web-member' },
+    );
+
+    await api.claims.submitBuyer?.('EUM-1', {
+      orderId: 'EUM-1',
+      type: 'return',
+      reason: '상품 불량·파손',
+      description: '포장 손상',
+      items: [{ productId: '12', orderItemId: '99', quantity: 1 }],
+      returnMethod: 'pickup',
+      returnAddress: {
+        recipientName: '회원',
+        phone: '01000000000',
+        postalCode: '00000',
+        address1: '서울',
+        address2: '',
+      },
+      attachments: [
+        {
+          fileName: 'damage.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 512,
+          fileKey: 'claim-photo-key',
+        },
+      ],
+    });
+
+    const request = fetchMock.mock.calls[0]?.[1];
+    expect(JSON.parse(String(request?.body))).toMatchObject({
+      attachments: [{ fileName: 'damage.jpg', fileKey: 'claim-photo-key' }],
+    });
+  });
+});
+
 function stubApiResponse(data: unknown) {
   const fetchMock = vi.fn(
     async (_input: RequestInfo | URL, _options?: RequestInit) =>
@@ -247,7 +309,6 @@ function adminDashboardResponse(overrides: Record<string, unknown> = {}) {
     salesAmount: 345000,
     newMemberCount: 4,
     pendingInquiryCount: 3,
-    pendingQuoteCount: 2,
     ...overrides,
   };
 }
@@ -1367,7 +1428,6 @@ describe('real ShopApi stubs', () => {
       salesAmount: undefined,
       newMemberCount: 0,
       pendingInquiryCount: undefined,
-      pendingQuoteCount: undefined,
     };
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ success: true, data: responseWithoutOptionalFields }), {
@@ -1382,7 +1442,6 @@ describe('real ShopApi stubs', () => {
       salesAmount: null,
       newMemberCount: 0,
       pendingInquiryCount: null,
-      pendingQuoteCount: null,
     });
   });
 
@@ -1399,7 +1458,6 @@ describe('real ShopApi stubs', () => {
       salesAmount: null,
       newMemberCount: 4,
       pendingInquiryCount: 3,
-      pendingQuoteCount: 2,
     });
   });
 
@@ -1724,7 +1782,6 @@ describe('real ShopApi stubs', () => {
       adminDashboardResponse({ paidOrderCount: -1 }),
       adminDashboardResponse({ newMemberCount: 1.5 }),
       adminDashboardResponse({ salesAmount: Number.MAX_SAFE_INTEGER + 1 }),
-      adminDashboardResponse({ pendingQuoteCount: '2' }),
     ];
 
     for (const summary of invalidSummaries) {
@@ -3968,25 +4025,8 @@ describe('real ShopApi stubs', () => {
     }
   });
 
-  it('maps admin categories using signed int32 sort order and sends create and patch contracts', async () => {
-    const fetchMock = vi.fn<typeof fetch>(async (input, options) => {
-      const requestUrl = new URL(String(input));
-      const method = options?.method ?? 'GET';
-      const responseData =
-        requestUrl.pathname === '/api/v1/admin/categories' && method === 'GET'
-          ? [adminCategoryResponse({ sortOrder: -2_147_483_648 })]
-          : requestUrl.pathname === '/api/v1/admin/categories' && method === 'POST'
-            ? adminCategoryResponse({
-                id: 41,
-                slug: 'head-protection',
-                parentId: 9,
-              })
-            : adminCategoryResponse({ sortOrder: -7 });
-      return new Response(JSON.stringify({ success: true, data: responseData }), {
-        status: 200,
-      });
-    });
-    vi.stubGlobal('fetch', fetchMock);
+  it('maps admin category lists using signed int32 sort order', async () => {
+    const fetchMock = stubApiResponse([adminCategoryResponse({ sortOrder: -2_147_483_648 })]);
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
@@ -3994,60 +4034,8 @@ describe('real ShopApi stubs', () => {
     await expect(api.categories.adminList()).resolves.toMatchObject([
       { id: '17', sortOrder: -2_147_483_648, isVisible: true },
     ]);
-    await expect(
-      api.categories.save({
-        name: '머리 보호구',
-        slug: 'head-protection',
-        parentId: '9',
-        description: null,
-        iconKey: null,
-        sortOrder: -7,
-        isVisible: false,
-      }),
-    ).resolves.toMatchObject({
-      id: '41',
-      parentId: '9',
-      slug: 'head-protection',
-    });
-    await api.categories.save({
-      id: '17',
-      name: '안전용품',
-      slug: 'safety-supplies',
-      parentId: null,
-      description: '현장 안전',
-      iconKey: 'package',
-      sortOrder: -11,
-      isVisible: true,
-    });
-
-    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).pathname).toBe('/api/v1/admin/categories');
-    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST');
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
-      slug: 'head-protection',
-      parentId: 9,
-      active: false,
-    });
-    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe('PATCH');
-    expect(new URL(String(fetchMock.mock.calls[2]?.[0])).pathname).toBe(
-      '/api/v1/admin/categories/17',
-    );
-    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toMatchObject({
-      sortOrder: -11,
-      active: true,
-    });
-    await expect(
-      api.categories.save({
-        name: '잘못된 slug',
-        slug: '한글-slug',
-        parentId: null,
-        description: null,
-        iconKey: null,
-      }),
-    ).rejects.toMatchObject({ code: 'VALIDATION' });
-    await expect(api.categories.delete('17/..')).rejects.toMatchObject({
-      code: 'VALIDATION',
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/admin/categories');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('GET');
   });
 
   it('rejects category sort orders outside the Swagger int32 response range', async () => {
@@ -4071,37 +4059,6 @@ describe('real ShopApi stubs', () => {
         code: 'INVALID_RESPONSE',
       });
     }
-  });
-
-  it('deletes categories and preserves server conflict messages', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: null })))
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            success: false,
-            code: 'CONCURRENT_UPDATE',
-            message: '삭제할 수 없습니다.',
-          }),
-          { status: 409 },
-        ),
-      );
-    vi.stubGlobal('fetch', fetchMock);
-    const api = createRealApi(
-      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
-    );
-
-    await expect(api.categories.delete('17')).resolves.toBeUndefined();
-    await expect(api.categories.delete('18')).rejects.toMatchObject({
-      code: 'HTTP',
-      status: 409,
-      message: '삭제할 수 없습니다.',
-    });
-    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('DELETE');
-    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).pathname).toBe(
-      '/api/v1/admin/categories/17',
-    );
   });
 
   it('maps supplier channels and uses the admin supplier CRUD contracts', async () => {
@@ -4955,7 +4912,7 @@ describe('real ShopApi stubs', () => {
     });
   });
 
-  it('maps notice contract fields and excludes mock-only schedule fields from writes', async () => {
+  it('maps scheduled notice metadata and sends the timezone-qualified publication time', async () => {
     const response = {
       id: 9,
       title: '공지',
@@ -4965,6 +4922,8 @@ describe('real ShopApi stubs', () => {
       sortOrder: 2,
       createdAt: '2026-11-01T00:00:00Z',
       updatedAt: '2026-11-02T00:00:00Z',
+      publishedAt: '2026-12-01T09:00:00+09:00',
+      status: 'SCHEDULED',
     };
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, options?: RequestInit) => {
       if (options?.method === 'POST' || options?.method === 'PATCH') {
@@ -4989,6 +4948,8 @@ describe('real ShopApi stubs', () => {
       isPinned: true,
       isVisible: false,
       createdAt: response.createdAt,
+      publishedAt: response.publishedAt,
+      status: 'SCHEDULED',
     });
     await api.notices.saveAdmin({
       title: '공지',
@@ -4996,7 +4957,7 @@ describe('real ShopApi stubs', () => {
       isPinned: true,
       isVisible: false,
       sortOrder: 2,
-      publishedAt: '2026-12-01',
+      publishedAt: '2026-12-01T09:00:00+09:00',
     });
     expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
       title: '공지',
@@ -5004,6 +4965,56 @@ describe('real ShopApi stubs', () => {
       pinned: true,
       visible: false,
       sortOrder: 2,
+      publishedAt: '2026-12-01T09:00:00+09:00',
+    });
+
+    await api.notices.saveAdmin({
+      id: '9',
+      title: '공지',
+      body: '본문',
+      isPinned: true,
+      isVisible: false,
+      sortOrder: 2,
+      publishedAt: '2026-11-30T00:00:00.000Z',
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toMatchObject({
+      publishedAt: '2026-11-30T00:00:00.000Z',
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            content: [{ ...response, status: 'QUEUED' }],
+            page: 0,
+            size: 20,
+            totalElements: 1,
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    await expect(api.notices.adminListPage({ page: 1, pageSize: 20 })).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            content: [{ ...response, publishedAt: '2026-12-01T09:00:00' }],
+            page: 0,
+            size: 20,
+            totalElements: 1,
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    await expect(api.notices.adminListPage({ page: 1, pageSize: 20 })).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
     });
   });
 
@@ -5810,6 +5821,38 @@ describe('real ShopApi stubs', () => {
     expect(explicitNullMember.recentOrders).toEqual([]);
 
     fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            id: 4,
+            status: 'WITHDRAWN',
+            withdrawnAt: '2026-12-01T09:00:00+09:00',
+            withdrawalReason: '개인정보 삭제 요청',
+            withdrawalReasonDetail: '계정 정리',
+            pointBalance: 1250,
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    await expect(api.adminMembers.getById('4')).resolves.toMatchObject({
+      withdrawnAt: '2026-12-01T09:00:00+09:00',
+      withdrawalReason: '개인정보 삭제 요청',
+      withdrawalReasonDetail: '계정 정리',
+      pointBalance: 1250,
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: { pointBalance: -1 } }), {
+        status: 200,
+      }),
+    );
+    await expect(api.adminMembers.getById('4')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+
+    fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ success: true, data: { recentOrders: [{}] } }), {
         status: 200,
       }),
@@ -6352,180 +6395,6 @@ describe('real ShopApi stubs', () => {
     expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
       title: '제목',
       body: '평문 본문',
-    });
-  });
-
-  describe('견적 문의(quotes)', () => {
-    function quoteResponse(overrides: Record<string, unknown> = {}) {
-      return {
-        id: 7,
-        productId: null,
-        companyName: '이음건설',
-        managerName: '김담당',
-        phone: '010-1234-5678',
-        email: null,
-        content: '현장 자재 견적 요청',
-        status: 'RECEIVED',
-        createdAt: '2026-12-01T09:00:00+09:00',
-        ...overrides,
-      };
-    }
-    const guestQuote = {
-      companyName: '이음건설',
-      managerName: '김담당',
-      phone: '010-1234-5678',
-      content: '현장 자재 견적 요청',
-    };
-
-    it('sends guest quotes without a token and checks the request before any fetch', async () => {
-      const fetchMock = stubApiResponse(quoteResponse());
-      const api = createRealApi(
-        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
-        { getAuthorizationHeader: async () => 'Bearer should-not-be-sent' },
-      );
-
-      // 비회원은 개인정보 동의가 없으면 서버 호출 전에 거절합니다.
-      await expect(api.quotes.create(guestQuote)).rejects.toMatchObject({ code: 'VALIDATION' });
-      // 연락처 형식과 필수 값도 서버 호출 전에 확인합니다.
-      await expect(
-        api.quotes.create({ ...guestQuote, phone: '1234', privacyAgreed: true }),
-      ).rejects.toMatchObject({ code: 'VALIDATION' });
-      await expect(
-        api.quotes.create({ ...guestQuote, managerName: ' ', privacyAgreed: true }),
-      ).rejects.toMatchObject({ code: 'VALIDATION' });
-      await expect(
-        api.quotes.create({ ...guestQuote, email: 'not-an-email', privacyAgreed: true }),
-      ).rejects.toMatchObject({ code: 'VALIDATION' });
-      expect(fetchMock).not.toHaveBeenCalled();
-
-      const created = await api.quotes.create({
-        ...guestQuote,
-        productId: '12',
-        email: 'guest@example.test',
-        privacyAgreed: true,
-      });
-      expect(created).toEqual({
-        id: '7',
-        productId: null,
-        companyName: '이음건설',
-        managerName: '김담당',
-        phone: '010-1234-5678',
-        email: null,
-        content: '현장 자재 견적 요청',
-        status: 'received',
-        createdAt: '2026-12-01T09:00:00+09:00',
-      });
-      const [path, init] = fetchMock.mock.calls[0] ?? [];
-      expect(String(path)).toContain('/api/v1/quotes');
-      expect(init?.method).toBe('POST');
-      expect(new Headers(init?.headers).has('Authorization')).toBe(false);
-      expect(JSON.parse(String(init?.body))).toEqual({
-        companyName: '이음건설',
-        managerName: '김담당',
-        phone: '010-1234-5678',
-        content: '현장 자재 견적 요청',
-        productId: 12,
-        email: 'guest@example.test',
-        privacyAgreed: true,
-      });
-    });
-
-    it('attaches the member token and omits privacyAgreed and memberId for member quotes', async () => {
-      const fetchMock = stubApiResponse(
-        quoteResponse({ productId: 31, email: 'buyer@example.test', status: 'IN_PROGRESS' }),
-      );
-      const api = createRealApi(
-        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
-        { getAuthorizationHeader: async () => 'Bearer member-access' },
-      );
-
-      const created = await api.quotes.create({
-        ...guestQuote,
-        memberId: 'mem-001',
-        productId: '31',
-        privacyAgreed: true,
-      });
-      expect(created).toMatchObject({ productId: '31', status: 'inProgress' });
-      expect('memberId' in created).toBe(false);
-      const [, init] = fetchMock.mock.calls[0] ?? [];
-      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer member-access');
-      const sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      expect(sent).not.toHaveProperty('privacyAgreed');
-      expect(sent).not.toHaveProperty('memberId');
-    });
-
-    it('lists my quotes with the login token and maps the server page', async () => {
-      const fetchMock = stubApiResponse({
-        content: [quoteResponse({ id: 9, status: 'COMPLETED' })],
-        page: 0,
-        size: 20,
-        totalElements: 1,
-        totalPages: 1,
-      });
-      const api = createRealApi(
-        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
-        { getAuthorizationHeader: async () => 'Bearer member-access' },
-      );
-
-      const page = await api.quotes.listMine({ page: 1, pageSize: 20 });
-      expect(page).toEqual({
-        items: [expect.objectContaining({ id: '9', status: 'completed' })],
-        page: 1,
-        pageSize: 20,
-        totalCount: 1,
-      });
-      expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/quotes?page=0&size=20');
-      expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe(
-        'Bearer member-access',
-      );
-    });
-
-    it('fails my quote list without a token instead of requesting it anonymously', async () => {
-      const fetchMock = stubApiResponse({ content: [], page: 0, size: 20, totalElements: 0 });
-      const api = createRealApi(
-        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
-        { getAuthorizationHeader: async () => null },
-      );
-
-      await expect(api.quotes.listMine()).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
-      expect(fetchMock).not.toHaveBeenCalled();
-    });
-
-    it('filters Admin quotes by server status and maps status changes with the PATCH body', async () => {
-      const fetchMock = stubApiResponse({
-        content: [quoteResponse({ id: 11, memberId: null, status: 'IN_PROGRESS' })],
-        page: 0,
-        size: 20,
-        totalElements: 1,
-      });
-      const api = createRealApi(
-        buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
-      );
-
-      const page = await api.quotes.adminListPage({ page: 1, pageSize: 20, status: 'inProgress' });
-      expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
-        '/api/v1/admin/quotes?page=0&size=20&status=IN_PROGRESS',
-      );
-      expect(page.items[0]).toMatchObject({ id: '11', memberId: null, status: 'inProgress' });
-
-      fetchMock.mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            success: true,
-            data: quoteResponse({ id: 11, memberId: 5, status: 'COMPLETED' }),
-          }),
-          { status: 200 },
-        ),
-      );
-      const updated = await api.quotes.updateAdminStatus('11', 'completed');
-      expect(updated).toMatchObject({ id: '11', memberId: '5', status: 'completed' });
-      const [updatePath, updateInit] = fetchMock.mock.calls[1] ?? [];
-      expect(String(updatePath)).toContain('/api/v1/admin/quotes/11');
-      expect(updateInit?.method).toBe('PATCH');
-      expect(JSON.parse(String(updateInit?.body))).toEqual({ status: 'COMPLETED' });
-      await expect(api.quotes.updateAdminStatus('../11', 'received')).rejects.toMatchObject({
-        code: 'VALIDATION',
-      });
     });
   });
 
@@ -8407,6 +8276,22 @@ describe('real ShopApi 리뷰 신고·업로드·멱등 결과 연결 (Swagger)'
       expect(file instanceof File ? file.name : null).toBe('pic.png');
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer member-access');
       expect(uploaded).toEqual({ fileKey: 'tmp/pic.png', url: 'https://cdn.example.test/pic.png' });
+    });
+
+    it.each(['', '   '])('거짓인 fileKey를 업로드 응답 오류로 거부합니다', async (fileKey) => {
+      const fetchMock = respondWith({
+        success: true,
+        data: { fileKey, url: 'https://cdn.example.test/pic.png' },
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi({ getAuthorizationHeader: async () => 'Bearer member-access' });
+
+      await expect(
+        must(
+          api.members.uploadImage,
+          'members.uploadImage',
+        )(new File(['img'], 'pic.png', { type: 'image/png' })),
+      ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
     });
   });
 

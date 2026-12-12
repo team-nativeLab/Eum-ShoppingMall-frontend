@@ -51,18 +51,33 @@ export function getPurchaseGroupDomId(groupKey: string): string {
 }
 
 /**
- * 주문 처리 버튼을 한 번만 보여 줄 라인 키 집합입니다. 주문 단위로 화면 전체에서 첫 등장 라인에만 둡니다.
- * 같은 주문의 품목이 여러 발주처 묶음에 걸쳐도 버튼 하나가 주문 전체를 바꿉니다.
+ * 주문 처리 버튼을 한 번만 보여 줄 라인 키 집합입니다. 결제 완료 주문은 발주 대기 라인에,
+ * 그 외 상태는 화면에서 처음 등장한 라인에 둡니다. 주문 품목이 여러 발주처에 걸쳐도 한 번만 표시합니다.
  */
 export function findOrderActionLineKeyIds(groups: readonly PurchaseSupplierGroup[]): Set<string> {
-  const seenOrderIds = new Set<string>();
+  const actionLinesByOrderId = new Map<string, PurchaseLine>();
   const actionLineKeyIds = new Set<string>();
   for (const group of groups) {
     for (const line of group.lines) {
-      if (seenOrderIds.has(line.key.orderId)) continue;
-      seenOrderIds.add(line.key.orderId);
-      actionLineKeyIds.add(buildPurchaseLineKeyId(line.key));
+      const orderId = line.key.orderId;
+      const existingLine = actionLinesByOrderId.get(orderId);
+      if (!existingLine) {
+        actionLinesByOrderId.set(orderId, line);
+        continue;
+      }
+      if (
+        existingLine.orderStatus === 'paid' &&
+        existingLine.purchaseStage !== 'waiting' &&
+        line.orderStatus === 'paid' &&
+        line.purchaseStage === 'waiting'
+      ) {
+        actionLinesByOrderId.set(orderId, line);
+      }
     }
+  }
+  for (const line of actionLinesByOrderId.values()) {
+    if (line.orderStatus === 'paid' && line.purchaseStage !== 'waiting') continue;
+    actionLineKeyIds.add(buildPurchaseLineKeyId(line.key));
   }
   return actionLineKeyIds;
 }

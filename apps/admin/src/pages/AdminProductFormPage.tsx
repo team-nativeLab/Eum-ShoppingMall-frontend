@@ -1,6 +1,6 @@
 import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import {
   AdminError,
@@ -11,7 +11,7 @@ import {
   AdminSelect,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
-import type { AdminProductDetailResponse, Category } from '@eum/api/types';
+import type { AdminBrand, AdminProductDetailResponse, Category } from '@eum/api/types';
 import type { AdminProductCreateInput, AdminProductUpdateInput } from '@eum/api/shop-api';
 import { ApiError } from '@eum/api/errors';
 
@@ -20,6 +20,22 @@ const REQUEST_FAILED_MESSAGE = '요청을 처리하지 못했습니다. 잠시 �
 const INPUT_CHECK_MESSAGE = '입력한 값을 확인해 주세요.';
 const NOT_FOUND_MESSAGE = '대상을 찾을 수 없습니다. 목록을 새로고침해 주세요.';
 const CONFLICT_MESSAGE = '현재 상태에서는 처리할 수 없습니다. 새로고침한 뒤 다시 확인해 주세요.';
+const PRODUCT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+const PRODUCT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const FIELD_LABELS: Readonly<Record<string, string>> = {
+  name: '상품명',
+  basePrice: '기본 가격',
+  listPrice: '정가',
+  categoryId: '카테고리',
+  description: '상품 설명',
+  imageUrl: '대표 이미지',
+  brand: '브랜드',
+  modelName: '모델명',
+  summary: '요약',
+  countryOfOrigin: '원산지',
+  shippingEstimate: '배송 예상',
+  status: '판매 상태',
+};
 const SERVER_CODE_MESSAGES: Record<string, string> = {
   PRODUCT_CODE_DUPLICATED: '이미 사용 중인 상품 코드입니다.',
   PRODUCT_NOT_FOUND: '상품을 찾을 수 없습니다. 목록을 새로고침해 주세요.',
@@ -41,6 +57,23 @@ function getAdminWriteErrorMessage(error: unknown): string {
     if (error.status === 409) return CONFLICT_MESSAGE;
   }
   return REQUEST_FAILED_MESSAGE;
+}
+
+function getProductFieldErrors(error: unknown): Record<string, string> {
+  if (!(error instanceof ApiError) || !error.fieldErrors?.length) return {};
+  return error.fieldErrors.reduce<Record<string, string>>((result, { field }) => {
+    const label = FIELD_LABELS[field];
+    if (label) result[field] = `${label} 항목을 확인해 주세요.`;
+    return result;
+  }, {});
+}
+
+function buildBrandOptions(brands: AdminBrand[], currentBrand: string | null | undefined) {
+  const options = brands.map((brand) => ({ value: brand.name, label: brand.name }));
+  if (currentBrand && !brands.some((brand) => brand.name === currentBrand)) {
+    options.unshift({ value: currentBrand, label: `${currentBrand} (현재 등록값)` });
+  }
+  return options;
 }
 
 const SKU_NAME_REQUIRED_MESSAGE = '옵션명을 입력해 주세요.';
@@ -85,6 +118,12 @@ function RealAdminProductWriteForm({
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [isImageDragActive, setIsImageDragActive] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [uploadError, setUploadError] = useState('');
+  const [imageUrl, setImageUrl] = useState(product?.imageUrl ?? '');
+  const uploadRequestIdRef = useRef(0);
   const isNew = !productId;
   // 삭제된 상품은 판매 상태 select에 옵션이 없어 보내면 다른 상태로 되살아날 수 있으므로 상태를 보내지 않습니다.
   const isStatusEditable = isNew || product?.status !== 'DELETED';
@@ -93,17 +132,92 @@ function RealAdminProductWriteForm({
     queryKey: ['admin', 'categories', 'list'],
     queryFn: async ({ signal }) => (await getShopApi()).categories.adminList({ signal }),
   });
+  const brandsQuery = useQuery({
+    queryKey: ['admin', 'brands'],
+    queryFn: async ({ signal }) => (await getShopApi()).brands.adminList({ signal }),
+  });
+  const uploadImageFile = async (
+    file: File,
+    form: HTMLFormElement | null,
+    fileInput?: HTMLInputElement,
+  ) => {
+    if (busy) return;
+    const requestId = ++uploadRequestIdRef.current;
+    if (!PRODUCT_IMAGE_TYPES.includes(file.type) || file.size > PRODUCT_IMAGE_MAX_BYTES) {
+      setUploadError('JPG, PNG, GIF, WebP 파일을 5MB 이하로 선택해 주세요.');
+      setUploading(false);
+      if (fileInput) fileInput.value = '';
+      return;
+    }
+    setUploading(true);
+    setUploadError('');
+    try {
+      const url = await (await getShopApi()).adminUploads.uploadImage(file);
+      if (requestId !== uploadRequestIdRef.current) return;
+      setImageUrl(url);
+      const input = form?.elements.namedItem('imageUrl');
+      if (input instanceof HTMLInputElement) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(input, url);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    } catch {
+      if (requestId === uploadRequestIdRef.current)
+        setUploadError('이미지를 업로드하지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      if (requestId === uploadRequestIdRef.current) setUploading(false);
+      if (fileInput) fileInput.value = '';
+    }
+  };
+  const uploadImage = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    if (file) void uploadImageFile(file, event.currentTarget.form, event.currentTarget);
+  };
+  const handleImageDragOver = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsImageDragActive(true);
+  };
+  const handleImageDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    const nextTarget = event.relatedTarget;
+    if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+      setIsImageDragActive(false);
+    }
+  };
+  const handleImageDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsImageDragActive(false);
+    if (busy || uploading) return;
+    const files = Array.from(event.dataTransfer.files);
+    if (files.length !== 1) {
+      setUploadError('이미지 파일을 한 개씩 선택해 주세요.');
+      return;
+    }
+    const form = event.currentTarget.closest('form');
+    void uploadImageFile(files[0]!, form);
+  };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     // 목록을 못 받은 상태에서 저장하면 기존 카테고리가 비워질 수 있어 막습니다(신규 등록 실패 시에는 비워 둘 수 있습니다).
-    if (categoriesQuery.isPending || (categoriesQuery.isError && !isNew)) {
-      setError('카테고리 목록을 불러온 뒤 다시 저장해 주세요.');
+    if (
+      categoriesQuery.isPending ||
+      brandsQuery.isPending ||
+      categoriesQuery.isError ||
+      brandsQuery.isError
+    ) {
+      setError('카테고리와 브랜드 목록을 불러온 뒤 다시 저장해 주세요.');
+      return;
+    }
+    if (uploading) {
+      setError('이미지 업로드가 끝난 뒤 저장해 주세요.');
       return;
     }
     const data = new FormData(event.currentTarget);
     const name = String(data.get('name') ?? '').trim();
     const basePrice = Number(data.get('basePrice'));
-    const status = String(data.get('status')) as AdminProductCreateInput['status'];
+    const status = (
+      isNew ? 'HIDDEN' : String(data.get('status'))
+    ) as AdminProductCreateInput['status'];
     const input = {
       name,
       basePrice,
@@ -126,6 +240,7 @@ function RealAdminProductWriteForm({
     setBusy(true);
     setError('');
     setSuccess('');
+    setFieldErrors({});
     try {
       const api = await getShopApi();
       const saved = isNew
@@ -142,15 +257,13 @@ function RealAdminProductWriteForm({
       if (isNew) navigate(`/products/${saved.id}`, { state: { created: true } });
     } catch (cause) {
       setError(getAdminWriteErrorMessage(cause));
+      setFieldErrors(getProductFieldErrors(cause));
     } finally {
       setBusy(false);
     }
   };
   return (
-    <form
-      onSubmit={(event) => void submit(event)}
-      className="mt-16 grid gap-16 rounded-12 border border-line bg-bg p-16"
-    >
+    <form onSubmit={(event) => void submit(event)} className="mt-24 grid gap-16">
       <div className="grid gap-4">
         <h2 className="text-heading-s">{isNew ? '상품 등록' : '상품 정보 수정'}</h2>
         <p className="text-caption text-text-3">
@@ -159,160 +272,271 @@ function RealAdminProductWriteForm({
             : '상품 기본 정보만 수정합니다. 옵션과 재고는 아래 "옵션" 영역에서 관리합니다.'}
         </p>
       </div>
-      <AdminNotice tone="info">
-        배송비·배송 정책과 이미지 파일 업로드는 이 화면에서 지원하지 않습니다. 이미지는 업로드해
-        발급받은 URL만 입력할 수 있습니다.
-      </AdminNotice>
-      <fieldset className="grid min-w-0 gap-12">
-        <legend className="mb-4 text-label-m">기본 정보</legend>
-        <label className="grid gap-4 text-caption">
-          상품명
-          <input
-            name="name"
-            required
-            maxLength={200}
-            defaultValue={product?.name ?? ''}
-            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-          />
-        </label>
-        <label className="grid gap-4 text-caption">
-          판매 상태
-          <AdminSelect
-            name="status"
-            disabled={!isStatusEditable}
-            wrapperClassName="w-full"
-            defaultValue={product?.status ?? 'HIDDEN'}
-            className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
-          >
-            <option value="ON_SALE">판매중</option>
-            <option value="SOLD_OUT">품절</option>
-            <option value="HIDDEN">비공개</option>
-            {isStatusEditable ? null : <option value="DELETED">삭제됨</option>}
-          </AdminSelect>
-        </label>
-        {isStatusEditable ? null : (
-          <p className="text-caption text-text-3">
-            삭제된 상품의 판매 상태는 이 화면에서 바꿀 수 없습니다.
-          </p>
-        )}
-        <label className="grid gap-4 text-caption">
-          카테고리
-          {/* 목록이 도착하면 key가 바뀌어 defaultValue가 다시 적용됩니다. */}
-          <AdminSelect
-            key={categoriesQuery.data ? 'categories-loaded' : 'categories-pending'}
-            name="categoryId"
-            wrapperClassName="w-full"
-            disabled={categoriesQuery.isPending}
-            defaultValue={product?.categoryId != null ? String(product.categoryId) : ''}
-            className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
-          >
-            <option value="">
-              {categoriesQuery.isPending
-                ? '카테고리 불러오는 중'
-                : categoriesQuery.isError
-                  ? '카테고리를 불러오지 못했습니다'
-                  : '선택 안 함'}
-            </option>
-            {buildCategoryOptions(categoriesQuery.data ?? [], product?.categoryId).map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </AdminSelect>
-        </label>
-        <label className="grid gap-4 text-caption">
-          브랜드
-          <input
-            name="brand"
-            defaultValue={product?.brand ?? ''}
-            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-          />
-        </label>
-        <label className="grid gap-4 text-caption">
-          모델명
-          <input
-            name="modelName"
-            defaultValue={product?.modelName ?? ''}
-            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-          />
-        </label>
-      </fieldset>
-      <fieldset className="grid min-w-0 gap-12">
-        <legend className="mb-4 text-label-m">가격</legend>
-        <label className="grid gap-4 text-caption">
-          기본 가격
-          <input
-            name="basePrice"
-            type="number"
-            min="0"
-            required
-            defaultValue={product?.basePrice ?? ''}
-            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-          />
-        </label>
-        <label className="grid gap-4 text-caption">
-          정가
-          <input
-            name="listPrice"
-            type="number"
-            min="0"
-            defaultValue={product?.listPrice ?? ''}
-            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-          />
-        </label>
-        <label className="flex h-40 items-center gap-8 text-body-s">
-          <input
-            name="priceVisible"
-            type="checkbox"
-            defaultChecked={product?.priceVisible ?? true}
-          />
-          금액 표시
-        </label>
-      </fieldset>
-      <fieldset className="grid min-w-0 gap-12">
-        <legend className="mb-4 text-label-m">상품 설명</legend>
-        <label className="grid gap-4 text-caption">
-          요약
-          <input
-            name="summary"
-            defaultValue={product?.summary ?? ''}
-            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-          />
-        </label>
-        <label className="grid gap-4 text-caption">
-          설명
-          <textarea
-            name="description"
-            defaultValue={product?.description ?? ''}
-            className="rounded-8 border border-line-control p-8 text-body-s"
-          />
-        </label>
-        <label className="grid gap-4 text-caption">
-          원산지
-          <input
-            name="countryOfOrigin"
-            defaultValue={product?.countryOfOrigin ?? ''}
-            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-          />
-        </label>
-        <label className="grid gap-4 text-caption">
-          배송 예상
-          <input
-            name="shippingEstimate"
-            defaultValue={product?.shippingEstimate ?? ''}
-            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-          />
-        </label>
-        <label className="grid gap-4 text-caption">
-          이미지 URL
-          <input
-            name="imageUrl"
-            type="text"
-            defaultValue={product?.imageUrl ?? ''}
-            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-          />
-        </label>
-      </fieldset>
+      <div className="grid items-start gap-24 min-[920px]:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="grid min-w-0 gap-16">
+          <fieldset className="grid min-w-0 gap-12 rounded-12 border border-line bg-bg p-24">
+            <legend className="text-heading-xs mb-4 px-4">기본 정보</legend>
+            <label className="grid gap-4 text-caption">
+              상품명
+              <input
+                name="name"
+                required
+                maxLength={200}
+                defaultValue={product?.name ?? ''}
+                className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+              />
+            </label>
+            {isNew ? (
+              <div className="grid gap-4 text-caption">
+                판매 상태
+                <p className="rounded-8 bg-surface px-12 py-10 text-body-s">
+                  비공개 · 옵션과 재고 등록 후 변경 가능
+                </p>
+                <input type="hidden" name="status" value="HIDDEN" />
+              </div>
+            ) : (
+              <label className="grid gap-4 text-caption">
+                판매 상태
+                <AdminSelect
+                  name="status"
+                  disabled={!isStatusEditable}
+                  wrapperClassName="w-full"
+                  defaultValue={product?.status ?? 'HIDDEN'}
+                  className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
+                >
+                  <option value="ON_SALE">판매중</option>
+                  <option value="SOLD_OUT">품절</option>
+                  <option value="HIDDEN">비공개</option>
+                  {isStatusEditable ? null : <option value="DELETED">삭제됨</option>}
+                </AdminSelect>
+              </label>
+            )}
+            {isStatusEditable ? null : (
+              <p className="text-caption text-text-3">
+                삭제된 상품의 판매 상태는 이 화면에서 바꿀 수 없습니다.
+              </p>
+            )}
+            <label className="grid gap-4 text-caption">
+              카테고리
+              {/* 목록이 도착하면 key가 바뀌어 defaultValue가 다시 적용됩니다. */}
+              <AdminSelect
+                key={categoriesQuery.data ? 'categories-loaded' : 'categories-pending'}
+                name="categoryId"
+                wrapperClassName="w-full"
+                disabled={categoriesQuery.isPending}
+                defaultValue={product?.categoryId != null ? String(product.categoryId) : ''}
+                className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
+              >
+                <option value="">
+                  {categoriesQuery.isPending
+                    ? '카테고리 불러오는 중'
+                    : categoriesQuery.isError
+                      ? '카테고리를 불러오지 못했습니다'
+                      : '선택 안 함'}
+                </option>
+                {buildCategoryOptions(categoriesQuery.data ?? [], product?.categoryId).map(
+                  (option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ),
+                )}
+              </AdminSelect>
+            </label>
+            <label className="grid gap-4 text-caption">
+              브랜드
+              <AdminSelect
+                key={brandsQuery.data ? 'brands-loaded' : 'brands-pending'}
+                name="brand"
+                wrapperClassName="w-full"
+                disabled={brandsQuery.isPending || brandsQuery.isError}
+                defaultValue={product?.brand ?? ''}
+                className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
+              >
+                <option value="">
+                  {brandsQuery.isPending
+                    ? '브랜드 불러오는 중'
+                    : brandsQuery.isError
+                      ? '브랜드 목록 오류'
+                      : '브랜드 선택'}
+                </option>
+                {buildBrandOptions(brandsQuery.data ?? [], product?.brand).map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </AdminSelect>
+            </label>
+            <label className="grid gap-4 text-caption">
+              모델명
+              <input
+                name="modelName"
+                maxLength={100}
+                defaultValue={product?.modelName ?? ''}
+                className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+              />
+            </label>
+          </fieldset>
+          <fieldset className="grid min-w-0 gap-12 rounded-12 border border-line bg-bg p-24">
+            <legend className="text-heading-xs mb-4 px-4">가격 설정</legend>
+            <label className="grid gap-4 text-caption">
+              기본 가격
+              <input
+                name="basePrice"
+                type="number"
+                min="0"
+                max="1000000000000"
+                step="1"
+                required
+                defaultValue={product?.basePrice ?? ''}
+                className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+              />
+            </label>
+            <label className="grid gap-4 text-caption">
+              정가
+              <input
+                name="listPrice"
+                type="number"
+                min="0"
+                max="1000000000000"
+                step="1"
+                defaultValue={product?.listPrice ?? ''}
+                className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+              />
+            </label>
+            <label className="flex h-40 items-center gap-8 text-body-s">
+              <input
+                name="priceVisible"
+                type="checkbox"
+                defaultChecked={product?.priceVisible ?? true}
+              />
+              금액 표시
+            </label>
+          </fieldset>
+          <fieldset className="grid min-w-0 gap-12 rounded-12 border border-line bg-bg p-24">
+            <legend className="text-heading-xs mb-4 px-4">상품 설명</legend>
+            <label className="grid gap-4 text-caption">
+              요약
+              <input
+                name="summary"
+                maxLength={300}
+                defaultValue={product?.summary ?? ''}
+                className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+              />
+            </label>
+            <label className="grid gap-4 text-caption">
+              설명
+              <textarea
+                name="description"
+                maxLength={20000}
+                rows={7}
+                defaultValue={product?.description ?? ''}
+                className="rounded-8 border border-line-control p-8 text-body-s"
+              />
+            </label>
+          </fieldset>
+        </div>
+        <aside className="grid min-w-0 content-start gap-16">
+          <fieldset className="grid min-w-0 gap-12 rounded-12 border border-line bg-bg p-24">
+            <legend className="text-heading-xs mb-4 px-4">배송 안내</legend>
+            <label className="grid gap-4 text-caption">
+              원산지
+              <input
+                name="countryOfOrigin"
+                maxLength={50}
+                defaultValue={product?.countryOfOrigin ?? ''}
+                className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+              />
+            </label>
+            <label className="grid gap-4 text-caption">
+              배송 예상
+              <input
+                name="shippingEstimate"
+                maxLength={100}
+                defaultValue={product?.shippingEstimate ?? ''}
+                className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+              />
+            </label>
+          </fieldset>
+          <fieldset className="grid min-w-0 gap-12 rounded-12 border border-line bg-bg p-24">
+            <legend className="text-heading-xs mb-4 px-4">대표 이미지</legend>
+            <div className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded-8 bg-surface">
+              {imageUrl ? (
+                <img
+                  src={imageUrl}
+                  alt="상품 대표 이미지 미리보기"
+                  className="max-h-full max-w-full object-contain"
+                />
+              ) : (
+                <span className="text-caption text-text-3">대표 이미지 미리보기</span>
+              )}
+            </div>
+            {imageUrl ? (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setImageUrl('')}
+                disabled={uploading}
+              >
+                대표 이미지 제거
+              </Button>
+            ) : null}
+            <div
+              role="group"
+              aria-label="대표 이미지 업로드"
+              aria-describedby="product-image-upload-help"
+              onDragOver={handleImageDragOver}
+              onDragLeave={handleImageDragLeave}
+              onDrop={handleImageDrop}
+              className={`grid gap-8 rounded-8 border border-dashed p-12 transition-colors ${
+                isImageDragActive ? 'border-info bg-info-tint' : 'border-line-strong'
+              }`}
+            >
+              <p id="product-image-upload-help" className="text-caption text-text-2">
+                이미지를 끌어 놓거나 파일 선택을 사용하세요. JPG, PNG, GIF, WebP · 5MB 이하
+              </p>
+              <label className="grid gap-4 text-caption">
+                이미지 파일 선택
+                <input
+                  type="file"
+                  accept={PRODUCT_IMAGE_TYPES.join(',')}
+                  disabled={busy || uploading}
+                  onChange={uploadImage}
+                  className="text-body-xs"
+                />
+              </label>
+            </div>
+            <output
+              aria-label="상품 이미지 URL"
+              className="rounded-8 bg-surface px-12 py-10 text-caption break-all text-text-2"
+            >
+              {imageUrl || '이미지를 업로드해 주세요.'}
+            </output>
+            {uploading ? (
+              <p role="status" className="text-caption text-text-3">
+                이미지 업로드 중…
+              </p>
+            ) : null}
+            {uploadError ? (
+              <p role="alert" className="text-caption text-danger">
+                {uploadError}
+              </p>
+            ) : null}
+          </fieldset>
+          <input type="hidden" name="imageUrl" value={imageUrl} />
+        </aside>
+      </div>
+      {Object.keys(fieldErrors).length ? (
+        <div
+          role="alert"
+          className="grid gap-4 rounded-8 border border-danger bg-bg p-12 text-caption text-danger"
+        >
+          <p>다음 항목을 확인해 주세요.</p>
+          {Object.entries(fieldErrors).map(([field, message]) => (
+            <p key={field}>{message}</p>
+          ))}
+        </div>
+      ) : null}
       {error ? (
         <p role="alert" className="text-body-s text-danger">
           {error}
@@ -323,7 +547,7 @@ function RealAdminProductWriteForm({
           {success}
         </p>
       ) : null}
-      <Button type="submit" disabled={busy}>
+      <Button type="submit" disabled={busy || uploading}>
         {busy ? '저장 중' : isNew ? '상품 등록' : '상품 정보 저장'}
       </Button>
     </form>

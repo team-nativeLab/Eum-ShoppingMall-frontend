@@ -2,19 +2,14 @@ import type { AdminBanner } from '@eum/api/types';
 import { Button } from '@eum/ui/components/Button';
 import { Modal } from '@eum/ui/components/Modal';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type ChangeEvent, type FormEvent } from 'react';
-import {
-  AdminEmpty,
-  AdminError,
-  AdminLoading,
-  AdminNotice,
-  AdminPageHeader,
-} from '@/components/AdminUI';
+import { useState, type DragEvent, type FormEvent } from 'react';
+import { AdminError, AdminLoading, AdminNotice, AdminPageHeader } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
 import { getAdminMutationErrorMessage } from '@/lib/admin-api-message';
 
 interface BannerDraft {
   id?: string;
+  slot: number;
   imageUrl: string;
   linkUrl: string;
   sortOrder: string;
@@ -23,16 +18,17 @@ interface BannerDraft {
 
 const EMPTY_BANNERS: AdminBanner[] = [];
 
-function createDraft(banner?: AdminBanner): BannerDraft {
+function createDraft(slot: number, banner?: AdminBanner, emptySortOrder = 100 + slot): BannerDraft {
   return banner
     ? {
         id: banner.id,
+        slot,
         imageUrl: banner.imageUrl,
         linkUrl: banner.linkUrl ?? '',
         sortOrder: String(banner.sortOrder),
         visible: banner.visible,
       }
-    : { imageUrl: '', linkUrl: '', sortOrder: '0', visible: true };
+    : { slot, imageUrl: '', linkUrl: '', sortOrder: String(emptySortOrder), visible: true };
 }
 
 function isAllowedImageUrl(value: string): boolean {
@@ -48,6 +44,7 @@ function BannerEditor({
   onClose,
   onSave,
   onImageFile,
+  onImageError,
 }: {
   draft: BannerDraft;
   busy: boolean;
@@ -56,14 +53,24 @@ function BannerEditor({
   onChange: (draft: BannerDraft) => void;
   onClose: () => void;
   onSave: (event: FormEvent<HTMLFormElement>) => void;
-  onImageFile: (event: ChangeEvent<HTMLInputElement>) => void;
+  onImageFile: (file: File) => void;
+  onImageError: (message: string) => void;
 }) {
+  const [isDragActive, setIsDragActive] = useState(false);
+  const dropImage = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDragActive(false);
+    if (busy) return;
+    const files = Array.from(event.dataTransfer.files);
+    if (files.length === 1) onImageFile(files[0]!);
+    else onImageError('이미지 파일을 한 개씩 선택해 주세요.');
+  };
   return (
     <Modal
       isOpen
       onClose={onClose}
-      title={draft.id ? '배너 수정' : '배너 등록'}
-      description="고객 화면에 노출할 배너 이미지와 연결 주소를 입력해 주세요."
+      title={`배너 슬롯 ${draft.slot} ${draft.id ? '수정' : '등록'}`}
+      description="고객 화면에 노출할 배너 이미지를 선택하거나 끌어 놓아 주세요."
       actions={
         <>
           <Button variant="secondary" disabled={busy} onClick={onClose}>
@@ -76,30 +83,59 @@ function BannerEditor({
       }
     >
       <form id="admin-banner-form" className="mt-16 grid gap-12" onSubmit={onSave}>
-        <label className="grid gap-4 text-label-s" htmlFor="admin-banner-image-url">
-          이미지 URL
-          <input
-            id="admin-banner-image-url"
-            value={draft.imageUrl}
-            maxLength={500}
-            onChange={(event) => onChange({ ...draft, imageUrl: event.target.value })}
-            className="h-40 rounded-8 border border-line-control px-10"
-            autoComplete="url"
-            required
+        {draft.imageUrl ? (
+          <img
+            src={draft.imageUrl}
+            alt={`배너 슬롯 ${draft.slot} 미리보기`}
+            className="aspect-[16/5] w-full rounded-8 bg-surface object-cover"
           />
-        </label>
-        <label className="grid gap-4 text-label-s" htmlFor="admin-banner-image-file">
-          이미지 파일 업로드
-          <input
-            id="admin-banner-image-file"
-            type="file"
-            accept="image/jpeg,image/png,image/gif,image/webp"
-            onChange={onImageFile}
-            disabled={busy}
-            className="rounded-8 border border-line-control p-8"
-          />
-          <span className="text-caption text-text-3">JPG, PNG, GIF, WebP · 5MB 이하</span>
-        </label>
+        ) : null}
+        <div
+          role="group"
+          aria-label="배너 이미지 업로드"
+          onDragOver={(event) => {
+            event.preventDefault();
+            setIsDragActive(true);
+          }}
+          onDragLeave={(event) => {
+            const nextTarget = event.relatedTarget;
+            if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+              setIsDragActive(false);
+            }
+          }}
+          onDrop={dropImage}
+          className={`grid gap-8 rounded-8 border border-dashed p-12 transition-colors ${
+            isDragActive ? 'border-info bg-info-tint' : 'border-line-strong'
+          }`}
+        >
+          <p className="text-caption text-text-2">
+            이미지를 끌어 놓거나 파일 선택을 사용하세요. JPG, PNG, GIF, WebP · 5MB 이하
+          </p>
+          <label className="grid gap-4 text-label-s" htmlFor="admin-banner-image-file">
+            이미지 파일 선택
+            <input
+              id="admin-banner-image-file"
+              type="file"
+              accept="image/jpeg,image/png,image/gif,image/webp"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (file) onImageFile(file);
+              }}
+              disabled={busy}
+              className="rounded-8 border border-line-control p-8"
+            />
+          </label>
+        </div>
+        <div className="grid gap-4 text-label-s">
+          <span>이미지 주소 (업로드 결과)</span>
+          <output
+            aria-label="이미지 URL"
+            className="rounded-8 bg-surface px-12 py-10 text-body-s break-all"
+          >
+            {draft.imageUrl || '이미지를 업로드해 주세요.'}
+          </output>
+        </div>
         {uploadMessage ? (
           <p role="status" className="text-caption text-info">
             {uploadMessage}
@@ -116,17 +152,9 @@ function BannerEditor({
             autoComplete="url"
           />
         </label>
-        <label className="grid gap-4 text-label-s" htmlFor="admin-banner-sort-order">
-          정렬 순서
-          <input
-            id="admin-banner-sort-order"
-            inputMode="numeric"
-            value={draft.sortOrder}
-            onChange={(event) => onChange({ ...draft, sortOrder: event.target.value })}
-            className="h-40 rounded-8 border border-line-control px-10"
-            required
-          />
-        </label>
+        <p className="text-body-s text-text-2">
+          고정 슬롯 {draft.slot} · 정렬 순서 {draft.sortOrder}
+        </p>
         <label className="flex items-center gap-8 text-body-s">
           <input
             type="checkbox"
@@ -149,24 +177,29 @@ function BannerEditor({
 export function AdminBannersPage() {
   const client = useQueryClient();
   const [draft, setDraft] = useState<BannerDraft | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<AdminBanner | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
   const [uploadMessage, setUploadMessage] = useState('');
   const query = useQuery({
     queryKey: ['admin', 'banners'],
     queryFn: async ({ signal }) => (await getShopApi()).adminBanners.list({ signal }),
   });
   const banners = query.data ?? EMPTY_BANNERS;
+  const sortedBanners = [...banners].sort(
+    (first, second) => first.sortOrder - second.sortOrder || first.id.localeCompare(second.id),
+  );
+  const maxSortOrder = Math.max(100, ...sortedBanners.map((banner) => banner.sortOrder));
+  const slots = [1, 2, 3].map((slot, index) => ({
+    slot,
+    sortOrder: sortedBanners[index]?.sortOrder ?? maxSortOrder + (index + 1 - sortedBanners.length),
+    banner: sortedBanners[index] ?? null,
+  }));
+  const additionalBanners = sortedBanners.slice(3);
 
-  const uploadImage = async (event: ChangeEvent<HTMLInputElement>) => {
-    const input = event.currentTarget;
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file || !draft || isUploading) return;
+  const uploadImage = async (file: File) => {
+    if (!file || !draft || isSaving || isUploading) return;
     if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
       setError('JPG, PNG, GIF, WebP 이미지 파일만 업로드할 수 있습니다.');
       setUploadMessage('');
@@ -194,7 +227,7 @@ export function AdminBannersPage() {
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!draft || isSaving) return;
+    if (!draft || isSaving || isUploading) return;
     const imageUrl = draft.imageUrl.trim();
     const linkUrl = draft.linkUrl.trim();
     const sortOrder = Number(draft.sortOrder);
@@ -206,8 +239,9 @@ export function AdminBannersPage() {
       setError('연결 주소는 http(s):// 또는 / 경로로 입력해 주세요.');
       return;
     }
-    if (!Number.isInteger(sortOrder) || sortOrder < 0) {
-      setError('정렬 순서는 0 이상의 정수로 입력해 주세요.');
+    const assignedSlot = slots.find(({ slot }) => slot === draft.slot);
+    if (!draft.id && assignedSlot && sortOrder !== assignedSlot.sortOrder) {
+      setError('배너 슬롯 순서는 고정되어 있습니다.');
       return;
     }
     setIsSaving(true);
@@ -239,22 +273,6 @@ export function AdminBannersPage() {
     }
   };
 
-  const remove = async () => {
-    if (!deleteTarget || isDeleting) return;
-    setIsDeleting(true);
-    setError('');
-    try {
-      await (await getShopApi()).adminBanners.delete(deleteTarget.id);
-      await client.invalidateQueries({ queryKey: ['admin', 'banners'] });
-      setDeleteTarget(null);
-      setMessage('배너를 삭제했습니다.');
-    } catch (deleteError) {
-      setError(getAdminMutationErrorMessage(deleteError, '배너', '삭제'));
-    } finally {
-      setIsDeleting(false);
-    }
-  };
-
   if (query.isPending) return <AdminLoading label="배너를 불러오고 있습니다." />;
   if (query.isError) {
     return <AdminError title="배너를 불러오지 못했습니다" onRetry={() => void query.refetch()} />;
@@ -262,91 +280,103 @@ export function AdminBannersPage() {
 
   return (
     <section aria-label="배너 관리">
-      <AdminPageHeader
-        title="배너 관리"
-        description={`총 ${banners.length.toLocaleString('ko-KR')}건`}
-        action={
-          <Button
-            onClick={() => {
-              setDraft(createDraft());
-              setError('');
-              setUploadMessage('');
-            }}
-          >
-            새로 등록
-          </Button>
-        }
-      />
+      <AdminPageHeader title="배너 관리" description="고정 슬롯 3개" />
       {message ? (
         <p role="status" className="mb-12 text-body-s text-info">
           {message}
         </p>
       ) : null}
-      {error && !draft && !deleteTarget ? (
+      {error && !draft ? (
         <p role="alert" className="mb-12 text-body-s text-danger">
           {error}
         </p>
       ) : null}
       <div className="overflow-x-auto rounded-12 border border-line bg-bg">
-        {banners.length === 0 ? (
-          <AdminEmpty title="등록된 배너가 없습니다" description="새 배너를 등록해 주세요." />
-        ) : (
-          <table className="w-full border-collapse text-left text-body-s">
-            <thead className="bg-surface text-text-2">
-              <tr>
-                {['미리보기', '연결 주소', '정렬', '노출', '관리'].map((heading) => (
-                  <th key={heading} className="px-16 py-12">
-                    {heading}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {banners.map((banner) => (
-                <tr key={banner.id} className="border-t border-line">
-                  <td className="px-16 py-12">
+        <table className="w-full border-collapse text-left text-body-s">
+          <thead className="bg-surface text-text-2">
+            <tr>
+              {['슬롯', '미리보기', '연결 주소', '정렬', '노출', '관리'].map((heading) => (
+                <th key={heading} className="px-16 py-12">
+                  {heading}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {slots.map(({ slot, sortOrder, banner }) => (
+              <tr key={slot} className="border-t border-line">
+                <td className="px-16 py-12">슬롯 {slot}</td>
+                <td className="px-16 py-12">
+                  {banner ? (
                     <img
                       src={banner.imageUrl}
-                      alt="배너 미리보기"
+                      alt={`배너 슬롯 ${slot} 미리보기`}
                       className="h-64 w-160 rounded-6 object-cover"
                     />
-                  </td>
-                  <td className="max-w-320 truncate px-16 py-12">
-                    {banner.linkUrl || '연결 없음'}
-                  </td>
-                  <td className="px-16 py-12">{banner.sortOrder}</td>
-                  <td className="px-16 py-12">{banner.visible ? '노출' : '숨김'}</td>
-                  <td className="px-16 py-12">
-                    <div className="flex gap-8">
-                      <Button
-                        size="s"
-                        variant="secondary"
-                        onClick={() => {
-                          setDraft(createDraft(banner));
-                          setError('');
-                          setUploadMessage('');
-                        }}
-                      >
-                        수정
-                      </Button>
-                      <Button
-                        size="s"
-                        variant="danger"
-                        onClick={() => {
-                          setDeleteTarget(banner);
-                          setError('');
-                        }}
-                      >
-                        삭제
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+                  ) : (
+                    <span className="text-text-3">비어 있음</span>
+                  )}
+                </td>
+                <td className="max-w-320 truncate px-16 py-12">{banner?.linkUrl || '연결 없음'}</td>
+                <td className="px-16 py-12">{sortOrder}</td>
+                <td className="px-16 py-12">{banner ? (banner.visible ? '노출' : '숨김') : '—'}</td>
+                <td className="px-16 py-12">
+                  <Button
+                    size="s"
+                    variant="secondary"
+                    onClick={() => {
+                      setDraft(createDraft(slot, banner ?? undefined, slots[slot - 1]!.sortOrder));
+                      setError('');
+                      setUploadMessage('');
+                    }}
+                  >
+                    {banner ? '수정' : '등록'}
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
+      {additionalBanners.length ? (
+        <section aria-label="3개 슬롯 밖의 기존 배너" className="mt-16 grid gap-8">
+          <h2 className="text-heading-xs">3개 슬롯 밖의 기존 배너</h2>
+          <p className="text-caption text-text-2">
+            기존 서버 데이터 {additionalBanners.length}건을 보존하기 위해 별도로 표시합니다.
+          </p>
+          <div className="overflow-x-auto rounded-12 border border-line bg-bg">
+            <table className="w-full border-collapse text-left text-body-s">
+              <thead className="bg-surface text-text-2">
+                <tr>
+                  {['미리보기', '연결 주소', '정렬', '노출'].map((heading) => (
+                    <th key={heading} className="px-16 py-12">
+                      {heading}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {additionalBanners.map((banner) => (
+                  <tr key={banner.id} className="border-t border-line">
+                    <td className="px-16 py-12">
+                      <img
+                        src={banner.imageUrl}
+                        alt={`기존 배너 ${banner.sortOrder} 미리보기`}
+                        className="h-64 w-160 rounded-6 object-cover"
+                      />
+                    </td>
+                    <td className="max-w-320 truncate px-16 py-12">
+                      {banner.linkUrl || '연결 없음'}
+                    </td>
+                    <td className="px-16 py-12">{banner.sortOrder}</td>
+                    <td className="px-16 py-12">{banner.visible ? '노출' : '숨김'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
       {draft ? (
         <BannerEditor
           draft={draft}
@@ -358,34 +388,10 @@ export function AdminBannersPage() {
             if (!isSaving && !isUploading) setDraft(null);
           }}
           onSave={(event) => void save(event)}
-          onImageFile={(event) => void uploadImage(event)}
+          onImageFile={(file) => void uploadImage(file)}
+          onImageError={setError}
         />
       ) : null}
-      <Modal
-        isOpen={Boolean(deleteTarget)}
-        onClose={() => {
-          if (!isDeleting) setDeleteTarget(null);
-        }}
-        title="배너를 삭제할까요?"
-        description="삭제한 배너는 고객 화면에 다시 표시되지 않습니다."
-        tone="danger"
-        actions={
-          <>
-            <Button variant="secondary" disabled={isDeleting} onClick={() => setDeleteTarget(null)}>
-              취소
-            </Button>
-            <Button variant="danger" disabled={isDeleting} onClick={() => void remove()}>
-              {isDeleting ? '삭제 중…' : '삭제'}
-            </Button>
-          </>
-        }
-      >
-        {error ? (
-          <p role="alert" className="mt-12 text-body-s text-danger">
-            {error}
-          </p>
-        ) : null}
-      </Modal>
       <AdminNotice className="mt-16">
         배너 이미지는 업로드 API에서 받은 URL을 등록합니다. 화면은 URL 계약에 따라 http(s):// 또는 /
         경로만 받습니다.

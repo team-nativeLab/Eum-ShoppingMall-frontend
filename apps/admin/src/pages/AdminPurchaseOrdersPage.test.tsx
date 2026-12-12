@@ -453,7 +453,12 @@ describe('Admin 발주 관리 화면', () => {
   it('같은 주문 품목이 두 발주처 묶음에 걸쳐도 주문 처리 버튼은 한 번만 보여 준다', async () => {
     apiMocks.getCollection.mockResolvedValue([
       buildSupplierGroup({
-        lines: [buildLine({ key: { orderId: 'ord-1', lineIndex: 0 } })],
+        lines: [
+          buildLine({
+            key: { orderId: 'ord-1', lineIndex: 0 },
+            purchaseStage: 'sent',
+          }),
+        ],
       }),
       buildSupplierGroup({
         supplierId: '40',
@@ -469,10 +474,36 @@ describe('Admin 발주 관리 화면', () => {
     ]);
     renderPage();
 
-    await findSupplierPanel('다른 발주처');
+    const otherSupplier = await findSupplierPanel('다른 발주처');
+    expect(
+      otherSupplier.getByRole('button', { name: '주문 ORD-1001 상품 준비중으로 변경' }),
+    ).toBeInTheDocument();
     expect(
       screen.getAllByRole('button', { name: '주문 ORD-1001 상품 준비중으로 변경' }),
     ).toHaveLength(1);
+  });
+
+  it('발주 대기 중인 서로 다른 결제 완료 주문마다 상품 준비중 변경 버튼을 보여 준다', async () => {
+    apiMocks.getCollection.mockResolvedValue([
+      buildSupplierGroup({
+        lines: [
+          buildLine({ key: { orderId: 'ord-1', lineIndex: 0 } }),
+          buildLine({
+            key: { orderId: 'ord-2', lineIndex: 0 },
+            orderNumber: 'ORD-1002',
+            productName: '안전화',
+          }),
+        ],
+      }),
+    ]);
+    renderPage();
+
+    expect(
+      await screen.findByRole('button', { name: '주문 ORD-1001 상품 준비중으로 변경' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: '주문 ORD-1002 상품 준비중으로 변경' }),
+    ).toBeInTheDocument();
   });
 
   it('발주 전송 완료 처리 후 포커스는 재조회가 끝난 뒤 같은 묶음 제목으로 옮겨진다', async () => {

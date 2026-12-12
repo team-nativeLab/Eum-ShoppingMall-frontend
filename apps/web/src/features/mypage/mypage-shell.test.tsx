@@ -44,9 +44,9 @@ function MemberProbe() {
   );
 }
 
-function renderPage(activeSection: 'dashboard' | 'claim-new' = 'dashboard') {
+function renderPage(activeSection: 'dashboard' | 'claim-new' | 'reviews' = 'dashboard') {
   const queryClient = new QueryClient();
-  const renderShell = (section: 'dashboard' | 'claim-new') => (
+  const renderShell = (section: 'dashboard' | 'claim-new' | 'reviews') => (
     <QueryClientProvider client={queryClient}>
       <MemberSessionProvider>
         <MyPageShell activeSection={section} title="마이페이지">
@@ -59,7 +59,7 @@ function renderPage(activeSection: 'dashboard' | 'claim-new' = 'dashboard') {
   return {
     ...page,
     queryClient,
-    updateActiveSection: (section: 'dashboard' | 'claim-new') => {
+    updateActiveSection: (section: 'dashboard' | 'claim-new' | 'reviews') => {
       page.rerender(renderShell(section));
     },
   };
@@ -77,6 +77,19 @@ beforeEach(() => {
 });
 
 describe('MyPageShell logout', () => {
+  it('shows a separate reviews entry in both menus and marks it active', async () => {
+    renderPage('reviews');
+
+    const mobileMenu = screen.getByRole('navigation', { name: '모바일 마이페이지 메뉴' });
+    const desktopMenu = await screen.findByRole('complementary', { name: '마이페이지 메뉴' });
+
+    for (const menu of [mobileMenu, desktopMenu]) {
+      const reviewsLink = within(menu).getByRole('link', { name: '리뷰 작성' });
+      expect(reviewsLink).toHaveAttribute('href', '/mypage/reviews');
+      expect(reviewsLink).toHaveAttribute('aria-current', 'page');
+    }
+  });
+
   it('shows login links instead of logout buttons when signed out', async () => {
     vi.mocked(getMemberAuth).mockResolvedValue({
       getCurrentUser: vi.fn(async () => null),

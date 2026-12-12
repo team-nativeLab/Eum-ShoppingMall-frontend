@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminMemberDetailPage } from './AdminMemberDetailPage';
+import { AdminWithdrawnMemberDetailPage } from './AdminWithdrawnMemberDetailPage';
 import { AdminMembersPage } from './AdminMembersPage';
 
 const mocks = vi.hoisted(() => ({
@@ -24,6 +25,9 @@ const member = {
   createdAt: '2026-02-01T00:00:00Z',
   phone: null,
   withdrawnAt: null,
+  withdrawalReason: null,
+  withdrawalReasonDetail: null,
+  pointBalance: 2500,
   suspensionReason: null,
   recentOrders: [
     {
@@ -41,6 +45,7 @@ function renderMember(entry: string) {
     [
       { path: '/members', element: <AdminMembersPage /> },
       { path: '/members/:memberId', element: <AdminMemberDetailPage /> },
+      { path: '/members/withdrawn/:memberId', element: <AdminWithdrawnMemberDetailPage /> },
     ],
     { initialEntries: [entry] },
   );
@@ -181,6 +186,8 @@ describe('Admin members real mode', () => {
     expect(screen.getAllByText('미제공').length).toBeGreaterThan(0);
     // phone이 null인 회원은 연락처 행 자체가 렌더되지 않아야 합니다(미제공 문구가 아님).
     expect(screen.queryByText('연락처')).not.toBeInTheDocument();
+    expect(screen.getByText('적립금 잔액').nextElementSibling).toHaveTextContent('₩2,500');
+    expect(screen.getByLabelText(/정지 사유/).closest('.p-20')).toBeInTheDocument();
     const suspend = screen.getByRole('button', { name: '정지' });
     expect(suspend).toBeDisabled();
     await user.type(screen.getByLabelText(/정지 사유/), '정책 위반');
@@ -201,10 +208,24 @@ describe('Admin members real mode', () => {
       ...member,
       status: 'WITHDRAWN',
       withdrawnAt: '2026-03-01T00:00:00Z',
+      withdrawalReason: '개인 사정',
+      withdrawalReasonDetail: '계정 정리 요청',
     });
     renderMember('/members/21');
     // 상태는 운영자용 한글 라벨(탈퇴)로 보여 줍니다.
     await screen.findByText('탈퇴');
+    expect(screen.getByRole('button', { name: '정지' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '정상 전환' })).toBeDisabled();
+    expect(screen.getByText('탈퇴 사유').nextElementSibling).toHaveTextContent('개인 사정');
+    expect(screen.getByText('탈퇴 상세 사유').nextElementSibling).toHaveTextContent(
+      '계정 정리 요청',
+    );
+  });
+
+  it('loads withdrawn members through the dedicated route without enabling status changes', async () => {
+    mocks.getById.mockResolvedValue({ ...member, status: 'WITHDRAWN' });
+    renderMember('/members/withdrawn/21');
+    expect(await screen.findByText('적립금 잔액')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '정지' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '정상 전환' })).toBeDisabled();
   });

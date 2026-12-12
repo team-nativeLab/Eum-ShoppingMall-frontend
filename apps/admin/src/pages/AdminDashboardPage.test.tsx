@@ -34,7 +34,6 @@ const defaultSummary: AdminDashboardSummary = {
   salesAmount: 345000,
   newMemberCount: 4,
   pendingInquiryCount: 3,
-  pendingQuoteCount: 2,
 };
 
 function renderDashboard() {
@@ -134,7 +133,6 @@ describe('AdminDashboardPage real API', () => {
       salesAmount: null,
       newMemberCount: null,
       pendingInquiryCount: null,
-      pendingQuoteCount: null,
     });
     renderDashboard();
 

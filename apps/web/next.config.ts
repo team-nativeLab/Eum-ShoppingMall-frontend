@@ -53,11 +53,17 @@ function getImageOrigin(): string | null {
 function createContentSecurityPolicy(): string {
   const apiOrigins = getApiOrigins();
   const imageOrigin = getImageOrigin();
-  const scriptSources = ["'self'", "'unsafe-inline'", ...(isDevelopment ? ["'unsafe-eval'"] : [])];
+  const scriptSources = [
+    "'self'",
+    "'unsafe-inline'",
+    'https://t1.kakaocdn.net',
+    ...(isDevelopment ? ["'unsafe-eval'"] : []),
+  ];
   const connectSources = ["'self'", ...apiOrigins, ...(isDevelopment ? ['ws:', 'wss:'] : [])];
   return [
     "default-src 'self'",
     `script-src ${scriptSources.join(' ')}`,
+    'frame-src https://postcode.map.kakao.com',
     "style-src 'self' 'unsafe-inline'",
     `img-src ${["'self'", 'data:', 'blob:', ...(imageOrigin ? [imageOrigin] : [])].join(' ')}`,
     "font-src 'self' data:",

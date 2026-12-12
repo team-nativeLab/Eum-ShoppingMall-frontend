@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@eum/api/errors';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -85,6 +85,14 @@ describe('ProductReviewsSection', () => {
     );
 
     expect(screen.getByRole('heading', { name: '리뷰 (2)' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '리뷰 작성' })).toHaveAttribute(
+      'href',
+      '/products/product-test/reviews#write-review',
+    );
+    expect(screen.getByRole('link', { name: '리뷰 전체 보기' })).toHaveAttribute(
+      'href',
+      '/products/product-test/reviews',
+    );
     expect(screen.getByText('브랜드: 테스트 브랜드')).toBeInTheDocument();
     expect(screen.getByText('김*리')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: '평점 5점' })).toBeInTheDocument();
@@ -100,6 +108,15 @@ describe('ProductReviewsSection', () => {
       expect(reportButton).toBeEnabled();
       expect(reportButton).toHaveAttribute('type', 'button');
     }
+    const firstReviewItem = screen.getByText('김*리').closest('li');
+    expect(firstReviewItem).not.toBeNull();
+    const metadataRow = reportButtons[0]?.parentElement?.parentElement;
+    expect(metadataRow).not.toBeNull();
+    expect(within(metadataRow as HTMLElement).getByText('김*리')).toBeInTheDocument();
+    expect(within(metadataRow as HTMLElement).getByText('2026. 10. 01.')).toBeInTheDocument();
+    expect(
+      within(firstReviewItem as HTMLElement).getByRole('button', { name: /리뷰 신고하기/ }),
+    ).toBeInTheDocument();
     expect(screen.queryByText('신고 접수 기능은 준비 중입니다')).not.toBeInTheDocument();
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
   });
