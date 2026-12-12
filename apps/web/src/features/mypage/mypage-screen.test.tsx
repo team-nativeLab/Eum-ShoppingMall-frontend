@@ -665,6 +665,12 @@ describe('MyPageScreen address form validation', () => {
     const addressField = within(dialog).getByRole('textbox', { name: '주소' });
     expect(postalCodeField).toHaveAttribute('readonly');
     expect(addressField).toHaveAttribute('readonly');
+    expect(postalCodeField).toHaveClass('bg-surface', 'text-text-2');
+    expect(addressField).toHaveClass('bg-surface', 'text-text-2');
+    expect(within(dialog).getByRole('button', { name: '주소 검색' })).toBeEnabled();
+    expect(within(dialog).getByRole('textbox', { name: '상세 주소' })).not.toHaveAttribute(
+      'readonly',
+    );
     fireEvent.change(postalCodeField, { target: { value: '1234' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
 
