@@ -771,6 +771,20 @@ describe('MyPageScreen profile edit route', () => {
     expect(screen.queryByRole('button', { name: '프로필 수정' })).not.toBeInTheDocument();
   });
 
+  it('omits the name-save note and keeps withdrawal as an outlined action', () => {
+    renderMyPageSection('profile-edit');
+
+    expect(document.querySelector('.max-w-960.space-y-32')).toBeInTheDocument();
+    expect(
+      screen.queryByText('저장 버튼은 이름 변경 사항에만 적용됩니다.'),
+    ).not.toBeInTheDocument();
+    const withdrawalButton = screen.getByRole('button', { name: '회원 탈퇴' });
+    expect(withdrawalButton).toHaveClass('border', 'border-line-strong');
+
+    fireEvent.click(withdrawalButton);
+    expect(routerMock.push).toHaveBeenCalledWith('/mypage/withdrawal');
+  });
+
   it('rejects a blank name and a name over 50 characters without calling the API', async () => {
     renderMyPageSection('profile-edit');
     const nameInput = screen.getByRole('textbox', { name: '이름' });
