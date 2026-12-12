@@ -118,6 +118,8 @@ describe('SocialAccountsSection', () => {
     renderSection();
 
     expect(await screen.findByText('이메일 정보 없음')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Google 연결됨' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Google 연결' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '연결 해제' }));
     expect(screen.getByRole('dialog', { name: '소셜 계정 연결 해제' })).toHaveTextContent(
       '이메일 정보 없음',

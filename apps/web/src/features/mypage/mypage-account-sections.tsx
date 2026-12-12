@@ -58,6 +58,7 @@ export function ProfileView({ member }: { member: NonNullable<MyPageData['member
   const [isProfileSaving, setIsProfileSaving] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [notice, setNotice] = useState<LocalNotice>(null);
+  const [consentNotice, setConsentNotice] = useState<LocalNotice>(null);
 
   async function handleProfileSave() {
     const validationError = getProfileNameError(name);
@@ -88,7 +89,7 @@ export function ProfileView({ member }: { member: NonNullable<MyPageData['member
   }
 
   return (
-    <div className="space-y-24">
+    <div className="max-w-960 space-y-24">
       <section>
         <DividerTitle>기본 정보</DividerTitle>
         <ProfileRow label="이메일">
@@ -120,16 +121,39 @@ export function ProfileView({ member }: { member: NonNullable<MyPageData['member
           </Button>
         </ProfileRow>
       </section>
+      <div className="space-y-8">
+        <p className="text-center text-body-s text-text-2">
+          저장 버튼은 이름 변경 사항에만 적용됩니다.
+        </p>
+        <div className="flex flex-wrap justify-center gap-8">
+          <Button
+            variant="secondary"
+            size="l"
+            onClick={() => {
+              // 취소는 저장하지 않은 입력과 오류를 마지막 저장값으로 되돌립니다.
+              setName(savedName);
+              setNameError('');
+            }}
+          >
+            취소
+          </Button>
+          <Button size="l" disabled={isProfileSaving} onClick={() => void handleProfileSave()}>
+            {isProfileSaving ? '저장 중…' : '저장'}
+          </Button>
+        </div>
+        <NoticeResult notice={notice} />
+      </div>
       <section>
         <DividerTitle>수신 동의</DividerTitle>
         <div className="flex flex-wrap items-center gap-16 border-b border-line py-14">
-          <span className="w-112 shrink-0 text-label-s">마케팅 정보</span>
+          <span className="shrink-0 text-body-s-medium">마케팅 정보</span>
           <Checkbox
             checked={marketingAgreed}
             disabled={isConsentSaving}
             onChange={async (event) => {
               const agreed = event.target.checked;
               if (agreed === marketingAgreed) return;
+              setConsentNotice(null);
               setIsConsentSaving(true);
               try {
                 const auth = await getMemberAuth();
@@ -137,12 +161,12 @@ export function ProfileView({ member }: { member: NonNullable<MyPageData['member
                   throw new Error('마케팅 동의 API를 사용할 수 없습니다.');
                 const result = await auth.updateMarketingConsent(agreed);
                 setMarketingAgreed(result.agreed);
-                setNotice({
+                setConsentNotice({
                   tone: 'info',
                   message: `마케팅 수신 동의가 ${result.agreed ? '설정' : '철회'}되었습니다. (${new Intl.DateTimeFormat('ko-KR').format(new Date(result.changedAt))})`,
                 });
               } catch {
-                setNotice({
+                setConsentNotice({
                   tone: 'warning',
                   message: '마케팅 동의 상태를 변경하지 못했습니다. 다시 시도해 주세요.',
                 });
@@ -154,33 +178,31 @@ export function ProfileView({ member }: { member: NonNullable<MyPageData['member
             마케팅 정보 수신 동의
           </Checkbox>
         </div>
-        <p className="mt-4 text-caption text-text-3">
-          주문·배송 알림은 수신 동의와 관계없이 발송됩니다.
+        <p className="mt-8 text-body-s text-text-2">
+          수신 동의 설정은 변경 즉시 반영됩니다. 주문·배송 알림은 수신 동의와 관계없이 발송됩니다.
         </p>
       </section>
-      <div className="flex flex-wrap justify-center gap-8">
-        <Button
-          variant="secondary"
-          size="l"
-          onClick={() => {
-            // 취소는 저장하지 않은 입력과 오류를 마지막 저장값으로 되돌립니다.
-            setName(savedName);
-            setNameError('');
-          }}
-        >
-          취소
-        </Button>
-        <Button size="l" disabled={isProfileSaving} onClick={() => void handleProfileSave()}>
-          {isProfileSaving ? '저장 중…' : '저장'}
-        </Button>
-      </div>
+      <NoticeResult notice={consentNotice} />
       <SocialAccountsSection key={member.id} memberId={member.id} />
-      <div className="flex justify-end">
-        <Button variant="ghost" size="s" onClick={() => router.push('/mypage/withdrawal')}>
-          회원 탈퇴
-        </Button>
-      </div>
-      <NoticeResult notice={notice} />
+      <section className="rounded-8 border border-danger-tint bg-danger-tint p-16 sm:p-20">
+        <DividerTitle>계정 관리</DividerTitle>
+        <div className="flex flex-col gap-12 border-t border-danger-tint pt-16 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <h3 className="text-label-m text-text-1">회원 탈퇴</h3>
+            <p className="mt-4 text-body-s text-text-2">
+              탈퇴 안내와 유의사항을 확인할 수 있습니다.
+            </p>
+          </div>
+          <Button
+            variant="ghost"
+            size="s"
+            className="self-start text-danger sm:self-auto"
+            onClick={() => router.push('/mypage/withdrawal')}
+          >
+            회원 탈퇴
+          </Button>
+        </div>
+      </section>
       <PasswordChangeDemoModal
         isOpen={isPasswordModalOpen}
         onClose={() => setIsPasswordModalOpen(false)}
@@ -191,9 +213,9 @@ export function ProfileView({ member }: { member: NonNullable<MyPageData['member
 
 function ProfileRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid gap-8 border-b border-line-strong py-20 sm:grid-cols-[120px_minmax(0,1fr)] sm:items-center lg:grid-cols-[150px_minmax(0,1fr)]">
+    <div className="grid min-w-0 gap-8 border-b border-line-strong py-20 sm:grid-cols-[128px_minmax(0,1fr)] sm:items-center lg:grid-cols-[160px_minmax(0,1fr)]">
       <h3 className="text-label-m">{label}</h3>
-      <div className="max-w-420 min-w-0">{children}</div>
+      <div className="w-full min-w-0">{children}</div>
     </div>
   );
 }
@@ -675,20 +697,22 @@ export function AddressesView({
               onChange={handlePhoneChange}
               className="sm:col-span-2"
             />
-            <div className="flex items-end gap-8 sm:col-span-2">
+            <div className="flex min-w-0 flex-col items-stretch gap-8 sm:col-span-2 sm:flex-row sm:items-end">
               <TextField
                 label="주소"
                 name="address1"
                 value={form.address1}
                 readOnly
                 placeholder="주소 검색으로 선택해 주세요"
+                helperText="주소 검색으로 선택되는 정보입니다."
                 maxLength={ADDRESS_LINE_MAX_LENGTH}
                 errorMessage={formErrors.address1}
+                inputClassName="cursor-default bg-surface text-text-2"
                 className="min-w-0 flex-1"
               />
               <Button
                 variant="secondary"
-                className="shrink-0"
+                className="w-full shrink-0 sm:w-auto"
                 onClick={() => setIsAddressSearchOpen(true)}
               >
                 주소 검색
@@ -700,9 +724,11 @@ export function AddressesView({
               value={form.postalCode}
               readOnly
               placeholder="주소 검색 후 자동 입력"
+              helperText="주소 검색으로 자동 입력됩니다."
               inputMode="numeric"
               maxLength={ADDRESS_POSTAL_CODE_LENGTH}
               errorMessage={formErrors.postalCode}
+              inputClassName="cursor-default bg-surface text-text-2"
             />
             <TextField
               label="상세 주소"

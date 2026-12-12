@@ -365,12 +365,15 @@ function SocialAccountsSectionContent({ memberId }: { memberId: string }) {
           key={account.provider}
           className="flex flex-wrap items-center justify-between gap-12 border-b border-line py-14"
         >
-          <div>
+          <div className="min-w-0 flex-1">
             <p className="text-label-m">{account.provider === 'kakao' ? '카카오' : 'Google'}</p>
-            <p className="text-body-s text-text-2">{account.email ?? '이메일 정보 없음'}</p>
+            <p className="text-body-s break-all text-text-2">
+              {account.email ?? '이메일 정보 없음'}
+            </p>
           </div>
           <Button
             variant="secondary"
+            className="shrink-0"
             disabled={busy}
             onClick={() => {
               setActionFailure(null);
@@ -386,31 +389,30 @@ function SocialAccountsSectionContent({ memberId }: { memberId: string }) {
           소셜 계정 연결 요청을 처리 중입니다. 완료될 때까지 기다려 주세요.
         </p>
       ) : null}
-      <div className="flex flex-wrap gap-8 py-16">
-        {(['google', 'kakao'] as const).map((provider) => {
-          const linked = query.data?.some((account) => account.provider === provider) ?? false;
-          const providerName = provider === 'google' ? 'Google' : '카카오';
-          return (
-            <Button
-              key={provider}
-              variant="secondary"
-              disabled={linked || linkingProvider !== null}
-              onClick={() => void linkSocialAccount(provider)}
-            >
-              {linkingProvider === provider
-                ? `${providerName} 연결 중…`
-                : linked
-                  ? `${providerName} 연결됨`
-                  : `${providerName} 연결`}
+      {query.isSuccess ? (
+        <div className="flex flex-wrap gap-8 py-16">
+          {(['google', 'kakao'] as const).map((provider) => {
+            const linked = query.data.some((account) => account.provider === provider);
+            if (linked) return null;
+            const providerName = provider === 'google' ? 'Google' : '카카오';
+            return (
+              <Button
+                key={provider}
+                variant="secondary"
+                disabled={linkingProvider !== null}
+                onClick={() => void linkSocialAccount(provider)}
+              >
+                {linkingProvider === provider ? `${providerName} 연결 중…` : `${providerName} 연결`}
+              </Button>
+            );
+          })}
+          {linkingProvider && !isLinkRequestPending ? (
+            <Button variant="ghost" onClick={() => cancelLinkRef.current?.()}>
+              연결 취소
             </Button>
-          );
-        })}
-        {linkingProvider && !isLinkRequestPending ? (
-          <Button variant="ghost" onClick={() => cancelLinkRef.current?.()}>
-            연결 취소
-          </Button>
-        ) : null}
-      </div>
+          ) : null}
+        </div>
+      ) : null}
       {linkFailure ? (
         <p role="alert" className="mb-12 text-body-s text-danger">
           {linkFailure}

@@ -44,6 +44,33 @@ describe('category shortcuts', () => {
     );
   });
 
+  it('lets long mobile category labels wrap without a fixed tile or row height', () => {
+    const longLabel = '산업현장용개인보호안전장비및특수작업보호용품';
+    const longCategories: Category[] = [
+      {
+        id: 'long-category',
+        slug: 'long-category',
+        name: longLabel,
+        parentId: null,
+        description: null,
+        iconKey: null,
+      },
+    ];
+
+    render(<MobileCategoryGrid categories={longCategories} />);
+
+    const categoryLink = screen.getByRole('link', { name: longLabel });
+    const categoryRow = categoryLink.closest('li');
+    const categoryLabel = categoryLink.querySelector('span');
+
+    expect(categoryLink).toHaveClass('min-h-84');
+    expect(categoryLink).not.toHaveClass('h-84');
+    expect(categoryRow).toHaveClass('min-h-96');
+    expect(categoryRow).not.toHaveClass('h-96');
+    expect(categoryLabel).not.toHaveClass('truncate');
+    expect(categoryLabel).toHaveTextContent(longLabel);
+  });
+
   it('does not add a 전체보기 tile to the desktop bar', () => {
     render(<CategoryBar categories={categories} />);
 

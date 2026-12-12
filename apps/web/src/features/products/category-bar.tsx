@@ -109,7 +109,7 @@ export function CategoryBar({ categories }: { categories: Category[] }) {
   );
 }
 
-/** W-01m 모바일 홈의 3열 카테고리 타일. 라벨은 두 줄까지 줄바꿈됩니다. */
+/** W-01m 모바일 홈의 3열 카테고리 타일. 긴 라벨은 필요한 만큼 여러 줄로 표시됩니다. */
 export function MobileCategoryGrid({ categories }: { categories: Category[] }) {
   const categoryShortcuts = toCategoryShortcuts(categories);
   // 타일 한 개가 6칸 격자에서 2칸을 차지해 한 행에 3개가 들어갑니다.
@@ -123,17 +123,17 @@ export function MobileCategoryGrid({ categories }: { categories: Category[] }) {
           <li
             key={shortcut.key}
             className={cx(
-              'col-span-2 flex h-96 items-center justify-center',
+              'col-span-2 flex min-h-96 items-center justify-center',
               shortcutIndex >= lastRowStartIndex &&
                 lastRowColumnStartClasses[shortcutIndex - lastRowStartIndex],
             )}
           >
             <Link
               href={shortcut.href}
-              className="flex h-84 w-76 flex-col items-center justify-center gap-6 rounded-12 border border-line bg-bg px-4 py-8 text-center focus-ring hover:bg-surface"
+              className="flex min-h-84 w-full flex-col items-center justify-center gap-6 rounded-12 border border-line bg-bg px-4 py-8 text-center focus-ring hover:bg-surface"
             >
               <Icon icon={shortcut.icon} size={24} className="shrink-0" />
-              <span className="w-68 text-caption-medium break-keep">
+              <span className="w-full text-label-m leading-tight break-words">
                 {renderWrappableLabel(shortcut.label)}
               </span>
             </Link>
