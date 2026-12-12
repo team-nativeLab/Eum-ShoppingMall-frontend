@@ -2338,10 +2338,14 @@ export function createMockApi(
         const serviceBenefits = normalizeServiceBenefits(input.serviceBenefits);
         if (
           new Set(heroIds).size !== heroIds.length ||
+          input.promoBanners.length !== 3 ||
           new Set(promoIds).size !== promoIds.length ||
           serviceBenefits === null
         ) {
-          throw new ApiError('VALIDATION', '홈 콘텐츠 ID 또는 배송·서비스 혜택을 확인해 주세요.');
+          throw new ApiError(
+            'VALIDATION',
+            '홈 콘텐츠 ID, 프로모션 3개 슬롯 또는 배송·서비스 혜택을 확인해 주세요.',
+          );
         }
         if (
           input.featuredProductIds.some(
@@ -2360,10 +2364,13 @@ export function createMockApi(
               !isSafeDestination(slide.destination),
           ) ||
           input.promoBanners.some(
-            (banner) => !banner.imageUrl.trim() || !isSafeDestination(banner.destination),
+            (banner) =>
+              banner.title.length > 4 ||
+              ((banner.title.some((line) => line.trim()) || banner.description?.trim()) &&
+                !banner.imageUrl.trim()),
           )
         ) {
-          throw new ApiError('VALIDATION', '홈 배너의 이미지와 이동 경로를 확인해 주세요.');
+          throw new ApiError('VALIDATION', '홈 배너의 이미지와 대표 문구를 확인해 주세요.');
         }
         const nextHomeContent = { ...structuredClone(input), serviceBenefits };
         try {
@@ -3404,8 +3411,6 @@ export function createMockApi(
         ),
       async saveAdmin(input: AdminPopupInput, options) {
         await prepareMutation(options, '팝업');
-        if (!input.title.trim() || !input.body.trim())
-          throw new ApiError('VALIDATION', '팝업 제목과 내용을 입력해 주세요.');
         if (
           !Number.isInteger(input.sortOrder) ||
           input.sortOrder < 0 ||
@@ -3421,6 +3426,8 @@ export function createMockApi(
         }
         const popup: AdminPopup = {
           ...structuredClone(input),
+          title: input.title ?? '',
+          body: input.body ?? '',
           imageUrl: input.imageUrl?.trim() || null,
           id: popupId,
         };

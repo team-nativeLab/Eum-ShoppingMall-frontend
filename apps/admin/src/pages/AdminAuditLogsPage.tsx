@@ -201,33 +201,33 @@ export function AdminAuditLogsPage() {
       <AdminPanel title="검색 조건" className="mb-16">
         <form
           onSubmit={handleSearchSubmit}
-          className="grid gap-12 p-20 sm:grid-cols-2 lg:grid-cols-3"
+          className="grid min-w-0 gap-x-16 gap-y-12 p-20 sm:grid-cols-2 lg:grid-cols-3"
         >
-          <label className="text-body-s">
+          <label className="grid min-w-0 gap-4 text-body-s">
             관리자 회원 ID
             <input
               type="text"
               inputMode="numeric"
               value={draft.actorMemberId}
               onChange={(event) => updateDraft('actorMemberId', event.target.value)}
-              className="mt-4 block w-full rounded-8 border border-line-control px-8 py-8"
+              className="h-40 w-full min-w-0 rounded-8 border border-line-control px-8"
             />
           </label>
-          <label className="text-body-s">
+          <label className="grid min-w-0 gap-4 text-body-s">
             대상 유형
             <input
               type="text"
               value={draft.targetType}
               onChange={(event) => updateDraft('targetType', event.target.value)}
-              className="mt-4 block w-full rounded-8 border border-line-control px-8 py-8"
+              className="h-40 w-full min-w-0 rounded-8 border border-line-control px-8"
             />
           </label>
-          <label className="text-body-s">
+          <label className="grid min-w-0 gap-4 text-body-s">
             구분
             <AdminSelect
               value={draft.kind}
               onChange={(event) => updateDraft('kind', event.target.value as '' | AuditLogKind)}
-              className="mt-4 w-full"
+              className="h-40 w-full min-w-0"
             >
               {KIND_OPTIONS.map((option) => (
                 <option key={option.label} value={option.value}>
@@ -236,30 +236,30 @@ export function AdminAuditLogsPage() {
               ))}
             </AdminSelect>
           </label>
-          <label className="text-body-s">
+          <label className="grid min-w-0 gap-4 text-body-s">
             시작일
             <input
               type="date"
               value={draft.fromDate}
               onChange={(event) => updateDraft('fromDate', event.target.value)}
-              className="mt-4 block w-full rounded-8 border border-line-control px-8 py-8"
+              className="h-40 w-full min-w-0 rounded-8 border border-line-control px-8"
             />
           </label>
-          <label className="text-body-s">
+          <label className="grid min-w-0 gap-4 text-body-s">
             종료일
             <input
               type="date"
               value={draft.toDate}
               onChange={(event) => updateDraft('toDate', event.target.value)}
-              className="mt-4 block w-full rounded-8 border border-line-control px-8 py-8"
+              className="h-40 w-full min-w-0 rounded-8 border border-line-control px-8"
             />
           </label>
-          <label className="text-body-s">
+          <label className="grid min-w-0 gap-4 text-body-s">
             정렬
             <AdminSelect
               value={draft.sort}
               onChange={(event) => updateDraft('sort', event.target.value as AuditLogSort)}
-              className="mt-4 w-full"
+              className="h-40 w-full min-w-0"
             >
               {SORT_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -273,7 +273,7 @@ export function AdminAuditLogsPage() {
               {filterError}
             </p>
           ) : null}
-          <div className="flex gap-8 sm:col-span-2 lg:col-span-3">
+          <div className="flex flex-wrap items-center gap-8 sm:col-span-2 lg:col-span-3">
             <Button type="submit">검색</Button>
             <Button type="button" variant="secondary" onClick={handleReset}>
               초기화

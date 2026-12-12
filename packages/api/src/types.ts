@@ -444,8 +444,6 @@ export interface PromoBanner {
   title: string[];
   description: string;
   imageUrl: string;
-  tone: 'dark' | 'light';
-  destination: string;
 }
 
 /** 홈 배송/서비스 안내 */
@@ -479,9 +477,7 @@ export type AdminHeroSlide = Omit<HeroSlide, 'description' | 'tagline' | 'second
   tagline?: string[];
   secondaryCta?: HomeLink | null;
 };
-export type AdminPromoBanner = Omit<PromoBanner, 'description'> & {
-  description?: string;
-};
+export type AdminPromoBanner = Omit<PromoBanner, 'description'> & { description?: string };
 export interface AdminBanner {
   id: string;
   imageUrl: string;

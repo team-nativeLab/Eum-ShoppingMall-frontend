@@ -7,7 +7,7 @@ import type { AdminHomeContentInput, AdminProduct, AdminShopEvent } from '@eum/a
 import { AdminHomePage } from './AdminHomePage';
 import { AdminEventsPage } from './AdminEventsPage';
 
-const mocks = vi.hoisted(() => ({ getShopApi: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getShopApi: vi.fn(), uploadImage: vi.fn() }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: mocks.getShopApi }));
 
 const product = {
@@ -89,6 +89,7 @@ describe('홈 편성 및 이벤트 운영', () => {
     };
     events = [];
     mocks.getShopApi.mockResolvedValue({
+      adminUploads: { uploadImage: mocks.uploadImage },
       home: { getAdminContent, saveAdminContent },
       products: { adminList: vi.fn(async () => [product]) },
       events: {
@@ -106,8 +107,9 @@ describe('홈 편성 및 이벤트 운영', () => {
   it('서버 홈 배너를 저장하고 추천 상품 API 미지원을 안내한다', async () => {
     const user = userEvent.setup();
     renderAdmin('/home-content');
-    await user.clear(await screen.findByLabelText('상단 문구'));
-    await user.type(screen.getByLabelText('상단 문구'), 'NEW HERO');
+    await screen.findAllByLabelText('대표 문구 (줄바꿈으로 분리)');
+    await user.clear(screen.getAllByLabelText('대표 문구 (줄바꿈으로 분리)')[0]!);
+    await user.type(screen.getAllByLabelText('대표 문구 (줄바꿈으로 분리)')[0]!, 'NEW HERO');
     expect(
       screen.getByText(/추천 상품 목록 API가 연결되지 않아 추천 상품은 선택할 수 없습니다/),
     ).toBeInTheDocument();
@@ -117,28 +119,149 @@ describe('홈 편성 및 이벤트 운영', () => {
       expect(saveAdminContent).toHaveBeenCalledWith(
         expect.objectContaining({
           featuredProductIds: [],
-          heroSlides: [expect.objectContaining({ eyebrow: 'NEW HERO' })],
+          heroSlides: [expect.objectContaining({ title: ['NEW HERO'] })],
         }),
       ),
     );
   });
 
-  it('프로모션 카드마다 순서 변경 버튼을 한 세트만 표시한다', async () => {
+  it.each([0, 1, 2])(
+    '프로모션이 %i개인 응답에서도 히어로 저장 payload를 고정 3개 슬롯으로 보낸다',
+    async (slotCount) => {
+      const user = userEvent.setup();
+      home.promoBanners = Array.from({ length: slotCount }, (_, slot) => ({
+        id: `existing-${slot + 1}`,
+        title: [`기존 ${slot + 1}`],
+        description: `설명 ${slot + 1}`,
+        imageUrl: `/assets/promo-${slot + 1}.webp`,
+      }));
+      const originalBanners = structuredClone(home.promoBanners);
+      renderAdmin('/home-content');
+      const titleField = await screen.findAllByLabelText('대표 문구 (줄바꿈으로 분리)');
+      await user.clear(titleField[0]!);
+      await user.type(titleField[0]!, '변경된 히어로');
+      await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
+
+      await waitFor(() => expect(saveAdminContent).toHaveBeenCalledOnce());
+      const [savedContent] = saveAdminContent.mock.calls[0]!;
+      expect(savedContent.heroSlides[0]?.title).toEqual(['변경된 히어로']);
+      expect(savedContent.promoBanners).toHaveLength(3);
+      expect(savedContent.promoBanners.slice(0, slotCount)).toEqual(originalBanners);
+      expect(savedContent.promoBanners.slice(slotCount)).toEqual(
+        Array.from({ length: 3 - slotCount }, (_, index) => ({
+          id: `promo-slot-${slotCount + index + 1}`,
+          title: [],
+          description: '',
+          imageUrl: '',
+        })),
+      );
+    },
+  );
+
+  it('프로모션 세 슬롯만 편집하고 경로·톤·순서 조작을 노출하지 않는다', async () => {
     home.promoBanners = [
       {
         id: 'promo-1',
         title: ['첫 카드'],
         description: '',
         imageUrl: '',
-        tone: 'dark',
-        destination: '/',
       },
     ];
     renderAdmin('/home-content');
 
-    const promoCard = await screen.findByRole('group', { name: '프로모션 1' });
-    expect(within(promoCard).getAllByRole('button', { name: '위로' })).toHaveLength(1);
-    expect(within(promoCard).getAllByRole('button', { name: '아래로' })).toHaveLength(1);
+    expect(await screen.findByText('프로모션 슬롯 1')).toBeInTheDocument();
+    expect(screen.getByText('프로모션 슬롯 2')).toBeInTheDocument();
+    expect(screen.getByText('프로모션 슬롯 3')).toBeInTheDocument();
+    const promo = screen.getByRole('group', { name: '프로모션 슬롯 1' });
+    expect(within(promo).queryByLabelText('이동 경로')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '카드 추가' })).not.toBeInTheDocument();
+    expect(within(promo).queryByRole('button', { name: '위로' })).not.toBeInTheDocument();
+  });
+
+  it('히어로 편집은 지정 필드만 보여 주고 이미지를 서버에 업로드한다', async () => {
+    const user = userEvent.setup();
+    mocks.uploadImage.mockReset().mockResolvedValue('https://cdn.example.test/hero-new.webp');
+    renderAdmin('/home-content');
+
+    const hero = await screen.findByRole('group', { name: '히어로 1 이미지 업로드' });
+    expect(screen.queryByLabelText('상단 문구')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('세로 태그라인')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('이동 경로')).toHaveValue('/');
+    expect(screen.getByLabelText('버튼 문구')).toHaveValue('보기');
+
+    const fileInput = within(hero).getByLabelText('이미지 파일 선택');
+    await user.upload(fileInput, new File(['image'], 'hero.webp', { type: 'image/webp' }));
+
+    await waitFor(() =>
+      expect(mocks.uploadImage).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'hero.webp', type: 'image/webp' }),
+      ),
+    );
+    expect(await screen.findByRole('img', { name: '히어로 1 미리보기' })).toHaveAttribute(
+      'src',
+      'https://cdn.example.test/hero-new.webp',
+    );
+  });
+
+  it('hash 메뉴로 진입하면 데이터 로딩 후 해당 홈 섹션으로 스크롤한다', async () => {
+    const scrollIntoView = vi.fn();
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'scrollIntoView',
+    );
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    renderAdmin('/home-content#home-promotions');
+
+    expect(await screen.findByText('프로모션 슬롯 1')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        behavior: 'smooth',
+        block: 'start',
+      }),
+    );
+    if (originalDescriptor) {
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalDescriptor);
+    } else {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  });
+
+  it('saves only image, representative copy, and detail copy in the three promo slots', async () => {
+    const user = userEvent.setup();
+    home.promoBanners = [];
+    mocks.uploadImage.mockReset().mockResolvedValue('https://cdn.example.test/promo-new.webp');
+    renderAdmin('/home-content');
+
+    const promo = await screen.findByRole('group', { name: '프로모션 슬롯 1' });
+    await user.type(within(promo).getByLabelText('대표 문구 (줄바꿈으로 분리)'), '새 대표 문구');
+    await user.type(within(promo).getByLabelText('상세 문구'), '상세 내용');
+    await user.upload(
+      within(promo).getByLabelText('이미지 파일 선택'),
+      new File(['image'], 'promo.webp', { type: 'image/webp' }),
+    );
+    await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledOnce());
+    await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
+
+    await waitFor(() =>
+      expect(saveAdminContent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          promoBanners: expect.arrayContaining([
+            expect.objectContaining({
+              title: ['새 대표 문구'],
+              description: '상세 내용',
+              imageUrl: 'https://cdn.example.test/promo-new.webp',
+            }),
+          ]),
+        }),
+      ),
+    );
+    const [savedContent] = saveAdminContent.mock.calls[0]!;
+    expect(savedContent.promoBanners[0]).not.toHaveProperty('destination');
+    expect(savedContent.promoBanners[0]).not.toHaveProperty('tone');
+    expect(savedContent.promoBanners).toHaveLength(3);
   });
 
   it('혜택 노출을 저장하고 다시 불러오며 순서를 유지한다', async () => {
@@ -173,7 +296,7 @@ describe('홈 편성 및 이벤트 운영', () => {
     const user = userEvent.setup();
     const normalized = {
       ...structuredClone(home),
-      heroSlides: [{ ...home.heroSlides[0]!, eyebrow: '서버 정규화 문구' }],
+      heroSlides: [{ ...home.heroSlides[0]!, title: ['서버 정규화 문구'] }],
     };
     saveAdminContent.mockImplementationOnce(async () => {
       home = structuredClone(normalized);
@@ -185,7 +308,11 @@ describe('홈 편성 및 이벤트 운영', () => {
     await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
 
     await waitFor(() => expect(getAdminContent).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByLabelText('상단 문구')).toHaveValue('서버 정규화 문구'));
+    await waitFor(() =>
+      expect(screen.getAllByLabelText('대표 문구 (줄바꿈으로 분리)')[0]).toHaveValue(
+        '서버 정규화 문구',
+      ),
+    );
   });
 
   it('저장은 성공하고 재조회가 실패해도 편집 화면을 유지하며 재시도 응답을 반영한다', async () => {
@@ -193,7 +320,7 @@ describe('홈 편성 및 이벤트 운영', () => {
     let resolveRetry!: (content: AdminHomeContentInput) => void;
     const normalized = {
       ...structuredClone(home),
-      heroSlides: [{ ...home.heroSlides[0]!, eyebrow: '재시도 서버 정규화 값' }],
+      heroSlides: [{ ...home.heroSlides[0]!, title: ['재시도 서버 정규화 값'] }],
     };
     getAdminContent
       .mockResolvedValueOnce(structuredClone(home))
@@ -215,23 +342,23 @@ describe('홈 편성 및 이벤트 운영', () => {
 
     const retryButton = await screen.findByRole('button', { name: '서버 값 다시 불러오기' });
     expect(screen.getByRole('navigation', { name: '홈 편성 섹션 바로가기' })).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent(
-      '저장은 완료했지만 최신 서버 값을 다시 읽지 못했습니다.',
-    );
+    expect(
+      screen.getByText(/저장은 완료했지만 최신 서버 값을 다시 읽지 못했습니다/),
+    ).toHaveTextContent('저장은 완료했지만 최신 서버 값을 다시 읽지 못했습니다.');
     expect(saveAdminContent).toHaveBeenCalledTimes(1);
 
     await user.click(retryButton);
 
-    const eyebrowInput = screen.getByLabelText('상단 문구');
-    expect(eyebrowInput).toBeDisabled();
+    const titleInput = screen.getAllByLabelText('대표 문구 (줄바꿈으로 분리)')[0]!;
+    expect(titleInput).toBeDisabled();
     expect(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]).toBeDisabled();
     resolveRetry(structuredClone(normalized));
 
-    await waitFor(() => expect(eyebrowInput).toHaveValue('재시도 서버 정규화 값'));
-    expect(eyebrowInput).toBeEnabled();
-    expect(screen.getByRole('status')).toHaveTextContent(
-      '저장된 홈 편성을 서버의 최신 값으로 동기화했습니다.',
-    );
+    await waitFor(() => expect(titleInput).toHaveValue('재시도 서버 정규화 값'));
+    expect(titleInput).toBeEnabled();
+    expect(
+      screen.getByText(/저장된 홈 편성을 서버의 최신 값으로 동기화했습니다/),
+    ).toHaveTextContent('저장된 홈 편성을 서버의 최신 값으로 동기화했습니다.');
     expect(screen.queryByRole('button', { name: '서버 값 다시 불러오기' })).not.toBeInTheDocument();
   });
 
@@ -271,9 +398,9 @@ describe('홈 편성 및 이벤트 운영', () => {
     const navigation = await screen.findByRole('navigation', { name: '홈 편성 섹션 바로가기' });
     for (const [sectionId, label] of [
       ['home-hero', '히어로 슬라이드'],
-      ['home-promotions', '프로모션 카드'],
+      ['home-promotions', '프로모션'],
       ['home-benefits', '배송·서비스 혜택'],
-      ['home-products', '추천 상품'],
+      ['home-products', '홈 추천 상품'],
     ] as const) {
       expect(within(navigation).getByRole('link', { name: label })).toHaveAttribute(
         'href',

@@ -229,8 +229,6 @@ function homeResponse(overrides: Record<string, unknown> = {}) {
         title: ['프로모션'],
         description: '설명',
         imageUrl: 'https://images.example.test/promo.jpg',
-        tone: 'dark',
-        destination: '//evil.example/path',
       },
     ],
     serviceBenefits: [{ id: 3, title: '배송 안내', description: '설명', visible: true }],
@@ -284,8 +282,6 @@ function adminHomeLayoutResponse(overrides: Record<string, unknown> = {}) {
         title: ['프로모션'],
         description: '프로모션 설명',
         imageUrl: 'https://images.example.test/promo.jpg',
-        tone: 'dark',
-        destination: '/events',
       },
     ],
     serviceBenefits: [
@@ -1812,7 +1808,7 @@ describe('real ShopApi stubs', () => {
     });
   });
 
-  it('maps home fields to current UI models, drops unsafe links, ignores extra sections, and forwards AbortSignal', async () => {
+  it('maps home fields to current UI models without promo navigation, ignores extra sections, and forwards AbortSignal', async () => {
     const fetchMock = stubApiResponse(homeResponse());
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
@@ -1826,7 +1822,7 @@ describe('real ShopApi stubs', () => {
       destination: '/about',
     });
     expect(home.heroSlides[0]?.secondaryCta).toBeUndefined();
-    expect(home.promoBanners[0]?.destination).toBe('');
+    expect(home.promoBanners[0]).not.toHaveProperty('destination');
     expect(home.serviceBenefits[0]?.isVisible).toBe(true);
     expect(home.featuredProducts[0]).toMatchObject({
       kind: 'summary',
@@ -1856,8 +1852,6 @@ describe('real ShopApi stubs', () => {
           id: 'mock-promo-1',
           title: ['프로모션'],
           imageUrl: '/promo.png',
-          tone: 'light',
-          destination: '/',
         },
       ],
       serviceBenefits: [{ id: 'mock-benefit-1', title: '배송' }],
@@ -1871,6 +1865,28 @@ describe('real ShopApi stubs', () => {
       heroSlides: [{ id: 'mock-hero-1' }],
       promoBanners: [{ id: 'mock-promo-1' }],
       serviceBenefits: [{ id: 'mock-benefit-1' }],
+    });
+  });
+
+  it('omits empty promo slots and preserves only the first three fixed positions', async () => {
+    const emptySlot = { id: 1, title: [], description: '', imageUrl: '' };
+    stubApiResponse(
+      homeResponse({
+        promoBanners: [
+          emptySlot,
+          { id: 2, title: ['두 번째'], description: '', imageUrl: '/promo-2.png' },
+          { id: 3, title: ['세 번째'], description: '', imageUrl: '/promo-3.png' },
+          { id: 4, title: ['네 번째'], description: '', imageUrl: '/promo-4.png' },
+          { id: 5, title: ['초과 슬롯'], description: '', imageUrl: '/promo-5.png' },
+        ],
+      }),
+    );
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(api.home.getContent()).resolves.toMatchObject({
+      promoBanners: [{ id: '2' }, { id: '3' }],
     });
   });
 
@@ -2009,8 +2025,6 @@ describe('real ShopApi stubs', () => {
           title: ['프로모션'],
           description: '프로모션 설명',
           imageUrl: 'https://images.example.test/promo.jpg',
-          tone: 'dark' as const,
-          destination: '/events',
         },
       ],
       serviceBenefits: [
@@ -2077,7 +2091,7 @@ describe('real ShopApi stubs', () => {
         promoBanners: [
           {
             ...adminHomeLayoutResponse().promoBanners[0],
-            destination: '//evil.example.test',
+            title: '잘못된 제목 형식',
           },
         ],
       }),
@@ -2260,8 +2274,6 @@ describe('real ShopApi stubs', () => {
           id: 2,
           title: ['프로모션'],
           imageUrl: 'https://images.example.test/promo.jpg',
-          tone: 'light',
-          destination: '/',
         },
       ],
       serviceBenefits: [{ id: 3, title: '배송' }],
@@ -2280,7 +2292,7 @@ describe('real ShopApi stubs', () => {
   it('rejects malformed home arrays, unknown enum values, and unsafe product status', async () => {
     const fetchMock = stubApiResponse(
       homeResponse({
-        promoBanners: [{ ...homeResponse().promoBanners[0], tone: 'bright' }],
+        promoBanners: [{ ...homeResponse().promoBanners[0], title: '잘못된 제목 형식' }],
       }),
     );
     const api = createRealApi(
@@ -2322,7 +2334,7 @@ describe('real ShopApi stubs', () => {
   it('maps popup order and nullable images while forwarding AbortSignal', async () => {
     const fetchMock = stubApiResponse([
       { id: 8, title: '첫째', imageUrl: null, body: '본문' },
-      { id: 7, title: '둘째', imageUrl: '/popup.jpg', body: '본문2' },
+      { id: 7, imageUrl: '/popup.jpg' },
     ]);
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
@@ -2332,6 +2344,7 @@ describe('real ShopApi stubs', () => {
     expect(popups.map(({ id }) => id)).toEqual(['8', '7']);
     expect(popups[0]?.imageUrl).toBeNull();
     expect(popups[1]?.imageUrl).toBe('/popup.jpg');
+    expect(popups[1]).toMatchObject({ title: '', body: '' });
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(abortController.signal);
   });
 
@@ -3070,6 +3083,39 @@ describe('real ShopApi stubs', () => {
     expect(payload.imageUrl).not.toContain('data:');
   });
 
+  it('saves an image-only popup without editable title or body fields', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            id: 20,
+            title: '',
+            body: '',
+            imageUrl: '/assets/popup.png',
+            visible: true,
+            sortOrder: 0,
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await api.popups.saveAdmin({ imageUrl: '/assets/popup.png', isVisible: true, sortOrder: 0 });
+
+    const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<
+      string,
+      unknown
+    >;
+    expect(payload).toMatchObject({ imageUrl: '/assets/popup.png', visible: true, sortOrder: 0 });
+    expect(payload).not.toHaveProperty('title');
+    expect(payload).not.toHaveProperty('body');
+  });
+
   it('preserves optional company fields and legal document locked state', async () => {
     const company = {
       companyName: '상호',
@@ -3135,15 +3181,22 @@ describe('real ShopApi stubs', () => {
     ]);
   });
 
-  it('rejects Admin popup responses missing a screen-required field', async () => {
-    stubApiResponse([{ id: 19, body: '본문', imageUrl: null, visible: true, sortOrder: 2 }]);
+  it('defaults omitted Admin popup title and body for image-only contract responses', async () => {
+    stubApiResponse([{ id: 19, imageUrl: '/popup.jpg', visible: true, sortOrder: 2 }]);
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
 
-    await expect(api.popups.adminList()).rejects.toMatchObject({
-      code: 'INVALID_RESPONSE',
-    });
+    await expect(api.popups.adminList()).resolves.toEqual([
+      {
+        id: '19',
+        title: '',
+        imageUrl: '/popup.jpg',
+        body: '',
+        isVisible: true,
+        sortOrder: 2,
+      },
+    ]);
   });
 
   it('rejects Admin event responses missing a screen-required field', async () => {

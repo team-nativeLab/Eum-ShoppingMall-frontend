@@ -1,19 +1,33 @@
 import { Button } from '@eum/ui/components/Button';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type SetStateAction } from 'react';
+import { useLocation } from 'react-router';
 import {
   AdminEmpty,
   AdminError,
   AdminLoading,
   AdminPageHeader,
   AdminPanel,
-  AdminSelect,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
 import type { AdminHomeContentInput } from '@eum/api/types';
 
 const homeQueryKey = ['admin', 'home-content'];
+
+function normalizePromoBanners(
+  banners: AdminHomeContentInput['promoBanners'],
+): AdminHomeContentInput['promoBanners'] {
+  return Array.from({ length: 3 }, (_, slot) => {
+    const banner = banners[slot];
+    return {
+      id: banner?.id ?? `promo-slot-${slot + 1}`,
+      title: banner?.title ?? [],
+      description: banner?.description ?? '',
+      imageUrl: banner?.imageUrl ?? '',
+    };
+  });
+}
 
 function moveItem<T>(items: T[], index: number, offset: -1 | 1): T[] {
   const destination = index + offset;
@@ -24,6 +38,7 @@ function moveItem<T>(items: T[], index: number, offset: -1 | 1): T[] {
 }
 
 export function AdminHomePage() {
+  const location = useLocation();
   const queryClient = useQueryClient();
   const contentQuery = useQuery({
     queryKey: homeQueryKey,
@@ -42,7 +57,15 @@ export function AdminHomePage() {
   const [syncError, setSyncError] = useState(false);
   const [retryingSync, setRetryingSync] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploadingHero, setUploadingHero] = useState(false);
+  const [heroUploadMessage, setHeroUploadMessage] = useState('');
   const savingRef = useRef(false);
+  useEffect(() => {
+    if (!location.hash || !contentQuery.data) return;
+    document
+      .getElementById(decodeURIComponent(location.hash.slice(1)))
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [contentQuery.data, location.hash]);
   if (contentQuery.isPending) return <AdminLoading label="홈 편성을 불러오는 중입니다." />;
   if (contentQuery.isError && !draftState)
     return (
@@ -73,15 +96,21 @@ export function AdminHomePage() {
       value: AdminHomeContentInput['promoBanners'][number],
     ) => AdminHomeContentInput['promoBanners'][number],
   ) =>
-    setDraft(
-      (current) =>
-        current && {
-          ...current,
-          promoBanners: current.promoBanners.map((item, itemIndex) =>
-            itemIndex === index ? update(item) : item,
-          ),
-        },
-    );
+    setDraft((current) => {
+      if (!current) return current;
+      const promoBanners = Array.from(
+        { length: 3 },
+        (_, slot) =>
+          current.promoBanners[slot] ?? {
+            id: `promo-slot-${slot + 1}`,
+            title: [],
+            description: '',
+            imageUrl: '',
+          },
+      );
+      promoBanners[index] = update(promoBanners[index]!);
+      return { ...current, promoBanners };
+    });
   const updateBenefit = (
     index: number,
     update: (
@@ -103,7 +132,8 @@ export function AdminHomePage() {
     setSaving(true);
     setMessage('');
     try {
-      const saved = await (await getShopApi()).home.saveAdminContent(structuredClone(draft));
+      const payload = { ...draft, promoBanners: normalizePromoBanners(draft.promoBanners) };
+      const saved = await (await getShopApi()).home.saveAdminContent(structuredClone(payload));
       setDraftState(saved);
       try {
         const refreshed = await contentQuery.refetch({ throwOnError: true });
@@ -166,24 +196,50 @@ export function AdminHomePage() {
           ],
         },
     );
-  const addPromo = () =>
-    setDraft(
-      (current) =>
-        current && {
-          ...current,
-          promoBanners: [
-            ...current.promoBanners,
-            {
-              id: `promo-${Date.now()}`,
-              title: [''],
-              description: '',
-              imageUrl: '',
-              tone: 'dark',
-              destination: '/',
-            },
-          ],
-        },
-    );
+  const uploadHeroImage = async (index: number, file: File) => {
+    if (saving || uploadingHero) return;
+    if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
+      setHeroUploadMessage('JPG, PNG, GIF, WebP 이미지 파일만 업로드할 수 있습니다.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setHeroUploadMessage('이미지는 5MB 이하로 선택해 주세요.');
+      return;
+    }
+    setUploadingHero(true);
+    setHeroUploadMessage('히어로 이미지를 업로드하고 있습니다.');
+    try {
+      const imageUrl = await (await getShopApi()).adminUploads.uploadImage(file);
+      updateHero(index, (slide) => ({ ...slide, imageUrl }));
+      setHeroUploadMessage('이미지를 업로드하고 히어로에 적용했습니다.');
+    } catch {
+      setHeroUploadMessage('이미지를 업로드하지 못했습니다. 다시 선택해 주세요.');
+    } finally {
+      setUploadingHero(false);
+    }
+  };
+  const uploadPromoImage = async (index: number, file: File) => {
+    if (saving || uploadingHero) return;
+    if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
+      setHeroUploadMessage('JPG, PNG, GIF, WebP 이미지 파일만 업로드할 수 있습니다.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setHeroUploadMessage('이미지는 5MB 이하로 선택해 주세요.');
+      return;
+    }
+    setUploadingHero(true);
+    setHeroUploadMessage('프로모션 이미지를 업로드하고 있습니다.');
+    try {
+      const imageUrl = await (await getShopApi()).adminUploads.uploadImage(file);
+      updatePromo(index, (banner) => ({ ...banner, imageUrl }));
+      setHeroUploadMessage('이미지를 업로드하고 프로모션에 적용했습니다.');
+    } catch {
+      setHeroUploadMessage('이미지를 업로드하지 못했습니다. 다시 선택해 주세요.');
+    } finally {
+      setUploadingHero(false);
+    }
+  };
   const addBenefit = () =>
     setDraft(
       (current) =>
@@ -200,9 +256,13 @@ export function AdminHomePage() {
     <section aria-label="홈 편성 관리">
       <AdminPageHeader
         title="홈 편성"
-        description="홈 배너, 추천 상품, 이벤트와 배송 혜택을 편집합니다."
+        description="히어로 슬라이드와 프로모션 배너, 배송 혜택, 추천 상품을 편집합니다."
         action={
-          <Button type="button" disabled={saving || retryingSync} onClick={() => void save()}>
+          <Button
+            type="button"
+            disabled={saving || retryingSync || uploadingHero}
+            onClick={() => void save()}
+          >
             {saving ? '저장 중…' : '변경 사항 저장'}
           </Button>
         }
@@ -229,9 +289,9 @@ export function AdminHomePage() {
       >
         {[
           ['home-hero', '히어로 슬라이드'],
-          ['home-promotions', '프로모션 카드'],
+          ['home-promotions', '프로모션'],
           ['home-benefits', '배송·서비스 혜택'],
-          ['home-products', '추천 상품'],
+          ['home-products', '홈 추천 상품'],
         ].map(([sectionId, label]) => (
           <a
             key={sectionId}
@@ -242,7 +302,15 @@ export function AdminHomePage() {
           </a>
         ))}
       </nav>
-      <fieldset disabled={saving || retryingSync} className="grid min-w-0 gap-16 border-0 p-0">
+      {heroUploadMessage ? (
+        <p role="status" className="mb-12 text-body-s text-text-2">
+          {heroUploadMessage}
+        </p>
+      ) : null}
+      <fieldset
+        disabled={saving || retryingSync || uploadingHero}
+        className="grid min-w-0 gap-16 border-0 p-0"
+      >
         <legend className="sr-only">홈 편성 편집 항목</legend>
         <AdminPanel
           id="home-hero"
@@ -294,17 +362,7 @@ export function AdminHomePage() {
                   </Button>
                 </div>
                 <label className="grid gap-4 text-label-s">
-                  상단 문구
-                  <input
-                    value={slide.eyebrow}
-                    onChange={(event) =>
-                      updateHero(index, (value) => ({ ...value, eyebrow: event.target.value }))
-                    }
-                    className="h-36 rounded-6 border border-line-control px-8"
-                  />
-                </label>
-                <label className="grid gap-4 text-label-s">
-                  제목 (줄바꿈으로 분리)
+                  대표 문구 (줄바꿈으로 분리)
                   <textarea
                     value={slide.title.join('\n')}
                     onChange={(event) =>
@@ -328,17 +386,49 @@ export function AdminHomePage() {
                     className="rounded-6 border border-line-control p-8"
                   />
                 </label>
-                <label className="grid gap-4 text-label-s">
-                  이미지 URL
-                  <input
-                    type="url"
-                    value={slide.imageUrl}
-                    onChange={(event) =>
-                      updateHero(index, (value) => ({ ...value, imageUrl: event.target.value }))
-                    }
-                    className="h-36 rounded-6 border border-line-control px-8"
-                  />
-                </label>
+                <div className="grid gap-8">
+                  <span className="text-label-s">히어로 이미지</span>
+                  {slide.imageUrl ? (
+                    <img
+                      src={slide.imageUrl}
+                      alt={`히어로 ${index + 1} 미리보기`}
+                      className="aspect-[16/5] w-full rounded-8 bg-surface object-cover"
+                    />
+                  ) : null}
+                  <div
+                    role="group"
+                    aria-label={`히어로 ${index + 1} 이미지 업로드`}
+                    onDragOver={(event: DragEvent<HTMLDivElement>) => event.preventDefault()}
+                    onDrop={(event: DragEvent<HTMLDivElement>) => {
+                      event.preventDefault();
+                      const files = Array.from(event.dataTransfer.files);
+                      if (files.length === 1) void uploadHeroImage(index, files[0]!);
+                      else setHeroUploadMessage('이미지 파일을 한 개씩 선택해 주세요.');
+                    }}
+                    className="grid gap-8 rounded-8 border border-dashed border-line-strong p-12"
+                  >
+                    <p className="text-caption text-text-2">
+                      이미지를 끌어 놓거나 파일을 선택하세요. JPG, PNG, GIF, WebP · 5MB 이하
+                    </p>
+                    <label className="grid gap-4 text-label-s">
+                      이미지 파일 선택
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/gif,image/webp"
+                        disabled={uploadingHero}
+                        onChange={(event) => {
+                          const file = event.currentTarget.files?.[0];
+                          event.currentTarget.value = '';
+                          if (file) void uploadHeroImage(index, file);
+                        }}
+                        className="rounded-8 border border-line-control p-8"
+                      />
+                    </label>
+                    <output className="rounded-8 bg-surface px-12 py-10 text-body-s break-all">
+                      {slide.imageUrl || '이미지를 업로드해 주세요.'}
+                    </output>
+                  </div>
+                </div>
                 <div className="grid gap-8 sm:grid-cols-3">
                   <label className="grid gap-4 text-label-s">
                     이동 경로
@@ -359,22 +449,6 @@ export function AdminHomePage() {
                       value={slide.ctaLabel}
                       onChange={(event) =>
                         updateHero(index, (value) => ({ ...value, ctaLabel: event.target.value }))
-                      }
-                      className="h-36 rounded-6 border border-line-control px-8"
-                    />
-                  </label>
-                  <label className="grid gap-4 text-label-s">
-                    세로 태그라인
-                    <input
-                      value={(slide.tagline ?? []).join(' / ')}
-                      onChange={(event) =>
-                        updateHero(index, (value) => ({
-                          ...value,
-                          tagline: event.target.value
-                            .split('/')
-                            .map((part) => part.trim())
-                            .filter(Boolean),
-                        }))
                       }
                       className="h-36 rounded-6 border border-line-control px-8"
                     />
@@ -400,142 +474,94 @@ export function AdminHomePage() {
             ))}
           </div>
         </AdminPanel>
-        <AdminPanel
-          id="home-promotions"
-          title={`프로모션 카드 (${draft.promoBanners.length})`}
-          action={
-            <Button type="button" variant="secondary" size="s" onClick={addPromo}>
-              카드 추가
-            </Button>
-          }
-        >
+        <AdminPanel id="home-promotions" title="프로모션 배너 (3개 고정)">
           <div className="grid gap-12 p-16">
-            {draft.promoBanners.map((banner, index) => (
-              <fieldset key={banner.id} className="grid gap-8 rounded-8 border border-line p-12">
-                <legend className="px-4 text-label-m">프로모션 {index + 1}</legend>
-                <div className="flex gap-6">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="s"
-                    disabled={index === 0}
-                    onClick={() =>
-                      setDraft(
-                        (current) =>
-                          current && {
-                            ...current,
-                            promoBanners: moveItem(current.promoBanners, index, -1),
-                          },
-                      )
-                    }
-                  >
-                    위로
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="s"
-                    disabled={index === draft.promoBanners.length - 1}
-                    onClick={() =>
-                      setDraft(
-                        (current) =>
-                          current && {
-                            ...current,
-                            promoBanners: moveItem(current.promoBanners, index, 1),
-                          },
-                      )
-                    }
-                  >
-                    아래로
-                  </Button>
-                </div>
-                <label className="grid gap-4 text-label-s">
-                  제목 (줄바꿈으로 분리)
-                  <textarea
-                    value={banner.title.join('\n')}
-                    onChange={(event) =>
-                      updatePromo(index, (value) => ({
-                        ...value,
-                        title: event.target.value.split('\n'),
-                      }))
-                    }
-                    rows={2}
-                    className="rounded-6 border border-line-control p-8"
-                  />
-                </label>
-                <label className="grid gap-4 text-label-s">
-                  설명
-                  <textarea
-                    value={banner.description ?? ''}
-                    onChange={(event) =>
-                      updatePromo(index, (value) => ({ ...value, description: event.target.value }))
-                    }
-                    rows={2}
-                    className="rounded-6 border border-line-control p-8"
-                  />
-                </label>
-                <div className="grid gap-8 sm:grid-cols-3">
-                  <label className="grid gap-4 text-label-s">
-                    이미지 URL
-                    <input
-                      type="url"
-                      value={banner.imageUrl}
-                      onChange={(event) =>
-                        updatePromo(index, (value) => ({ ...value, imageUrl: event.target.value }))
-                      }
-                      className="h-36 rounded-6 border border-line-control px-8"
-                    />
-                  </label>
-                  <label className="grid gap-4 text-label-s">
-                    이동 경로
-                    <input
-                      value={banner.destination}
-                      onChange={(event) =>
-                        updatePromo(index, (value) => ({
-                          ...value,
-                          destination: event.target.value,
-                        }))
-                      }
-                      className="h-36 rounded-6 border border-line-control px-8"
-                    />
-                  </label>
-                  <label className="grid gap-4 text-label-s">
-                    톤
-                    <AdminSelect
-                      value={banner.tone}
-                      onChange={(event) =>
-                        updatePromo(index, (value) => ({
-                          ...value,
-                          tone: event.target.value as typeof value.tone,
-                        }))
-                      }
-                      className="h-36 rounded-6 border border-line-control px-8"
-                    >
-                      <option value="dark">어두움</option>
-                      <option value="light">밝음</option>
-                    </AdminSelect>
-                  </label>
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="s"
-                  onClick={() =>
-                    setDraft(
-                      (current) =>
-                        current && {
-                          ...current,
-                          promoBanners: current.promoBanners.filter(
-                            (item) => item.id !== banner.id,
-                          ),
-                        },
-                    )
-                  }
+            {Array.from({ length: 3 }, (_, index) => {
+              const banner = draft.promoBanners[index] ?? {
+                id: `promo-slot-${index + 1}`,
+                title: [],
+                description: '',
+                imageUrl: '',
+              };
+              return (
+                <fieldset
+                  key={banner.id}
+                  className="grid min-w-0 gap-10 rounded-8 border border-line p-12"
                 >
-                  카드 제거
-                </Button>
-              </fieldset>
-            ))}
+                  <legend className="px-4 text-label-m">프로모션 슬롯 {index + 1}</legend>
+                  {banner.imageUrl ? (
+                    <img
+                      src={banner.imageUrl}
+                      alt={`프로모션 슬롯 ${index + 1} 미리보기`}
+                      className="aspect-[16/5] w-full rounded-8 bg-surface object-cover"
+                    />
+                  ) : null}
+                  <div
+                    role="group"
+                    aria-label={`프로모션 슬롯 ${index + 1} 이미지 업로드`}
+                    onDragOver={(event: DragEvent<HTMLDivElement>) => event.preventDefault()}
+                    onDrop={(event: DragEvent<HTMLDivElement>) => {
+                      event.preventDefault();
+                      const files = Array.from(event.dataTransfer.files);
+                      if (files.length === 1) void uploadPromoImage(index, files[0]!);
+                      else setHeroUploadMessage('이미지 파일을 한 개씩 선택해 주세요.');
+                    }}
+                    className="grid gap-8 rounded-8 border border-dashed border-line-strong p-12"
+                  >
+                    <p className="text-caption text-text-2">
+                      이미지를 끌어 놓거나 파일을 선택하세요. JPG, PNG, GIF, WebP · 5MB 이하
+                    </p>
+                    <label className="grid gap-4 text-label-s">
+                      이미지 파일 선택
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/gif,image/webp"
+                        disabled={uploadingHero}
+                        onChange={(event) => {
+                          const file = event.currentTarget.files?.[0];
+                          event.currentTarget.value = '';
+                          if (file) void uploadPromoImage(index, file);
+                        }}
+                        className="rounded-8 border border-line-control p-8"
+                      />
+                    </label>
+                    <output className="rounded-8 bg-surface px-12 py-10 text-body-s break-all">
+                      {banner.imageUrl || '이미지를 업로드해 주세요.'}
+                    </output>
+                  </div>
+                  <label className="grid gap-4 text-label-s">
+                    대표 문구 (줄바꿈으로 분리)
+                    <textarea
+                      value={banner.title.join('\n')}
+                      maxLength={400}
+                      onChange={(event) =>
+                        updatePromo(index, (value) => ({
+                          ...value,
+                          title: event.target.value.split('\n').slice(0, 4),
+                        }))
+                      }
+                      rows={2}
+                      className="min-w-0 rounded-6 border border-line-control p-8"
+                    />
+                  </label>
+                  <label className="grid gap-4 text-label-s">
+                    상세 문구
+                    <textarea
+                      value={banner.description ?? ''}
+                      maxLength={300}
+                      onChange={(event) =>
+                        updatePromo(index, (value) => ({
+                          ...value,
+                          description: event.target.value,
+                        }))
+                      }
+                      rows={2}
+                      className="min-w-0 rounded-6 border border-line-control p-8"
+                    />
+                  </label>
+                </fieldset>
+              );
+            })}
           </div>
         </AdminPanel>
         <AdminPanel
@@ -554,7 +580,7 @@ export function AdminHomePage() {
             {draft.serviceBenefits.map((benefit, index) => (
               <div
                 key={benefit.id}
-                className="grid gap-8 sm:grid-cols-[1fr_1fr_auto_auto_auto_auto]"
+                className="grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_104px_72px_84px_64px] lg:items-end"
               >
                 <label className="grid gap-4 text-label-s">
                   혜택 제목
@@ -579,9 +605,10 @@ export function AdminHomePage() {
                     className="h-36 rounded-6 border border-line-control px-8"
                   />
                 </label>
-                <label className="flex items-center gap-6 text-label-s">
+                <label className="flex h-36 min-w-0 items-center gap-6 text-label-s">
                   <input
                     type="checkbox"
+                    aria-label={`${benefit.title.trim() || `혜택 ${index + 1}`} 노출`}
                     checked={benefit.isVisible !== false}
                     onChange={(event) =>
                       updateBenefit(index, (value) => ({
@@ -590,7 +617,7 @@ export function AdminHomePage() {
                       }))
                     }
                   />
-                  {benefit.title.trim() || `혜택 ${index + 1}`} 노출
+                  <span className="truncate">노출</span>
                 </label>
                 <Button
                   type="button"
@@ -662,7 +689,11 @@ export function AdminHomePage() {
         </AdminPanel>
       </fieldset>
       <div className="mt-16 flex justify-end">
-        <Button type="button" disabled={saving || retryingSync} onClick={() => void save()}>
+        <Button
+          type="button"
+          disabled={saving || retryingSync || uploadingHero}
+          onClick={() => void save()}
+        >
           {saving ? '저장 중…' : '변경 사항 저장'}
         </Button>
       </div>

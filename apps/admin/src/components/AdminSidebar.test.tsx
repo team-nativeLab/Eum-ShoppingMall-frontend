@@ -8,7 +8,7 @@ const expectedGroups = {
   '상품 관리': ['상품 관리', '브랜드 관리'],
   '주문 관리': ['주문 관리', '발주 관리', '발주처 관리', '취소·반품·교환'],
   '회원 관리': ['회원 관리'],
-  '노출 관리': ['배너 관리', '팝업 관리', '홈 편성', '이벤트 관리'],
+  '노출 관리': ['팝업 관리', '이벤트 관리'],
   '공지·정보': ['공지사항', 'FAQ 관리', '회사·정책 정보'],
   '고객 문의': ['1:1 문의', '상품 문의', '상품 리뷰'],
   '운영 설정': ['배송·할인 설정', '쿠폰 관리', '적립금 관리', '추천 검색어', '감사 로그'],
@@ -17,7 +17,7 @@ const expectedGroups = {
 function CurrentPath() {
   const location = useLocation();
 
-  return <output aria-label="현재 경로">{location.pathname}</output>;
+  return <output aria-label="현재 경로">{location.pathname + location.hash}</output>;
 }
 
 function renderSidebar(path = '/') {
@@ -51,7 +51,12 @@ describe('관리자 사이드바 그룹 탐색', () => {
       }
     }
 
-    expect(screen.getAllByRole('link')).toHaveLength(23);
+    expect(screen.getByRole('button', { name: '홈 편성' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+
+    expect(screen.getAllByRole('link')).toHaveLength(21);
     expect(screen.queryByRole('heading', { name: '콘텐츠' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '견적 문의' })).not.toBeInTheDocument();
   });
@@ -156,14 +161,14 @@ describe('관리자 사이드바 그룹 탐색', () => {
     renderSidebar('/');
 
     expect(screen.getByRole('link', { name: '대시보드' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getAllByRole('link')).toHaveLength(23);
+    expect(screen.getAllByRole('link')).toHaveLength(21);
   });
 
-  it('콘텐츠 섹션을 노출 관리·공지·정보·고객 문의 소제목으로 나눈다', () => {
+  it('콘텐츠 섹션을 노출 관리·공지·정보·고객 문의 소제목으로 나눈다', async () => {
     renderSidebar();
 
     const subgroups = {
-      '노출 관리': ['배너 관리', '팝업 관리', '홈 편성', '이벤트 관리'],
+      '노출 관리': ['팝업 관리', '이벤트 관리'],
       '공지·정보': ['공지사항', 'FAQ 관리', '회사·정책 정보'],
       '고객 문의': ['1:1 문의', '상품 문의', '상품 리뷰'],
     } as const;
@@ -176,6 +181,18 @@ describe('관리자 사이드바 그룹 탐색', () => {
         expect(within(subgroup).getAllByRole('link', { name: menuLabel })).toHaveLength(1);
       }
     }
+
+    const user = userEvent.setup();
+    const homeMenu = screen.getByRole('button', { name: '홈 편성' });
+    await user.click(homeMenu);
+    const homeSubmenu = screen.getByRole('list', { name: '홈 편성 하위 메뉴' });
+    for (const label of ['히어로 슬라이드', '프로모션', '배송·서비스 혜택', '홈 추천 상품']) {
+      expect(within(homeSubmenu).getByRole('link', { name: label })).toBeInTheDocument();
+    }
+    expect(within(homeSubmenu).getByRole('link', { name: '프로모션' })).toHaveAttribute(
+      'href',
+      '/home-content#home-promotions',
+    );
 
     expect(screen.getByRole('heading', { name: '고객 문의' })).toHaveClass('text-label-s');
     expect(screen.getByRole('heading', { name: '공지·정보' })).toHaveClass('text-body-s');
@@ -191,5 +208,19 @@ describe('관리자 사이드바 그룹 탐색', () => {
 
     await user.keyboard('{Enter}');
     expect(screen.getByLabelText('현재 경로')).toHaveTextContent('/');
+  });
+
+  it('홈 편성 경로에서 하위 메뉴를 펼쳐 현재 섹션으로 이동한다', async () => {
+    const user = userEvent.setup();
+    renderSidebar('/home-content');
+
+    const homeMenu = screen.getByRole('button', { name: '홈 편성' });
+    expect(homeMenu).toHaveAttribute('aria-expanded', 'true');
+    await user.click(screen.getByRole('link', { name: '배송·서비스 혜택' }));
+    expect(screen.getByLabelText('현재 경로')).toHaveTextContent('/home-content#home-benefits');
+    expect(screen.getByRole('link', { name: '배송·서비스 혜택' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
   });
 });

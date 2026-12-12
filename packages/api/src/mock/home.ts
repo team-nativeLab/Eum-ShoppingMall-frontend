@@ -43,24 +43,18 @@ export const mockPromoBanners: PromoBanner[] = [
     title: ['작은 변화가', '큰 안전을 만듭니다.'],
     description: '안전맛집이 제안하는\n안전 솔루션을 경험해 보십시오.',
     imageUrl: '/assets/web/promo-concrete-v2.webp',
-    tone: 'dark',
-    destination: '/category/personal-protective-equipment',
   },
   {
     id: 'custom-solution',
     title: ['현장을 위한', '맞춤 안전 솔루션'],
     description: '공간과 환경에 맞는\n최적의 솔루션을 제안합니다.',
     imageUrl: '/assets/web/promo-blueprint-v2.webp',
-    tone: 'light',
-    destination: '/category/personal-protective-equipment',
   },
   {
     id: 'sustainable-value',
     title: ['지속 가능한', '안전의 가치'],
     description: '지금도, 더 안전한 내일을 위해\n안전맛집이 함께합니다.',
     imageUrl: '/assets/web/promo-forest-v2.webp',
-    tone: 'dark',
-    destination: '/about',
   },
 ];
 

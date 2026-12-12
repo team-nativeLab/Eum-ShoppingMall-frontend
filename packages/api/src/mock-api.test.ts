@@ -190,9 +190,9 @@ describe('목 API 시나리오', () => {
     const categories = await api.categories.list();
     expect(categories).not.toContainEqual(expect.objectContaining({ slug: 'custom-order' }));
     expect((await api.products.getById('prd-1001')).shipping.policy).not.toMatch(/맞춤 제작/);
-    expect(
-      (await api.home.getContent()).promoBanners.map((banner) => banner.destination),
-    ).not.toContain('/solutions');
+    expect((await api.home.getContent()).promoBanners).not.toContainEqual(
+      expect.objectContaining({ destination: '/solutions' }),
+    );
   });
 
   it('공지 목은 Figma pagination 10페이지에 맞춰 100건을 제공합니다', () => {

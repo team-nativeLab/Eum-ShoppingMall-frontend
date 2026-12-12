@@ -42,6 +42,7 @@ export function HomePopup() {
     getPopupHiddenServerSnapshot,
   );
   const popup = popupQuery.data?.[0];
+  const accessibleTitle = popup?.title?.trim() || '팝업';
 
   const handleCloseForNow = () => setIsHiddenForCurrentDisplay(true);
 
@@ -60,7 +61,7 @@ export function HomePopup() {
     <Modal
       isOpen={!isHiddenForVisit && !isHiddenForCurrentDisplay}
       onClose={handleCloseForNow}
-      title={popup.title}
+      title={accessibleTitle}
       showCloseButton
       className="max-h-[calc(100dvh-32px)] max-w-864 overflow-y-auto"
       actions={
@@ -74,7 +75,7 @@ export function HomePopup() {
           <div className="relative mt-16 aspect-16/9 w-full overflow-hidden rounded-8">
             <Image
               src={popup.imageUrl}
-              alt={popup.title}
+              alt={accessibleTitle}
               fill
               sizes="(min-width: 928px) 816px, calc(100vw - 80px)"
               loading="eager"
@@ -85,12 +86,14 @@ export function HomePopup() {
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={popup.imageUrl}
-            alt={popup.title}
+            alt={accessibleTitle}
             className="mt-16 aspect-16/9 w-full rounded-8 object-cover"
           />
         )
       ) : null}
-      <p className="mt-16 text-body-m whitespace-pre-wrap text-text-2">{popup.body}</p>
+      {popup.body?.trim() ? (
+        <p className="mt-16 text-body-m whitespace-pre-wrap text-text-2">{popup.body}</p>
+      ) : null}
     </Modal>
   );
 }

@@ -6,6 +6,7 @@ import {
   Bell,
   Building2,
   CalendarDays,
+  ChevronDown,
   CircleDollarSign,
   CircleHelp,
   ClipboardList,
@@ -29,11 +30,13 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router';
+import { useState } from 'react';
 
 interface AdminMenuItem {
   label: string;
   to: string;
   icon: LucideIcon;
+  children?: AdminMenuItem[];
 }
 
 interface AdminMenuSubgroup {
@@ -87,9 +90,18 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
         id: 'exposure',
         label: '노출 관리',
         items: [
-          { label: '배너 관리', to: '/content/banners', icon: Image },
           { label: '팝업 관리', to: '/content/popups', icon: Megaphone },
-          { label: '홈 편성', to: '/home-content', icon: PanelsTopLeft },
+          {
+            label: '홈 편성',
+            to: '/home-content',
+            icon: PanelsTopLeft,
+            children: [
+              { label: '히어로 슬라이드', to: '/home-content#home-hero', icon: PanelsTopLeft },
+              { label: '프로모션', to: '/home-content#home-promotions', icon: Image },
+              { label: '배송·서비스 혜택', to: '/home-content#home-benefits', icon: Truck },
+              { label: '홈 추천 상품', to: '/home-content#home-products', icon: Package },
+            ],
+          },
           { label: '이벤트 관리', to: '/events', icon: CalendarDays },
         ],
       },
@@ -128,6 +140,7 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
 
 function AdminMenuLink({ menuItem }: { menuItem: AdminMenuItem }) {
   const location = useLocation();
+  if (menuItem.children) return <AdminHomeMenu menuItem={menuItem} />;
   const isProductSection = location.pathname.startsWith('/products');
   const isBrandSection = location.pathname.startsWith('/brands');
   const hasSubmenu = menuItem.to === '/products' || menuItem.to === '/brands';
@@ -215,6 +228,64 @@ function AdminMenuLink({ menuItem }: { menuItem: AdminMenuItem }) {
               </li>
             </>
           )}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+function AdminHomeMenu({ menuItem }: { menuItem: AdminMenuItem }) {
+  const location = useLocation();
+  const isHomeRoute =
+    location.pathname === '/home-content' || location.pathname === '/content/banners';
+  const [isExpanded, setIsExpanded] = useState(isHomeRoute);
+
+  return (
+    <li>
+      <button
+        type="button"
+        aria-expanded={isExpanded}
+        aria-controls="admin-home-submenu"
+        onClick={() => setIsExpanded((expanded) => !expanded)}
+        className={cx(
+          'flex min-h-44 w-full items-center gap-12 rounded-8 px-12 py-8 text-left focus-ring transition-colors',
+          isHomeRoute
+            ? 'bg-text-1 text-label-l text-inverse'
+            : 'text-body-m text-text-2 hover:bg-surface',
+        )}
+      >
+        <Icon icon={menuItem.icon} size={20} className="shrink-0" />
+        <span className="min-w-0 flex-1 break-words">{menuItem.label}</span>
+        <Icon
+          icon={ChevronDown}
+          size={16}
+          className={cx('shrink-0 transition-transform', isExpanded && 'rotate-180')}
+        />
+      </button>
+      {isExpanded ? (
+        <ul
+          id="admin-home-submenu"
+          aria-label="홈 편성 하위 메뉴"
+          className="mt-4 ml-32 grid gap-2 border-l border-line pl-12"
+        >
+          {menuItem.children?.map((child) => {
+            const [, targetHash] = child.to.split('#');
+            const isActive = isHomeRoute && (!targetHash || location.hash === `#${targetHash}`);
+            return (
+              <li key={child.to}>
+                <NavLink
+                  to={child.to}
+                  className={cx(
+                    'flex min-h-36 items-center rounded-6 px-8 py-6 text-body-s focus-ring',
+                    isActive ? 'font-medium text-text-1' : 'text-text-3 hover:text-text-1',
+                  )}
+                  aria-current={isActive ? 'page' : undefined}
+                >
+                  {child.label}
+                </NavLink>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </li>
