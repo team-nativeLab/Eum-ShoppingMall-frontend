@@ -89,7 +89,7 @@ export function ProfileView({ member }: { member: NonNullable<MyPageData['member
   }
 
   return (
-    <div className="max-w-960 space-y-24">
+    <div className="max-w-960 space-y-32">
       <section>
         <DividerTitle>기본 정보</DividerTitle>
         <ProfileRow label="이메일">
@@ -122,9 +122,6 @@ export function ProfileView({ member }: { member: NonNullable<MyPageData['member
         </ProfileRow>
       </section>
       <div className="space-y-8">
-        <p className="text-center text-body-s text-text-2">
-          저장 버튼은 이름 변경 사항에만 적용됩니다.
-        </p>
         <div className="flex flex-wrap justify-center gap-8">
           <Button
             variant="secondary"
@@ -186,7 +183,7 @@ export function ProfileView({ member }: { member: NonNullable<MyPageData['member
       <SocialAccountsSection key={member.id} memberId={member.id} />
       <section className="rounded-8 border border-danger-tint bg-danger-tint p-16 sm:p-20">
         <DividerTitle>계정 관리</DividerTitle>
-        <div className="flex flex-col gap-12 border-t border-danger-tint pt-16 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-12 border-t border-danger-tint pt-16 sm:flex-row sm:items-center sm:justify-between sm:gap-16">
           <div className="min-w-0">
             <h3 className="text-label-m text-text-1">회원 탈퇴</h3>
             <p className="mt-4 text-body-s text-text-2">
@@ -194,7 +191,7 @@ export function ProfileView({ member }: { member: NonNullable<MyPageData['member
             </p>
           </div>
           <Button
-            variant="ghost"
+            variant="secondary"
             size="s"
             className="self-start text-danger sm:self-auto"
             onClick={() => router.push('/mypage/withdrawal')}
