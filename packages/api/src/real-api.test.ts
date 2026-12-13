@@ -67,6 +67,128 @@ describe('Admin claim response mapping', () => {
   });
 });
 
+describe('real claims.completeAdmin cancellation mapping', () => {
+  it('validates the current claim type and sends only reason plus refundAccount', async () => {
+    const currentClaim = {
+      id: 12,
+      orderNo: 'EUM-12',
+      type: 'CANCEL',
+      status: 'PROCESSING',
+      reason: '단순 변심',
+      requestedAt: '2026-12-01T00:00:00Z',
+      items: [],
+      statusHistory: [],
+    };
+    const completedClaim = { ...currentClaim, status: 'COMPLETED' };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        rawJsonResponse({ success: true, code: 'SUCCESS', message: 'OK', data: currentClaim }, 200),
+      )
+      .mockResolvedValueOnce(
+        rawJsonResponse(
+          { success: true, code: 'SUCCESS', message: 'OK', data: completedClaim },
+          200,
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(
+      api.claims.completeAdmin('12', {
+        claimType: 'cancel',
+        reason: '단순 변심',
+        refundAccount: {
+          bankCode: '004',
+          accountNumber: '0123456789',
+          holderName: '홍길동',
+        },
+      }),
+    ).resolves.toMatchObject({ id: '12', type: 'cancel', status: 'completed' });
+
+    const [url, request] = fetchMock.mock.calls[1] ?? [];
+    expect(String(url)).toBe('https://api.example.test/api/v1/admin/claims/12/complete');
+    expect(request?.method).toBe('POST');
+    expect(JSON.parse(String(request?.body))).toEqual({
+      reason: '단순 변심',
+      refundAccount: {
+        bankCode: '004',
+        accountNumber: '0123456789',
+        holderName: '홍길동',
+      },
+    });
+  });
+
+  it.each([
+    [
+      '성공 envelope',
+      { success: true, code: 'CANCEL_PENDING_CONFIRMATION', message: '확인 중', data: null },
+    ],
+    ['오류 envelope', { success: false, code: 'CANCEL_PENDING_CONFIRMATION', message: '확인 중' }],
+  ])('202 %s는 pending 오류로 반환하고 재전송하지 않는다', async (_label, envelope) => {
+    const currentClaim = {
+      id: 12,
+      orderNo: 'EUM-12',
+      type: 'CANCEL',
+      status: 'PROCESSING',
+      reason: '단순 변심',
+      requestedAt: '2026-12-01T00:00:00Z',
+      items: [],
+      statusHistory: [],
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        rawJsonResponse({ success: true, code: 'SUCCESS', message: 'OK', data: currentClaim }, 200),
+      )
+      .mockResolvedValueOnce(rawJsonResponse(envelope, 202));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(
+      api.claims.completeAdmin('12', { claimType: 'cancel', reason: '단순 변심' }),
+    ).rejects.toMatchObject({ status: 202, serverCode: 'CANCEL_PENDING_CONFIRMATION' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not label a non-cancel 202 response as cancel pending confirmation', async () => {
+    const currentClaim = {
+      id: 12,
+      orderNo: 'EUM-12',
+      type: 'RETURN',
+      status: 'PROCESSING',
+      reason: '상품 불량',
+      requestedAt: '2026-12-01T00:00:00Z',
+      items: [],
+      statusHistory: [],
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        rawJsonResponse({ success: true, code: 'SUCCESS', message: 'OK', data: currentClaim }, 200),
+      )
+      .mockResolvedValueOnce(
+        rawJsonResponse(
+          { success: true, code: 'CANCEL_PENDING_CONFIRMATION', message: '확인 중', data: null },
+          202,
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    await expect(
+      api.claims.completeAdmin('12', { claimType: 'return', reason: '상품 불량' }),
+    ).rejects.toMatchObject({ status: 202, serverCode: 'CLAIM_COMPLETION_PENDING' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('buyer claim attachment request mapping', () => {
   it('preserves the uploaded fileKey when submitting a buyer claim', async () => {
     const claimResponse = {
@@ -5476,6 +5598,8 @@ describe('real ShopApi stubs', () => {
       cancelledAt: null,
       adminMemo: null,
       statusHistory: [],
+      cancellable: true,
+      refundAccountRequired: false,
     };
     const fetchMock = stubApiResponse(detail);
     const api = createRealApi(
@@ -7303,6 +7427,8 @@ describe('real ShopApi Swagger 신규 어댑터', () => {
       cancelledAt: '2026-01-02T00:00:00Z',
       adminMemo: null,
       statusHistory: [],
+      cancellable: true,
+      refundAccountRequired: false,
     };
   }
 
@@ -7716,6 +7842,44 @@ describe('real ShopApi Swagger 신규 어댑터', () => {
         reason: '입금 후 취소',
         refundAccount,
       });
+    });
+
+    it('preserves optional cancellation flags and keeps missing or invalid values unknown', async () => {
+      const fetchMock = respondWith({
+        success: true,
+        data: { ...adminCancelledOrderDetail(), cancellable: true, refundAccountRequired: false },
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createApi();
+      const confirmed = await api.adminOrders.getById('7');
+      expect(confirmed).toMatchObject({ cancellable: true, refundAccountRequired: false });
+
+      const absentDetail = Object.fromEntries(
+        Object.entries(adminCancelledOrderDetail()).filter(
+          ([key]) => key !== 'cancellable' && key !== 'refundAccountRequired',
+        ),
+      );
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, data: absentDetail }), {
+          status: 200,
+        }),
+      );
+      const absent = await api.adminOrders.getById('7');
+      expect(absent.cancellable).toBeNull();
+      expect(absent.refundAccountRequired).toBeNull();
+
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: { ...adminCancelledOrderDetail(), cancellable: 'true', refundAccountRequired: 1 },
+          }),
+          { status: 200 },
+        ),
+      );
+      const invalid = await api.adminOrders.getById('7');
+      expect(invalid.cancellable).toBeNull();
+      expect(invalid.refundAccountRequired).toBeNull();
     });
 
     it('빈 사유와 200자 초과 사유는 요청 없이 거절합니다', async () => {

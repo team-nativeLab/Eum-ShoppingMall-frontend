@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@eum/api/errors';
 import { Button } from '@eum/ui/components/Button';
@@ -49,6 +49,37 @@ const SERVER_STATUS_LABEL: Record<AdminClaimResponseStatus, string> = {
   REJECTED: '거절',
   WITHDRAWN: '철회',
 };
+const cancelMarkerKey = (claimId: string, orderId: string) =>
+  `eum.admin.claim-cancel.pending.${claimId}.${orderId}`;
+const cancelStateScopeKey = (claimId: string, orderId: string) =>
+  JSON.stringify([claimId, orderId]);
+
+function isCancelResolutionConfirmed(order: {
+  cancellable?: boolean | null;
+  status?: string | null;
+}) {
+  if (order.status === 'CANCEL_REQUESTED') return false;
+  return order.cancellable === false || order.status === 'CANCELED' || order.status === 'EXPIRED';
+}
+
+function clearPendingCancelMarker(storage: Storage, markerKey: string) {
+  if (storage.getItem(markerKey) !== 'pending') return false;
+  storage.removeItem(markerKey);
+  return true;
+}
+
+function isAmbiguousCancelResult(error: unknown) {
+  if (!(error instanceof ApiError)) return true;
+  if (error.status === 502 && error.serverCode === 'CANCEL_FAILED') return false;
+  if (error.status === 202 || error.status === 408 || (error.status ?? 0) >= 500) return true;
+  return !(
+    (error.status === 400 &&
+      ['INVALID_INPUT', 'REFUND_ACCOUNT_REQUIRED'].includes(error.serverCode ?? '')) ||
+    (error.status === 404 && error.serverCode === 'ORDER_NOT_FOUND') ||
+    (error.status === 409 &&
+      ['CANCEL_NOT_ALLOWED', 'CANCEL_NOT_ALLOWED_AFTER_SHIPPING'].includes(error.serverCode ?? ''))
+  );
+}
 
 export function AdminClaimsPage() {
   const queryClient = useQueryClient();
@@ -80,6 +111,14 @@ export function AdminClaimsPage() {
     claimId: string;
     account: RefundAccountInput;
   } | null>(null);
+  const [cancelRefundAccountDraft, setCancelRefundAccountDraft] = useState<{
+    claimId: string;
+    account: RefundAccountInput;
+  } | null>(null);
+  const [cancelPendingScopes, setCancelPendingScopes] = useState<Set<string>>(() => new Set());
+  const [cancelMarkerRemovalObservedScopes, setCancelMarkerRemovalObservedScopes] = useState<
+    Set<string>
+  >(() => new Set());
   const [message, setMessage] = useState('');
   const [isUpdating, setIsUpdating] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
@@ -165,15 +204,21 @@ export function AdminClaimsPage() {
       },
     }));
   };
-  const refundBanksQuery = useQuery({
-    queryKey: ['admin', 'refund-banks'],
-    queryFn: async ({ signal }) => {
-      const api = await getShopApi();
-      if (!api.orders.listRefundBanks) throw new Error('환불 은행 목록 API가 없습니다.');
-      return api.orders.listRefundBanks({ signal });
-    },
-    enabled: refundAccountRequired,
-  });
+  const activeCancelRefundAccount =
+    active && cancelRefundAccountDraft?.claimId === active.id
+      ? cancelRefundAccountDraft.account
+      : { bankCode: '', accountNumber: '', holderName: '' };
+  const updateCancelRefundAccount = (claimId: string, update: Partial<RefundAccountInput>) => {
+    setCancelRefundAccountDraft((current) => ({
+      claimId,
+      account: {
+        ...(current?.claimId === claimId
+          ? current.account
+          : { bankCode: '', accountNumber: '', holderName: '' }),
+        ...update,
+      },
+    }));
+  };
   const activeOrderId = active?.orderId ?? '';
   // 취소 신청의 허용 여부는 주문 상세와 같은 캐시 키로 주문 상태를 읽어 판단합니다.
   const cancelTargetOrderQuery = useQuery({
@@ -183,23 +228,169 @@ export function AdminClaimsPage() {
     enabled: Boolean(activeId && active?.type === 'cancel' && activeOrderId),
   });
   const isCancelClaim = active?.type === 'cancel';
+  const activeCancelScopeKey =
+    isCancelClaim && active?.id && active.orderId
+      ? cancelStateScopeKey(active.id, active.orderId)
+      : null;
+  const isCancelOrderAlreadyTerminal =
+    isCancelClaim && ['CANCELED', 'EXPIRED'].includes(cancelTargetOrderQuery.data?.status ?? '');
+  const cancelRefundAccountRequired = isCancelClaim
+    ? isCancelOrderAlreadyTerminal
+      ? false
+      : cancelTargetOrderQuery.data?.refundAccountRequired
+    : undefined;
+  const refundBanksQuery = useQuery({
+    queryKey: ['admin', 'refund-banks'],
+    queryFn: async ({ signal }) => {
+      const api = await getShopApi();
+      if (!api.orders.listRefundBanks) throw new Error('환불 은행 목록 API가 없습니다.');
+      return api.orders.listRefundBanks({ signal });
+    },
+    enabled:
+      refundAccountRequired ||
+      (cancelRefundAccountRequired === true && !isCancelOrderAlreadyTerminal),
+  });
   // 취소 사유는 상세 화면과 같은 기준(공백 제거 후 1~200자)입니다. 서버 검증과 맞춰 둡니다.
   const cancelReasonLength = active?.reason.trim().length ?? 0;
   const isCancelReasonValid = cancelReasonLength >= 1 && cancelReasonLength <= 200;
   const isCancelOrderAllowed =
-    isCancelClaim && isCancelableOrderStatus(cancelTargetOrderQuery.data?.status);
-  const canSubmitCancel = isCancelOrderAllowed && isCancelReasonValid;
+    isCancelClaim &&
+    (isCancelOrderAlreadyTerminal ||
+      (isCancelableOrderStatus(cancelTargetOrderQuery.data?.status) &&
+        cancelTargetOrderQuery.data?.cancellable === true &&
+        (cancelRefundAccountRequired === true || cancelRefundAccountRequired === false)));
+  const selectedCancelBankExists = (refundBanksQuery.data ?? []).some(
+    (bank) => bank.code === activeCancelRefundAccount.bankCode,
+  );
+  const cancelRefundAccountValid =
+    cancelRefundAccountRequired !== true ||
+    (refundBanksQuery.isSuccess &&
+      selectedCancelBankExists &&
+      /^[0-9](-?[0-9]){5,19}$/.test(activeCancelRefundAccount.accountNumber.trim()) &&
+      Boolean(activeCancelRefundAccount.holderName.trim()) &&
+      activeCancelRefundAccount.holderName.trim().length <= 50);
+  const cancelPending = activeCancelScopeKey
+    ? cancelPendingScopes.has(activeCancelScopeKey)
+    : false;
+  const refreshCancelState = useCallback(
+    async (markerRemovalObserved = false) => {
+      if (!isCancelClaim || !active?.id || !active.orderId) return;
+      const scopeKey = cancelStateScopeKey(active.id, active.orderId);
+      if (markerRemovalObserved) {
+        setCancelMarkerRemovalObservedScopes((current) => new Set(current).add(scopeKey));
+      }
+      try {
+        if (!navigator.locks) throw new Error('CANCEL_LOCK_UNAVAILABLE');
+        await navigator.locks.request(
+          `eum-admin-claim-cancel:${active.orderId}`,
+          { mode: 'exclusive' },
+          async () => {
+            const markerKey = cancelMarkerKey(active.id, active.orderId);
+            const api = await getShopApi();
+            const [freshOrder, freshClaim] = await Promise.all([
+              api.adminOrders.getById(active.orderId),
+              api.claims.adminGetById(active.id),
+            ]);
+            if (freshOrder.id !== active.orderId || freshClaim.id !== active.id) {
+              setCancelPendingScopes((current) => new Set(current).add(scopeKey));
+              return;
+            }
+
+            queryClient.setQueryData(
+              ['admin', 'orders', 'contract-detail', active.orderId],
+              freshOrder,
+            );
+            queryClient.setQueryData(['admin', 'claims', 'detail', active.id], freshClaim);
+
+            const storage = window.localStorage;
+            const hasPendingMarker = storage.getItem(markerKey) === 'pending';
+            const hasConfirmedResolution =
+              freshOrder.status !== 'CANCEL_REQUESTED' &&
+              (freshClaim.status === 'completed' || isCancelResolutionConfirmed(freshOrder));
+            if (hasPendingMarker && hasConfirmedResolution) {
+              if (!clearPendingCancelMarker(storage, markerKey)) {
+                setCancelPendingScopes((current) => new Set(current).add(scopeKey));
+                return;
+              }
+            } else if (hasPendingMarker) {
+              setCancelPendingScopes((current) => new Set(current).add(scopeKey));
+              return;
+            } else if (
+              (markerRemovalObserved || cancelMarkerRemovalObservedScopes.has(scopeKey)) &&
+              !hasConfirmedResolution
+            ) {
+              storage.setItem(markerKey, 'pending');
+              setCancelPendingScopes((current) => new Set(current).add(scopeKey));
+              return;
+            }
+
+            setCancelPendingScopes((current) => {
+              if (!current.has(scopeKey)) return current;
+              const next = new Set(current);
+              next.delete(scopeKey);
+              return next;
+            });
+            setCancelMarkerRemovalObservedScopes((current) => {
+              if (!current.has(scopeKey)) return current;
+              const next = new Set(current);
+              next.delete(scopeKey);
+              return next;
+            });
+          },
+        );
+      } catch {
+        setCancelPendingScopes((current) => new Set(current).add(scopeKey));
+      }
+    },
+    [active, cancelMarkerRemovalObservedScopes, isCancelClaim, queryClient],
+  );
+  useEffect(() => {
+    if (!isCancelClaim || !active?.id || !active.orderId) return;
+    const key = cancelMarkerKey(active.id, active.orderId);
+    const scopeKey = cancelStateScopeKey(active.id, active.orderId);
+    const syncMarker = () => {
+      try {
+        const hasPendingMarker = window.localStorage.getItem(key) === 'pending';
+        setCancelPendingScopes((current) => {
+          if (hasPendingMarker) return new Set(current).add(scopeKey);
+          if (!current.has(scopeKey)) return current;
+          const next = new Set(current);
+          next.delete(scopeKey);
+          return next;
+        });
+      } catch {
+        setCancelPendingScopes((current) => new Set(current).add(scopeKey));
+      }
+    };
+    syncMarker();
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== key && event.key !== null) return;
+      if ((event.key === key && event.newValue === null) || event.key === null) {
+        setCancelPendingScopes((current) => new Set(current).add(scopeKey));
+        setCancelMarkerRemovalObservedScopes((current) => new Set(current).add(scopeKey));
+        void refreshCancelState(true);
+      } else {
+        syncMarker();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [active?.id, active?.orderId, isCancelClaim, refreshCancelState]);
+  const canSubmitCancel =
+    isCancelOrderAllowed && isCancelReasonValid && cancelRefundAccountValid && !cancelPending;
   const cancelBlockedReason = !isCancelClaim
     ? ''
-    : !isCancelReasonValid
-      ? '취소 사유는 1~200자여야 해서 주문 취소를 처리할 수 없습니다.'
-      : cancelTargetOrderQuery.isPending
-        ? '주문 상태를 확인하는 중입니다.'
-        : cancelTargetOrderQuery.isError
-          ? '주문 상태를 불러오지 못해 주문 취소를 처리할 수 없습니다.'
-          : isCancelOrderAllowed
-            ? ''
-            : '현재 주문 상태에서는 주문 취소를 처리할 수 없습니다. 입금 대기·결제 완료·상품 준비중 단계에서만 가능합니다.';
+    : cancelPending
+      ? '취소 요청 결과를 확인 중입니다. 주문 상태를 새로 조회하기 전에는 재요청할 수 없습니다.'
+      : !isCancelReasonValid
+        ? '취소 사유는 1~200자여야 해서 주문 취소를 처리할 수 없습니다.'
+        : cancelTargetOrderQuery.isPending
+          ? '주문 상태를 확인하는 중입니다.'
+          : cancelTargetOrderQuery.isError
+            ? '주문 상태를 불러오지 못해 주문 취소를 처리할 수 없습니다.'
+            : isCancelOrderAllowed
+              ? ''
+              : '현재 주문 상태에서는 주문 취소를 처리할 수 없습니다. 입금 대기·결제 완료·상품 준비중 단계에서만 가능합니다.';
 
   const applyFilters = () => {
     const normalizedMemberId = memberIdInput.trim();
@@ -301,40 +492,180 @@ export function AdminClaimsPage() {
         setMessage('현재 주문 상태에서는 주문 취소를 처리할 수 없습니다.');
         return;
       }
+      if (!cancelRefundAccountValid) {
+        setMessage('환불 계좌 은행 목록과 입력값을 확인해 주세요.');
+        return;
+      }
+      const scopeKey = cancelStateScopeKey(cancelTarget.id, cancelTarget.orderId);
       const executeOrderCancel = async () => {
         setIsCompleting(true);
         setMessage('');
         try {
-          let resultMessage: string;
-          try {
-            await (
-              await getShopApi()
-            ).adminOrders.cancel(cancelTarget.orderId, {
-              reason: cancelReason,
+          const locks = navigator.locks;
+          if (!locks) throw new Error('CANCEL_LOCK_UNAVAILABLE');
+          const lockResult = await locks.request(
+            `eum-admin-claim-cancel:${cancelTarget.orderId}`,
+            { mode: 'exclusive', ifAvailable: true },
+            async (lock) => {
+              if (!lock) return 'locked';
+              const markerKey = cancelMarkerKey(cancelTarget.id, cancelTarget.orderId);
+              let storage: Storage;
+              try {
+                storage = window.localStorage;
+                if (storage.getItem(markerKey) === 'pending') return 'pending';
+              } catch {
+                return 'storage-error';
+              }
+              const api = await getShopApi();
+              const latestOrder = await api.adminOrders.getById(cancelTarget.orderId);
+              const latestClaim = await api.claims.adminGetById(cancelTarget.id);
+              const latestRefundRequired = latestOrder.refundAccountRequired;
+              const isLatestOrderAlreadyTerminal = ['CANCELED', 'EXPIRED'].includes(
+                latestOrder.status ?? '',
+              );
+              const isLatestOrderCancellable =
+                isCancelableOrderStatus(latestOrder.status) &&
+                latestOrder.cancellable === true &&
+                (latestRefundRequired === true || latestRefundRequired === false);
+              if (
+                latestClaim.type !== 'cancel' ||
+                latestClaim.status !== 'processing' ||
+                (!isLatestOrderAlreadyTerminal && !isLatestOrderCancellable)
+              )
+                return 'stale';
+              if (
+                !isLatestOrderAlreadyTerminal &&
+                latestRefundRequired !== (cancelRefundAccountRequired === true)
+              )
+                return 'stale';
+              if (!isLatestOrderAlreadyTerminal && latestRefundRequired) {
+                const account = activeCancelRefundAccount;
+                if (
+                  !selectedCancelBankExists ||
+                  !/^[0-9](-?[0-9]){5,19}$/.test(account.accountNumber.trim()) ||
+                  !account.holderName.trim() ||
+                  account.holderName.trim().length > 50
+                )
+                  return 'invalid-account';
+              }
+              storage.setItem(markerKey, 'pending');
+              let requestError: unknown;
+              try {
+                await api.claims.completeAdmin(cancelTarget.id, {
+                  claimType: 'cancel',
+                  reason: cancelReason,
+                  ...(!isLatestOrderAlreadyTerminal && latestRefundRequired
+                    ? {
+                        refundAccount: {
+                          bankCode: activeCancelRefundAccount.bankCode,
+                          accountNumber: activeCancelRefundAccount.accountNumber.trim(),
+                          holderName: activeCancelRefundAccount.holderName.trim(),
+                        },
+                      }
+                    : {}),
+                });
+              } catch (error) {
+                requestError = error;
+              }
+              await Promise.all([
+                queryClient.invalidateQueries({ queryKey: ['admin', 'claims'] }),
+                queryClient.invalidateQueries({ queryKey: ['admin', 'orders'] }),
+                queryClient.invalidateQueries({ queryKey: ['claims'] }),
+              ]);
+              const [freshOrder, freshClaim] = await Promise.all([
+                api.adminOrders.getById(cancelTarget.orderId).catch(() => null),
+                api.claims.adminGetById(cancelTarget.id).catch(() => null),
+              ]);
+              const confirmedTransition =
+                freshOrder?.id === cancelTarget.orderId &&
+                freshOrder.status !== 'CANCEL_REQUESTED' &&
+                (freshClaim?.status === 'completed' || isCancelResolutionConfirmed(freshOrder));
+              if (freshOrder?.id === cancelTarget.orderId) {
+                queryClient.setQueryData(
+                  ['admin', 'orders', 'contract-detail', cancelTarget.orderId],
+                  freshOrder,
+                );
+              }
+              if (freshClaim?.id === cancelTarget.id) {
+                queryClient.setQueryData(
+                  ['admin', 'claims', 'detail', cancelTarget.id],
+                  freshClaim,
+                );
+              }
+              if (requestError && !isAmbiguousCancelResult(requestError)) {
+                clearPendingCancelMarker(storage, markerKey);
+                throw requestError;
+              }
+              if (confirmedTransition) {
+                clearPendingCancelMarker(storage, markerKey);
+              }
+              if (requestError && !confirmedTransition) throw requestError;
+              if (requestError) return 'resolved';
+              return confirmedTransition ? 'complete' : 'pending';
+            },
+          );
+          if (lockResult === 'pending') {
+            setCancelPendingScopes((current) => new Set(current).add(scopeKey));
+            setMessage(
+              '이미 취소 처리가 진행 중입니다. 주문과 신청 상태를 새로고침해 확인해 주세요.',
+            );
+          } else if (lockResult === 'storage-error' || lockResult === 'locked') {
+            setMessage(
+              '취소 중복 요청을 안전하게 확인할 수 없습니다. 새로고침 후 다시 확인해 주세요.',
+            );
+          } else if (lockResult === 'stale') {
+            await Promise.all([cancelTargetOrderQuery.refetch(), detailQuery.refetch()]);
+            setMessage(
+              '최신 주문·신청 상태가 변경되어 취소를 보내지 않았습니다. 새로고침해 확인해 주세요.',
+            );
+          } else if (lockResult === 'invalid-account') {
+            setMessage('환불 계좌를 확인해 주세요. 은행 목록과 입력값을 다시 확인해 주세요.');
+          } else if (lockResult === 'resolved') {
+            setCancelPendingScopes((current) => {
+              if (!current.has(scopeKey)) return current;
+              const next = new Set(current);
+              next.delete(scopeKey);
+              return next;
             });
-            resultMessage = '주문 취소를 서버에 요청했습니다. 처리 상태를 다시 불러왔습니다.';
-          } catch (error) {
-            // 202(처리 확인 중)는 재전송하지 않고 안내만 합니다.
-            resultMessage =
-              error instanceof ApiError &&
-              (error.status === 202 || error.serverCode === 'CANCEL_PENDING_CONFIRMATION')
-                ? '취소 요청을 처리하고 있습니다. 잠시 후 주문 상태를 다시 확인해 주세요.'
-                : getAdminMutationErrorMessage(error, '주문', '취소');
+            setCancelMarkerRemovalObservedScopes((current) => {
+              if (!current.has(scopeKey)) return current;
+              const next = new Set(current);
+              next.delete(scopeKey);
+              return next;
+            });
+            setMessage('취소 요청 후 서버의 최신 주문·신청 상태를 확인했습니다.');
+          } else {
+            setCancelPendingScopes((current) => {
+              if (!current.has(scopeKey)) return current;
+              const next = new Set(current);
+              next.delete(scopeKey);
+              return next;
+            });
+            setMessage('클레임 취소 처리를 요청했습니다. 주문과 신청 상태를 다시 불러왔습니다.');
           }
-          await Promise.all([
-            queryClient.invalidateQueries({ queryKey: ['admin', 'claims'] }),
-            queryClient.invalidateQueries({ queryKey: ['admin', 'orders'] }),
-            queryClient.invalidateQueries({ queryKey: ['claims'] }),
-          ]);
-          setMessage(resultMessage);
+        } catch (error) {
+          const pendingResult = isAmbiguousCancelResult(error);
+          setMessage(
+            pendingResult
+              ? '취소 처리를 확인하고 있습니다. 중복 요청하지 말고 주문 상태를 다시 확인해 주세요.'
+              : getAdminMutationErrorMessage(error, '클레임', '완료'),
+          );
+          if (isAmbiguousCancelResult(error)) {
+            setCancelPendingScopes((current) => new Set(current).add(scopeKey));
+          }
+          await Promise.all([cancelTargetOrderQuery.refetch(), detailQuery.refetch()]);
         } finally {
           setIsCompleting(false);
+          setCancelRefundAccountDraft(null);
         }
       };
+      const isAlreadyTerminal = isCancelOrderAlreadyTerminal;
       setPendingConfirm({
-        title: '주문 취소를 서버에 요청할까요?',
-        description: `${cancelTarget.orderId} 주문을 취소하도록 서버에 요청합니다. 취소 사유는 신청 사유를 그대로 사용합니다.`,
-        confirmLabel: '주문 취소 요청',
+        title: isAlreadyTerminal ? '취소 신청을 완료할까요?' : '주문 취소를 서버에 요청할까요?',
+        description: isAlreadyTerminal
+          ? `${cancelTarget.orderId} 주문은 이미 취소 또는 만료 상태입니다. 취소 신청을 완료 처리합니다.`
+          : `${cancelTarget.orderId} 주문의 취소 클레임을 서버에 요청합니다. 취소 사유는 신청 사유를 사용합니다.`,
+        confirmLabel: isAlreadyTerminal ? '취소 신청 완료' : '주문 취소 요청',
         run: () => void executeOrderCancel(),
       });
       return;
@@ -555,6 +886,7 @@ export function AdminClaimsPage() {
                         setBuyerPaysShipping(null);
                         setRestock(null);
                         setRefundAccountDraft(null);
+                        setCancelRefundAccountDraft(null);
                       }}
                       className="w-full p-16 text-left focus-ring hover:bg-surface"
                     >
@@ -675,6 +1007,25 @@ export function AdminClaimsPage() {
                 <AdminNotice tone="warning" className="mt-12">
                   {cancelBlockedReason}
                 </AdminNotice>
+              ) : null}
+              {isCancelClaim ? (
+                <Button
+                  type="button"
+                  size="s"
+                  variant="secondary"
+                  className="mt-8"
+                  disabled={cancelTargetOrderQuery.isFetching || detailQuery.isFetching}
+                  onClick={() =>
+                    void refreshCancelState(
+                      Boolean(
+                        activeCancelScopeKey &&
+                        cancelMarkerRemovalObservedScopes.has(activeCancelScopeKey),
+                      ),
+                    )
+                  }
+                >
+                  주문·신청 상태 새로고침
+                </Button>
               ) : null}
               {allowedStatuses.length ? (
                 <label className="mt-12 grid gap-4 text-label-s" htmlFor="admin-claim-next-status">
@@ -995,6 +1346,145 @@ export function AdminClaimsPage() {
                       ) : null}
                     </div>
                   ) : null}
+                  {isCancelClaim ? (
+                    <div className="mt-12 rounded-8 bg-surface p-12">
+                      {cancelTargetOrderQuery.isPending ? (
+                        <p role="status" className="text-caption text-text-3">
+                          주문 상태와 환불 계좌 필요 여부를 확인하고 있습니다.
+                        </p>
+                      ) : cancelTargetOrderQuery.isError ? (
+                        <div className="flex items-center gap-8">
+                          <p role="alert" className="text-caption text-danger">
+                            주문 정보를 확인하지 못했습니다. 취소를 요청할 수 없습니다.
+                          </p>
+                          <Button
+                            type="button"
+                            size="s"
+                            variant="secondary"
+                            onClick={() => void cancelTargetOrderQuery.refetch()}
+                          >
+                            다시 불러오기
+                          </Button>
+                        </div>
+                      ) : isCancelOrderAlreadyTerminal ? (
+                        <p className="text-caption text-text-3">
+                          주문은 이미 취소 또는 만료 상태입니다. 취소 신청을 완료 처리합니다.
+                        </p>
+                      ) : cancelTargetOrderQuery.data?.cancellable !== true ||
+                        !isCancelableOrderStatus(cancelTargetOrderQuery.data?.status) ? (
+                        <p role="alert" className="text-caption text-danger">
+                          이 주문은 서버에서 취소할 수 없는 상태입니다. PENDING 주문은 취소할 수
+                          없습니다.
+                        </p>
+                      ) : cancelRefundAccountRequired === null ||
+                        cancelRefundAccountRequired === undefined ? (
+                        <div className="flex items-center gap-8">
+                          <p role="alert" className="text-caption text-danger">
+                            환불 계좌 필요 여부를 확인할 수 없어 취소를 요청할 수 없습니다.
+                          </p>
+                          <Button
+                            type="button"
+                            size="s"
+                            variant="secondary"
+                            onClick={() => void cancelTargetOrderQuery.refetch()}
+                          >
+                            다시 불러오기
+                          </Button>
+                        </div>
+                      ) : cancelRefundAccountRequired ? (
+                        <div className="grid gap-8">
+                          <p className="text-label-s">환불 계좌 정보</p>
+                          {refundBanksQuery.isPending ? (
+                            <p role="status" className="text-caption text-text-3">
+                              은행 목록을 불러오고 있습니다.
+                            </p>
+                          ) : refundBanksQuery.isError || refundBanksQuery.data?.length === 0 ? (
+                            <div className="flex items-center gap-8">
+                              <p role="alert" className="text-caption text-danger">
+                                은행 목록을 불러오지 못했거나 비어 있습니다. 다시 불러온 뒤 취소해
+                                주세요.
+                              </p>
+                              <Button
+                                type="button"
+                                size="s"
+                                variant="secondary"
+                                onClick={() => void refundBanksQuery.refetch()}
+                              >
+                                다시 불러오기
+                              </Button>
+                            </div>
+                          ) : (
+                            <div className="grid gap-8 sm:grid-cols-3">
+                              <label
+                                className="grid gap-4 text-label-s"
+                                htmlFor="cancel-refund-bank"
+                              >
+                                은행
+                                <select
+                                  id="cancel-refund-bank"
+                                  autoComplete="off"
+                                  value={activeCancelRefundAccount.bankCode}
+                                  onChange={(event) =>
+                                    updateCancelRefundAccount(active.id, {
+                                      bankCode: event.target.value,
+                                    })
+                                  }
+                                  className="h-40 rounded-8 border border-line-control px-8"
+                                >
+                                  <option value="">은행 선택</option>
+                                  {refundBanksQuery.data?.map((bank) => (
+                                    <option key={bank.code} value={bank.code}>
+                                      {bank.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label
+                                className="grid gap-4 text-label-s"
+                                htmlFor="cancel-refund-account-number"
+                              >
+                                계좌번호
+                                <input
+                                  id="cancel-refund-account-number"
+                                  autoComplete="off"
+                                  value={activeCancelRefundAccount.accountNumber}
+                                  onChange={(event) =>
+                                    updateCancelRefundAccount(active.id, {
+                                      accountNumber: event.target.value,
+                                    })
+                                  }
+                                  className="h-40 rounded-8 border border-line-control px-8"
+                                />
+                              </label>
+                              <label
+                                className="grid gap-4 text-label-s"
+                                htmlFor="cancel-refund-holder-name"
+                              >
+                                예금주
+                                <input
+                                  id="cancel-refund-holder-name"
+                                  autoComplete="off"
+                                  value={activeCancelRefundAccount.holderName}
+                                  onChange={(event) =>
+                                    updateCancelRefundAccount(active.id, {
+                                      holderName: event.target.value,
+                                    })
+                                  }
+                                  className="h-40 rounded-8 border border-line-control px-8"
+                                />
+                              </label>
+                              {!cancelRefundAccountValid ? (
+                                <p role="alert" className="text-caption text-danger sm:col-span-3">
+                                  은행을 선택하고 계좌번호(숫자 6~20자리), 예금주(1~50자)를 입력해
+                                  주세요.
+                                </p>
+                              ) : null}
+                            </div>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                   <div className="mt-12 flex justify-end">
                     <Button
                       type="button"
@@ -1008,7 +1498,9 @@ export function AdminClaimsPage() {
                       {active.type === 'return'
                         ? '반품 완료 및 환불 처리'
                         : active.type === 'cancel'
-                          ? '주문 취소 처리'
+                          ? isCancelOrderAlreadyTerminal
+                            ? '취소 신청 완료'
+                            : '주문 취소 처리'
                           : '신청 완료'}
                     </Button>
                   </div>
@@ -1024,29 +1516,40 @@ export function AdminClaimsPage() {
         description={pendingConfirm?.description}
         confirmLabel={pendingConfirm?.confirmLabel ?? '확인'}
         isPending={isUpdating || isCompleting}
-        onCancel={() => setPendingConfirm(null)}
+        onCancel={() => {
+          setPendingConfirm(null);
+          setCancelRefundAccountDraft(null);
+        }}
         onConfirm={() => {
           const run = pendingConfirm?.run;
           setPendingConfirm(null);
+          setCancelRefundAccountDraft(null);
           run?.();
         }}
       />
       <Modal
         isOpen={completionTarget !== null}
         onClose={() => {
-          if (!isCompleting) setCompletionTarget(null);
+          if (!isCompleting) {
+            setCompletionTarget(null);
+            setCancelRefundAccountDraft(null);
+          }
         }}
         tone="danger"
         title={
           completionTarget?.type === 'return'
             ? '환불을 시작할까요?'
             : completionTarget?.type === 'cancel'
-              ? '주문을 취소할까요?'
+              ? isCancelOrderAlreadyTerminal
+                ? '취소 신청을 완료할까요?'
+                : '주문을 취소할까요?'
               : '신청을 완료할까요?'
         }
         description={
           completionTarget?.type === 'cancel'
-            ? `주문 ID ${completionTarget.orderId} 주문의 취소를 서버에 요청합니다. 주문 ID를 확인해 주세요.`
+            ? isCancelOrderAlreadyTerminal
+              ? `주문 ID ${completionTarget.orderId}은 이미 취소 또는 만료 상태입니다. 취소 신청만 완료 처리합니다.`
+              : `주문 ID ${completionTarget.orderId} 주문의 취소를 서버에 요청합니다. 주문 ID를 확인해 주세요.`
             : completionTarget
               ? `${CLAIM_TYPE_LABEL[completionTarget.type]} 신청을 서버에서 완료 처리합니다. 주문 ID ${completionTarget.orderId}을 확인해 주세요.`
               : undefined
@@ -1057,7 +1560,10 @@ export function AdminClaimsPage() {
               type="button"
               variant="secondary"
               disabled={isCompleting}
-              onClick={() => setCompletionTarget(null)}
+              onClick={() => {
+                setCompletionTarget(null);
+                setCancelRefundAccountDraft(null);
+              }}
             >
               돌아가기
             </Button>
