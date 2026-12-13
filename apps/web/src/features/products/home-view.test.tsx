@@ -425,15 +425,13 @@ describe('HomeView section layout and responsive promo copy spacing', () => {
     expect(promoCard.querySelector('svg')).toBeNull();
   });
 
-  it('keeps the hero company link destination and label without a plus icon', async () => {
+  it('hides the hero secondary link while keeping the primary CTA', async () => {
     render(<HomeView />, { wrapper: createWrapper() });
 
-    const companyLink = await screen.findByRole('link', { name: '회사소개 보기' });
+    const primaryCta = await screen.findByRole('link', { name: '둘러보기' });
 
-    expect(companyLink).toHaveAttribute('href', '/about');
-    expect(companyLink.querySelector('svg')).toBeNull();
-    expect(companyLink).toHaveClass('hidden', 'lg:inline-flex');
-    expect(screen.getByRole('link', { name: '둘러보기' })).toHaveAttribute('href', '/about');
+    expect(screen.queryByRole('link', { name: '회사소개 보기' })).not.toBeInTheDocument();
+    expect(primaryCta).toHaveAttribute('href', '/about');
   });
 
   it('pages the best seller carousel without category chips', async () => {
