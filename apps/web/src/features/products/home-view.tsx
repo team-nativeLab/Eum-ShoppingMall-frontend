@@ -323,14 +323,6 @@ function HomeHero({ slides }: { slides: HomeContent['heroSlides'] }) {
                     {slide.ctaLabel}
                     <Icon icon={ArrowRight} size={16} />
                   </InternalDestination>
-                  {slide.secondaryCta ? (
-                    <Link
-                      href={slide.secondaryCta.destination}
-                      className="hidden items-center gap-6 rounded-4 text-label-l focus-ring hover:text-text-2 hover:underline hover:underline-offset-4 lg:inline-flex"
-                    >
-                      {slide.secondaryCta.label}
-                    </Link>
-                  ) : null}
                 </div>
               </div>
             );
