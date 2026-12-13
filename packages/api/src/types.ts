@@ -953,6 +953,9 @@ export interface AdminOrderDetailDto extends Omit<
   AdminOrderSummaryDto,
   'id' | 'orderNo' | 'memberId' | 'status' | 'orderName' | 'totalAmount' | 'createdAt'
 > {
+  /** Swagger optional fields: null means the server did not provide a usable decision. */
+  cancellable?: boolean | null;
+  refundAccountRequired?: boolean | null;
   id?: string;
   orderNo?: string;
   memberId?: string;

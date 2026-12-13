@@ -1281,6 +1281,12 @@ function mapAdminOrderDetail(input: unknown): AdminOrderDetailDto {
     record[key] === undefined ? undefined : asNonNegativeSafeInteger(record[key], key);
   const optionalNullableText = (record: JsonRecord, key: string) =>
     record[key] === undefined ? undefined : asNullableString(record[key], key);
+  const optionalBoolean = (key: string) =>
+    row[key] === undefined || row[key] === null
+      ? null
+      : typeof row[key] === 'boolean'
+        ? row[key]
+        : null;
   const detailStatus = row.status === undefined ? undefined : adminStatus(row.status, '주문 상태');
   const address =
     row.shippingAddress === undefined
@@ -1376,6 +1382,8 @@ function mapAdminOrderDetail(input: unknown): AdminOrderDetailDto {
     };
   });
   return {
+    cancellable: optionalBoolean('cancellable'),
+    refundAccountRequired: optionalBoolean('refundAccountRequired'),
     id: optionalId('id', '주문'),
     orderNo: optionalText(row, 'orderNo'),
     memberId: optionalId('memberId', '회원'),
@@ -5338,11 +5346,6 @@ export function createRealApi(
         const currentClaim = mapAdminClaim(
           await get(`/api/v1/admin/claims/${encodedClaimId}`, options?.signal, true),
         );
-        if (currentClaim.type === 'cancel')
-          throw new ApiError(
-            'NOT_IMPLEMENTED',
-            '주문 취소는 허용 상태 조건이 확정될 때까지 연결 보류입니다.',
-          );
         if (input.claimType !== currentClaim.type)
           throw new ApiError(
             'VALIDATION',
@@ -5353,14 +5356,28 @@ export function createRealApi(
         if (input.buyerPaysShipping !== undefined) body.buyerPaysShipping = input.buyerPaysShipping;
         if (input.restock !== undefined) body.restock = input.restock;
         if (input.refundAccount) body.refundAccount = toRefundAccountRequest(input.refundAccount);
-        const result = await client.request(`/api/v1/admin/claims/${encodedClaimId}/complete`, {
-          method: 'POST',
-          json: body,
-          signal: options?.signal,
-          requireEnvelope: true,
-        });
+        const result = await client.requestWithStatus(
+          `/api/v1/admin/claims/${encodedClaimId}/complete`,
+          {
+            method: 'POST',
+            json: body,
+            signal: options?.signal,
+            requireEnvelope: true,
+          },
+        );
+        if (result.status === 202) {
+          if (input.claimType === 'cancel')
+            throw new ApiError('HTTP', '취소 처리 결과 확인이 필요합니다.', {
+              status: 202,
+              serverCode: 'CANCEL_PENDING_CONFIRMATION',
+            });
+          throw new ApiError('HTTP', '클레임 처리 결과 확인이 필요합니다.', {
+            status: 202,
+            serverCode: 'CLAIM_COMPLETION_PENDING',
+          });
+        }
         try {
-          return mapAdminClaim(result);
+          return mapAdminClaim(result.data);
         } catch {
           throw new ApiError('INVALID_RESPONSE', '처리 접수 여부를 확인할 수 없습니다.', {
             serverCode: 'CLAIM_COMPLETION_UNVERIFIED',
