@@ -2,7 +2,6 @@ import { queryKeys } from '@eum/api/query-keys';
 import type { AdminPopup } from '@eum/api/types';
 import { Button } from '@eum/ui/components/Button';
 import { Modal } from '@eum/ui/components/Modal';
-import { TextField } from '@eum/ui/components/TextField';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import {
@@ -59,15 +58,6 @@ function PopupPreview({ draft }: { draft: PopupDraft }) {
               사진을 등록해 주세요
             </div>
           )}
-          <div className="p-16">
-            <h4 className="text-title">{draft.title || '팝업 제목'}</h4>
-            <p className="mt-8 min-h-40 text-body-s whitespace-pre-wrap text-text-2">
-              {draft.body || '팝업 내용이 여기에 표시됩니다.'}
-            </p>
-            <div className="mt-16 flex justify-end border-t border-line pt-12">
-              <span className="text-caption text-text-3">닫기</span>
-            </div>
-          </div>
         </article>
       </div>
     </section>
@@ -77,7 +67,6 @@ function PopupPreview({ draft }: { draft: PopupDraft }) {
 /** 팝업 API로 서버 콘텐츠와 미리보기를 관리합니다. */
 export function AdminPopupsPage() {
   const queryClient = useQueryClient();
-  const [search, setSearch] = useState('');
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'visible' | 'hidden'>('all');
   const [draft, setDraft] = useState<PopupDraft>(createEmptyDraft);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
@@ -98,15 +87,11 @@ export function AdminPopupsPage() {
   const popups = popupsQuery.data ?? EMPTY_POPUPS;
   const filteredPopups = useMemo(
     () =>
-      popups.filter((popup) => {
-        const matchesSearch = `${popup.title} ${popup.body}`
-          .toLocaleLowerCase('ko-KR')
-          .includes(search.trim().toLocaleLowerCase('ko-KR'));
-        const matchesVisibility =
-          visibilityFilter === 'all' || popup.isVisible === (visibilityFilter === 'visible');
-        return matchesSearch && matchesVisibility;
-      }),
-    [popups, search, visibilityFilter],
+      popups.filter(
+        (popup) =>
+          visibilityFilter === 'all' || popup.isVisible === (visibilityFilter === 'visible'),
+      ),
+    [popups, visibilityFilter],
   );
 
   const openCreate = () => {
@@ -190,8 +175,8 @@ export function AdminPopupsPage() {
     const title = draft.title.trim();
     const body = draft.body.trim();
     const sortOrder = Number(draft.sortOrder);
-    if (!title || !body) {
-      setMessage('팝업 제목과 내용을 입력해 주세요.');
+    if (!draft.imageUrl.trim()) {
+      setMessage('팝업 이미지를 등록해 주세요.');
       return;
     }
     if (!Number.isInteger(sortOrder) || sortOrder < 0) {
@@ -200,7 +185,6 @@ export function AdminPopupsPage() {
     }
     const existingPopup = draft.id ? popups.find((popup) => popup.id === draft.id) : undefined;
     if (
-      draft.imageUrl &&
       !isAllowedPopupImageSource(draft.imageUrl.trim(), existingPopup?.imageUrl, uploadedImageUrl)
     ) {
       setMessage('서버에 등록된 이미지 또는 /assets/ 경로를 사용해 주세요.');
@@ -214,9 +198,9 @@ export function AdminPopupsPage() {
         await getShopApi()
       ).popups.saveAdmin({
         ...(draft.id ? { id: draft.id } : {}),
-        title,
+        ...(title ? { title } : {}),
         imageUrl: draft.imageUrl.trim() || null,
-        body,
+        ...(body ? { body } : {}),
         sortOrder,
         isVisible: draft.isVisible,
       });
@@ -262,16 +246,6 @@ export function AdminPopupsPage() {
         action={<Button onClick={openCreate}>새로 등록</Button>}
       />
       <div className="mb-16 flex flex-wrap items-end gap-12">
-        <label className="min-w-240 flex-1">
-          <span className="sr-only">팝업 검색</span>
-          <input
-            type="search"
-            value={search}
-            onChange={(changeEvent) => setSearch(changeEvent.target.value)}
-            placeholder="팝업 제목·내용 검색"
-            className="h-40 w-full rounded-8 border border-line-control bg-bg px-12 text-body-s"
-          />
-        </label>
         <label className="grid min-w-128 gap-4 text-caption text-text-2">
           노출 상태
           <AdminSelect
@@ -306,7 +280,7 @@ export function AdminPopupsPage() {
             <thead className="bg-surface text-label-s">
               <tr>
                 <th className="px-12 py-12">사진</th>
-                <th className="px-12 py-12">제목·내용</th>
+                <th className="px-12 py-12">팝업</th>
                 <th className="px-12 py-12">정렬</th>
                 <th className="px-12 py-12">노출</th>
                 <th className="px-12 py-12">작업</th>
@@ -327,8 +301,7 @@ export function AdminPopupsPage() {
                     )}
                   </td>
                   <td className="max-w-480 px-12 py-12">
-                    <p className="font-medium">{popup.title}</p>
-                    <p className="mt-4 truncate text-caption text-text-3">{popup.body}</p>
+                    <p className="font-medium">팝업 {popup.id}</p>
                   </td>
                   <td className="px-12 py-12 tabular-nums">{popup.sortOrder}</td>
                   <td className="px-12 py-12">{popup.isVisible ? '노출' : '숨김'}</td>
@@ -371,13 +344,6 @@ export function AdminPopupsPage() {
           className="mt-20 grid min-w-0 gap-20 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.9fr)]"
         >
           <div className="grid min-w-0 content-start gap-16">
-            <TextField
-              label="제목"
-              value={draft.title}
-              onChange={(changeEvent) => setDraft({ ...draft, title: changeEvent.target.value })}
-              inputClassName="h-44 px-12"
-              required
-            />
             <div
               role="group"
               aria-label="팝업 이미지 업로드"
@@ -464,15 +430,6 @@ export function AdminPopupsPage() {
                 </Button>
               </div>
             ) : null}
-            <label className="grid gap-6 text-label-s">
-              내용
-              <textarea
-                value={draft.body}
-                rows={5}
-                onChange={(changeEvent) => setDraft({ ...draft, body: changeEvent.target.value })}
-                className="resize-y rounded-8 border border-line-control bg-bg px-12 py-10 text-body-s"
-              />
-            </label>
             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,120px)] items-end gap-12">
               <label className="flex min-h-40 min-w-0 items-center gap-8 text-body-s">
                 <input
@@ -513,7 +470,7 @@ export function AdminPopupsPage() {
           if (!isDeleting) setDeleteTarget(null);
         }}
         title="팝업을 삭제할까요?"
-        description={deleteTarget?.title}
+        description={deleteTarget ? `팝업 ${deleteTarget.id}을 삭제합니다.` : undefined}
         tone="danger"
         actions={
           <>

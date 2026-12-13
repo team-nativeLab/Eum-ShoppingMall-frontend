@@ -69,24 +69,18 @@ const homeContent: HomeContent = {
       title: ['첫 번째 안내'],
       description: '짧은 안내입니다.',
       imageUrl: '',
-      tone: 'dark',
-      destination: '/about',
     },
     {
       id: 'promo-two',
       title: ['두 번째 안내'],
       description: '필요한 현장 안전용품 정보를 안내합니다.\n안전맛집이 제품 선택을 돕습니다.',
       imageUrl: '',
-      tone: 'light',
-      destination: '/about',
     },
     {
       id: 'promo-three',
       title: ['세 번째 안내'],
       description: '프로모션 안내입니다.',
       imageUrl: '',
-      tone: 'dark',
-      destination: '/about',
     },
   ],
   serviceBenefits: [{ id: 'benefit-one', title: '무료배송', description: '테스트 안내입니다.' }],
@@ -160,6 +154,28 @@ beforeEach(() => {
 });
 
 describe('HomeView section layout and responsive promo copy spacing', () => {
+  it('omits empty slots and hides the promo section when all three slots are empty', async () => {
+    const emptyPromo = { id: 'empty', title: [], description: '', imageUrl: '' };
+    vi.mocked(getShopApi).mockResolvedValue(
+      createApi({
+        ...homeContent,
+        promoBanners: [emptyPromo, homeContent.promoBanners[0]!, emptyPromo],
+      }),
+    );
+    const { unmount } = render(<HomeView />, { wrapper: createWrapper() });
+    await screen.findByRole('region', { name: '베스트' });
+    const promoSection = screen.getByRole('region', { name: '안전 솔루션 프로모션' });
+    expect(within(promoSection).getAllByRole('article')).toHaveLength(1);
+    unmount();
+
+    vi.mocked(getShopApi).mockResolvedValue(
+      createApi({ ...homeContent, promoBanners: [emptyPromo, emptyPromo, emptyPromo] }),
+    );
+    render(<HomeView />, { wrapper: createWrapper() });
+    await screen.findByRole('region', { name: '베스트' });
+    expect(screen.queryByRole('region', { name: '안전 솔루션 프로모션' })).not.toBeInTheDocument();
+  });
+
   it('shows a retry action after the home request fails', async () => {
     const getContent = vi
       .fn()
@@ -316,28 +332,25 @@ describe('HomeView section layout and responsive promo copy spacing', () => {
 
     expect(promoSection).toHaveClass('lg:mt-24');
     expect(promoSection.firstElementChild).toHaveClass('lg:grid-cols-3', 'lg:gap-16');
-    const promoCards = within(promoSection).getAllByRole('link');
+    const promoCards = within(promoSection).getAllByRole('article');
     expect(promoCards).toHaveLength(3);
     expect(promoCards[0]).toHaveClass('h-216', 'lg:h-auto', 'lg:min-h-204');
     for (const [index, promoCard] of promoCards.entries()) {
-      expect(promoCard).toHaveAttribute('href', '/about');
       expect(promoCard.querySelector('a, button, input, select, textarea, [tabindex]')).toBeNull();
-      const promoCta = promoCard.querySelector('span[aria-hidden="true"]');
-      const copyCtaGroup = promoCta?.parentElement;
       const description = promoCard.querySelector('p');
       expect(description?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
         homeContent.promoBanners[index]?.description.replace(/\s+/g, ' ').trim(),
       );
-      expect(copyCtaGroup).toHaveClass('mt-auto', 'flex', 'flex-col', 'gap-11', 'lg:gap-7');
-      expect(copyCtaGroup?.firstElementChild).toBe(description);
-      expect(copyCtaGroup?.lastElementChild).toBe(promoCta);
-      expect(promoCta).not.toBeNull();
-      expect(promoCta).toHaveClass('size-32', 'shrink-0', 'rounded-capsule');
-      expect(promoCta?.querySelector('svg')).toHaveAttribute('width', '16');
-      expect(promoCard).toHaveClass('focus-ring');
+      expect(description?.parentElement).toHaveClass(
+        'mt-auto',
+        'flex',
+        'flex-col',
+        'gap-11',
+        'lg:gap-7',
+      );
+      expect(description?.parentElement?.lastElementChild).toBe(description);
+      expect(promoCard.querySelector('svg')).toBeNull();
     }
-    expect(promoCards[0]?.querySelector('span[aria-hidden="true"]')).toHaveClass('text-inverse');
-    expect(promoCards[1]?.querySelector('span[aria-hidden="true"]')).toHaveClass('text-text-1');
     expect(bestSellerSection.parentElement).toHaveClass('lg:mt-64');
     const productTrack = screen.getByRole('list', { name: '베스트 상품' });
     const productRow = productTrack.parentElement;
@@ -400,24 +413,16 @@ describe('HomeView section layout and responsive promo copy spacing', () => {
     expect(screen.queryByRole('list', { name: '서비스 안내' })).not.toBeInTheDocument();
   });
 
-  it('keeps the promo card keyboard-focusable as one link with a decorative CTA', async () => {
-    const user = userEvent.setup();
+  it('renders promo cards as static content without a link or arrow CTA', async () => {
     render(<HomeView />, { wrapper: createWrapper() });
 
     const promoSection = await screen.findByRole('region', { name: '안전 솔루션 프로모션' });
-    const promoCard = within(promoSection).getAllByRole('link')[0];
-    if (!promoCard) throw new Error('Expected a promo card link.');
+    const promoCard = within(promoSection).getAllByRole('article')[0];
+    if (!promoCard) throw new Error('Expected a promo card.');
 
-    let tabCount = 0;
-    while (document.activeElement !== promoCard && tabCount < 100) {
-      await user.tab();
-      tabCount += 1;
-    }
-
-    expect(promoCard).toHaveFocus();
-    expect(promoCard).toHaveAttribute('href', '/about');
+    expect(within(promoSection).queryByRole('link')).not.toBeInTheDocument();
     expect(promoCard.querySelector('a, button, input, select, textarea, [tabindex]')).toBeNull();
-    expect(promoCard.querySelector('span[aria-hidden="true"]')).toBeInTheDocument();
+    expect(promoCard.querySelector('svg')).toBeNull();
   });
 
   it('keeps the hero company link destination and label without a plus icon', async () => {

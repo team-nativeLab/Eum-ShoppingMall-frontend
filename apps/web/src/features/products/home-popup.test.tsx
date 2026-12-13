@@ -116,6 +116,21 @@ describe('HomePopup', () => {
     errorRender.unmount();
   });
 
+  it('provides a generic accessible name for image-only popups and hides an empty body', async () => {
+    shopMocks.list.mockResolvedValueOnce([
+      { id: 'image-only', imageUrl: '/assets/web/hero-v3.webp' } as unknown as ShopPopup,
+    ]);
+
+    renderPopup();
+
+    const dialog = await screen.findByRole('dialog', { name: '팝업' });
+    expect(screen.getByRole('img', { name: '팝업' })).toHaveAttribute(
+      'src',
+      expect.stringContaining('/_next/image?url='),
+    );
+    expect(dialog.querySelector('p')).not.toBeInTheDocument();
+  });
+
   it('hides for the tab session and shows again in a new tab session', async () => {
     const firstRender = renderPopup();
     await screen.findByRole('dialog', { name: fixturePopup.title });

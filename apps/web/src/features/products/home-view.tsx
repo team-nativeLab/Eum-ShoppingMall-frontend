@@ -447,19 +447,28 @@ function ServiceBenefits({ benefits }: { benefits: HomeContent['serviceBenefits'
   );
 }
 
-/** HF/Web/PromoBanner 3개. 데스크톱은 3열, 모바일은 가로 스크롤입니다. tone으로 밝은/어두운 스타일을 고릅니다. */
+/** 프로모션 슬롯은 데스크톱 3열, 모바일 가로 스크롤로 표시합니다. */
 function PromoBannerSection({ banners }: { banners: HomeContent['promoBanners'] }) {
-  if (banners.length === 0) return null;
+  const visibleBanners = banners
+    .slice(0, 3)
+    .map((banner, slotIndex) => ({ banner, slotIndex }))
+    .filter(
+      ({ banner }) =>
+        banner.imageUrl.trim() ||
+        banner.title.some((line) => line.trim()) ||
+        banner.description.trim(),
+    );
+  if (visibleBanners.length === 0) return null;
   return (
     <section aria-label="안전 솔루션 프로모션" className="mt-48 lg:mt-24">
       <PageContainer className="flex snap-x snap-mandatory scroll-px-20 [scrollbar-width:none] gap-12 overflow-x-auto motion-safe:scroll-smooth lg:grid lg:grid-cols-3 lg:gap-16 lg:overflow-visible">
-        {banners.map((banner) => {
-          const isLight = banner.tone === 'light';
+        {visibleBanners.map(({ banner, slotIndex }) => {
+          const index = slotIndex;
+          const isLight = index === 1;
           return (
-            <InternalDestination
+            <article
               key={banner.id}
-              href={banner.destination}
-              className="group relative isolate flex h-216 w-300 shrink-0 snap-start flex-col overflow-hidden rounded-12 bg-surface px-32 pt-24 pb-21 focus-ring lg:h-auto lg:min-h-204 lg:w-auto"
+              className="relative isolate flex h-216 w-300 shrink-0 snap-start flex-col overflow-hidden rounded-12 bg-surface px-32 pt-24 pb-21 lg:h-auto lg:min-h-204 lg:w-auto"
             >
               {banner.imageUrl ? (
                 isLocalImageSource(banner.imageUrl) ? (
@@ -471,7 +480,7 @@ function PromoBannerSection({ banners }: { banners: HomeContent['promoBanners'] 
                     sizes="(min-width: 1336px) 421px, (min-width: 1024px) calc((100vw - 72px) / 3), 300px"
                     loading="lazy"
                     decoding="async"
-                    className="-z-10 object-cover transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none"
+                    className="-z-10 object-cover"
                   />
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -481,7 +490,7 @@ function PromoBannerSection({ banners }: { banners: HomeContent['promoBanners'] 
                     aria-hidden="true"
                     loading="lazy"
                     decoding="async"
-                    className="absolute inset-0 -z-10 size-full object-cover transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none"
+                    className="absolute inset-0 -z-10 size-full object-cover"
                   />
                 )
               ) : null}
@@ -507,19 +516,8 @@ function PromoBannerSection({ banners }: { banners: HomeContent['promoBanners'] 
                 >
                   {banner.description}
                 </p>
-                <span
-                  aria-hidden="true"
-                  className={cx(
-                    'inline-flex size-32 shrink-0 items-center justify-center rounded-capsule border transition-colors motion-reduce:transition-none',
-                    isLight
-                      ? 'border-line-control text-text-1 group-hover:bg-text-1 group-hover:text-inverse'
-                      : 'border-inverse text-inverse group-hover:bg-bg group-hover:text-text-1',
-                  )}
-                >
-                  <Icon icon={ArrowRight} size={16} />
-                </span>
               </div>
-            </InternalDestination>
+            </article>
           );
         })}
       </PageContainer>

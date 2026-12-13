@@ -1711,30 +1711,33 @@ function mapHomeContent(input: unknown): HomeContent {
       ...(secondaryCta ? { secondaryCta } : {}),
     };
   });
-  const promoBanners = readArray('promoBanners').map((entry) => {
-    const banner = asRecord(entry, '프로모션 배너');
-    const title = banner.title;
-    if (!Array.isArray(title) || !title.every((line) => typeof line === 'string'))
-      throw new ApiError(
-        'INVALID_RESPONSE',
-        '실제 API 응답(프로모션 제목) 형식이 올바르지 않습니다.',
-      );
-    const tone = asString(banner.tone, '프로모션 스타일');
-    if (tone !== 'dark' && tone !== 'light')
-      throw new ApiError(
-        'INVALID_RESPONSE',
-        '실제 API 응답(프로모션 스타일)을 처리할 수 없습니다.',
-      );
-    return {
-      id: homeContentId(banner.id, '프로모션 배너'),
-      title: title as string[],
-      description:
-        banner.description === undefined ? '' : asString(banner.description, '프로모션 설명'),
-      imageUrl: asImageUrl(banner.imageUrl, '프로모션 이미지'),
-      tone: tone as 'dark' | 'light',
-      destination: safeDestination(banner.destination, '프로모션 링크 경로'),
-    };
-  });
+  const promoBanners = readArray('promoBanners')
+    .slice(0, 3)
+    .map((entry) => {
+      const banner = asRecord(entry, '프로모션 배너');
+      const title = banner.title ?? [];
+      if (!Array.isArray(title) || !title.every((line) => typeof line === 'string'))
+        throw new ApiError(
+          'INVALID_RESPONSE',
+          '실제 API 응답(프로모션 제목) 형식이 올바르지 않습니다.',
+        );
+      return {
+        id: homeContentId(banner.id, '프로모션 배너'),
+        title: title as string[],
+        description:
+          banner.description === undefined ? '' : asString(banner.description, '프로모션 설명'),
+        imageUrl:
+          banner.imageUrl === undefined || banner.imageUrl === ''
+            ? ''
+            : asImageUrl(banner.imageUrl, '프로모션 이미지'),
+      };
+    })
+    .filter(
+      (banner) =>
+        banner.imageUrl.trim() ||
+        banner.title.some((line) => line.trim()) ||
+        banner.description.trim(),
+    );
   const serviceBenefits = readArray('serviceBenefits').map((entry) => {
     const benefit = asRecord(entry, '서비스 안내');
     return {
@@ -1839,15 +1842,10 @@ function mapAdminHomeLayout(input: unknown): AdminHomeContentInput {
       ...(secondary === undefined ? {} : { secondaryCta }),
     };
   });
-  const promoBanners = adminHomeArray(layout, 'promoBanners', 6).map((entry) => {
+  const promoBanners = adminHomeArray(layout, 'promoBanners', 3).map((entry) => {
     const banner = asRecord(entry, '프로모션 배너');
-    const title = banner.title;
-    const tone = asString(banner.tone, '프로모션 스타일');
-    if (
-      !Array.isArray(title) ||
-      !title.every((line) => typeof line === 'string') ||
-      (tone !== 'dark' && tone !== 'light')
-    ) {
+    const title = banner.title ?? [];
+    if (!Array.isArray(title) || !title.every((line) => typeof line === 'string')) {
       throw new ApiError(
         'INVALID_RESPONSE',
         '실제 API 응답(프로모션 배너) 형식이 올바르지 않습니다.',
@@ -1859,9 +1857,10 @@ function mapAdminHomeLayout(input: unknown): AdminHomeContentInput {
       ...(banner.description === undefined
         ? {}
         : { description: asString(banner.description, '프로모션 설명') }),
-      imageUrl: asImageUrl(banner.imageUrl, '프로모션 이미지'),
-      tone: tone as 'dark' | 'light',
-      destination: adminHomeUrl(banner.destination, '프로모션 경로'),
+      imageUrl:
+        banner.imageUrl === undefined || banner.imageUrl === ''
+          ? ''
+          : asImageUrl(banner.imageUrl, '프로모션 이미지'),
     };
   });
   const serviceBenefits = adminHomeArray(layout, 'serviceBenefits', 8).map((entry) => {
@@ -1916,8 +1915,6 @@ function serializeAdminHomeLayout(input: AdminHomeContentInput): JsonRecord {
       title: banner.title,
       ...(banner.description === undefined ? {} : { description: banner.description }),
       imageUrl: banner.imageUrl,
-      tone: banner.tone,
-      destination: banner.destination,
     })),
     serviceBenefits: input.serviceBenefits.map((benefit) => ({
       id: benefit.id,
@@ -1943,9 +1940,9 @@ function mapPopup(input: unknown): ShopPopup {
   const imageUrl = asNullableString(popup.imageUrl, '팝업 이미지');
   return {
     id: asSafeId(popup.id, '팝업'),
-    title: asString(popup.title, '팝업 제목'),
+    title: asString(popup.title ?? '', '팝업 제목'),
     imageUrl: imageUrl === null ? null : asImageUrl(imageUrl, '팝업 이미지'),
-    body: asString(popup.body, '팝업 본문'),
+    body: asString(popup.body ?? '', '팝업 본문'),
   };
 }
 
@@ -1954,9 +1951,9 @@ function mapAdminPopup(input: unknown): AdminPopup {
   const imageUrl = asNullableString(popup.imageUrl, '팝업 이미지');
   return {
     id: asSafeId(popup.id, '팝업'),
-    title: asString(popup.title, '팝업 제목'),
+    title: asString(popup.title ?? '', '팝업 제목'),
     imageUrl: imageUrl === null ? null : asImageUrl(imageUrl, '팝업 이미지'),
-    body: asString(popup.body, '팝업 본문'),
+    body: asString(popup.body ?? '', '팝업 본문'),
     isVisible: asBoolean(popup.visible, '팝업 공개 여부'),
     sortOrder: asInt32(popup.sortOrder, '팝업 정렬 순서'),
   };
@@ -5763,8 +5760,8 @@ export function createRealApi(
         }
         const id = input.id ? encodeAdminId(input.id, '팝업') : null;
         const payload = {
-          title: input.title,
-          body: input.body,
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(input.body === undefined ? {} : { body: input.body }),
           imageUrl,
           visible: input.isVisible,
           sortOrder: input.sortOrder,

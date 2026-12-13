@@ -190,4 +190,19 @@ describe('AdminAuditLogsPage', () => {
 
     expect(within(table).getByRole('columnheader', { name: 'IP 주소' })).toBeInTheDocument();
   });
+
+  it('keeps all filter controls aligned in a responsive three-column grid', async () => {
+    const { container } = renderPage();
+    await screen.findByText('주문 취소');
+
+    const form = container.querySelector('form');
+    expect(form).toHaveClass('grid', 'min-w-0', 'sm:grid-cols-2', 'lg:grid-cols-3');
+    for (const label of ['관리자 회원 ID', '대상 유형', '구분', '시작일', '종료일', '정렬']) {
+      const field = screen.getByLabelText(label).closest('label');
+      expect(field).toHaveClass('grid', 'min-w-0', 'gap-4');
+      expect(screen.getByLabelText(label)).toHaveClass('w-full', 'min-w-0');
+    }
+    const actions = screen.getByRole('button', { name: '검색' }).parentElement;
+    expect(actions).toHaveClass('flex', 'flex-wrap', 'items-center', 'gap-8');
+  });
 });

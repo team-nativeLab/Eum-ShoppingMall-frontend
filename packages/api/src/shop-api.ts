@@ -383,7 +383,11 @@ export type AdminCouponInput = Omit<AdminCoupon, 'id' | 'issuedCount' | 'usedCou
 export type AdminNoticeInput = Omit<AdminNotice, 'id' | 'status' | 'createdAt' | 'updatedAt'> & {
   id?: string;
 };
-export type AdminPopupInput = Omit<AdminPopup, 'id'> & { id?: string };
+export type AdminPopupInput = Omit<AdminPopup, 'id' | 'title' | 'body'> & {
+  id?: string;
+  title?: string;
+  body?: string;
+};
 export type AdminFaqInput = Omit<AdminFaq, 'id'> & { id?: string };
 export type AdminInquiryUpdate = Partial<Pick<AdminInquiry, 'status' | 'answer' | 'adminMemo'>>;
 

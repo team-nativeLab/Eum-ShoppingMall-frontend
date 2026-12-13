@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import type { RouteObject } from 'react-router';
+import { Navigate, type RouteObject } from 'react-router';
 import { AdminLayout } from './layouts/AdminLayout';
 import { SharedLoginRedirect } from './components/SharedLoginRedirect';
 import { getAdminWebBaseUrl } from './lib/api-config';
@@ -80,9 +80,6 @@ const AdminNoticesPage = lazy(() =>
 );
 const AdminPopupsPage = lazy(() =>
   import('./pages/AdminPopupsPage').then((module) => ({ default: module.AdminPopupsPage })),
-);
-const AdminBannersPage = lazy(() =>
-  import('./pages/AdminBannersPage').then((module) => ({ default: module.AdminBannersPage })),
 );
 const AdminRecommendedKeywordsPage = lazy(() =>
   import('./pages/AdminRecommendedKeywordsPage').then((module) => ({
@@ -284,12 +281,8 @@ export const adminRoutes: RouteObject[] = [
         },
         {
           path: 'content/banners',
-          handle: { title: '배너 관리', section: '콘텐츠' },
-          element: (
-            <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
-              <AdminBannersPage />
-            </Suspense>
-          ),
+          handle: { title: '프로모션', section: '홈 편성' },
+          element: <Navigate to="/home-content#home-promotions" replace />,
         },
         {
           path: 'content/notices',

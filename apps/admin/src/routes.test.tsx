@@ -27,7 +27,7 @@ describe('관리자 페이지 로딩 실패', () => {
     const banner = matchRoutes(adminRoutes, '/content/banners')?.at(-1);
     const keywords = matchRoutes(adminRoutes, '/settings/recommended-keywords')?.at(-1);
 
-    expect(banner?.route.handle).toEqual({ title: '배너 관리', section: '콘텐츠' });
+    expect(banner?.route.handle).toEqual({ title: '프로모션', section: '홈 편성' });
     expect(keywords?.route.handle).toEqual({ title: '추천 검색어 관리', section: '운영 설정' });
   });
 
