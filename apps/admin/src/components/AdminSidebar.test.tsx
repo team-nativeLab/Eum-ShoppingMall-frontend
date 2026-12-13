@@ -191,7 +191,7 @@ describe('관리자 사이드바 그룹 탐색', () => {
     }
     expect(within(homeSubmenu).getByRole('link', { name: '프로모션' })).toHaveAttribute(
       'href',
-      '/home-content#home-promotions',
+      '/home-content/promotions',
     );
 
     expect(screen.getByRole('heading', { name: '고객 문의' })).toHaveClass('text-label-s');
@@ -212,12 +212,12 @@ describe('관리자 사이드바 그룹 탐색', () => {
 
   it('홈 편성 경로에서 하위 메뉴를 펼쳐 현재 섹션으로 이동한다', async () => {
     const user = userEvent.setup();
-    renderSidebar('/home-content');
+    renderSidebar('/home-content/hero');
 
     const homeMenu = screen.getByRole('button', { name: '홈 편성' });
     expect(homeMenu).toHaveAttribute('aria-expanded', 'true');
     await user.click(screen.getByRole('link', { name: '배송·서비스 혜택' }));
-    expect(screen.getByLabelText('현재 경로')).toHaveTextContent('/home-content#home-benefits');
+    expect(screen.getByLabelText('현재 경로')).toHaveTextContent('/home-content/benefits');
     expect(screen.getByRole('link', { name: '배송·서비스 혜택' })).toHaveAttribute(
       'aria-current',
       'page',

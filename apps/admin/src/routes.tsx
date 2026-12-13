@@ -224,6 +224,13 @@ export const adminRoutes: RouteObject[] = [
               <AdminHomePage />
             </Suspense>
           ),
+          children: [
+            { index: true, element: <Navigate to="hero" replace /> },
+            { path: 'hero', handle: { title: '히어로 슬라이드', section: '홈 편성' } },
+            { path: 'promotions', handle: { title: '프로모션', section: '홈 편성' } },
+            { path: 'benefits', handle: { title: '배송·서비스 혜택', section: '홈 편성' } },
+            { path: 'products', handle: { title: '홈 추천 상품', section: '홈 편성' } },
+          ],
         },
         {
           path: 'events',
@@ -282,7 +289,7 @@ export const adminRoutes: RouteObject[] = [
         {
           path: 'content/banners',
           handle: { title: '프로모션', section: '홈 편성' },
-          element: <Navigate to="/home-content#home-promotions" replace />,
+          element: <Navigate to="/home-content/promotions" replace />,
         },
         {
           path: 'content/notices',

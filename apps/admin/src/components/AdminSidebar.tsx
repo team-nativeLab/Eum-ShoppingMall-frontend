@@ -30,7 +30,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface AdminMenuItem {
   label: string;
@@ -96,10 +96,10 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
             to: '/home-content',
             icon: PanelsTopLeft,
             children: [
-              { label: '히어로 슬라이드', to: '/home-content#home-hero', icon: PanelsTopLeft },
-              { label: '프로모션', to: '/home-content#home-promotions', icon: Image },
-              { label: '배송·서비스 혜택', to: '/home-content#home-benefits', icon: Truck },
-              { label: '홈 추천 상품', to: '/home-content#home-products', icon: Package },
+              { label: '히어로 슬라이드', to: '/home-content/hero', icon: PanelsTopLeft },
+              { label: '프로모션', to: '/home-content/promotions', icon: Image },
+              { label: '배송·서비스 혜택', to: '/home-content/benefits', icon: Truck },
+              { label: '홈 추천 상품', to: '/home-content/products', icon: Package },
             ],
           },
           { label: '이벤트 관리', to: '/events', icon: CalendarDays },
@@ -236,9 +236,15 @@ function AdminMenuLink({ menuItem }: { menuItem: AdminMenuItem }) {
 
 function AdminHomeMenu({ menuItem }: { menuItem: AdminMenuItem }) {
   const location = useLocation();
+  const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
   const isHomeRoute =
-    location.pathname === '/home-content' || location.pathname === '/content/banners';
+    normalizedPath === '/home-content' ||
+    normalizedPath.startsWith('/home-content/') ||
+    normalizedPath === '/content/banners';
   const [isExpanded, setIsExpanded] = useState(isHomeRoute);
+  useEffect(() => {
+    if (isHomeRoute) setIsExpanded(true);
+  }, [isHomeRoute]);
 
   return (
     <li>
@@ -269,8 +275,7 @@ function AdminHomeMenu({ menuItem }: { menuItem: AdminMenuItem }) {
           className="mt-4 ml-32 grid gap-2 border-l border-line pl-12"
         >
           {menuItem.children?.map((child) => {
-            const [, targetHash] = child.to.split('#');
-            const isActive = isHomeRoute && (!targetHash || location.hash === `#${targetHash}`);
+            const isActive = normalizedPath === child.to;
             return (
               <li key={child.to}>
                 <NavLink
