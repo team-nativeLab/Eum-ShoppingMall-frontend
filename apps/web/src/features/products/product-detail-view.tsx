@@ -398,8 +398,9 @@ function ApiProductDetailContent({
         </div>
         <div className="grid lg:mt-24 lg:grid-cols-[minmax(0,636fr)_minmax(0,612fr)] lg:gap-48">
           <ProductGallery
-            key={galleryImages[0]?.id ?? product.id}
+            key={product.id}
             images={galleryImages}
+            primaryImageId={galleryImages[0]?.id ?? null}
             productName={product.name}
           />
           <div className="min-w-0 py-24 lg:py-0">
@@ -475,6 +476,8 @@ function ApiProductDetailContent({
                   max={CART_MAX_QUANTITY}
                   isDisabled={isPurchaseActionDisabled}
                   label={`${product.name} 수량`}
+                  size="s"
+                  className="self-start"
                 />
                 {selectedSku?.price !== null && selectedSku ? (
                   <p className="text-body-s text-text-2">
@@ -1022,6 +1025,9 @@ function ProductDetailContent({
         : [];
   const pendingPurchaseLine = buildPurchaseLine(product, pendingChoices);
   const selectedSkuImageUrl = pendingPurchaseLine?.skuImageUrl ?? purchaseLines.at(-1)?.skuImageUrl;
+  const primaryGalleryImageId = selectedSkuImageUrl
+    ? `sku-image-${selectedSkuImageUrl}`
+    : (defaultGalleryImages[0]?.id ?? null);
   const galleryImages: GalleryImage[] = selectedSkuImageUrl
     ? [
         {
@@ -1292,8 +1298,9 @@ function ProductDetailContent({
 
         <div className="grid lg:mt-24 lg:grid-cols-[minmax(0,636fr)_minmax(0,612fr)] lg:gap-48">
           <ProductGallery
-            key={galleryImages[0]?.id ?? product.id}
+            key={product.id}
             images={galleryImages}
+            primaryImageId={primaryGalleryImageId}
             productName={product.name}
           />
 
@@ -1413,6 +1420,7 @@ function ProductDetailContent({
                               label={line.displayLabel + ' 수량'}
                               isDisabled={!isAddable}
                               className="self-center"
+                              size="s"
                             />
                             {lineAmount !== null ? (
                               <span className="min-w-72 text-right text-price-m">
@@ -1813,6 +1821,7 @@ function WishButton({
       aria-pressed={isWishlisted}
       className={cx(
         'inline-flex shrink-0 items-center justify-center rounded-8 border border-line-strong bg-bg focus-ring hover:bg-surface',
+        isWishlisted ? 'text-danger' : 'text-text-1',
         className,
       )}
     >
@@ -1826,23 +1835,63 @@ function WishButton({
  * - 데스크톱: 큰 이미지 + 썸네일 5개(선택한 썸네일은 2px 테두리, aria-pressed).
  * - 모바일(W-03m): 화면 폭 정사각형을 가로로 스와이프(scroll-snap)하고 "현재 / 전체"를 보여 줍니다.
  */
-function ProductGallery({ images, productName }: { images: GalleryImage[]; productName: string }) {
-  const [activeImageId, setActiveImageId] = useState<string | null>(images[0]?.id ?? null);
-  const [mobileImageIndex, setMobileImageIndex] = useState(0);
-  const activeImage = images.find((image) => image.id === activeImageId) ?? images[0];
+function ProductGallery({
+  images,
+  primaryImageId,
+  productName,
+}: {
+  images: GalleryImage[];
+  primaryImageId: string | null;
+  productName: string;
+}) {
+  const [manualImageSelection, setManualImageSelection] = useState<{
+    primaryImageId: string | null;
+    imageId: string;
+  } | null>(null);
+  const mobileGalleryRef = useRef<HTMLDivElement>(null);
+  const isDesktop = useMediaQuery(DESKTOP_QUERY);
+  const activeImageId =
+    manualImageSelection?.primaryImageId === primaryImageId
+      ? manualImageSelection.imageId
+      : primaryImageId;
+  const activeImage =
+    images.find((image) => image.id === activeImageId) ??
+    images.find((image) => image.id === primaryImageId) ??
+    images[0];
+  const activeImageIndex = Math.max(
+    0,
+    images.findIndex((image) => image.id === activeImage?.id),
+  );
   const placeholderAlt = productName + ' 상품 이미지';
 
-  // 스와이프 위치로 현재 이미지 번호를 계산합니다.
+  useEffect(() => {
+    const scrollElement = mobileGalleryRef.current;
+    if (isDesktop || !scrollElement || scrollElement.clientWidth === 0) return;
+    const nextScrollLeft = activeImageIndex * scrollElement.clientWidth;
+    if (scrollElement.scrollLeft !== nextScrollLeft) {
+      scrollElement.scrollTo({ left: nextScrollLeft, behavior: 'auto' });
+    }
+  }, [activeImageIndex, isDesktop, images.length]);
+
+  // 스와이프 위치도 썸네일과 같은 선택 이미지 상태로 반영합니다.
   const handleMobileScroll = (scrollEvent: UIEvent<HTMLDivElement>) => {
     const scrollElement = scrollEvent.currentTarget;
     if (scrollElement.clientWidth === 0) return;
-    setMobileImageIndex(Math.round(scrollElement.scrollLeft / scrollElement.clientWidth));
+    const nextIndex = Math.min(
+      Math.round(scrollElement.scrollLeft / scrollElement.clientWidth),
+      images.length - 1,
+    );
+    const nextImage = images[nextIndex];
+    if (nextImage && nextImage.id !== activeImage?.id) {
+      setManualImageSelection({ primaryImageId, imageId: nextImage.id });
+    }
   };
 
   return (
     <div className="min-w-0">
       <div className="relative -mx-20 lg:hidden">
         <div
+          ref={mobileGalleryRef}
           onScroll={handleMobileScroll}
           className="flex aspect-square snap-x snap-mandatory [scrollbar-width:none] overflow-x-auto bg-surface"
         >
@@ -1870,9 +1919,38 @@ function ProductGallery({ images, productName }: { images: GalleryImage[]; produ
         </div>
         <span className="absolute right-16 bottom-16 inline-flex h-24 items-center rounded-12 bg-dim px-10 text-caption text-inverse">
           <span className="sr-only">이미지 </span>
-          {Math.min(mobileImageIndex + 1, Math.max(images.length, 1))} /{' '}
+          {Math.min(activeImageIndex + 1, Math.max(images.length, 1))} /{' '}
           {Math.max(images.length, 1)}
         </span>
+        {images.length > 1 ? (
+          <ul
+            aria-label="상품 이미지 선택"
+            className="mt-12 flex items-center justify-center gap-8"
+          >
+            {images.map((image, imageIndex) => {
+              const isSelected = image.id === activeImage?.id;
+              return (
+                <li key={image.id}>
+                  <button
+                    type="button"
+                    aria-label={`${imageIndex + 1}번째 이미지 보기`}
+                    aria-pressed={isSelected}
+                    onClick={() => setManualImageSelection({ primaryImageId, imageId: image.id })}
+                    className="inline-flex h-24 min-w-24 items-center justify-center rounded-4 focus-ring"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cx(
+                        'h-2 w-12 rounded-capsule',
+                        isSelected ? 'bg-text-1' : 'bg-line-strong',
+                      )}
+                    />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
       </div>
 
       <div className="hidden lg:block">
@@ -1898,7 +1976,7 @@ function ProductGallery({ images, productName }: { images: GalleryImage[]; produ
                     type="button"
                     aria-label={`${imageIndex + 1}번째 이미지 보기`}
                     aria-pressed={isSelected}
-                    onClick={() => setActiveImageId(image.id)}
+                    onClick={() => setManualImageSelection({ primaryImageId, imageId: image.id })}
                     className={cx(
                       'block aspect-square w-full overflow-hidden rounded-8 focus-ring',
                       isSelected
