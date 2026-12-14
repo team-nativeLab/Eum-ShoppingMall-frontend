@@ -11,6 +11,7 @@ import type {
 } from '@eum/api/types';
 import { AdminProductFormPage } from './AdminProductFormPage';
 import { AdminProductsPage } from './AdminProductsPage';
+import { confirmOriginalImageUpload, mockImageDecoding } from '../test-utils/mock-image-decoding';
 
 const mocks = vi.hoisted(() => ({ getShopApi: vi.fn() }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: mocks.getShopApi }));
@@ -108,6 +109,7 @@ describe('Admin products API integration', () => {
   });
 
   it('creates a product with supported server fields and keeps SKU registration deferred', async () => {
+    mockImageDecoding();
     const createAdmin = vi.fn().mockResolvedValue(detail);
     const uploadImage = vi.fn().mockResolvedValue('/uploads/helmet.png');
     mocks.getShopApi.mockResolvedValue({
@@ -130,6 +132,7 @@ describe('Admin products API integration', () => {
       screen.getByLabelText('이미지 파일 선택'),
       new File(['img'], 'helmet.png', { type: 'image/png' }),
     );
+    await confirmOriginalImageUpload();
     await screen.findByRole('img', { name: '상품 대표 이미지 미리보기' });
     expect(screen.getByText(/옵션과 재고는 등록한 뒤/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '상품 등록' }));

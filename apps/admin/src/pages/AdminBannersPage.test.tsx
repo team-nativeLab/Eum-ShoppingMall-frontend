@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminBannersPage } from './AdminBannersPage';
+import { confirmOriginalImageUpload, mockImageDecoding } from '../test-utils/mock-image-decoding';
 
 const mocks = vi.hoisted(() => ({
   getShopApi: vi.fn(),
@@ -42,6 +43,7 @@ function createWrapper() {
 
 describe('AdminBannersPage', () => {
   beforeEach(() => {
+    mockImageDecoding();
     mocks.list.mockReset().mockResolvedValue(structuredClone(banners));
     mocks.create.mockReset().mockResolvedValue({ ...banners[0], id: '103' });
     mocks.update.mockReset().mockResolvedValue(banners[0]);
@@ -103,6 +105,7 @@ describe('AdminBannersPage', () => {
       within(dialog).getByLabelText('이미지 파일 선택'),
       new File(['image'], 'banner.png', { type: 'image/png' }),
     );
+    await confirmOriginalImageUpload();
     await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledOnce());
     await user.type(within(dialog).getByLabelText('연결 주소 (선택)'), '/category/gloves');
     await user.click(within(dialog).getByRole('button', { name: '저장' }));
@@ -140,6 +143,7 @@ describe('AdminBannersPage', () => {
     const dialog = screen.getByRole('dialog', { name: '배너 슬롯 3 등록' });
     const image = new File(['image'], 'banner.webp', { type: 'image/webp' });
     await user.upload(within(dialog).getByLabelText('이미지 파일 선택'), image);
+    await confirmOriginalImageUpload();
     await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledWith(image));
     expect(
       await within(dialog).findByRole('img', { name: '배너 슬롯 3 미리보기' }),
@@ -159,6 +163,7 @@ describe('AdminBannersPage', () => {
     fireEvent.dragOver(dropzone, { dataTransfer: { files: [image] } });
     fireEvent.drop(dropzone, { dataTransfer: { files: [image] } });
 
+    await confirmOriginalImageUpload();
     await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledWith(image));
     expect(
       await within(dialog).findByRole('img', { name: '배너 슬롯 3 미리보기' }),
@@ -180,6 +185,7 @@ describe('AdminBannersPage', () => {
     const dialog = screen.getByRole('dialog', { name: '배너 슬롯 3 등록' });
     const fileInput = within(dialog).getByLabelText('이미지 파일 선택');
     await user.upload(fileInput, new File(['image'], 'new.png', { type: 'image/png' }));
+    await confirmOriginalImageUpload();
     await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledOnce());
     expect(within(dialog).getByRole('button', { name: /저장/ })).toBeDisabled();
     fireEvent.submit(fileInput.closest('form')!);

@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminBrand } from '@eum/api/types';
 import { AdminBrandFormPage } from './AdminBrandFormPage';
+import { confirmOriginalImageUpload, mockImageDecoding } from '../test-utils/mock-image-decoding';
 
 const shopMocks = vi.hoisted(() => ({ getShopApi: vi.fn(), uploadImage: vi.fn(), mode: 'mock' }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: shopMocks.getShopApi }));
@@ -44,6 +45,7 @@ describe('AdminBrandFormPage 이미지 경계', () => {
   let saveAdmin: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    mockImageDecoding();
     shopMocks.mode = 'mock';
     saveAdmin = vi.fn(async () => undefined);
     shopMocks.uploadImage.mockResolvedValue('https://cdn.example.test/uploaded.png');
@@ -70,6 +72,7 @@ describe('AdminBrandFormPage 이미지 경계', () => {
 
     const file = new File(['image'], 'logo.png', { type: 'image/png' });
     fireEvent.change(screen.getByLabelText(/로고 파일 선택/), { target: { files: [file] } });
+    await confirmOriginalImageUpload();
     expect(await screen.findByRole('img', { name: '브랜드 로고 미리보기' })).toHaveAttribute(
       'src',
       'https://cdn.example.test/uploaded.png',
@@ -94,6 +97,7 @@ describe('AdminBrandFormPage 이미지 경계', () => {
     const boundaryFile = new File(['image'], 'logo.gif', { type: 'image/gif' });
     Object.defineProperty(boundaryFile, 'size', { value: 5 * 1024 * 1024 });
     fireEvent.change(logoFileInput, { target: { files: [boundaryFile] } });
+    await confirmOriginalImageUpload();
     expect(await screen.findByRole('img', { name: '브랜드 로고 미리보기' })).toHaveAttribute(
       'src',
       'https://cdn.example.test/uploaded.png',
@@ -122,6 +126,7 @@ describe('AdminBrandFormPage 이미지 경계', () => {
     fireEvent.change(logoInput, {
       target: { files: [new File(['image'], 'new-logo.png', { type: 'image/png' })] },
     });
+    await confirmOriginalImageUpload();
     await waitFor(() => expect(shopMocks.uploadImage).toHaveBeenCalledOnce());
     expect(screen.getByRole('button', { name: '저장' })).toBeDisabled();
     fireEvent.submit(logoInput.closest('form')!);

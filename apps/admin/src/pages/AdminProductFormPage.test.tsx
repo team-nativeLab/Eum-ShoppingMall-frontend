@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminProductDetailResponse } from '@eum/api/types';
 import { AdminProductFormPage } from './AdminProductFormPage';
+import { confirmOriginalImageUpload, mockImageDecoding } from '../test-utils/mock-image-decoding';
 
 const shopMocks = vi.hoisted(() => ({ getShopApi: vi.fn() }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: shopMocks.getShopApi }));
@@ -49,6 +50,7 @@ function renderProductForm(path = '/products/new') {
 
 describe('Admin real product form API integration', () => {
   beforeEach(() => {
+    mockImageDecoding();
     shopMocks.getShopApi.mockReset();
   });
 
@@ -98,6 +100,7 @@ describe('Admin real product form API integration', () => {
     fireEvent.change(await screen.findByLabelText('이미지 파일 선택'), {
       target: { files: [file] },
     });
+    await confirmOriginalImageUpload();
 
     await waitFor(() => expect(uploadImage).toHaveBeenCalledWith(file));
     expect(await screen.findByRole('img', { name: '상품 대표 이미지 미리보기' })).toHaveAttribute(
@@ -107,23 +110,14 @@ describe('Admin real product form API integration', () => {
     expect(screen.getByLabelText('상품 이미지 URL')).toHaveTextContent('/uploads/helmet-new.png');
   });
 
-  it('ignores an older upload response after a newer image is selected', async () => {
-    let resolveFirst: ((url: string) => void) | undefined;
+  it('does not upload a canceled selection when a newer image is chosen', async () => {
     let resolveSecond: ((url: string) => void) | undefined;
-    const uploadImage = vi
-      .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise<string>((resolve) => {
-            resolveFirst = resolve;
-          }),
-      )
-      .mockImplementationOnce(
-        () =>
-          new Promise<string>((resolve) => {
-            resolveSecond = resolve;
-          }),
-      );
+    const uploadImage = vi.fn().mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveSecond = resolve;
+        }),
+    );
     shopMocks.getShopApi.mockResolvedValue({
       categories: { adminList: vi.fn().mockResolvedValue([]) },
       brands: { adminList: vi.fn().mockResolvedValue([]) },
@@ -134,19 +128,20 @@ describe('Admin real product form API integration', () => {
     fireEvent.change(fileInput, {
       target: { files: [new File(['first'], 'first.png', { type: 'image/png' })] },
     });
+    const cancelButton = await screen.findByRole('button', { name: '이미지 조절 닫기' });
+    fireEvent.click(cancelButton);
+    expect(uploadImage).not.toHaveBeenCalled();
     fireEvent.change(fileInput, {
       target: { files: [new File(['second'], 'second.png', { type: 'image/png' })] },
     });
+    await confirmOriginalImageUpload();
 
-    await waitFor(() => expect(uploadImage).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(uploadImage).toHaveBeenCalledOnce());
     resolveSecond?.('/uploads/second.png');
     await waitFor(() =>
       expect(screen.getByLabelText('상품 이미지 URL')).toHaveTextContent('/uploads/second.png'),
     );
-    resolveFirst?.('/uploads/first.png');
-    await waitFor(() =>
-      expect(screen.getByLabelText('상품 이미지 URL')).toHaveTextContent('/uploads/second.png'),
-    );
+    expect(uploadImage).toHaveBeenCalledWith(expect.objectContaining({ name: 'second.png' }));
     expect(screen.getByRole('img', { name: '상품 대표 이미지 미리보기' })).toHaveAttribute(
       'src',
       '/uploads/second.png',
@@ -171,6 +166,7 @@ describe('Admin real product form API integration', () => {
     fireEvent.change(fileInput, {
       target: { files: [new File(['image'], 'first.png', { type: 'image/png' })] },
     });
+    await confirmOriginalImageUpload();
     await waitFor(() => expect(uploadImage).toHaveBeenCalledOnce());
     expect(screen.getByRole('button', { name: '상품 정보 저장' })).toBeDisabled();
     fireEvent.submit(fileInput.closest('form')!);
@@ -204,6 +200,7 @@ describe('Admin real product form API integration', () => {
     fireEvent.dragOver(dropzone, { dataTransfer: { files: [file] } });
     fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
 
+    await confirmOriginalImageUpload();
     await waitFor(() => expect(uploadImage).toHaveBeenCalledWith(file));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '이미지를 업로드하지 못했습니다. 다시 시도해 주세요.',

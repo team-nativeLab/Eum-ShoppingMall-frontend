@@ -5,6 +5,7 @@ import { MemoryRouter, Navigate, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminHomeContentInput, AdminProduct } from '@eum/api/types';
 import { AdminHomePage } from './AdminHomePage';
+import { confirmOriginalImageUpload, mockImageDecoding } from '../test-utils/mock-image-decoding';
 
 const mocks = vi.hoisted(() => ({ getShopApi: vi.fn(), uploadImage: vi.fn() }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: mocks.getShopApi }));
@@ -61,6 +62,7 @@ describe('홈 편성 운영', () => {
   });
 
   beforeEach(() => {
+    mockImageDecoding();
     vi.unstubAllEnvs();
     home = {
       heroSlides: [
@@ -171,6 +173,7 @@ describe('홈 편성 운영', () => {
 
     const fileInput = within(hero).getByLabelText('이미지 파일 선택');
     await user.upload(fileInput, new File(['image'], 'hero.webp', { type: 'image/webp' }));
+    await confirmOriginalImageUpload();
 
     await waitFor(() =>
       expect(mocks.uploadImage).toHaveBeenCalledWith(
@@ -203,6 +206,7 @@ describe('홈 편성 운영', () => {
       within(promo).getByLabelText('이미지 파일 선택'),
       new File(['image'], 'promo.webp', { type: 'image/webp' }),
     );
+    await confirmOriginalImageUpload();
     await waitFor(() => expect(mocks.uploadImage).toHaveBeenCalledOnce());
     await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
 

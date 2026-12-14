@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminPopupsPage } from './AdminPopupsPage';
+import { confirmOriginalImageUpload, mockImageDecoding } from '../test-utils/mock-image-decoding';
 
 const shopMocks = vi.hoisted(() => ({ getShopApi: vi.fn(), uploadImage: vi.fn() }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: shopMocks.getShopApi }));
@@ -46,6 +47,7 @@ describe('ShopApi 기반 팝업 관리', () => {
   });
 
   beforeEach(() => {
+    mockImageDecoding();
     popups = [structuredClone(fixturePopup)];
     saveAdmin.mockClear();
     deleteAdmin.mockClear();
@@ -72,6 +74,7 @@ describe('ShopApi 기반 팝업 관리', () => {
       screen.getByLabelText('팝업 이미지 파일'),
       new File(['image'], 'campaign.png', { type: 'image/png' }),
     );
+    await confirmOriginalImageUpload();
     await waitFor(() => expect(shopMocks.uploadImage).toHaveBeenCalledOnce());
     expect(screen.queryByLabelText('제목')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('내용')).not.toBeInTheDocument();
@@ -122,6 +125,7 @@ describe('ShopApi 기반 팝업 관리', () => {
     await user.click(await screen.findByRole('button', { name: '새로 등록' }));
     const fileInput = screen.getByLabelText('팝업 이미지 파일');
     await user.upload(fileInput, new File(['image'], 'popup.png', { type: 'image/png' }));
+    await confirmOriginalImageUpload();
     await waitFor(() => expect(shopMocks.uploadImage).toHaveBeenCalledOnce());
     expect(screen.getByRole('button', { name: '업로드 중…' })).toBeDisabled();
     fireEvent.submit(fileInput.closest('form')!);
@@ -214,17 +218,17 @@ describe('ShopApi 기반 팝업 관리', () => {
       screen.getByLabelText('팝업 이미지 파일'),
       new File(['sample'], 'popup.png', { type: 'image/png' }),
     );
+    await confirmOriginalImageUpload();
     expect(screen.getByLabelText('팝업 이미지 URL')).toHaveTextContent(
+      'https://cdn.example.test/popup-new.png',
+    );
+    expect(await screen.findByRole('img', { name: '팝업 이미지 미리보기' })).toHaveAttribute(
+      'src',
       'https://cdn.example.test/popup-new.png',
     );
     expect(screen.getByRole('button', { name: '파일 선택' })).toHaveAttribute(
       'aria-controls',
       'popup-image-file',
-    );
-
-    expect(await screen.findByRole('img', { name: '팝업 이미지 미리보기' })).toHaveAttribute(
-      'src',
-      'https://cdn.example.test/popup-new.png',
     );
 
     await user.click(screen.getByRole('button', { name: '사진 제거' }));
@@ -243,6 +247,7 @@ describe('ShopApi 기반 팝업 관리', () => {
       screen.getByLabelText('팝업 이미지 파일'),
       new File(['image'], 'new.png', { type: 'image/png' }),
     );
+    await confirmOriginalImageUpload();
     await user.click(screen.getByRole('button', { name: '저장' }));
     await waitFor(() =>
       expect(saveAdmin).toHaveBeenCalledWith(
@@ -272,6 +277,7 @@ describe('ShopApi 기반 팝업 관리', () => {
       screen.getByLabelText('팝업 이미지 파일'),
       new File(['image'], 'popup.png', { type: 'image/png' }),
     );
+    await confirmOriginalImageUpload();
     await user.click(screen.getByRole('button', { name: '저장' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -291,6 +297,7 @@ describe('ShopApi 기반 팝업 관리', () => {
     fireEvent.dragOver(dropzone, { dataTransfer: { files: [file] } });
     fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
 
+    await confirmOriginalImageUpload();
     await waitFor(() => expect(shopMocks.uploadImage).toHaveBeenCalledWith(file));
     expect(await screen.findByRole('img', { name: '팝업 이미지 미리보기' })).toHaveAttribute(
       'src',
