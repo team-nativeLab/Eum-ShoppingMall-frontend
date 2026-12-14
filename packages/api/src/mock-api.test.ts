@@ -1509,7 +1509,7 @@ describe('목 브랜드 API', () => {
     });
   });
 });
-describe('관리자 홈 편성·이벤트 목 API', () => {
+describe('관리자 홈 편성 목 API', () => {
   it('배송 혜택을 같은 Preview 저장소에서 공유하고 새 API 인스턴스에서도 읽습니다', async () => {
     const store = createMemoryStore();
     const adminApi = createMockApi(testConfig, { store });
@@ -1602,38 +1602,6 @@ describe('관리자 홈 편성·이벤트 목 API', () => {
     expect(publicHome.heroSlides).toHaveLength(1);
     expect(publicHome.heroSlides[0]?.eyebrow).toBe('운영 문구');
     expect(publicHome.featuredProducts.map((item) => item.id)).toEqual([product.id]);
-  });
-
-  it('이벤트를 등록·수정·숨김·삭제하고 공개 조회를 동기화합니다', async () => {
-    const api = createMockApi(testConfig);
-    const input = {
-      title: '관리 이벤트',
-      subtitle: '운영 이벤트',
-      status: 'upcoming' as const,
-      startAt: '2026-11-01T00:00:00+09:00',
-      endAt: '2026-11-30T23:59:59+09:00',
-      eyebrow: 'EVENT',
-      heroTitle: ['새 이벤트'],
-      heroDescription: '상세 설명',
-      body: '본문',
-      sections: [{ heading: '내용', body: '세부 내용' }],
-      searchKeyword: '운영',
-      isVisible: true,
-      sortOrder: 0,
-    };
-    const created = await api.events.saveAdmin(input);
-    expect((await api.events.getById(created.id)).title).toBe('관리 이벤트');
-    await api.events.saveAdmin({ ...created, isVisible: false });
-    await expect(api.events.getById(created.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    await api.events.deleteAdmin(created.id);
-    await expect(api.events.adminList()).resolves.not.toContainEqual(
-      expect.objectContaining({ id: created.id }),
-    );
-    await expect(
-      api.events.saveAdmin({ ...input, endAt: '2026-10-01T00:00:00+09:00' }),
-    ).rejects.toMatchObject({
-      code: 'VALIDATION',
-    });
   });
 });
 

@@ -65,7 +65,6 @@ import type {
   AdminBanner,
   AdminHomeContentInput,
   AdminPopup,
-  AdminShopEvent,
   AdminLegalDocument,
   CompanyInfo,
   AdminApiPage,
@@ -1964,49 +1963,6 @@ function mapAdminPopup(input: unknown): AdminPopup {
     body: asString(popup.body ?? '', '팝업 본문'),
     isVisible: asBoolean(popup.visible, '팝업 공개 여부'),
     sortOrder: asInt32(popup.sortOrder, '팝업 정렬 순서'),
-  };
-}
-
-function mapAdminEvent(input: unknown): AdminShopEvent {
-  const event = asRecord(input, '관리자 이벤트');
-  const serverStatus = asString(event.status, '이벤트 상태');
-  const status =
-    serverStatus === 'ONGOING'
-      ? 'ongoing'
-      : serverStatus === 'UPCOMING'
-        ? 'upcoming'
-        : serverStatus === 'ENDED'
-          ? 'ended'
-          : null;
-  if (!status)
-    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(이벤트 상태) 형식이 올바르지 않습니다.');
-  const sections = event.sections;
-  if (!Array.isArray(sections))
-    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(이벤트 섹션) 형식이 올바르지 않습니다.');
-  const heroTitle = event.heroTitle;
-  if (!Array.isArray(heroTitle))
-    throw new ApiError('INVALID_RESPONSE', '실제 API 응답(이벤트 제목) 형식이 올바르지 않습니다.');
-  return {
-    id: asSafeId(event.id, '이벤트'),
-    title: asString(event.title, '이벤트 제목'),
-    subtitle: asString(event.subtitle, '이벤트 부제목'),
-    status,
-    startAt: asString(event.startAt, '이벤트 시작 시각'),
-    endAt: asString(event.endAt, '이벤트 종료 시각'),
-    eyebrow: asString(event.eyebrow, '이벤트 상단 문구'),
-    heroTitle: heroTitle.map((line) => asString(line, '이벤트 히어로 제목')),
-    heroDescription: asString(event.heroDescription, '이벤트 히어로 설명'),
-    body: asString(event.body, '이벤트 본문'),
-    sections: sections.map((entry) => {
-      const section = asRecord(entry, '이벤트 섹션');
-      return {
-        heading: asString(section.heading, '이벤트 섹션 제목'),
-        body: asString(section.body, '이벤트 섹션 본문'),
-      };
-    }),
-    searchKeyword: asString(event.searchKeyword, '이벤트 검색어'),
-    isVisible: asBoolean(event.visible, '이벤트 공개 여부'),
-    sortOrder: asInt32(event.sortOrder, '이벤트 정렬 순서'),
   };
 }
 
@@ -5814,50 +5770,6 @@ export function createRealApi(
         mapBuyerEvent(
           await get(`/api/v1/events/${encodeAdminId(eventId, '이벤트')}`, options?.signal, true),
         ),
-      adminList: async (options) => {
-        const response = await get('/api/v1/admin/events', options?.signal, true);
-        if (!Array.isArray(response))
-          throw new ApiError(
-            'INVALID_RESPONSE',
-            '실제 API 응답(관리자 이벤트 목록) 형식이 올바르지 않습니다.',
-          );
-        return response.map(mapAdminEvent);
-      },
-      saveAdmin: async (input, options) => {
-        const id = input.id ? encodeAdminId(input.id, '이벤트') : null;
-        const payload = {
-          title: input.title,
-          startAt: input.startAt,
-          endAt: input.endAt,
-          heroTitle: input.heroTitle,
-          subtitle: input.subtitle,
-          eyebrow: input.eyebrow,
-          heroDescription: input.heroDescription,
-          body: input.body,
-          sections: input.sections,
-          searchKeyword: input.searchKeyword,
-          visible: input.isVisible,
-          sortOrder: input.sortOrder,
-        };
-        const response = await client.request(
-          id ? `/api/v1/admin/events/${id}` : '/api/v1/admin/events',
-          {
-            method: id ? 'PUT' : 'POST',
-            json: payload,
-            signal: options?.signal,
-            requireEnvelope: true,
-          },
-        );
-        return mapAdminEvent(response);
-      },
-      deleteAdmin: async (eventId, options) => {
-        await client.request(`/api/v1/admin/events/${encodeAdminId(eventId, '이벤트')}`, {
-          method: 'DELETE',
-          signal: options?.signal,
-          requireEnvelope: true,
-          allowVoidEnvelope: true,
-        });
-      },
     },
     faqs: {
       list: async (options): Promise<Faq[]> => {

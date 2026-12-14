@@ -11,7 +11,6 @@ import type {
   AdminHomeContentInput,
   AdminDashboardPeriod,
   AdminDashboardSummary,
-  AdminShopEvent,
   AdminSupplier,
   AdminOrder,
   AdminApiPage,
@@ -338,7 +337,6 @@ export interface PurchaseMarkSentResult {
 export type AdminBrandInput = Omit<AdminBrand, 'id' | 'productCount'> & {
   id?: string;
 };
-export type AdminShopEventInput = Omit<AdminShopEvent, 'id'> & { id?: string };
 /** 택배사는 서버 필드명 courier로 보냅니다(목 도메인의 표시용 trackingCarrier와 구분). status는 목 도메인 상태를 유지합니다. */
 export type AdminOrderUpdate = Partial<
   Pick<AdminOrder, 'status' | 'trackingNumber' | 'adminMemo'>
@@ -887,9 +885,6 @@ export interface ShopApi {
   events: {
     list(options?: RequestOptions): Promise<ShopEvent[]>;
     getById(eventId: string, options?: RequestOptions): Promise<ShopEvent>;
-    adminList(options?: RequestOptions): Promise<AdminShopEvent[]>;
-    saveAdmin(input: AdminShopEventInput, options?: RequestOptions): Promise<AdminShopEvent>;
-    deleteAdmin(eventId: string, options?: RequestOptions): Promise<void>;
   };
   faqs: {
     list(options?: RequestOptions): Promise<Faq[]>;

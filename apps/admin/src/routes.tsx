@@ -58,9 +58,6 @@ const AdminBrandFormPage = lazy(() =>
 const AdminHomePage = lazy(() =>
   import('./pages/AdminHomePage').then((module) => ({ default: module.AdminHomePage })),
 );
-const AdminEventsPage = lazy(() =>
-  import('./pages/AdminEventsPage').then((module) => ({ default: module.AdminEventsPage })),
-);
 const AdminClaimsPage = lazy(() =>
   import('./pages/AdminClaimsPage').then((module) => ({ default: module.AdminClaimsPage })),
 );
@@ -231,33 +228,6 @@ export const adminRoutes: RouteObject[] = [
             { path: 'benefits', handle: { title: '배송·서비스 혜택', section: '홈 편성' } },
             { path: 'products', handle: { title: '홈 추천 상품', section: '홈 편성' } },
           ],
-        },
-        {
-          path: 'events',
-          handle: { title: '이벤트 관리', section: '몰 콘텐츠' },
-          element: (
-            <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
-              <AdminEventsPage />
-            </Suspense>
-          ),
-        },
-        {
-          path: 'events/new',
-          handle: { title: '이벤트 등록', section: '몰 콘텐츠' },
-          element: (
-            <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
-              <AdminEventsPage />
-            </Suspense>
-          ),
-        },
-        {
-          path: 'events/:eventId',
-          handle: { title: '이벤트 수정', section: '몰 콘텐츠' },
-          element: (
-            <Suspense fallback={<p role="status">화면을 불러오고 있습니다.</p>}>
-              <AdminEventsPage />
-            </Suspense>
-          ),
         },
         {
           path: 'claims',

@@ -8,7 +8,7 @@ const expectedGroups = {
   '상품 관리': ['상품 관리', '브랜드 관리'],
   '주문 관리': ['주문 관리', '발주 관리', '발주처 관리', '취소·반품·교환'],
   '회원 관리': ['회원 관리'],
-  '노출 관리': ['팝업 관리', '이벤트 관리'],
+  '노출 관리': ['팝업 관리'],
   '공지·정보': ['공지사항', 'FAQ 관리', '회사·정책 정보'],
   '고객 문의': ['1:1 문의', '상품 문의', '상품 리뷰'],
   '운영 설정': ['배송·할인 설정', '쿠폰 관리', '적립금 관리', '추천 검색어', '감사 로그'],
@@ -56,7 +56,7 @@ describe('관리자 사이드바 그룹 탐색', () => {
       'false',
     );
 
-    expect(screen.getAllByRole('link')).toHaveLength(21);
+    expect(screen.getAllByRole('link')).toHaveLength(20);
     expect(screen.queryByRole('heading', { name: '콘텐츠' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '견적 문의' })).not.toBeInTheDocument();
   });
@@ -161,14 +161,14 @@ describe('관리자 사이드바 그룹 탐색', () => {
     renderSidebar('/');
 
     expect(screen.getByRole('link', { name: '대시보드' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getAllByRole('link')).toHaveLength(21);
+    expect(screen.getAllByRole('link')).toHaveLength(20);
   });
 
   it('콘텐츠 섹션을 노출 관리·공지·정보·고객 문의 소제목으로 나눈다', async () => {
     renderSidebar();
 
     const subgroups = {
-      '노출 관리': ['팝업 관리', '이벤트 관리'],
+      '노출 관리': ['팝업 관리'],
       '공지·정보': ['공지사항', 'FAQ 관리', '회사·정책 정보'],
       '고객 문의': ['1:1 문의', '상품 문의', '상품 리뷰'],
     } as const;

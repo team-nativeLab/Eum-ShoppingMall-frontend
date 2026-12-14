@@ -1,11 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Link, MemoryRouter, Navigate, Route, Routes } from 'react-router';
+import { MemoryRouter, Navigate, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AdminHomeContentInput, AdminProduct, AdminShopEvent } from '@eum/api/types';
+import type { AdminHomeContentInput, AdminProduct } from '@eum/api/types';
 import { AdminHomePage } from './AdminHomePage';
-import { AdminEventsPage } from './AdminEventsPage';
 
 const mocks = vi.hoisted(() => ({ getShopApi: vi.fn(), uploadImage: vi.fn() }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: mocks.getShopApi }));
@@ -39,7 +38,6 @@ function renderAdmin(path: string) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
-        <Link to="/events/event-b">다른 이벤트로 바로 이동</Link>
         <Routes>
           <Route path="/home-content" element={<AdminHomePage />}>
             <Route index element={<Navigate to="hero" replace />} />
@@ -48,30 +46,18 @@ function renderAdmin(path: string) {
             <Route path="benefits" element={null} />
             <Route path="products" element={null} />
           </Route>
-          <Route path="/events" element={<AdminEventsPage />} />
-          <Route path="/events/new" element={<AdminEventsPage />} />
-          <Route path="/events/:eventId" element={<AdminEventsPage />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
 }
 
-describe('홈 편성 및 이벤트 운영', () => {
+describe('홈 편성 운영', () => {
   let home: AdminHomeContentInput;
-  let events: AdminShopEvent[];
   const getAdminContent = vi.fn(async () => structuredClone(home));
   const saveAdminContent = vi.fn(async (input: AdminHomeContentInput) => {
     home = structuredClone(input);
     return home;
-  });
-  const saveEvent = vi.fn(async (input: Omit<AdminShopEvent, 'id'> & { id?: string }) => {
-    const saved = { ...input, id: input.id ?? 'event-created' };
-    events = [saved];
-    return saved;
-  });
-  const deleteEvent = vi.fn(async (eventId: string) => {
-    events = events.filter((item) => item.id !== eventId);
   });
 
   beforeEach(() => {
@@ -93,21 +79,13 @@ describe('홈 편성 및 이벤트 운영', () => {
       serviceBenefits: [],
       featuredProductIds: [],
     };
-    events = [];
     mocks.getShopApi.mockResolvedValue({
       adminUploads: { uploadImage: mocks.uploadImage },
       home: { getAdminContent, saveAdminContent },
       products: { adminList: vi.fn(async () => [product]) },
-      events: {
-        adminList: vi.fn(async () => structuredClone(events)),
-        saveAdmin: saveEvent,
-        deleteAdmin: deleteEvent,
-      },
     });
     getAdminContent.mockClear();
     saveAdminContent.mockClear();
-    saveEvent.mockClear();
-    deleteEvent.mockClear();
   });
 
   it('히어로 변경 사항을 통합 홈 편성 payload로 저장한다', async () => {
@@ -384,157 +362,5 @@ describe('홈 편성 및 이벤트 운영', () => {
     expect(await screen.findByRole('button', { name: '혜택 추가' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '슬라이드 추가' })).not.toBeInTheDocument();
     expect(screen.queryByText('프로모션 슬롯 1')).not.toBeInTheDocument();
-  });
-  it('기간과 상세 콘텐츠가 있는 이벤트를 등록한다', async () => {
-    const user = userEvent.setup();
-    renderAdmin('/events/new');
-    await user.type(await screen.findByRole('textbox', { name: /이벤트명/ }), '11월 안전 이벤트');
-    fireEvent.change(screen.getByLabelText('시작일 *'), { target: { value: '2026-11-01' } });
-    fireEvent.change(screen.getByLabelText('종료일 *'), { target: { value: '2026-11-30' } });
-    await user.type(screen.getByLabelText('상세 본문'), '운영 상세 내용');
-    await user.click(screen.getByRole('button', { name: '저장' }));
-    await waitFor(() =>
-      expect(saveEvent).toHaveBeenCalledWith(
-        expect.objectContaining({
-          title: '11월 안전 이벤트',
-          body: '운영 상세 내용',
-          isVisible: true,
-        }),
-      ),
-    );
-  });
-
-  it('real mode에서 이벤트 상태를 서버 응답으로만 표시하고 신규 상태는 기간 기준 안내로 대체한다', async () => {
-    vi.stubEnv('VITE_API_MODE', 'real');
-    const newEventView = renderAdmin('/events/new');
-
-    await screen.findByRole('textbox', { name: /이벤트명/ });
-    expect(screen.queryByLabelText('진행 상태')).not.toBeInTheDocument();
-    expect(
-      screen.getByText('시작일·종료일을 기준으로 서버에서 자동 계산됩니다.'),
-    ).toBeInTheDocument();
-    newEventView.unmount();
-
-    events = [
-      {
-        id: 'event-a',
-        title: '서버 상태 이벤트',
-        subtitle: '',
-        status: 'ongoing',
-        startAt: '2026-11-01T00:00:00+09:00',
-        endAt: '2026-11-10T23:59:59+09:00',
-        eyebrow: '',
-        heroTitle: [],
-        heroDescription: '',
-        body: '',
-        sections: [],
-        searchKeyword: '',
-        isVisible: true,
-        sortOrder: 0,
-      },
-    ];
-    renderAdmin('/events/event-a');
-    expect(await screen.findByText('진행중')).toBeInTheDocument();
-    expect(screen.queryByLabelText('진행 상태')).not.toBeInTheDocument();
-  });
-
-  it('이벤트 A 입력 후 이벤트 B로 직접 이동하면 B의 값만 저장한다', async () => {
-    const user = userEvent.setup();
-    events = [
-      {
-        id: 'event-a',
-        title: '이벤트 A',
-        subtitle: '',
-        status: 'ongoing',
-        startAt: '2026-11-01T00:00:00+09:00',
-        endAt: '2026-11-10T23:59:59+09:00',
-        eyebrow: '',
-        heroTitle: ['A 제목'],
-        heroDescription: '',
-        body: 'A 본문',
-        sections: [],
-        searchKeyword: '',
-        isVisible: true,
-        sortOrder: 0,
-      },
-      {
-        id: 'event-b',
-        title: '이벤트 B',
-        subtitle: '',
-        status: 'upcoming',
-        startAt: '2026-12-01T00:00:00+09:00',
-        endAt: '2026-12-10T23:59:59+09:00',
-        eyebrow: '',
-        heroTitle: ['B 제목'],
-        heroDescription: '',
-        body: 'B 본문',
-        sections: [],
-        searchKeyword: '',
-        isVisible: true,
-        sortOrder: 1,
-      },
-    ];
-    renderAdmin('/events/event-a');
-
-    await user.clear(await screen.findByRole('textbox', { name: /이벤트명/ }));
-    await user.type(screen.getByRole('textbox', { name: /이벤트명/ }), 'A 임시 입력');
-    await user.click(screen.getByRole('link', { name: '다른 이벤트로 바로 이동' }));
-
-    expect(await screen.findByRole('textbox', { name: /이벤트명/ })).toHaveValue('이벤트 B');
-    expect(screen.getByLabelText('상세 본문')).toHaveValue('B 본문');
-    await user.click(screen.getByRole('button', { name: '저장' }));
-
-    await waitFor(() =>
-      expect(saveEvent).toHaveBeenCalledWith(
-        expect.objectContaining({
-          id: 'event-b',
-          title: '이벤트 B',
-          body: 'B 본문',
-        }),
-      ),
-    );
-  });
-
-  it('이벤트 삭제 요청 중에는 재진입과 취소를 막고 한 번만 요청한다', async () => {
-    const user = userEvent.setup();
-    events = [
-      {
-        id: 'event-delete',
-        title: '삭제 대기 이벤트',
-        subtitle: '',
-        status: 'upcoming',
-        startAt: '2026-12-01T00:00:00+09:00',
-        endAt: '2026-12-10T23:59:59+09:00',
-        eyebrow: '',
-        heroTitle: [],
-        heroDescription: '',
-        body: '',
-        sections: [],
-        searchKeyword: '',
-        isVisible: true,
-        sortOrder: 0,
-      },
-    ];
-    let finishDelete!: () => void;
-    deleteEvent.mockImplementationOnce(
-      () => new Promise<void>((resolve) => (finishDelete = resolve)),
-    );
-    renderAdmin('/events');
-
-    const eventRow = await screen.findByRole('row', { name: /삭제 대기 이벤트/ });
-    await user.click(within(eventRow).getByRole('button', { name: '삭제' }));
-    const deleteDialog = screen.getByRole('dialog', { name: '이벤트 삭제' });
-    const confirmButton = within(deleteDialog).getByRole('button', { name: '삭제' });
-    const cancelButton = within(deleteDialog).getByRole('button', { name: '취소' });
-
-    await user.click(confirmButton);
-    expect(confirmButton).toBeDisabled();
-    expect(cancelButton).toBeDisabled();
-    expect(deleteEvent).toHaveBeenCalledTimes(1);
-    fireEvent.click(confirmButton);
-    expect(deleteEvent).toHaveBeenCalledTimes(1);
-
-    await act(async () => finishDelete());
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 });
