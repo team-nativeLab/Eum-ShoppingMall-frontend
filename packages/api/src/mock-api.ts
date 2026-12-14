@@ -72,7 +72,6 @@ import type {
   AdminCoupon,
   AdminPoint,
   AdminHomeContentInput,
-  AdminShopEvent,
   AdminOrder,
   AdminClaim,
   ClaimStatus,
@@ -484,11 +483,6 @@ function isAdminInquiry(value: unknown): value is AdminInquiry {
   );
 }
 
-function toBuyerEvent(event: AdminShopEvent): ShopEvent {
-  const { isVisible: _isVisible, sortOrder: _sortOrder, ...buyerEvent } = event;
-  return buyerEvent;
-}
-
 function toBuyerOrder(order: AdminOrder): Order {
   const {
     adminMemo: _adminMemo,
@@ -853,11 +847,7 @@ export function createMockApi(
   const withdrawnBuyerClaims = structuredClone(
     mockClaims.filter((claim) => claim.status === 'withdrawn'),
   );
-  const events: AdminShopEvent[] = structuredClone(mockEvents).map((event, index) => ({
-    ...event,
-    isVisible: true,
-    sortOrder: index,
-  }));
+  const events: ShopEvent[] = structuredClone(mockEvents);
   let homeContent: AdminHomeContentInput = {
     heroSlides: structuredClone(mockHeroSlides),
     promoBanners: structuredClone(mockPromoBanners),
@@ -896,7 +886,6 @@ export function createMockApi(
   let productSequence = products.length + 1;
   let supplierSequence = suppliers.length + 1;
   let brandSequence = brands.length + 1;
-  let eventSequence = events.length + 1;
   let ownedCouponSequence = ownedCoupons.length + 1;
   let adminCouponSequence = adminCoupons.length + 1;
   let pointSequence = adminPoints.length + 1;
@@ -3446,50 +3435,10 @@ export function createMockApi(
       },
     },
     events: {
-      list: (options) =>
-        respondList(
-          events
-            .filter((event) => event.isVisible)
-            .sort((left, right) => left.sortOrder - right.sortOrder)
-            .map(toBuyerEvent),
-          options,
-        ),
+      list: (options) => respondList(events, options),
       async getById(eventId, options) {
-        const foundEvent = events.find(
-          (shopEvent) => shopEvent.id === eventId && shopEvent.isVisible,
-        );
-        return respondOne(foundEvent ? toBuyerEvent(foundEvent) : undefined, '이벤트', options);
-      },
-      adminList: (options) =>
-        respondList(
-          [...events].sort((left, right) => left.sortOrder - right.sortOrder),
-          options,
-        ),
-      async saveAdmin(input, options) {
-        await prepareMutation(options, '이벤트');
-        if (!input.title.trim()) throw new ApiError('VALIDATION', '이벤트명을 입력해 주세요.');
-        const startDate = Date.parse(input.startAt);
-        const endDate = Date.parse(input.endAt);
-        if (!Number.isFinite(startDate) || !Number.isFinite(endDate) || endDate < startDate) {
-          throw new ApiError('VALIDATION', '이벤트 시작일과 종료일을 확인해 주세요.');
-        }
-        if (!input.title.trim() || !input.heroTitle.some((line) => line.trim())) {
-          throw new ApiError('VALIDATION', '이벤트 제목과 상세 제목을 입력해 주세요.');
-        }
-        const nextEvent: AdminShopEvent = {
-          ...structuredClone(input),
-          id: input.id ?? `event-admin-${String(eventSequence++).padStart(4, '0')}`,
-        };
-        const existingIndex = events.findIndex((event) => event.id === nextEvent.id);
-        if (existingIndex < 0) events.push(nextEvent);
-        else events[existingIndex] = nextEvent;
-        return structuredClone(nextEvent);
-      },
-      async deleteAdmin(eventId, options) {
-        await prepareMutation(options, '이벤트');
-        const index = events.findIndex((event) => event.id === eventId);
-        if (index < 0) throw new ApiError('NOT_FOUND', '이벤트를 찾을 수 없습니다.');
-        events.splice(index, 1);
+        const foundEvent = events.find((shopEvent) => shopEvent.id === eventId);
+        return respondOne(foundEvent, '이벤트', options);
       },
     },
     faqs: {

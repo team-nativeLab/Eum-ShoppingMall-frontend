@@ -5,7 +5,6 @@ import safetyMatjipLogoUrl from '@eum/ui/assets/safety-matjip-logo.png';
 import {
   Bell,
   Building2,
-  CalendarDays,
   ChevronDown,
   CircleDollarSign,
   CircleHelp,
@@ -102,7 +101,6 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
               { label: '홈 추천 상품', to: '/home-content/products', icon: Package },
             ],
           },
-          { label: '이벤트 관리', to: '/events', icon: CalendarDays },
         ],
       },
       {

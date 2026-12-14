@@ -1392,12 +1392,6 @@ export interface ShopEvent {
   searchKeyword: string;
 }
 
-/** 관리자 이벤트 목록·편집 모델 */
-export interface AdminShopEvent extends ShopEvent {
-  isVisible: boolean;
-  sortOrder: number;
-}
-
 /** 자주 묻는 질문 */
 export interface Faq {
   id: string;
