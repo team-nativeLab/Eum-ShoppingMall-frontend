@@ -1839,13 +1839,6 @@ function ProductGallery({ images, productName }: { images: GalleryImage[]; produ
   const placeholderAlt = productName + ' 상품 이미지';
 
   useEffect(() => {
-    const fallbackImageId = images[0]?.id ?? null;
-    if (activeImageId !== fallbackImageId && !images.some((image) => image.id === activeImageId)) {
-      setActiveImageId(fallbackImageId);
-    }
-  }, [activeImageId, images]);
-
-  useEffect(() => {
     const scrollElement = mobileGalleryRef.current;
     if (isDesktop || !scrollElement || scrollElement.clientWidth === 0) return;
     const nextScrollLeft = activeImageIndex * scrollElement.clientWidth;
@@ -1863,7 +1856,7 @@ function ProductGallery({ images, productName }: { images: GalleryImage[]; produ
       images.length - 1,
     );
     const nextImage = images[nextIndex];
-    if (nextImage && nextImage.id !== activeImageId) setActiveImageId(nextImage.id);
+    if (nextImage && nextImage.id !== activeImage?.id) setActiveImageId(nextImage.id);
   };
 
   return (
