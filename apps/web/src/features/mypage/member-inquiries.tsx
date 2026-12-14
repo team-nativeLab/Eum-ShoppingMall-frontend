@@ -254,10 +254,7 @@ export function MemberInquiryDetailPage({ inquiryId }: { inquiryId: string }) {
             </p>
           </section>
           {inquiry.answer ? (
-            <section
-              aria-labelledby="inquiry-answer-heading"
-              className="pt-20"
-            >
+            <section aria-labelledby="inquiry-answer-heading" className="pt-20">
               <h3 id="inquiry-answer-heading" className="text-label-m">
                 답변
               </h3>
