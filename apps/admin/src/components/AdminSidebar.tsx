@@ -96,10 +96,10 @@ const ADMIN_MENU_GROUPS: AdminMenuGroup[] = [
             to: '/home-content',
             icon: PanelsTopLeft,
             children: [
-              { label: '히어로 슬라이드', to: '/home-content#home-hero', icon: PanelsTopLeft },
-              { label: '프로모션', to: '/home-content#home-promotions', icon: Image },
-              { label: '배송·서비스 혜택', to: '/home-content#home-benefits', icon: Truck },
-              { label: '홈 추천 상품', to: '/home-content#home-products', icon: Package },
+              { label: '히어로 슬라이드', to: '/home-content/hero', icon: PanelsTopLeft },
+              { label: '프로모션', to: '/home-content/promotions', icon: Image },
+              { label: '배송·서비스 혜택', to: '/home-content/benefits', icon: Truck },
+              { label: '홈 추천 상품', to: '/home-content/products', icon: Package },
             ],
           },
           { label: '이벤트 관리', to: '/events', icon: CalendarDays },
@@ -236,9 +236,17 @@ function AdminMenuLink({ menuItem }: { menuItem: AdminMenuItem }) {
 
 function AdminHomeMenu({ menuItem }: { menuItem: AdminMenuItem }) {
   const location = useLocation();
+  const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
   const isHomeRoute =
-    location.pathname === '/home-content' || location.pathname === '/content/banners';
-  const [isExpanded, setIsExpanded] = useState(isHomeRoute);
+    normalizedPath === '/home-content' ||
+    normalizedPath.startsWith('/home-content/') ||
+    normalizedPath === '/content/banners';
+  const [expansionOverride, setExpansionOverride] = useState<{
+    locationKey: string;
+    expanded: boolean;
+  } | null>(null);
+  const isExpanded =
+    expansionOverride?.locationKey === location.key ? expansionOverride.expanded : isHomeRoute;
 
   return (
     <li>
@@ -246,7 +254,7 @@ function AdminHomeMenu({ menuItem }: { menuItem: AdminMenuItem }) {
         type="button"
         aria-expanded={isExpanded}
         aria-controls="admin-home-submenu"
-        onClick={() => setIsExpanded((expanded) => !expanded)}
+        onClick={() => setExpansionOverride({ locationKey: location.key, expanded: !isExpanded })}
         className={cx(
           'flex min-h-44 w-full items-center gap-12 rounded-8 px-12 py-8 text-left focus-ring transition-colors',
           isHomeRoute
@@ -269,8 +277,7 @@ function AdminHomeMenu({ menuItem }: { menuItem: AdminMenuItem }) {
           className="mt-4 ml-32 grid gap-2 border-l border-line pl-12"
         >
           {menuItem.children?.map((child) => {
-            const [, targetHash] = child.to.split('#');
-            const isActive = isHomeRoute && (!targetHash || location.hash === `#${targetHash}`);
+            const isActive = normalizedPath === child.to;
             return (
               <li key={child.to}>
                 <NavLink

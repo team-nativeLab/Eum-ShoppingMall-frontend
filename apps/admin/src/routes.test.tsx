@@ -23,11 +23,20 @@ vi.mock('./pages/AdminProductsPage', () => {
 });
 
 describe('관리자 페이지 로딩 실패', () => {
-  it('배너·추천 검색어 route를 각 화면 그룹에 연결한다', () => {
+  it('홈 편성 각 화면과 기존 배너 별칭을 연결한다', () => {
     const banner = matchRoutes(adminRoutes, '/content/banners')?.at(-1);
+    const homeSections = ['hero', 'promotions', 'benefits', 'products'].map(
+      (section) => matchRoutes(adminRoutes, `/home-content/${section}`)?.at(-1)?.route.handle,
+    );
     const keywords = matchRoutes(adminRoutes, '/settings/recommended-keywords')?.at(-1);
 
     expect(banner?.route.handle).toEqual({ title: '프로모션', section: '홈 편성' });
+    expect(homeSections).toEqual([
+      { title: '히어로 슬라이드', section: '홈 편성' },
+      { title: '프로모션', section: '홈 편성' },
+      { title: '배송·서비스 혜택', section: '홈 편성' },
+      { title: '홈 추천 상품', section: '홈 편성' },
+    ]);
     expect(keywords?.route.handle).toEqual({ title: '추천 검색어 관리', section: '운영 설정' });
   });
 

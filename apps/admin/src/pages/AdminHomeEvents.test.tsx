@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Link, MemoryRouter, Route, Routes } from 'react-router';
+import { Link, MemoryRouter, Navigate, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminHomeContentInput, AdminProduct, AdminShopEvent } from '@eum/api/types';
 import { AdminHomePage } from './AdminHomePage';
@@ -41,7 +41,13 @@ function renderAdmin(path: string) {
       <MemoryRouter initialEntries={[path]}>
         <Link to="/events/event-b">다른 이벤트로 바로 이동</Link>
         <Routes>
-          <Route path="/home-content" element={<AdminHomePage />} />
+          <Route path="/home-content" element={<AdminHomePage />}>
+            <Route index element={<Navigate to="hero" replace />} />
+            <Route path="hero" element={null} />
+            <Route path="promotions" element={null} />
+            <Route path="benefits" element={null} />
+            <Route path="products" element={null} />
+          </Route>
           <Route path="/events" element={<AdminEventsPage />} />
           <Route path="/events/new" element={<AdminEventsPage />} />
           <Route path="/events/:eventId" element={<AdminEventsPage />} />
@@ -104,16 +110,12 @@ describe('홈 편성 및 이벤트 운영', () => {
     deleteEvent.mockClear();
   });
 
-  it('서버 홈 배너를 저장하고 추천 상품 API 미지원을 안내한다', async () => {
+  it('히어로 변경 사항을 통합 홈 편성 payload로 저장한다', async () => {
     const user = userEvent.setup();
     renderAdmin('/home-content');
     await screen.findAllByLabelText('대표 문구 (줄바꿈으로 분리)');
     await user.clear(screen.getAllByLabelText('대표 문구 (줄바꿈으로 분리)')[0]!);
     await user.type(screen.getAllByLabelText('대표 문구 (줄바꿈으로 분리)')[0]!, 'NEW HERO');
-    expect(
-      screen.getByText(/추천 상품 목록 API가 연결되지 않아 추천 상품은 선택할 수 없습니다/),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: /안전모/ })).not.toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
     await waitFor(() =>
       expect(saveAdminContent).toHaveBeenCalledWith(
@@ -167,7 +169,7 @@ describe('홈 편성 및 이벤트 운영', () => {
         imageUrl: '',
       },
     ];
-    renderAdmin('/home-content');
+    renderAdmin('/home-content/promotions');
 
     expect(await screen.findByText('프로모션 슬롯 1')).toBeInTheDocument();
     expect(screen.getByText('프로모션 슬롯 2')).toBeInTheDocument();
@@ -203,37 +205,18 @@ describe('홈 편성 및 이벤트 운영', () => {
     );
   });
 
-  it('hash 메뉴로 진입하면 데이터 로딩 후 해당 홈 섹션으로 스크롤한다', async () => {
-    const scrollIntoView = vi.fn();
-    const originalDescriptor = Object.getOwnPropertyDescriptor(
-      HTMLElement.prototype,
-      'scrollIntoView',
-    );
-    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
-      configurable: true,
-      value: scrollIntoView,
-    });
-    renderAdmin('/home-content#home-promotions');
+  it('프로모션 하위 경로로 직접 진입하면 프로모션 화면을 표시한다', async () => {
+    renderAdmin('/home-content/promotions');
 
     expect(await screen.findByText('프로모션 슬롯 1')).toBeInTheDocument();
-    await waitFor(() =>
-      expect(scrollIntoView).toHaveBeenCalledWith({
-        behavior: 'smooth',
-        block: 'start',
-      }),
-    );
-    if (originalDescriptor) {
-      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalDescriptor);
-    } else {
-      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
-    }
+    expect(screen.queryByRole('group', { name: '히어로 1 이미지 업로드' })).not.toBeInTheDocument();
   });
 
   it('saves only image, representative copy, and detail copy in the three promo slots', async () => {
     const user = userEvent.setup();
     home.promoBanners = [];
     mocks.uploadImage.mockReset().mockResolvedValue('https://cdn.example.test/promo-new.webp');
-    renderAdmin('/home-content');
+    renderAdmin('/home-content/promotions');
 
     const promo = await screen.findByRole('group', { name: '프로모션 슬롯 1' });
     await user.type(within(promo).getByLabelText('대표 문구 (줄바꿈으로 분리)'), '새 대표 문구');
@@ -270,7 +253,7 @@ describe('홈 편성 및 이벤트 운영', () => {
       { id: 'benefit-1', title: '무료배송', description: '5만원 이상 주문 시' },
       { id: 'benefit-2', title: '당일 출고', description: '평일 오후 2시 이전 결제' },
     ];
-    renderAdmin('/home-content');
+    renderAdmin('/home-content/benefits');
 
     const firstToggle = await screen.findByRole('checkbox', { name: '무료배송 노출' });
     expect(firstToggle).toBeChecked();
@@ -304,7 +287,7 @@ describe('홈 편성 및 이벤트 운영', () => {
     });
     renderAdmin('/home-content');
 
-    await screen.findByRole('navigation', { name: '홈 편성 섹션 바로가기' });
+    await screen.findByRole('textbox', { name: '대표 문구 (줄바꿈으로 분리)' });
     await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
 
     await waitFor(() => expect(getAdminContent).toHaveBeenCalledTimes(2));
@@ -337,11 +320,13 @@ describe('홈 편성 및 이벤트 운영', () => {
     });
     renderAdmin('/home-content');
 
-    await screen.findByRole('navigation', { name: '홈 편성 섹션 바로가기' });
+    await screen.findByRole('textbox', { name: '대표 문구 (줄바꿈으로 분리)' });
     await user.click(screen.getAllByRole('button', { name: '변경 사항 저장' })[0]!);
 
     const retryButton = await screen.findByRole('button', { name: '서버 값 다시 불러오기' });
-    expect(screen.getByRole('navigation', { name: '홈 편성 섹션 바로가기' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('textbox', { name: '대표 문구 (줄바꿈으로 분리)' }),
+    ).toBeInTheDocument();
     expect(
       screen.getByText(/저장은 완료했지만 최신 서버 값을 다시 읽지 못했습니다/),
     ).toHaveTextContent('저장은 완료했지만 최신 서버 값을 다시 읽지 못했습니다.');
@@ -366,9 +351,9 @@ describe('홈 편성 및 이벤트 운영', () => {
     const user = userEvent.setup();
     vi.stubEnv('VITE_API_MODE', 'real');
     home.featuredProductIds = ['42', '87'];
-    renderAdmin('/home-content');
+    renderAdmin('/home-content/products');
 
-    await screen.findByRole('navigation', { name: '홈 편성 섹션 바로가기' });
+    await screen.findByText(/추천 상품 목록 API가 연결되지 않아 추천 상품은 선택할 수 없습니다/);
     expect(
       screen.getByText(/추천 상품 목록 API가 연결되지 않아 추천 상품은 선택할 수 없습니다/),
     ).toBeInTheDocument();
@@ -385,34 +370,21 @@ describe('홈 편성 및 이벤트 운영', () => {
 
   it('새 혜택은 기본 노출로 추가한다', async () => {
     const user = userEvent.setup();
-    renderAdmin('/home-content');
-    await screen.findByRole('navigation', { name: '홈 편성 섹션 바로가기' });
+    renderAdmin('/home-content/benefits');
+    await screen.findByRole('button', { name: '혜택 추가' });
 
     await user.click(screen.getByRole('button', { name: '혜택 추가' }));
 
     expect(screen.getByRole('checkbox', { name: '혜택 1 노출' })).toBeChecked();
   });
 
-  it('홈 편성 구간 바로가기를 각 편집 섹션에 연결한다', async () => {
-    renderAdmin('/home-content');
-    const navigation = await screen.findByRole('navigation', { name: '홈 편성 섹션 바로가기' });
-    for (const [sectionId, label] of [
-      ['home-hero', '히어로 슬라이드'],
-      ['home-promotions', '프로모션'],
-      ['home-benefits', '배송·서비스 혜택'],
-      ['home-products', '홈 추천 상품'],
-    ] as const) {
-      expect(within(navigation).getByRole('link', { name: label })).toHaveAttribute(
-        'href',
-        `#${sectionId}`,
-      );
-      expect(document.getElementById(sectionId)).toBeInTheDocument();
-    }
-    expect(
-      within(navigation).queryByRole('link', { name: '맞춤 주문 CTA' }),
-    ).not.toBeInTheDocument();
-  });
+  it('홈 편성 하위 경로별로 해당 편집 화면만 표시한다', async () => {
+    renderAdmin('/home-content/benefits');
 
+    expect(await screen.findByRole('button', { name: '혜택 추가' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '슬라이드 추가' })).not.toBeInTheDocument();
+    expect(screen.queryByText('프로모션 슬롯 1')).not.toBeInTheDocument();
+  });
   it('기간과 상세 콘텐츠가 있는 이벤트를 등록한다', async () => {
     const user = userEvent.setup();
     renderAdmin('/events/new');
