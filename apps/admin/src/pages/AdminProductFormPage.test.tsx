@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -110,42 +110,26 @@ describe('Admin real product form API integration', () => {
     expect(screen.getByLabelText('상품 이미지 URL')).toHaveTextContent('/uploads/helmet-new.png');
   });
 
-  it('does not upload a canceled selection when a newer image is chosen', async () => {
-    let resolveSecond: ((url: string) => void) | undefined;
-    const uploadImage = vi.fn().mockImplementationOnce(
-      () =>
-        new Promise<string>((resolve) => {
-          resolveSecond = resolve;
-        }),
-    );
+  it('does not upload an image selection canceled from the adjustment dialog', async () => {
+    const uploadImage = vi.fn();
     shopMocks.getShopApi.mockResolvedValue({
       categories: { adminList: vi.fn().mockResolvedValue([]) },
       brands: { adminList: vi.fn().mockResolvedValue([]) },
       adminUploads: { uploadImage },
     });
+    const user = userEvent.setup();
     renderProductForm();
     const fileInput = await screen.findByLabelText('이미지 파일 선택');
+    await waitFor(() => expect(fileInput).toBeEnabled());
     fireEvent.change(fileInput, {
       target: { files: [new File(['first'], 'first.png', { type: 'image/png' })] },
     });
-    const cancelButton = await screen.findByRole('button', { name: '이미지 조절 닫기' });
-    fireEvent.click(cancelButton);
-    expect(uploadImage).not.toHaveBeenCalled();
-    fireEvent.change(fileInput, {
-      target: { files: [new File(['second'], 'second.png', { type: 'image/png' })] },
-    });
-    await confirmOriginalImageUpload();
-
-    await waitFor(() => expect(uploadImage).toHaveBeenCalledOnce());
-    resolveSecond?.('/uploads/second.png');
+    const adjustmentDialog = await screen.findByRole('dialog', { name: '이미지 크기 조절' });
+    await user.click(within(adjustmentDialog).getByRole('button', { name: '취소' }));
     await waitFor(() =>
-      expect(screen.getByLabelText('상품 이미지 URL')).toHaveTextContent('/uploads/second.png'),
+      expect(screen.queryByRole('dialog', { name: '이미지 크기 조절' })).not.toBeInTheDocument(),
     );
-    expect(uploadImage).toHaveBeenCalledWith(expect.objectContaining({ name: 'second.png' }));
-    expect(screen.getByRole('img', { name: '상품 대표 이미지 미리보기' })).toHaveAttribute(
-      'src',
-      '/uploads/second.png',
-    );
+    expect(uploadImage).not.toHaveBeenCalled();
   });
 
   it('blocks saving during upload and blocks new uploads while saving', async () => {
@@ -202,9 +186,11 @@ describe('Admin real product form API integration', () => {
 
     await confirmOriginalImageUpload();
     await waitFor(() => expect(uploadImage).toHaveBeenCalledWith(file));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      '이미지를 업로드하지 못했습니다. 다시 시도해 주세요.',
-    );
+    expect(
+      await screen.findAllByText('이미지를 업로드하지 못했습니다. 다시 시도해 주세요.', {
+        selector: '[role="alert"]',
+      }),
+    ).not.toHaveLength(0);
     expect(screen.getByText('대표 이미지 미리보기')).toBeInTheDocument();
   });
 

@@ -127,7 +127,11 @@ describe('ShopApi 기반 팝업 관리', () => {
     await user.upload(fileInput, new File(['image'], 'popup.png', { type: 'image/png' }));
     await confirmOriginalImageUpload();
     await waitFor(() => expect(shopMocks.uploadImage).toHaveBeenCalledOnce());
-    expect(screen.getByRole('button', { name: '업로드 중…' })).toBeDisabled();
+    expect(
+      within(screen.getByRole('dialog', { name: '이미지 크기 조절' })).getByRole('button', {
+        name: '업로드 중…',
+      }),
+    ).toBeDisabled();
     fireEvent.submit(fileInput.closest('form')!);
     expect(saveAdmin).not.toHaveBeenCalled();
     finishUpload?.('https://cdn.example.test/popup-ready.png');
@@ -219,8 +223,11 @@ describe('ShopApi 기반 팝업 관리', () => {
       new File(['sample'], 'popup.png', { type: 'image/png' }),
     );
     await confirmOriginalImageUpload();
-    expect(screen.getByLabelText('팝업 이미지 URL')).toHaveTextContent(
-      'https://cdn.example.test/popup-new.png',
+    await waitFor(() => expect(shopMocks.uploadImage).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(screen.getByLabelText('팝업 이미지 URL')).toHaveTextContent(
+        'https://cdn.example.test/popup-new.png',
+      ),
     );
     expect(await screen.findByRole('img', { name: '팝업 이미지 미리보기' })).toHaveAttribute(
       'src',
@@ -248,6 +255,12 @@ describe('ShopApi 기반 팝업 관리', () => {
       new File(['image'], 'new.png', { type: 'image/png' }),
     );
     await confirmOriginalImageUpload();
+    await waitFor(() => expect(shopMocks.uploadImage).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(screen.getByLabelText('팝업 이미지 URL')).toHaveTextContent(
+        'https://cdn.example.test/popup-new.png',
+      ),
+    );
     await user.click(screen.getByRole('button', { name: '저장' }));
     await waitFor(() =>
       expect(saveAdmin).toHaveBeenCalledWith(
@@ -278,6 +291,12 @@ describe('ShopApi 기반 팝업 관리', () => {
       new File(['image'], 'popup.png', { type: 'image/png' }),
     );
     await confirmOriginalImageUpload();
+    await waitFor(() => expect(shopMocks.uploadImage).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(screen.getByLabelText('팝업 이미지 URL')).toHaveTextContent(
+        'https://cdn.example.test/popup-new.png',
+      ),
+    );
     await user.click(screen.getByRole('button', { name: '저장' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
