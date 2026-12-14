@@ -397,11 +397,7 @@ function ApiProductDetailContent({
           />
         </div>
         <div className="grid lg:mt-24 lg:grid-cols-[minmax(0,636fr)_minmax(0,612fr)] lg:gap-48">
-          <ProductGallery
-            key={product.id}
-            images={galleryImages}
-            productName={product.name}
-          />
+          <ProductGallery key={product.id} images={galleryImages} productName={product.name} />
           <div className="min-w-0 py-24 lg:py-0">
             <div className="flex items-center gap-6">
               {product.brand ? (
@@ -1293,11 +1289,7 @@ function ProductDetailContent({
         </div>
 
         <div className="grid lg:mt-24 lg:grid-cols-[minmax(0,636fr)_minmax(0,612fr)] lg:gap-48">
-          <ProductGallery
-            key={product.id}
-            images={galleryImages}
-            productName={product.name}
-          />
+          <ProductGallery key={product.id} images={galleryImages} productName={product.name} />
 
           <div className="min-w-0">
             <section aria-labelledby="product-title" className="py-24 lg:py-0">
@@ -1835,7 +1827,10 @@ function ProductGallery({ images, productName }: { images: GalleryImage[]; produ
   const mobileGalleryRef = useRef<HTMLDivElement>(null);
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
   const activeImage = images.find((image) => image.id === activeImageId) ?? images[0];
-  const activeImageIndex = Math.max(0, images.findIndex((image) => image.id === activeImage?.id));
+  const activeImageIndex = Math.max(
+    0,
+    images.findIndex((image) => image.id === activeImage?.id),
+  );
   const placeholderAlt = productName + ' 상품 이미지';
 
   useEffect(() => {
@@ -1895,7 +1890,10 @@ function ProductGallery({ images, productName }: { images: GalleryImage[]; produ
           {Math.max(images.length, 1)}
         </span>
         {images.length > 1 ? (
-          <ul aria-label="상품 이미지 선택" className="mt-12 flex items-center justify-center gap-8">
+          <ul
+            aria-label="상품 이미지 선택"
+            className="mt-12 flex items-center justify-center gap-8"
+          >
             {images.map((image, imageIndex) => {
               const isSelected = image.id === activeImage?.id;
               return (
