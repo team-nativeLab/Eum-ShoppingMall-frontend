@@ -236,7 +236,7 @@ export function MemberInquiryDetailPage({ inquiryId }: { inquiryId: string }) {
       ) : null}
       {member && inquiry ? (
         <article className="rounded-12 border border-line p-16 sm:p-24">
-          <header className="border-b border-line pb-16">
+          <header className="pb-16">
             <div className="flex flex-wrap items-center justify-between gap-8">
               <InquiryStatusBadge status={inquiry.status} />
               <time className="text-caption text-text-3">
@@ -249,14 +249,14 @@ export function MemberInquiryDetailPage({ inquiryId }: { inquiryId: string }) {
             <h3 id="inquiry-body-heading" className="text-label-m">
               문의 내용
             </h3>
-            <p className="mt-8 text-body-s break-words whitespace-pre-line text-text-2">
+            <p className="mt-8 pl-16 text-body-s break-words whitespace-pre-line text-text-2">
               {inquiry.body}
             </p>
           </section>
           {inquiry.answer ? (
             <section
               aria-labelledby="inquiry-answer-heading"
-              className="border-t border-line pt-20"
+              className="pt-20"
             >
               <h3 id="inquiry-answer-heading" className="text-label-m">
                 답변
@@ -320,7 +320,7 @@ function MemberInquiryCancelControl({
   }
 
   return (
-    <section aria-labelledby="inquiry-cancel-heading" className="mt-20 border-t border-line pt-20">
+    <section aria-labelledby="inquiry-cancel-heading" className="mt-20 pt-20">
       <h3 id="inquiry-cancel-heading" className="sr-only">
         문의 취소
       </h3>
