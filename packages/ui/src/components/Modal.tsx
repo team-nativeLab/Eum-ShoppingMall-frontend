@@ -18,6 +18,8 @@ export interface ModalProps {
   tone?: 'confirm' | 'danger';
   /** 제목 영역에 접근 가능한 닫기 버튼을 표시합니다. */
   showCloseButton?: boolean;
+  /** 닫기 버튼의 접근성 이름입니다. 지정하지 않으면 일반 모달 이름을 사용합니다. */
+  closeButtonLabel?: string;
   /** 하단 버튼 영역(오른쪽 정렬) */
   actions: ReactNode;
   children?: ReactNode;
@@ -35,6 +37,7 @@ export function Modal({
   description,
   tone = 'confirm',
   showCloseButton = false,
+  closeButtonLabel = '팝업 닫기',
   actions,
   children,
   className,
@@ -99,7 +102,7 @@ export function Modal({
         {showCloseButton ? (
           <button
             type="button"
-            aria-label="팝업 닫기"
+            aria-label={closeButtonLabel}
             onClick={onClose}
             className="-mt-8 -mr-8 inline-flex size-40 shrink-0 items-center justify-center rounded-6 text-text-2 focus-ring hover:bg-surface"
           >

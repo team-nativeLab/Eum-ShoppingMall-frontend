@@ -10,10 +10,17 @@ import {
   AdminPageHeader,
   AdminPanel,
 } from '@/components/AdminUI';
+import { AdminImageAdjustmentDialog } from '@/components/AdminImageAdjustmentDialog';
 import { getShopApi } from '@/lib/shop-api';
 import type { AdminHomeContentInput } from '@eum/api/types';
 
 const homeQueryKey = ['admin', 'home-content'];
+
+type PendingHomeImage = {
+  file: File;
+  selectionId: number;
+  target: { kind: 'hero'; index: number } | { kind: 'promotion'; index: number };
+};
 
 function normalizePromoBanners(
   banners: AdminHomeContentInput['promoBanners'],
@@ -59,9 +66,11 @@ export function AdminHomePage() {
   const [syncError, setSyncError] = useState(false);
   const [retryingSync, setRetryingSync] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [uploadingHero, setUploadingHero] = useState(false);
-  const [heroUploadMessage, setHeroUploadMessage] = useState('');
+  const [uploadingHomeImage, setUploadingHomeImage] = useState(false);
+  const [imageUploadMessage, setImageUploadMessage] = useState('');
+  const [pendingHomeImage, setPendingHomeImage] = useState<PendingHomeImage | null>(null);
   const savingRef = useRef(false);
+  const homeImageSelectionIdRef = useRef(0);
   if (contentQuery.isPending) return <AdminLoading label="홈 편성을 불러오는 중입니다." />;
   if (contentQuery.isError && !draftState)
     return (
@@ -192,48 +201,63 @@ export function AdminHomePage() {
           ],
         },
     );
-  const uploadHeroImage = async (index: number, file: File) => {
-    if (saving || uploadingHero) return;
+  const requestHomeImageAdjustment = (target: PendingHomeImage['target'], file: File) => {
+    if (saving || uploadingHomeImage) return;
     if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
-      setHeroUploadMessage('JPG, PNG, GIF, WebP 이미지 파일만 업로드할 수 있습니다.');
+      setImageUploadMessage('JPG, PNG, GIF, WebP 이미지 파일만 업로드할 수 있습니다.');
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      setHeroUploadMessage('이미지는 5MB 이하로 선택해 주세요.');
+      setImageUploadMessage('이미지는 5MB 이하로 선택해 주세요.');
       return;
     }
-    setUploadingHero(true);
-    setHeroUploadMessage('히어로 이미지를 업로드하고 있습니다.');
-    try {
-      const imageUrl = await (await getShopApi()).adminUploads.uploadImage(file);
-      updateHero(index, (slide) => ({ ...slide, imageUrl }));
-      setHeroUploadMessage('이미지를 업로드하고 히어로에 적용했습니다.');
-    } catch {
-      setHeroUploadMessage('이미지를 업로드하지 못했습니다. 다시 선택해 주세요.');
-    } finally {
-      setUploadingHero(false);
-    }
+    setImageUploadMessage('');
+    setPendingHomeImage({ file, target, selectionId: ++homeImageSelectionIdRef.current });
   };
-  const uploadPromoImage = async (index: number, file: File) => {
-    if (saving || uploadingHero) return;
+
+  const uploadHomeImage = async (file: File): Promise<string | null> => {
+    if (!pendingHomeImage || saving || uploadingHomeImage) {
+      return '이미지를 업로드할 수 없습니다.';
+    }
     if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
-      setHeroUploadMessage('JPG, PNG, GIF, WebP 이미지 파일만 업로드할 수 있습니다.');
-      return;
+      const errorMessage = 'JPG, PNG, GIF, WebP 이미지 파일만 업로드할 수 있습니다.';
+      setImageUploadMessage(errorMessage);
+      return errorMessage;
     }
     if (file.size > 5 * 1024 * 1024) {
-      setHeroUploadMessage('이미지는 5MB 이하로 선택해 주세요.');
-      return;
+      const errorMessage = '이미지는 5MB 이하로 조절해 주세요.';
+      setImageUploadMessage(errorMessage);
+      return errorMessage;
     }
-    setUploadingHero(true);
-    setHeroUploadMessage('프로모션 이미지를 업로드하고 있습니다.');
+
+    const { target } = pendingHomeImage;
+    const imageDescription = file === pendingHomeImage.file ? '원본 이미지를' : '조절한 이미지를';
+    setUploadingHomeImage(true);
+    setImageUploadMessage(
+      target.kind === 'hero'
+        ? '히어로 이미지를 업로드하고 있습니다.'
+        : '프로모션 이미지를 업로드하고 있습니다.',
+    );
     try {
       const imageUrl = await (await getShopApi()).adminUploads.uploadImage(file);
-      updatePromo(index, (banner) => ({ ...banner, imageUrl }));
-      setHeroUploadMessage('이미지를 업로드하고 프로모션에 적용했습니다.');
+      if (target.kind === 'hero') {
+        updateHero(target.index, (slide) => ({ ...slide, imageUrl }));
+      } else {
+        updatePromo(target.index, (banner) => ({ ...banner, imageUrl }));
+      }
+      setImageUploadMessage(
+        target.kind === 'hero'
+          ? `${imageDescription} 업로드하고 히어로에 적용했습니다.`
+          : `${imageDescription} 업로드하고 프로모션에 적용했습니다.`,
+      );
+      setPendingHomeImage(null);
+      return null;
     } catch {
-      setHeroUploadMessage('이미지를 업로드하지 못했습니다. 다시 선택해 주세요.');
+      const errorMessage = '이미지를 업로드하지 못했습니다. 다시 시도해 주세요.';
+      setImageUploadMessage(errorMessage);
+      return errorMessage;
     } finally {
-      setUploadingHero(false);
+      setUploadingHomeImage(false);
     }
   };
   const addBenefit = () =>
@@ -256,7 +280,7 @@ export function AdminHomePage() {
         action={
           <Button
             type="button"
-            disabled={saving || retryingSync || uploadingHero}
+            disabled={saving || retryingSync || uploadingHomeImage || Boolean(pendingHomeImage)}
             onClick={() => void save()}
           >
             {saving ? '저장 중…' : '변경 사항 저장'}
@@ -280,13 +304,13 @@ export function AdminHomePage() {
           ) : null}
         </div>
       ) : null}
-      {heroUploadMessage ? (
+      {imageUploadMessage ? (
         <p role="status" className="mb-12 text-body-s text-text-2">
-          {heroUploadMessage}
+          {imageUploadMessage}
         </p>
       ) : null}
       <fieldset
-        disabled={saving || retryingSync || uploadingHero}
+        disabled={saving || retryingSync || uploadingHomeImage || Boolean(pendingHomeImage)}
         className="grid min-w-0 gap-16 border-0 p-0"
       >
         <legend className="sr-only">홈 편성 편집 항목</legend>
@@ -384,8 +408,11 @@ export function AdminHomePage() {
                       onDrop={(event: DragEvent<HTMLDivElement>) => {
                         event.preventDefault();
                         const files = Array.from(event.dataTransfer.files);
-                        if (files.length === 1) void uploadHeroImage(index, files[0]!);
-                        else setHeroUploadMessage('이미지 파일을 한 개씩 선택해 주세요.');
+                        if (files.length === 1) {
+                          requestHomeImageAdjustment({ kind: 'hero', index }, files[0]!);
+                        } else {
+                          setImageUploadMessage('이미지 파일을 한 개씩 선택해 주세요.');
+                        }
                       }}
                       className="grid gap-8 rounded-8 border border-dashed border-line-strong p-12"
                     >
@@ -397,11 +424,11 @@ export function AdminHomePage() {
                         <input
                           type="file"
                           accept="image/jpeg,image/png,image/gif,image/webp"
-                          disabled={uploadingHero}
+                          disabled={uploadingHomeImage}
                           onChange={(event) => {
                             const file = event.currentTarget.files?.[0];
                             event.currentTarget.value = '';
-                            if (file) void uploadHeroImage(index, file);
+                            if (file) requestHomeImageAdjustment({ kind: 'hero', index }, file);
                           }}
                           className="rounded-8 border border-line-control p-8"
                         />
@@ -487,8 +514,11 @@ export function AdminHomePage() {
                       onDrop={(event: DragEvent<HTMLDivElement>) => {
                         event.preventDefault();
                         const files = Array.from(event.dataTransfer.files);
-                        if (files.length === 1) void uploadPromoImage(index, files[0]!);
-                        else setHeroUploadMessage('이미지 파일을 한 개씩 선택해 주세요.');
+                        if (files.length === 1) {
+                          requestHomeImageAdjustment({ kind: 'promotion', index }, files[0]!);
+                        } else {
+                          setImageUploadMessage('이미지 파일을 한 개씩 선택해 주세요.');
+                        }
                       }}
                       className="grid gap-8 rounded-8 border border-dashed border-line-strong p-12"
                     >
@@ -500,11 +530,12 @@ export function AdminHomePage() {
                         <input
                           type="file"
                           accept="image/jpeg,image/png,image/gif,image/webp"
-                          disabled={uploadingHero}
+                          disabled={uploadingHomeImage}
                           onChange={(event) => {
                             const file = event.currentTarget.files?.[0];
                             event.currentTarget.value = '';
-                            if (file) void uploadPromoImage(index, file);
+                            if (file)
+                              requestHomeImageAdjustment({ kind: 'promotion', index }, file);
                           }}
                           className="rounded-8 border border-line-control p-8"
                         />
@@ -677,10 +708,19 @@ export function AdminHomePage() {
           </AdminPanel>
         ) : null}
       </fieldset>
+      <AdminImageAdjustmentDialog
+        file={pendingHomeImage?.file ?? null}
+        selectionId={pendingHomeImage?.selectionId ?? 0}
+        busy={uploadingHomeImage}
+        onClose={() => {
+          if (!uploadingHomeImage) setPendingHomeImage(null);
+        }}
+        onConfirm={uploadHomeImage}
+      />
       <div className="mt-16 flex justify-end">
         <Button
           type="button"
-          disabled={saving || retryingSync || uploadingHero}
+          disabled={saving || retryingSync || uploadingHomeImage || Boolean(pendingHomeImage)}
           onClick={() => void save()}
         >
           {saving ? '저장 중…' : '변경 사항 저장'}

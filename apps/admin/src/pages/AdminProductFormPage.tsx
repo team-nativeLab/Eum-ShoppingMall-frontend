@@ -2,6 +2,7 @@ import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
+import { AdminImageAdjustmentDialog } from '@/components/AdminImageAdjustmentDialog';
 import {
   AdminError,
   AdminLoading,
@@ -123,6 +124,11 @@ function RealAdminProductWriteForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [uploadError, setUploadError] = useState('');
   const [imageUrl, setImageUrl] = useState(product?.imageUrl ?? '');
+  const [pendingImageUpload, setPendingImageUpload] = useState<{
+    file: File;
+    form: HTMLFormElement | null;
+    selectionId: number;
+  } | null>(null);
   const uploadRequestIdRef = useRef(0);
   const isNew = !productId;
   // 삭제된 상품은 판매 상태 select에 옵션이 없어 보내면 다른 상태로 되살아날 수 있으므로 상태를 보내지 않습니다.
@@ -139,21 +145,20 @@ function RealAdminProductWriteForm({
   const uploadImageFile = async (
     file: File,
     form: HTMLFormElement | null,
-    fileInput?: HTMLInputElement,
-  ) => {
-    if (busy) return;
+  ): Promise<string | null> => {
+    if (busy) return '상품을 저장하는 동안에는 이미지를 업로드할 수 없습니다.';
     const requestId = ++uploadRequestIdRef.current;
     if (!PRODUCT_IMAGE_TYPES.includes(file.type) || file.size > PRODUCT_IMAGE_MAX_BYTES) {
-      setUploadError('JPG, PNG, GIF, WebP 파일을 5MB 이하로 선택해 주세요.');
+      const errorMessage = 'JPG, PNG, GIF, WebP 파일을 5MB 이하로 선택해 주세요.';
+      setUploadError(errorMessage);
       setUploading(false);
-      if (fileInput) fileInput.value = '';
-      return;
+      return errorMessage;
     }
     setUploading(true);
     setUploadError('');
     try {
       const url = await (await getShopApi()).adminUploads.uploadImage(file);
-      if (requestId !== uploadRequestIdRef.current) return;
+      if (requestId !== uploadRequestIdRef.current) return null;
       setImageUrl(url);
       const input = form?.elements.namedItem('imageUrl');
       if (input instanceof HTMLInputElement) {
@@ -162,17 +167,35 @@ function RealAdminProductWriteForm({
         input.dispatchEvent(new Event('input', { bubbles: true }));
         input.dispatchEvent(new Event('change', { bubbles: true }));
       }
+      setPendingImageUpload(null);
+      return null;
     } catch {
-      if (requestId === uploadRequestIdRef.current)
-        setUploadError('이미지를 업로드하지 못했습니다. 다시 시도해 주세요.');
+      const errorMessage = '이미지를 업로드하지 못했습니다. 다시 시도해 주세요.';
+      if (requestId === uploadRequestIdRef.current) setUploadError(errorMessage);
+      return errorMessage;
     } finally {
       if (requestId === uploadRequestIdRef.current) setUploading(false);
-      if (fileInput) fileInput.value = '';
     }
   };
+
+  const requestImageAdjustment = (file: File, form: HTMLFormElement | null) => {
+    if (busy || uploading) return;
+    if (!PRODUCT_IMAGE_TYPES.includes(file.type) || file.size > PRODUCT_IMAGE_MAX_BYTES) {
+      setUploadError('JPG, PNG, GIF, WebP 파일을 5MB 이하로 선택해 주세요.');
+      return;
+    }
+    setUploadError('');
+    setPendingImageUpload({ file, form, selectionId: ++uploadRequestIdRef.current });
+  };
+
+  const confirmImageUpload = (file: File) =>
+    uploadImageFile(file, pendingImageUpload?.form ?? null);
+
   const uploadImage = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
-    if (file) void uploadImageFile(file, event.currentTarget.form, event.currentTarget);
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) requestImageAdjustment(file, input.form);
   };
   const handleImageDragOver = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -194,7 +217,7 @@ function RealAdminProductWriteForm({
       return;
     }
     const form = event.currentTarget.closest('form');
-    void uploadImageFile(files[0]!, form);
+    requestImageAdjustment(files[0]!, form);
   };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -208,7 +231,7 @@ function RealAdminProductWriteForm({
       setError('카테고리와 브랜드 목록을 불러온 뒤 다시 저장해 주세요.');
       return;
     }
-    if (uploading) {
+    if (uploading || pendingImageUpload) {
       setError('이미지 업로드가 끝난 뒤 저장해 주세요.');
       return;
     }
@@ -550,6 +573,15 @@ function RealAdminProductWriteForm({
       <Button type="submit" disabled={busy || uploading}>
         {busy ? '저장 중' : isNew ? '상품 등록' : '상품 정보 저장'}
       </Button>
+      <AdminImageAdjustmentDialog
+        file={pendingImageUpload?.file ?? null}
+        selectionId={pendingImageUpload?.selectionId ?? 0}
+        busy={uploading}
+        onClose={() => {
+          if (!uploading) setPendingImageUpload(null);
+        }}
+        onConfirm={confirmImageUpload}
+      />
     </form>
   );
 }
