@@ -30,7 +30,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 interface AdminMenuItem {
   label: string;
@@ -241,10 +241,12 @@ function AdminHomeMenu({ menuItem }: { menuItem: AdminMenuItem }) {
     normalizedPath === '/home-content' ||
     normalizedPath.startsWith('/home-content/') ||
     normalizedPath === '/content/banners';
-  const [isExpanded, setIsExpanded] = useState(isHomeRoute);
-  useEffect(() => {
-    if (isHomeRoute) setIsExpanded(true);
-  }, [isHomeRoute]);
+  const [expansionOverride, setExpansionOverride] = useState<{
+    locationKey: string;
+    expanded: boolean;
+  } | null>(null);
+  const isExpanded =
+    expansionOverride?.locationKey === location.key ? expansionOverride.expanded : isHomeRoute;
 
   return (
     <li>
@@ -252,7 +254,9 @@ function AdminHomeMenu({ menuItem }: { menuItem: AdminMenuItem }) {
         type="button"
         aria-expanded={isExpanded}
         aria-controls="admin-home-submenu"
-        onClick={() => setIsExpanded((expanded) => !expanded)}
+        onClick={() =>
+          setExpansionOverride({ locationKey: location.key, expanded: !isExpanded })
+        }
         className={cx(
           'flex min-h-44 w-full items-center gap-12 rounded-8 px-12 py-8 text-left focus-ring transition-colors',
           isHomeRoute
