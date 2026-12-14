@@ -397,7 +397,12 @@ function ApiProductDetailContent({
           />
         </div>
         <div className="grid lg:mt-24 lg:grid-cols-[minmax(0,636fr)_minmax(0,612fr)] lg:gap-48">
-          <ProductGallery key={product.id} images={galleryImages} productName={product.name} />
+          <ProductGallery
+            key={product.id}
+            images={galleryImages}
+            primaryImageId={galleryImages[0]?.id ?? null}
+            productName={product.name}
+          />
           <div className="min-w-0 py-24 lg:py-0">
             <div className="flex items-center gap-6">
               {product.brand ? (
@@ -1020,6 +1025,9 @@ function ProductDetailContent({
         : [];
   const pendingPurchaseLine = buildPurchaseLine(product, pendingChoices);
   const selectedSkuImageUrl = pendingPurchaseLine?.skuImageUrl ?? purchaseLines.at(-1)?.skuImageUrl;
+  const primaryGalleryImageId = selectedSkuImageUrl
+    ? `sku-image-${selectedSkuImageUrl}`
+    : (defaultGalleryImages[0]?.id ?? null);
   const galleryImages: GalleryImage[] = selectedSkuImageUrl
     ? [
         {
@@ -1289,7 +1297,12 @@ function ProductDetailContent({
         </div>
 
         <div className="grid lg:mt-24 lg:grid-cols-[minmax(0,636fr)_minmax(0,612fr)] lg:gap-48">
-          <ProductGallery key={product.id} images={galleryImages} productName={product.name} />
+          <ProductGallery
+            key={product.id}
+            images={galleryImages}
+            primaryImageId={primaryGalleryImageId}
+            productName={product.name}
+          />
 
           <div className="min-w-0">
             <section aria-labelledby="product-title" className="py-24 lg:py-0">
@@ -1822,11 +1835,29 @@ function WishButton({
  * - 데스크톱: 큰 이미지 + 썸네일 5개(선택한 썸네일은 2px 테두리, aria-pressed).
  * - 모바일(W-03m): 화면 폭 정사각형을 가로로 스와이프(scroll-snap)하고 "현재 / 전체"를 보여 줍니다.
  */
-function ProductGallery({ images, productName }: { images: GalleryImage[]; productName: string }) {
-  const [activeImageId, setActiveImageId] = useState<string | null>(images[0]?.id ?? null);
+function ProductGallery({
+  images,
+  primaryImageId,
+  productName,
+}: {
+  images: GalleryImage[];
+  primaryImageId: string | null;
+  productName: string;
+}) {
+  const [manualImageSelection, setManualImageSelection] = useState<{
+    primaryImageId: string | null;
+    imageId: string;
+  } | null>(null);
   const mobileGalleryRef = useRef<HTMLDivElement>(null);
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
-  const activeImage = images.find((image) => image.id === activeImageId) ?? images[0];
+  const activeImageId =
+    manualImageSelection?.primaryImageId === primaryImageId
+      ? manualImageSelection.imageId
+      : primaryImageId;
+  const activeImage =
+    images.find((image) => image.id === activeImageId) ??
+    images.find((image) => image.id === primaryImageId) ??
+    images[0];
   const activeImageIndex = Math.max(
     0,
     images.findIndex((image) => image.id === activeImage?.id),
@@ -1851,7 +1882,9 @@ function ProductGallery({ images, productName }: { images: GalleryImage[]; produ
       images.length - 1,
     );
     const nextImage = images[nextIndex];
-    if (nextImage && nextImage.id !== activeImage?.id) setActiveImageId(nextImage.id);
+    if (nextImage && nextImage.id !== activeImage?.id) {
+      setManualImageSelection({ primaryImageId, imageId: nextImage.id });
+    }
   };
 
   return (
@@ -1902,7 +1935,7 @@ function ProductGallery({ images, productName }: { images: GalleryImage[]; produ
                     type="button"
                     aria-label={`${imageIndex + 1}번째 이미지 보기`}
                     aria-pressed={isSelected}
-                    onClick={() => setActiveImageId(image.id)}
+                    onClick={() => setManualImageSelection({ primaryImageId, imageId: image.id })}
                     className="inline-flex h-24 min-w-24 items-center justify-center rounded-4 focus-ring"
                   >
                     <span
@@ -1943,7 +1976,7 @@ function ProductGallery({ images, productName }: { images: GalleryImage[]; produ
                     type="button"
                     aria-label={`${imageIndex + 1}번째 이미지 보기`}
                     aria-pressed={isSelected}
-                    onClick={() => setActiveImageId(image.id)}
+                    onClick={() => setManualImageSelection({ primaryImageId, imageId: image.id })}
                     className={cx(
                       'block aspect-square w-full overflow-hidden rounded-8 focus-ring',
                       isSelected
