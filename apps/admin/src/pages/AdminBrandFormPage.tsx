@@ -245,7 +245,8 @@ export function AdminBrandFormPage() {
     const pendingUpload = activePendingImageUpload;
     if (!pendingUpload || isSaving || isUploading) return '이미지를 업로드할 수 없습니다.';
     const maxBytes = pendingUpload.kind === 'logo' ? logoImageMaxBytes : coverImageMaxBytes;
-    const allowedTypes = pendingUpload.kind === 'logo' ? logoImageTypes : coverImageTypes;
+    const allowedTypes: readonly string[] =
+      pendingUpload.kind === 'logo' ? logoImageTypes : coverImageTypes;
     if (!allowedTypes.includes(file.type) || file.size > maxBytes) {
       const errorMessage = `이미지 형식 또는 크기를 확인해 주세요. 최대 ${Math.floor(maxBytes / 1024 / 1024)}MB입니다.`;
       setMessage(errorMessage);
