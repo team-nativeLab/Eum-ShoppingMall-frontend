@@ -302,7 +302,7 @@ export function AdminBrandFormPage() {
         있습니다.
       </AdminNotice>
       <form onSubmit={submit}>
-        <div className="xl:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.85fr)] grid items-start gap-16">
+        <div className="grid items-start gap-16 xl:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.85fr)]">
           <div className="grid gap-16">
             <AdminPanel
               title="브랜드 기본 정보"
@@ -468,7 +468,7 @@ export function AdminBrandFormPage() {
                     />
                   </label>
                 </div>
-                <div className="sm:grid-cols-[minmax(0,1fr)_repeat(2,minmax(72px,0.8fr))] grid grid-cols-[minmax(0,1fr)] gap-8">
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-8 sm:grid-cols-[minmax(0,1fr)_repeat(2,minmax(72px,0.8fr))]">
                   <label className="grid gap-4 text-caption text-text-2">
                     맞춤 방식
                     <AdminSelect
@@ -600,7 +600,7 @@ export function AdminBrandFormPage() {
                     />
                   </label>
                 </div>
-                <div className="sm:grid-cols-[minmax(0,1fr)_repeat(2,minmax(72px,0.8fr))] grid grid-cols-[minmax(0,1fr)] gap-8">
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-8 sm:grid-cols-[minmax(0,1fr)_repeat(2,minmax(72px,0.8fr))]">
                   <label className="grid gap-4 text-caption text-text-2">
                     맞춤 방식
                     <AdminSelect
@@ -707,7 +707,7 @@ export function AdminBrandFormPage() {
                 {message}
               </p>
             ) : null}
-            <div className="backdrop-blur sticky bottom-0 flex justify-end gap-8 border border-line bg-bg/95 p-12">
+            <div className="sticky bottom-0 flex justify-end gap-8 border border-line bg-bg/95 p-12 backdrop-blur">
               <Link to="/brands" className={buttonClassName({ variant: 'secondary' })}>
                 취소
               </Link>
