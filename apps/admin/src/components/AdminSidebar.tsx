@@ -254,9 +254,7 @@ function AdminHomeMenu({ menuItem }: { menuItem: AdminMenuItem }) {
         type="button"
         aria-expanded={isExpanded}
         aria-controls="admin-home-submenu"
-        onClick={() =>
-          setExpansionOverride({ locationKey: location.key, expanded: !isExpanded })
-        }
+        onClick={() => setExpansionOverride({ locationKey: location.key, expanded: !isExpanded })}
         className={cx(
           'flex min-h-44 w-full items-center gap-12 rounded-8 px-12 py-8 text-left focus-ring transition-colors',
           isHomeRoute
