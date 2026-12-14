@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminProductDetailResponse } from '@eum/api/types';
 import { AdminProductFormPage } from './AdminProductFormPage';
+import { confirmOriginalImageUpload, mockImageDecoding } from '../test-utils/mock-image-decoding';
 
 const shopMocks = vi.hoisted(() => ({ getShopApi: vi.fn() }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: shopMocks.getShopApi }));
@@ -49,6 +50,7 @@ function renderProductForm(path = '/products/new') {
 
 describe('Admin real product form API integration', () => {
   beforeEach(() => {
+    mockImageDecoding();
     shopMocks.getShopApi.mockReset();
   });
 
@@ -98,6 +100,7 @@ describe('Admin real product form API integration', () => {
     fireEvent.change(await screen.findByLabelText('이미지 파일 선택'), {
       target: { files: [file] },
     });
+    await confirmOriginalImageUpload();
 
     await waitFor(() => expect(uploadImage).toHaveBeenCalledWith(file));
     expect(await screen.findByRole('img', { name: '상품 대표 이미지 미리보기' })).toHaveAttribute(
@@ -107,50 +110,26 @@ describe('Admin real product form API integration', () => {
     expect(screen.getByLabelText('상품 이미지 URL')).toHaveTextContent('/uploads/helmet-new.png');
   });
 
-  it('ignores an older upload response after a newer image is selected', async () => {
-    let resolveFirst: ((url: string) => void) | undefined;
-    let resolveSecond: ((url: string) => void) | undefined;
-    const uploadImage = vi
-      .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise<string>((resolve) => {
-            resolveFirst = resolve;
-          }),
-      )
-      .mockImplementationOnce(
-        () =>
-          new Promise<string>((resolve) => {
-            resolveSecond = resolve;
-          }),
-      );
+  it('does not upload an image selection canceled from the adjustment dialog', async () => {
+    const uploadImage = vi.fn();
     shopMocks.getShopApi.mockResolvedValue({
       categories: { adminList: vi.fn().mockResolvedValue([]) },
       brands: { adminList: vi.fn().mockResolvedValue([]) },
       adminUploads: { uploadImage },
     });
+    const user = userEvent.setup();
     renderProductForm();
     const fileInput = await screen.findByLabelText('이미지 파일 선택');
+    await waitFor(() => expect(fileInput).toBeEnabled());
     fireEvent.change(fileInput, {
       target: { files: [new File(['first'], 'first.png', { type: 'image/png' })] },
     });
-    fireEvent.change(fileInput, {
-      target: { files: [new File(['second'], 'second.png', { type: 'image/png' })] },
-    });
-
-    await waitFor(() => expect(uploadImage).toHaveBeenCalledTimes(2));
-    resolveSecond?.('/uploads/second.png');
+    const adjustmentDialog = await screen.findByRole('dialog', { name: '이미지 크기 조절' });
+    await user.click(within(adjustmentDialog).getByRole('button', { name: '취소' }));
     await waitFor(() =>
-      expect(screen.getByLabelText('상품 이미지 URL')).toHaveTextContent('/uploads/second.png'),
+      expect(screen.queryByRole('dialog', { name: '이미지 크기 조절' })).not.toBeInTheDocument(),
     );
-    resolveFirst?.('/uploads/first.png');
-    await waitFor(() =>
-      expect(screen.getByLabelText('상품 이미지 URL')).toHaveTextContent('/uploads/second.png'),
-    );
-    expect(screen.getByRole('img', { name: '상품 대표 이미지 미리보기' })).toHaveAttribute(
-      'src',
-      '/uploads/second.png',
-    );
+    expect(uploadImage).not.toHaveBeenCalled();
   });
 
   it('blocks saving during upload and blocks new uploads while saving', async () => {
@@ -171,6 +150,7 @@ describe('Admin real product form API integration', () => {
     fireEvent.change(fileInput, {
       target: { files: [new File(['image'], 'first.png', { type: 'image/png' })] },
     });
+    await confirmOriginalImageUpload();
     await waitFor(() => expect(uploadImage).toHaveBeenCalledOnce());
     expect(screen.getByRole('button', { name: '상품 정보 저장' })).toBeDisabled();
     fireEvent.submit(fileInput.closest('form')!);
@@ -204,10 +184,13 @@ describe('Admin real product form API integration', () => {
     fireEvent.dragOver(dropzone, { dataTransfer: { files: [file] } });
     fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
 
+    await confirmOriginalImageUpload();
     await waitFor(() => expect(uploadImage).toHaveBeenCalledWith(file));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      '이미지를 업로드하지 못했습니다. 다시 시도해 주세요.',
-    );
+    expect(
+      await screen.findAllByText('이미지를 업로드하지 못했습니다. 다시 시도해 주세요.', {
+        selector: '[role="alert"]',
+      }),
+    ).not.toHaveLength(0);
     expect(screen.getByText('대표 이미지 미리보기')).toBeInTheDocument();
   });
 

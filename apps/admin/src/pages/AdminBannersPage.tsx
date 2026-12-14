@@ -2,8 +2,9 @@ import type { AdminBanner } from '@eum/api/types';
 import { Button } from '@eum/ui/components/Button';
 import { Modal } from '@eum/ui/components/Modal';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type DragEvent, type FormEvent } from 'react';
+import { useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { AdminError, AdminLoading, AdminNotice, AdminPageHeader } from '@/components/AdminUI';
+import { AdminImageAdjustmentDialog } from '@/components/AdminImageAdjustmentDialog';
 import { getShopApi } from '@/lib/shop-api';
 import { getAdminMutationErrorMessage } from '@/lib/admin-api-message';
 
@@ -182,6 +183,11 @@ export function AdminBannersPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState('');
+  const [pendingImage, setPendingImage] = useState<{
+    file: File;
+    selectionId: number;
+  } | null>(null);
+  const imageSelectionIdRef = useRef(0);
   const query = useQuery({
     queryKey: ['admin', 'banners'],
     queryFn: async ({ signal }) => (await getShopApi()).adminBanners.list({ signal }),
@@ -198,17 +204,19 @@ export function AdminBannersPage() {
   }));
   const additionalBanners = sortedBanners.slice(3);
 
-  const uploadImage = async (file: File) => {
-    if (!file || !draft || isSaving || isUploading) return;
+  const uploadImage = async (file: File): Promise<string | null> => {
+    if (!file || !draft || isSaving || isUploading) return '이미지를 업로드할 수 없습니다.';
     if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
-      setError('JPG, PNG, GIF, WebP 이미지 파일만 업로드할 수 있습니다.');
+      const errorMessage = 'JPG, PNG, GIF, WebP 이미지 파일만 업로드할 수 있습니다.';
+      setError(errorMessage);
       setUploadMessage('');
-      return;
+      return errorMessage;
     }
     if (file.size > 5 * 1024 * 1024) {
-      setError('이미지는 5MB 이하로 선택해 주세요.');
+      const errorMessage = '이미지는 5MB 이하로 선택해 주세요.';
+      setError(errorMessage);
       setUploadMessage('');
-      return;
+      return errorMessage;
     }
     setIsUploading(true);
     setError('');
@@ -217,12 +225,31 @@ export function AdminBannersPage() {
       const imageUrl = await (await getShopApi()).adminUploads.uploadImage(file);
       setDraft((currentDraft) => (currentDraft ? { ...currentDraft, imageUrl } : currentDraft));
       setUploadMessage(`업로드 완료: ${imageUrl}`);
+      setPendingImage(null);
+      return null;
     } catch {
-      setError('이미지를 업로드하지 못했습니다. 다시 선택해 주세요.');
+      const errorMessage = '이미지를 업로드하지 못했습니다. 다시 선택해 주세요.';
+      setError(errorMessage);
       setUploadMessage('');
+      return errorMessage;
     } finally {
       setIsUploading(false);
     }
+  };
+
+  const requestImageAdjustment = (file: File) => {
+    if (!draft || isSaving || isUploading) return;
+    if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
+      setError('JPG, PNG, GIF, WebP 이미지 파일만 업로드할 수 있습니다.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('이미지는 5MB 이하로 선택해 주세요.');
+      return;
+    }
+    setError('');
+    setUploadMessage('');
+    setPendingImage({ file, selectionId: ++imageSelectionIdRef.current });
   };
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
@@ -388,10 +415,19 @@ export function AdminBannersPage() {
             if (!isSaving && !isUploading) setDraft(null);
           }}
           onSave={(event) => void save(event)}
-          onImageFile={(file) => void uploadImage(file)}
+          onImageFile={requestImageAdjustment}
           onImageError={setError}
         />
       ) : null}
+      <AdminImageAdjustmentDialog
+        file={pendingImage?.file ?? null}
+        selectionId={pendingImage?.selectionId ?? 0}
+        busy={isUploading}
+        onClose={() => {
+          if (!isUploading) setPendingImage(null);
+        }}
+        onConfirm={uploadImage}
+      />
       <AdminNotice className="mt-16">
         배너 이미지는 업로드 API에서 받은 URL을 등록합니다. 화면은 URL 계약에 따라 http(s):// 또는 /
         경로만 받습니다.

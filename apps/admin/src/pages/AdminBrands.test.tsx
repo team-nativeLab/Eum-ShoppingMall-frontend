@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminBrand } from '@eum/api/types';
 import { AdminBrandsPage } from './AdminBrandsPage';
 import { AdminBrandFormPage } from './AdminBrandFormPage';
+import { confirmOriginalImageUpload, mockImageDecoding } from '../test-utils/mock-image-decoding';
 
 const shopMocks = vi.hoisted(() => ({ getShopApi: vi.fn() }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: shopMocks.getShopApi }));
@@ -47,6 +48,7 @@ describe('ShopApi 기반 브랜드 관리', () => {
   let deleteAdmin: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    mockImageDecoding();
     brands = [structuredClone(fixtureBrand)];
     saveAdmin = vi.fn(async (input: Omit<AdminBrand, 'id' | 'productCount'> & { id?: string }) => {
       const saved = { ...input, id: input.id ?? 'brand-created', productCount: 0 } as AdminBrand;
@@ -113,6 +115,7 @@ describe('ShopApi 기반 브랜드 관리', () => {
     });
     const file = new File(['logo'], 'logo.png', { type: 'image/png' });
     fireEvent.change(screen.getByLabelText(/로고 파일 선택/), { target: { files: [file] } });
+    await confirmOriginalImageUpload();
     expect(await screen.findByRole('img', { name: '브랜드 로고 미리보기' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '저장' }));
     await waitFor(() =>

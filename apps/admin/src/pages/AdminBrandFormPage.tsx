@@ -1,7 +1,7 @@
 import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { Switch } from '@eum/ui/components/Switch';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type DragEvent, type FormEvent } from 'react';
+import { useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
   AdminEmpty,
@@ -12,6 +12,7 @@ import {
   AdminPanel,
   AdminSelect,
 } from '@/components/AdminUI';
+import { AdminImageAdjustmentDialog } from '@/components/AdminImageAdjustmentDialog';
 import { parseBrandSortOrder } from '@/lib/brand-sort-order';
 import { getShopApi } from '@/lib/shop-api';
 import type { AdminBrandInput } from '@eum/api/shop-api';
@@ -48,6 +49,13 @@ export function AdminBrandFormPage() {
   const [message, setMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const imageSelectionIdRef = useRef(0);
+  const [pendingImageUpload, setPendingImageUpload] = useState<{
+    brandKey: string;
+    file: File;
+    kind: 'logo' | 'cover';
+    selectionId: number;
+  } | null>(null);
   const [draggingImage, setDraggingImage] = useState<'logo' | 'cover' | null>(null);
   const [uploadedPreviews, setUploadedPreviews] = useState<{
     brandKey: string;
@@ -70,6 +78,8 @@ export function AdminBrandFormPage() {
   const brand = brandsQuery.data?.find((item) => item.id === brandId);
   const isNew = !brandId || brandId === 'new';
   const brandKey = brand?.id ?? 'new';
+  const activePendingImageUpload =
+    pendingImageUpload?.brandKey === brandKey ? pendingImageUpload : null;
   const activeMediaDraft =
     mediaDraft?.brandKey === brandKey
       ? mediaDraft
@@ -209,10 +219,9 @@ export function AdminBrandFormPage() {
     }
   };
 
-  const handleImageFile = async (
+  const handleImageFile = (
     file: File,
-    updateUrl: (url: string) => void,
-    updatePreview: (url: string) => void,
+    kind: 'logo' | 'cover',
     maxBytes: number,
     allowedTypes: readonly string[],
   ) => {
@@ -223,44 +232,59 @@ export function AdminBrandFormPage() {
       );
       return;
     }
+    setMessage('');
+    setPendingImageUpload({
+      brandKey,
+      file,
+      kind,
+      selectionId: ++imageSelectionIdRef.current,
+    });
+  };
+
+  const uploadImageFile = async (file: File): Promise<string | null> => {
+    const pendingUpload = activePendingImageUpload;
+    if (!pendingUpload || isSaving || isUploading) return '이미지를 업로드할 수 없습니다.';
+    const maxBytes = pendingUpload.kind === 'logo' ? logoImageMaxBytes : coverImageMaxBytes;
+    const allowedTypes: readonly string[] =
+      pendingUpload.kind === 'logo' ? logoImageTypes : coverImageTypes;
+    if (!allowedTypes.includes(file.type) || file.size > maxBytes) {
+      const errorMessage = `이미지 형식 또는 크기를 확인해 주세요. 최대 ${Math.floor(maxBytes / 1024 / 1024)}MB입니다.`;
+      setMessage(errorMessage);
+      return errorMessage;
+    }
     setIsUploading(true);
     try {
       const imageUrl = await (await getShopApi()).adminUploads.uploadImage(file);
-      updateUrl(imageUrl);
-      updatePreview(imageUrl);
+      if (pendingUpload.kind === 'logo') {
+        updateMediaDraft({ logoUrl: imageUrl });
+        setUploadedPreviews((current) => ({
+          brandKey,
+          logoUrl: imageUrl,
+          coverImageUrl: current?.brandKey === brandKey ? current.coverImageUrl : '',
+        }));
+      } else {
+        updateMediaDraft({ coverImageUrl: imageUrl });
+        setUploadedPreviews((current) => ({
+          brandKey,
+          logoUrl: current?.brandKey === brandKey ? current.logoUrl : '',
+          coverImageUrl: imageUrl,
+        }));
+      }
       setMessage(`${file.name} 이미지가 업로드되었습니다.`);
+      setPendingImageUpload(null);
+      return null;
     } catch {
-      setMessage('이미지를 업로드하지 못했습니다. 다시 선택해 주세요.');
+      const errorMessage = '이미지를 업로드하지 못했습니다. 다시 시도해 주세요.';
+      setMessage(errorMessage);
+      return errorMessage;
     } finally {
       setIsUploading(false);
     }
   };
   const uploadLogo = (file: File) =>
-    void handleImageFile(
-      file,
-      (url) => updateMediaDraft({ logoUrl: url }),
-      (url) =>
-        setUploadedPreviews((current) => ({
-          brandKey,
-          logoUrl: url,
-          coverImageUrl: current?.brandKey === brandKey ? current.coverImageUrl : '',
-        })),
-      logoImageMaxBytes,
-      logoImageTypes,
-    );
+    handleImageFile(file, 'logo', logoImageMaxBytes, logoImageTypes);
   const uploadCover = (file: File) =>
-    void handleImageFile(
-      file,
-      (url) => updateMediaDraft({ coverImageUrl: url }),
-      (url) =>
-        setUploadedPreviews((current) => ({
-          brandKey,
-          logoUrl: current?.brandKey === brandKey ? current.logoUrl : '',
-          coverImageUrl: url,
-        })),
-      coverImageMaxBytes,
-      coverImageTypes,
-    );
+    handleImageFile(file, 'cover', coverImageMaxBytes, coverImageTypes);
 
   return (
     <section aria-label={isNew ? '브랜드 등록' : '브랜드 수정'}>
@@ -694,6 +718,15 @@ export function AdminBrandFormPage() {
           </div>
         </div>
       </form>
+      <AdminImageAdjustmentDialog
+        file={activePendingImageUpload?.file ?? null}
+        selectionId={activePendingImageUpload?.selectionId ?? 0}
+        busy={isUploading}
+        onClose={() => {
+          if (!isUploading) setPendingImageUpload(null);
+        }}
+        onConfirm={uploadImageFile}
+      />
     </section>
   );
 }

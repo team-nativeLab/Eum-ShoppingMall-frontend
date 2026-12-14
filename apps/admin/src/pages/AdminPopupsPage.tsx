@@ -11,6 +11,7 @@ import {
   AdminPageHeader,
   AdminSelect,
 } from '@/components/AdminUI';
+import { AdminImageAdjustmentDialog } from '@/components/AdminImageAdjustmentDialog';
 import { getShopApi } from '@/lib/shop-api';
 import { getAdminMutationErrorMessage } from '@/lib/admin-api-message';
 
@@ -78,6 +79,8 @@ export function AdminPopupsPage() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [selectedImageFileName, setSelectedImageFileName] = useState('');
   const [uploadedImageUrl, setUploadedImageUrl] = useState('');
+  const [pendingImageFile, setPendingImageFile] = useState<File | null>(null);
+  const [imageSelectionId, setImageSelectionId] = useState(0);
   const imageFileInputRef = useRef<HTMLInputElement>(null);
   const imageSelectionTokenRef = useRef(0);
   const popupsQuery = useQuery({
@@ -99,6 +102,7 @@ export function AdminPopupsPage() {
     setDraft(createEmptyDraft());
     setSelectedImageFileName('');
     setUploadedImageUrl('');
+    setPendingImageFile(null);
     setMessage('');
     setIsEditorOpen(true);
   };
@@ -115,6 +119,7 @@ export function AdminPopupsPage() {
     });
     setSelectedImageFileName('');
     setUploadedImageUrl('');
+    setPendingImageFile(null);
     setMessage('');
     setIsEditorOpen(true);
   };
@@ -126,36 +131,59 @@ export function AdminPopupsPage() {
     setDraft(createEmptyDraft());
     setSelectedImageFileName('');
     setUploadedImageUrl('');
+    setPendingImageFile(null);
     setMessage('');
   };
 
-  const handleImageFile = async (file: File) => {
+  const handleImageFile = (file: File) => {
     if (isSaving || isUploading) return;
-    const requestToken = ++imageSelectionTokenRef.current;
+    const selectionId = ++imageSelectionTokenRef.current;
+    setImageSelectionId(selectionId);
     if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
-      if (requestToken !== imageSelectionTokenRef.current) return;
       setSelectedImageFileName('');
+      setPendingImageFile(null);
       setMessage('JPG, PNG, GIF, WebP 이미지 파일을 선택해 주세요.');
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      if (requestToken !== imageSelectionTokenRef.current) return;
       setSelectedImageFileName('');
+      setPendingImageFile(null);
       setMessage('이미지는 5MB 이하로 선택해 주세요.');
       return;
     }
-    setIsUploading(true);
+    setMessage('');
+    setPendingImageFile(file);
     setSelectedImageFileName(file.name);
+  };
+
+  const uploadImageFile = async (file: File): Promise<string | null> => {
+    if (isSaving || isUploading) return '이미지를 업로드할 수 없습니다.';
+    const requestToken = imageSelectionTokenRef.current;
+    if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
+      const errorMessage = 'JPG, PNG, GIF, WebP 이미지 파일만 업로드할 수 있습니다.';
+      setMessage(errorMessage);
+      return errorMessage;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      const errorMessage = '이미지는 5MB 이하로 선택해 주세요.';
+      setMessage(errorMessage);
+      return errorMessage;
+    }
+    setIsUploading(true);
     try {
       const imageUrl = await (await getShopApi()).adminUploads.uploadImage(file);
-      if (requestToken !== imageSelectionTokenRef.current) return;
+      if (requestToken !== imageSelectionTokenRef.current) return null;
       setDraft((currentDraft) => ({ ...currentDraft, imageUrl }));
       setUploadedImageUrl(imageUrl);
       setMessage('');
+      setPendingImageFile(null);
+      return null;
     } catch {
-      if (requestToken !== imageSelectionTokenRef.current) return;
+      if (requestToken !== imageSelectionTokenRef.current) return '이미지를 업로드하지 못했습니다.';
       setSelectedImageFileName('');
-      setMessage('이미지를 업로드하지 못했습니다. 다시 선택해 주세요.');
+      const errorMessage = '이미지를 업로드하지 못했습니다. 다시 시도해 주세요.';
+      setMessage(errorMessage);
+      return errorMessage;
     } finally {
       if (requestToken === imageSelectionTokenRef.current) setIsUploading(false);
     }
@@ -482,6 +510,18 @@ export function AdminPopupsPage() {
             </Button>
           </>
         }
+      />
+      <AdminImageAdjustmentDialog
+        file={pendingImageFile}
+        selectionId={imageSelectionId}
+        busy={isUploading}
+        onClose={() => {
+          if (isUploading) return;
+          imageSelectionTokenRef.current += 1;
+          setPendingImageFile(null);
+          setSelectedImageFileName('');
+        }}
+        onConfirm={uploadImageFile}
       />
     </section>
   );
