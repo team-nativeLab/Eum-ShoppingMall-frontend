@@ -69,6 +69,15 @@ describe('Admin real product form API integration', () => {
     await user.type(await screen.findByLabelText('상품명'), '안전모');
     await user.clear(screen.getByLabelText('기본 가격'));
     await user.type(screen.getByLabelText('기본 가격'), '12000');
+    expect(screen.getByLabelText('원산지')).toHaveAccessibleDescription(
+      '상품의 제조 국가를 입력해 주세요.',
+    );
+    expect(screen.getByLabelText('배송 예상')).toHaveAttribute(
+      'placeholder',
+      '예: 결제 후 2~3영업일',
+    );
+    await user.type(screen.getByLabelText('원산지'), '대한민국');
+    await user.type(screen.getByLabelText('배송 예상'), '3일 이내 출고');
     await waitFor(() => expect(screen.getByLabelText('카테고리')).toBeEnabled());
     await user.selectOptions(screen.getByLabelText('카테고리'), '3');
     await user.selectOptions(screen.getByLabelText('브랜드'), '한결안전');
@@ -79,6 +88,8 @@ describe('Admin real product form API integration', () => {
       expect.objectContaining({
         name: '안전모',
         basePrice: 12000,
+        countryOfOrigin: '대한민국',
+        shippingEstimate: '3일 이내 출고',
         status: 'HIDDEN',
         categoryId: 3,
         brand: '한결안전',
