@@ -442,6 +442,7 @@ function RealAdminProductWriteForm({
               요약
               <input
                 name="summary"
+                placeholder="예: 충격 흡수 기능을 갖춘 산업용 안전모"
                 maxLength={300}
                 defaultValue={product?.summary ?? ''}
                 className="h-40 rounded-8 border border-line-control px-8 text-body-s"
@@ -451,6 +452,7 @@ function RealAdminProductWriteForm({
               설명
               <textarea
                 name="description"
+                placeholder="주요 특징, 사용 용도, 주의사항을 입력해 주세요."
                 maxLength={20000}
                 rows={7}
                 defaultValue={product?.description ?? ''}
