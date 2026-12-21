@@ -165,6 +165,15 @@ function ImageAdjustmentDialogContent({
     ? Math.max(1, Math.round(requestedOutputHeight * resolutionScale))
     : 0;
   const isOutputResolutionCapped = requestedLongEdge > MAX_ADJUSTED_IMAGE_LONG_EDGE;
+  const fullOutputLongEdge = outputDimensions
+    ? Math.min(
+        MAX_ADJUSTED_IMAGE_LONG_EDGE,
+        Math.max(outputDimensions.width, outputDimensions.height),
+      )
+    : 0;
+  const previewDisplayScale = fullOutputLongEdge
+    ? Math.min(1, Math.max(outputWidth, outputHeight) / fullOutputLongEdge)
+    : 1;
 
   const handleAdjustedUpload = async () => {
     if (!sourceImage || !outputDimensions || busy || isConverting) return;
@@ -273,6 +282,7 @@ function ImageAdjustmentDialogContent({
             ref={previewCanvasRef}
             role="img"
             aria-label={`${file.name} 이미지 조절 미리보기`}
+            style={{ transform: `scale(${previewDisplayScale})` }}
             className="mx-auto block h-auto max-h-320 max-w-full rounded-8 bg-surface object-contain"
           />
         ) : (
