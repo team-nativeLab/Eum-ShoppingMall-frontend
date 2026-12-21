@@ -862,6 +862,9 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                       {sku.active ? '판매중' : '판매중지'}
                     </span>
                   </div>
+                  <p className="mt-4 text-body-s text-text-3">
+                    현재 재고: {sku.stock.toLocaleString('ko-KR')}개
+                  </p>
                   {sku.active ? (
                     <>
                       <form
