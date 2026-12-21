@@ -1,6 +1,6 @@
 import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { AdminImageAdjustmentDialog } from '@/components/AdminImageAdjustmentDialog';
 import {
@@ -105,6 +105,75 @@ function buildCategoryOptions(
     });
   }
   return options;
+}
+
+function PriceInput({
+  name,
+  initialValue,
+  required = false,
+}: {
+  name: string;
+  initialValue: number | null | undefined;
+  required?: boolean;
+}) {
+  const [value, setValue] = useState(initialValue == null ? '' : String(initialValue));
+  const inputRef = useRef<HTMLInputElement>(null);
+  const digitsBeforeCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    const count = digitsBeforeCaret.current;
+    if (!input || count === null) return;
+    let position = 0;
+    let digits = 0;
+    while (position < input.value.length && digits < count) {
+      if (/\d/.test(input.value[position]!)) digits++;
+      position++;
+    }
+    input.setSelectionRange(position, position);
+    digitsBeforeCaret.current = null;
+  }, [value]);
+  return (
+    <span className="flex items-center gap-8">
+      <input
+        ref={inputRef}
+        name={name}
+        aria-label={name === 'basePrice' ? '기본 가격' : '정가'}
+        type="text"
+        inputMode="numeric"
+        required={required}
+        pattern="(?:[0-9]{1,3}(?:,[0-9]{3})*|1000000000000)"
+        value={value ? Number(value).toLocaleString('ko-KR') : ''}
+        onKeyDown={(event) => {
+          const input = event.currentTarget;
+          const start = input.selectionStart;
+          if (start === null || start !== input.selectionEnd) return;
+          const backward = event.key === 'Backspace';
+          if (!backward && event.key !== 'Delete') return;
+          const commaIndex = backward ? start - 1 : start;
+          if (input.value[commaIndex] !== ',') return;
+          event.preventDefault();
+          const digitIndex = backward ? commaIndex - 1 : commaIndex + 1;
+          const before = input.value.slice(0, digitIndex).replace(/,/g, '');
+          const after = input.value.slice(digitIndex + 1).replace(/,/g, '');
+          digitsBeforeCaret.current = before.length;
+          setValue(before + after);
+        }}
+        onChange={(event) => {
+          const raw = event.target.value.replace(/,/g, '');
+          if (/^\d*$/.test(raw) && Number(raw) <= 1_000_000_000_000) {
+            digitsBeforeCaret.current = event.target.value
+              .slice(0, event.target.selectionStart ?? event.target.value.length)
+              .replace(/,/g, '').length;
+            setValue(raw);
+          }
+        }}
+        className="h-40 min-w-0 flex-1 rounded-8 border border-line-control px-8 text-body-s"
+      />
+      <span aria-hidden="true" className="text-body-s">
+        원
+      </span>
+    </span>
+  );
 }
 
 function RealAdminProductWriteForm({
@@ -237,7 +306,7 @@ function RealAdminProductWriteForm({
     }
     const data = new FormData(event.currentTarget);
     const name = String(data.get('name') ?? '').trim();
-    const basePrice = Number(data.get('basePrice'));
+    const basePrice = Number(String(data.get('basePrice') ?? '').replace(/,/g, ''));
     const status = (
       isNew ? 'HIDDEN' : String(data.get('status'))
     ) as AdminProductCreateInput['status'];
@@ -254,7 +323,7 @@ function RealAdminProductWriteForm({
       countryOfOrigin: String(data.get('countryOfOrigin') ?? '') || (isNew ? undefined : ''),
       shippingEstimate: String(data.get('shippingEstimate') ?? '') || (isNew ? undefined : ''),
       listPrice: String(data.get('listPrice') ?? '')
-        ? Number(data.get('listPrice'))
+        ? Number(String(data.get('listPrice')).replace(/,/g, ''))
         : isNew
           ? undefined
           : 0,
@@ -402,31 +471,14 @@ function RealAdminProductWriteForm({
           </fieldset>
           <fieldset className="grid min-w-0 gap-12 rounded-12 border border-line bg-bg p-24">
             <legend className="text-heading-xs mb-4 px-4">가격 설정</legend>
-            <label className="grid gap-4 text-caption">
+            <div className="grid gap-4 text-caption">
               기본 가격
-              <input
-                name="basePrice"
-                type="number"
-                min="0"
-                max="1000000000000"
-                step="1"
-                required
-                defaultValue={product?.basePrice ?? ''}
-                className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-              />
-            </label>
-            <label className="grid gap-4 text-caption">
+              <PriceInput name="basePrice" initialValue={product?.basePrice} required />
+            </div>
+            <div className="grid gap-4 text-caption">
               정가
-              <input
-                name="listPrice"
-                type="number"
-                min="0"
-                max="1000000000000"
-                step="1"
-                defaultValue={product?.listPrice ?? ''}
-                className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-              />
-            </label>
+              <PriceInput name="listPrice" initialValue={product?.listPrice} />
+            </div>
             <label className="flex h-40 items-center gap-8 text-body-s">
               <input
                 name="priceVisible"

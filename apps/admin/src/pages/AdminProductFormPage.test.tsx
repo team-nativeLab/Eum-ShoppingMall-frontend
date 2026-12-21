@@ -69,6 +69,35 @@ describe('Admin real product form API integration', () => {
     await user.type(await screen.findByLabelText('상품명'), '안전모');
     await user.clear(screen.getByLabelText('기본 가격'));
     await user.type(screen.getByLabelText('기본 가격'), '12000');
+    expect(screen.getByLabelText('기본 가격')).toHaveValue('12,000');
+    const priceInput = screen.getByLabelText('기본 가격') as HTMLInputElement;
+    priceInput.setSelectionRange(2, 2);
+    await user.keyboard('3');
+    expect(priceInput).toHaveValue('123,000');
+    expect(priceInput.selectionStart).toBe(3);
+    await user.keyboard('{Backspace}');
+    expect(priceInput).toHaveValue('12,000');
+    expect(priceInput.selectionStart).toBe(2);
+    priceInput.setSelectionRange(3, 3);
+    await user.keyboard('{Backspace}');
+    expect(priceInput).toHaveValue('1,000');
+    await user.keyboard('2');
+    expect(priceInput).toHaveValue('12,000');
+    priceInput.setSelectionRange(2, 2);
+    await user.keyboard('{Delete}');
+    expect(priceInput).toHaveValue('1,200');
+    await user.clear(priceInput);
+    await user.type(priceInput, '12000');
+    fireEvent.change(screen.getByLabelText('기본 가격'), { target: { value: '1000000000001' } });
+    expect(screen.getByLabelText('기본 가격')).toHaveValue('12,000');
+    fireEvent.change(screen.getByLabelText('기본 가격'), { target: { value: '-1' } });
+    expect(screen.getByLabelText('기본 가격')).toHaveValue('12,000');
+    await user.click(screen.getByLabelText('정가'));
+    await user.paste('25,000');
+    expect(screen.getByLabelText('정가')).toHaveValue('25,000');
+    await user.clear(screen.getByLabelText('정가'));
+    expect(screen.getByLabelText('정가')).toHaveValue('');
+    await user.paste('25000');
     await waitFor(() => expect(screen.getByLabelText('카테고리')).toBeEnabled());
     await user.selectOptions(screen.getByLabelText('카테고리'), '3');
     await user.selectOptions(screen.getByLabelText('브랜드'), '한결안전');
@@ -79,6 +108,7 @@ describe('Admin real product form API integration', () => {
       expect.objectContaining({
         name: '안전모',
         basePrice: 12000,
+        listPrice: 25000,
         status: 'HIDDEN',
         categoryId: 3,
         brand: '한결안전',
