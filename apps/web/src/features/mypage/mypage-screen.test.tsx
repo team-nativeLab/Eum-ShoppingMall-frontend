@@ -39,6 +39,19 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: routerMock.push, replace: routerMock.replace }),
 }));
 vi.mock('@/features/auth/member-session', () => ({ useMemberSession: vi.fn() }));
+vi.mock('@/features/wishlist/use-wishlist-queries', () => ({
+  useWishlistPage: () => ({ data: { items: [], page: 0, pageSize: 1, totalCount: 0 } }),
+}));
+vi.mock('@/features/wishlist/wishlist-context', () => ({
+  useWishlist: () => ({
+    isReady: true,
+    isWishlisted: () => false,
+    count: 0,
+    ids: [],
+    add: vi.fn(),
+    remove: vi.fn(),
+  }),
+}));
 vi.mock('@/features/products/local-collections-context', () => ({
   useLocalCollections: vi.fn(),
 }));
@@ -192,10 +205,8 @@ beforeEach(() => {
     clearMember: async () => undefined,
   });
   vi.mocked(useLocalCollections).mockReturnValue({
-    wishlistIds: [],
     recentIds: [],
     recentViewedAt: {},
-    toggleWishlist: vi.fn(),
     recordRecent: vi.fn(),
     removeRecent: vi.fn(),
     clearRecent: vi.fn(),

@@ -51,13 +51,8 @@ export interface MyPageData {
   loadWarnings: string[];
 }
 
-/** 컬렉션 화면은 현재 활성 탭의 상품만 조회합니다. */
-export function getCollectionProductIds(
-  scope: MyPageDataScope,
-  wishlistIds: string[],
-  recentIds: string[],
-) {
-  if (scope === 'wishlist') return wishlistIds;
+/** 최근 본 상품 화면만 상품 ID로 조회합니다. 찜은 서버 목록이 따로 맡습니다. */
+export function getCollectionProductIds(scope: MyPageDataScope, recentIds: string[]) {
   if (scope === 'recent') return recentIds;
   return [];
 }

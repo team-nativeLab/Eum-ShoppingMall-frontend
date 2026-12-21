@@ -81,11 +81,12 @@ export function DashboardSummary({
 }: {
   member: NonNullable<MyPageData['member']>;
   coupons: Coupon[];
-  wishlistCount: number;
+  /** 불러오는 중이거나 실패하면 null이며 "-"로 보여 줍니다. */
+  wishlistCount: number | null;
   recentCount: number;
 }) {
   const stats = [
-    { label: '찜', value: wishlistCount, href: '/mypage/wishlist' },
+    { label: '찜', value: wishlistCount ?? '-', href: '/mypage/wishlist' },
     { label: '최근 본', value: recentCount, href: '/mypage/recent' },
   ];
   return (
@@ -113,7 +114,9 @@ export function DashboardSummary({
                 <span className="text-body-s text-text-3">미제공</span>
               ) : (
                 <Link href={stat.href} className="rounded-4 focus-ring hover:underline">
-                  {new Intl.NumberFormat('ko-KR').format(stat.value)}
+                  {typeof stat.value === 'number'
+                    ? new Intl.NumberFormat('ko-KR').format(stat.value)
+                    : stat.value}
                 </Link>
               )}
             </dd>

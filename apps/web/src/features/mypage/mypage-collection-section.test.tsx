@@ -20,10 +20,8 @@ const product = { id: 'p-a', name: '안전화' } as Product;
 
 function setCollections(recentIds: string[]) {
   vi.mocked(useLocalCollections).mockReturnValue({
-    wishlistIds: [],
     recentIds,
     recentViewedAt: {},
-    toggleWishlist: vi.fn(),
     recordRecent: vi.fn(),
     removeRecent: vi.fn(),
     clearRecent: vi.fn(),
@@ -41,7 +39,6 @@ describe('ProductCollectionView deleted candidates', () => {
     setCollections(['p-a', 'p-del']);
     render(
       <ProductCollectionView
-        mode="recent"
         products={[product]}
         unavailableProductIds={[]}
         deletedProductIds={['p-del']}
@@ -63,7 +60,6 @@ describe('ProductCollectionView retry', () => {
     setCollections(['p-x', 'p-y']);
     render(
       <ProductCollectionView
-        mode="recent"
         products={[]}
         unavailableProductIds={['p-x', 'p-y']}
         onRetry={onRetry}

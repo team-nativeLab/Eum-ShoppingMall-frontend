@@ -27,8 +27,12 @@ vi.mock('@/features/auth/member-session', () => ({
   useMemberSession: () => ({ member: cardMocks.member, status: cardMocks.memberStatus }),
 }));
 vi.mock('@/lib/api-config', () => ({ getWebApiConfig: () => ({ mode: cardMocks.apiMode }) }));
-vi.mock('./local-collections-context', () => ({
-  useLocalCollections: () => ({ wishlistIds: [], toggleWishlist: cardMocks.toggleWishlist }),
+vi.mock('@/features/wishlist/wishlist-context', () => ({
+  useWishlistProduct: () => ({
+    isWishlisted: false,
+    isReady: true,
+    toggle: cardMocks.toggleWishlist,
+  }),
 }));
 
 function createProduct(overrides: Partial<Product> = {}): Product {

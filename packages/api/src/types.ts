@@ -1467,6 +1467,12 @@ export interface AdminProductQuestion extends ProductQuestion {
   statusHistory?: { status: string; occurredAt: string; note: string }[];
 }
 
+/** 서버 찜 목록 항목. product는 서버가 주는 상품 요약입니다. */
+export interface WishlistItem {
+  product: ProductListItem;
+  wishedAt: string;
+}
+
 /** 목록 조회 응답(페이지네이션) */
 export interface PagedResult<TItem> {
   items: TItem[];

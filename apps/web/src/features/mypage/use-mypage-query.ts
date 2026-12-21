@@ -70,7 +70,7 @@ function mapApiProductDetailToProduct(detail: ApiProductDetail): Product {
   };
 }
 
-function toCollectionProduct(detail: ProductDetailItem): Product {
+export function toCollectionProduct(detail: ProductDetailItem): Product {
   return 'kind' in detail ? mapApiProductDetailToProduct(detail) : detail;
 }
 
@@ -82,12 +82,13 @@ export function useMyPageData(
   orderNo?: string,
 ) {
   const uniqueProductIds = [...new Set(productIds)].sort();
-  const isCollection = scope === 'wishlist' || scope === 'recent';
+  // 찜은 서버 목록(useWishlistPage)이 따로 맡아 상품 상세 N+1 조회를 하지 않습니다.
+  const isCollection = scope === 'recent';
   return useQuery({
     queryKey: isCollection
       ? [...queryKeys.members.all, 'mypage', scope, uniqueProductIds]
       : [...queryKeys.myPage.byMember(memberId ?? 'anonymous'), scope, uniqueProductIds],
-    enabled: isCollection || Boolean(memberId),
+    enabled: scope !== 'wishlist' && (isCollection || Boolean(memberId)),
     queryFn: async ({ signal }): Promise<MyPageData> => {
       const api = await getShopApi();
       const uniqueProductIds = [...new Set(productIds)];

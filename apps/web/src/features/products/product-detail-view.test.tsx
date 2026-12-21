@@ -76,10 +76,13 @@ vi.mock('@/lib/use-media-query', () => ({
   usePrefersReducedMotion: () => true,
 }));
 vi.mock('./local-collections-context', () => ({
-  useLocalCollections: () => ({
-    wishlistIds: [],
-    toggleWishlist: detailMocks.toggleWishlist,
-    recordRecent: detailMocks.recordRecent,
+  useLocalCollections: () => ({ recordRecent: detailMocks.recordRecent }),
+}));
+vi.mock('@/features/wishlist/wishlist-context', () => ({
+  useWishlistProduct: () => ({
+    isWishlisted: false,
+    isReady: true,
+    toggle: detailMocks.toggleWishlist,
   }),
 }));
 vi.mock('./product-carousel', () => ({

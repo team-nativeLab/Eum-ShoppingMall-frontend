@@ -10,24 +10,20 @@ import {
   type ReactNode,
 } from 'react';
 
-const WISHLIST_STORAGE_KEY = 'eum.wishlist.v1';
 const RECENT_STORAGE_KEY = 'eum.recent.v1';
 const RECENT_LIMIT = 20;
 
 interface LocalCollectionsValue {
-  wishlistIds: string[];
   recentIds: string[];
   recentViewedAt: Record<string, string>;
-  toggleWishlist: (productId: string) => void;
   recordRecent: (productId: string) => void;
   removeRecent: (productId: string) => void;
   clearRecent: () => void;
-  /** 서버에서 삭제된 상품 ID를 찜·최근 본 목록에서 함께 지웁니다. 이미 없는 ID는 무시합니다. */
+  /** 서버에서 삭제된 상품 ID를 최근 본 목록에서 지웁니다. 이미 없는 ID는 무시합니다. */
   pruneProductIds: (productIds: string[]) => void;
 }
 
 interface LocalCollectionsState {
-  wishlistIds: string[];
   recentIds: string[];
   recentViewedAt: Record<string, string>;
   hasRestored: boolean;
@@ -36,18 +32,15 @@ interface LocalCollectionsState {
 type LocalCollectionsAction =
   | {
       type: 'restore';
-      wishlistIds: string[];
       recentIds: string[];
       recentViewedAt: Record<string, string>;
     }
-  | { type: 'toggleWishlist'; productId: string }
   | { type: 'recordRecent'; productId: string; viewedAt: string }
   | { type: 'removeRecent'; productId: string }
   | { type: 'pruneProductIds'; productIds: string[] }
   | { type: 'clearRecent' };
 
 const INITIAL_STATE: LocalCollectionsState = {
-  wishlistIds: [],
   recentIds: [],
   recentViewedAt: {},
   hasRestored: false,
@@ -61,19 +54,9 @@ function collectionsReducer(
 ): LocalCollectionsState {
   if (action.type === 'restore') {
     return {
-      wishlistIds: action.wishlistIds,
       recentIds: action.recentIds,
       recentViewedAt: action.recentViewedAt,
       hasRestored: true,
-    };
-  }
-  if (action.type === 'toggleWishlist') {
-    const isWishlisted = state.wishlistIds.includes(action.productId);
-    return {
-      ...state,
-      wishlistIds: isWishlisted
-        ? state.wishlistIds.filter((productId) => productId !== action.productId)
-        : [...state.wishlistIds, action.productId],
     };
   }
   if (action.type === 'removeRecent') {
@@ -88,13 +71,10 @@ function collectionsReducer(
   }
   if (action.type === 'pruneProductIds') {
     const goneIds = new Set(action.productIds);
-    const hasChange =
-      state.wishlistIds.some((productId) => goneIds.has(productId)) ||
-      state.recentIds.some((productId) => goneIds.has(productId));
+    const hasChange = state.recentIds.some((productId) => goneIds.has(productId));
     if (!hasChange) return state;
     return {
       ...state,
-      wishlistIds: state.wishlistIds.filter((productId) => !goneIds.has(productId)),
       recentIds: state.recentIds.filter((productId) => !goneIds.has(productId)),
       recentViewedAt: Object.fromEntries(
         Object.entries(state.recentViewedAt).filter(([productId]) => !goneIds.has(productId)),
@@ -148,15 +128,14 @@ function readViewedAt(): Record<string, string> {
   }
 }
 
-/** 목 인증 단계에서 찜·최근 본 상품 ID만 브라우저에 보관합니다. */
+/** 최근 본 상품 ID만 브라우저에 보관합니다. 찜은 features/wishlist가 맡습니다. */
 export function LocalCollectionsProvider({ children }: { children: ReactNode }) {
   const [collectionState, dispatch] = useReducer(collectionsReducer, INITIAL_STATE);
-  const { wishlistIds, recentIds, recentViewedAt, hasRestored } = collectionState;
+  const { recentIds, recentViewedAt, hasRestored } = collectionState;
 
   useEffect(() => {
     dispatch({
       type: 'restore',
-      wishlistIds: readIds(WISHLIST_STORAGE_KEY),
       recentIds: readIds(RECENT_STORAGE_KEY),
       recentViewedAt: readViewedAt(),
     });
@@ -165,17 +144,12 @@ export function LocalCollectionsProvider({ children }: { children: ReactNode }) 
   useEffect(() => {
     if (!hasRestored) return;
     try {
-      window.localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(wishlistIds));
       window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(recentIds));
       window.localStorage.setItem('eum.recent-dates.v1', JSON.stringify(recentViewedAt));
     } catch {
       // 비활성화된 저장소에서도 상품 탐색은 계속할 수 있습니다.
     }
-  }, [hasRestored, recentIds, recentViewedAt, wishlistIds]);
-
-  const toggleWishlist = useCallback((productId: string) => {
-    dispatch({ type: 'toggleWishlist', productId });
-  }, []);
+  }, [hasRestored, recentIds, recentViewedAt]);
 
   const recordRecent = useCallback((productId: string) => {
     dispatch({ type: 'recordRecent', productId, viewedAt: new Date().toISOString() });
@@ -195,31 +169,20 @@ export function LocalCollectionsProvider({ children }: { children: ReactNode }) 
 
   const value = useMemo<LocalCollectionsValue>(
     () => ({
-      wishlistIds,
       recentIds,
       recentViewedAt,
-      toggleWishlist,
       recordRecent,
       removeRecent,
       clearRecent,
       pruneProductIds,
     }),
-    [
-      clearRecent,
-      pruneProductIds,
-      recentIds,
-      recentViewedAt,
-      recordRecent,
-      removeRecent,
-      toggleWishlist,
-      wishlistIds,
-    ],
+    [clearRecent, pruneProductIds, recentIds, recentViewedAt, recordRecent, removeRecent],
   );
 
   return <LocalCollectionsContext value={value}>{children}</LocalCollectionsContext>;
 }
 
-/** 브라우저 저장소 기반 찜·최근 본 상품 상태를 가져옵니다. */
+/** 브라우저 저장소 기반 최근 본 상품 상태를 가져옵니다. */
 export function useLocalCollections(): LocalCollectionsValue {
   const contextValue = use(LocalCollectionsContext);
   if (!contextValue) {

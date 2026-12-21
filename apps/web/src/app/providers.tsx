@@ -7,6 +7,7 @@ import { CartProvider } from '@/features/cart/cart-context';
 import { MemberSessionProvider } from '@/features/auth/member-session';
 import { CheckoutProvider } from '@/features/checkout/checkout-context';
 import { LocalCollectionsProvider } from '@/features/products/local-collections-context';
+import { WishlistProvider } from '@/features/wishlist/wishlist-context';
 
 // 기본값: 재시도할 가치가 있는 오류(네트워크 등)만 1번 재시도, 30초 동안은 새로 받지 않음
 function createQueryClient(): QueryClient {
@@ -28,9 +29,11 @@ export function Providers({ children }: { children: ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <LocalCollectionsProvider>
         <MemberSessionProvider>
-          <CheckoutProvider>
-            <CartProvider>{children}</CartProvider>
-          </CheckoutProvider>
+          <WishlistProvider>
+            <CheckoutProvider>
+              <CartProvider>{children}</CartProvider>
+            </CheckoutProvider>
+          </WishlistProvider>
         </MemberSessionProvider>
       </LocalCollectionsProvider>
     </QueryClientProvider>

@@ -109,6 +109,7 @@ import type {
   BuyerSessionMember,
   Member,
   PagedResult,
+  WishlistItem,
   Product,
   Coupon,
   CouponOffer,
@@ -577,6 +578,9 @@ export function createMockApi(
   const adminRecommendedKeywords = [...mockRecommendedKeywords];
   const products = structuredClone(mockProducts);
   const checkoutCart = new Map<string, ServerCart['items']>();
+  // 회원별 찜(최근 찜 먼저). 서버와 같이 최대 1,000개입니다.
+  const wishlistByMember = new Map<string, { productId: string; wishedAt: string }[]>();
+  const WISHLIST_LIMIT = 1000;
   const suppliers = structuredClone(mockSuppliers);
   for (const product of products) product.supplierId ??= suppliers[0]?.id;
   const categories = structuredClone(mockCategories);
@@ -2219,6 +2223,65 @@ export function createMockApi(
           (checkoutCart.get(member.id) ?? []).filter((item) => item.skuId !== skuId),
         );
         return api.cart!.get(options);
+      },
+    },
+    wishlist: {
+      async listProductIds(options) {
+        await wait(config.mockLatencyMs, options?.signal);
+        if (config.mockScenario === 'error')
+          throw new ApiError('NETWORK', '목 API 오류 시나리오입니다.');
+        const member = await getCurrentMember();
+        return (wishlistByMember.get(member.id) ?? []).map((entry) => entry.productId);
+      },
+      async list(page = 0, size = 20, options) {
+        await wait(config.mockLatencyMs, options?.signal);
+        if (config.mockScenario === 'error')
+          throw new ApiError('NETWORK', '목 API 오류 시나리오입니다.');
+        if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(size) || size < 1)
+          throw new ApiError('VALIDATION', '페이지 번호와 크기를 확인해 주세요.');
+        const member = await getCurrentMember();
+        const visibleItems = (wishlistByMember.get(member.id) ?? []).flatMap((entry) => {
+          const product = products.find((candidate) => candidate.id === entry.productId);
+          return product && isBuyerVisibleProduct(product)
+            ? [{ product: toBuyerProduct(product), wishedAt: entry.wishedAt }]
+            : [];
+        });
+        const result: PagedResult<WishlistItem> = {
+          items: visibleItems.slice(page * size, (page + 1) * size),
+          page,
+          pageSize: size,
+          totalCount: visibleItems.length,
+        };
+        return structuredClone(result);
+      },
+      async add(productId, options) {
+        await prepareMutation(options, '찜');
+        const member = await getCurrentMember();
+        const product = products.find((candidate) => candidate.id === productId);
+        if (!product || !isBuyerVisibleProduct(product))
+          throw new ApiError('NOT_FOUND', '상품을 찾을 수 없습니다.', {
+            status: 404,
+            serverCode: 'PRODUCT_NOT_FOUND',
+          });
+        const entries = wishlistByMember.get(member.id) ?? [];
+        if (entries.some((entry) => entry.productId === productId)) return;
+        if (entries.length >= WISHLIST_LIMIT)
+          throw new ApiError('VALIDATION', '찜은 최대 1,000개까지 담을 수 있습니다.', {
+            status: 400,
+            serverCode: 'WISHLIST_LIMIT_EXCEEDED',
+          });
+        wishlistByMember.set(member.id, [
+          { productId, wishedAt: new Date().toISOString() },
+          ...entries,
+        ]);
+      },
+      async remove(productId, options) {
+        await prepareMutation(options, '찜');
+        const member = await getCurrentMember();
+        wishlistByMember.set(
+          member.id,
+          (wishlistByMember.get(member.id) ?? []).filter((entry) => entry.productId !== productId),
+        );
       },
     },
     shippingPolicy: {

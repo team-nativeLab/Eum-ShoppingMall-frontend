@@ -41,6 +41,7 @@ import {
   usePrefersReducedMotion,
 } from '@/lib/use-media-query';
 import { useLocalCollections } from './local-collections-context';
+import { useWishlistProduct } from '@/features/wishlist/wishlist-context';
 import { getCategoryHref } from './category-href';
 import { ProductCarouselSection } from './product-carousel';
 import { ProductImage } from './product-image';
@@ -212,7 +213,6 @@ function ApiProductDetailContent({
   categories: Category[];
   relatedProducts: ProductListItem[];
 }) {
-  const { wishlistIds, toggleWishlist } = useLocalCollections();
   const [actionNotice, setActionNotice] = useState<{
     tone: 'success' | 'danger' | 'neutral';
     message: string;
@@ -270,7 +270,11 @@ function ApiProductDetailContent({
   const category = product.categoryId
     ? categories.find((categoryItem) => categoryItem.id === product.categoryId)
     : undefined;
-  const isWishlisted = wishlistIds.includes(product.id);
+  const {
+    isWishlisted,
+    isReady: isWishlistReady,
+    toggle: toggleWishlist,
+  } = useWishlistProduct(product.id);
   const isSoldOut =
     product.stockStatus === 'soldOut' ||
     (product.skus.length > 0 && product.skus.every((sku) => sku.soldOut));
@@ -488,7 +492,8 @@ function ApiProductDetailContent({
                   <WishButton
                     isWishlisted={isWishlisted}
                     label={isWishlisted ? '찜 취소' : '찜하기'}
-                    onToggle={() => toggleWishlist(product.id)}
+                    onToggle={toggleWishlist}
+                    isBusy={!isWishlistReady}
                     className="size-56"
                   />
                   <Button
@@ -881,7 +886,8 @@ function ApiProductDetailContent({
             <WishButton
               isWishlisted={isWishlisted}
               label={isWishlisted ? '찜 취소' : '찜하기'}
-              onToggle={() => toggleWishlist(product.id)}
+              onToggle={toggleWishlist}
+              isBusy={!isWishlistReady}
               className="size-56"
               iconSize={24}
             />
@@ -983,7 +989,6 @@ function ProductDetailContent({
   const { isOrderPending } = useCartStatus();
   const { member, status: memberStatus } = useMemberSession();
   const { beginDirectCheckout } = useCheckout();
-  const { wishlistIds, toggleWishlist } = useLocalCollections();
   const [purchaseLines, setPurchaseLines] = useState<PurchaseLine[]>(() =>
     createInitialPurchaseLines(product),
   );
@@ -1008,7 +1013,11 @@ function ProductDetailContent({
   const priceDisplay = getPriceDisplay(product);
   const isPriceVisible = priceDisplay.isPriceVisible && product.price !== null;
   const category = categories.find((categoryItem) => categoryItem.id === product.categoryId);
-  const isWishlisted = wishlistIds.includes(product.id);
+  const {
+    isWishlisted,
+    isReady: isWishlistReady,
+    toggle: toggleWishlist,
+  } = useWishlistProduct(product.id);
   const isSoldOut = product.stockStatus === 'soldOut';
   const isPurchasable = canBuyNow(product);
   const isAddable = canAddToCart(product);
@@ -1456,7 +1465,8 @@ function ProductDetailContent({
                 <WishButton
                   isWishlisted={isWishlisted}
                   label={wishButtonLabel}
-                  onToggle={() => toggleWishlist(product.id)}
+                  onToggle={toggleWishlist}
+                  isBusy={!isWishlistReady}
                   className="size-56"
                 />
                 <Button
@@ -1750,7 +1760,8 @@ function ProductDetailContent({
           <WishButton
             isWishlisted={isWishlisted}
             label={wishButtonLabel}
-            onToggle={() => toggleWishlist(product.id)}
+            onToggle={toggleWishlist}
+            isBusy={!isWishlistReady}
             className="size-56"
             iconSize={24}
           />
@@ -1802,12 +1813,15 @@ function InfoRow({
 /** 찜 토글 버튼(테두리 정사각형) */
 function WishButton({
   isWishlisted,
+  isBusy = false,
   label,
   onToggle,
   className,
   iconSize = 24,
 }: {
   isWishlisted: boolean;
+  /** 로그인·찜 상태가 확정되기 전에는 누를 수 없습니다. */
+  isBusy?: boolean;
   label: string;
   onToggle: () => void;
   className: string;
@@ -1817,6 +1831,8 @@ function WishButton({
     <button
       type="button"
       onClick={onToggle}
+      disabled={isBusy}
+      aria-busy={isBusy}
       aria-label={label}
       aria-pressed={isWishlisted}
       className={cx(
