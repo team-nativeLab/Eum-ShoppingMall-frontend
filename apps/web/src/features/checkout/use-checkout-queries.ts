@@ -42,6 +42,11 @@ export function useCouponsQuery() {
         minOrderAmount: coupon.minOrderAmount,
         expiresAt: coupon.expiresAt,
         isUsed: false,
+        couponType: coupon.couponType,
+        targetType: coupon.targetType,
+        memberTarget: coupon.memberTarget,
+        productIds: coupon.productIds,
+        categoryIds: coupon.categoryIds,
       }));
     },
     enabled: status === 'ready' && Boolean(memberId),

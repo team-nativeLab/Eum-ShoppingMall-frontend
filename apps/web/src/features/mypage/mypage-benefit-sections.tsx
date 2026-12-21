@@ -2,6 +2,7 @@
 import { queryKeys } from '@eum/api/query-keys';
 import { ApiError } from '@eum/api/errors';
 import type { Coupon, CouponOffer, PagedResult, Point } from '@eum/api/types';
+import { Badge } from '@eum/ui/components/Badge';
 import { Button } from '@eum/ui/components/Button';
 import { EmptyState } from '@eum/ui/components/EmptyState';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
@@ -34,6 +35,68 @@ const POINT_TABS: { value: PointTab; label: string }[] = [
   { value: 'spent', label: '사용' },
   { value: 'expired', label: '소멸' },
 ];
+
+const COUPON_TARGET_LABEL: Record<Coupon['targetType'], string> = {
+  ALL: '전체 상품',
+  PRODUCTS: '일부 상품',
+  CATEGORIES: '일부 카테고리',
+};
+
+/** 대상 ID는 노출하지 않고 범위 종류만 보여 줍니다. 알 수 없는 값은 확인 필요로 둡니다. */
+function describeCouponTarget(targetType: string): string {
+  return Object.hasOwn(COUPON_TARGET_LABEL, targetType)
+    ? COUPON_TARGET_LABEL[targetType as Coupon['targetType']]
+    : '적용 대상 확인 필요';
+}
+
+function CouponKindBadges({
+  couponType,
+  memberTarget,
+}: Pick<Coupon, 'couponType' | 'memberTarget'>) {
+  return (
+    <div className="mt-8 flex flex-wrap gap-4">
+      <Badge tone="outline">{couponType === 'PRODUCT' ? '상품 쿠폰' : '주문 쿠폰'}</Badge>
+      {memberTarget === 'BUSINESS' ? <Badge tone="neutral">사업자 전용</Badge> : null}
+      {memberTarget === 'PERSONAL' ? <Badge tone="neutral">개인 전용</Badge> : null}
+    </div>
+  );
+}
+
+function OfferIssueAction({
+  offer,
+  isDisabled,
+  onAcquire,
+}: {
+  offer: CouponOffer;
+  isDisabled: boolean;
+  onAcquire: () => void;
+}) {
+  switch (offer.issueMethod) {
+    case 'download':
+      return (
+        <Button
+          size="s"
+          variant="secondary"
+          disabled={isDisabled || offer.isAcquired}
+          onClick={onAcquire}
+        >
+          {offer.isAcquired ? '받은 쿠폰' : '쿠폰 받기'}
+        </Button>
+      );
+    case 'automatic':
+      return <span className="text-caption text-text-2">자동 발급</span>;
+    case 'code':
+      return <span className="text-caption text-text-2">코드 등록</span>;
+    case 'admin':
+      return (
+        <span className="text-caption text-text-2">
+          {offer.isAcquired ? '관리자 발급, 이미 받음' : '관리자가 발급하는 쿠폰이에요'}
+        </span>
+      );
+    default:
+      return null;
+  }
+}
 
 function daysFromNow(value: string) {
   return Math.floor((new Date(value).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
@@ -160,37 +223,32 @@ export function CouponsView({
                       ? `${offer.discountValue}% 할인`
                       : `${formatMyPagePrice(offer.discountValue)} 할인`}
                   </p>
+                  <CouponKindBadges
+                    couponType={offer.couponType}
+                    memberTarget={offer.memberTarget}
+                  />
                 </div>
-                {offer.issueMethod === 'download' ? (
-                  <Button
-                    size="s"
-                    variant="secondary"
-                    disabled={isSubmitting || offer.isAcquired}
-                    onClick={() => {
-                      setIsSubmitting(true);
-                      void (async () => {
-                        try {
-                          await (await getShopApi()).coupons.acquire(offer.id);
-                          setNotice({ tone: 'info', message: '쿠폰을 받았습니다.' });
-                          await refreshCoupons();
-                        } catch (error) {
-                          setNotice({
-                            tone: 'warning',
-                            message: couponMutationErrorMessage(error, '쿠폰을 받지 못했습니다.'),
-                          });
-                        } finally {
-                          setIsSubmitting(false);
-                        }
-                      })();
-                    }}
-                  >
-                    {offer.isAcquired ? '받은 쿠폰' : '쿠폰 받기'}
-                  </Button>
-                ) : offer.issueMethod === 'automatic' ? (
-                  <span className="text-caption text-text-2">자동 발급</span>
-                ) : (
-                  <span className="text-caption text-text-2">코드 등록</span>
-                )}
+                <OfferIssueAction
+                  offer={offer}
+                  isDisabled={isSubmitting}
+                  onAcquire={() => {
+                    setIsSubmitting(true);
+                    void (async () => {
+                      try {
+                        await (await getShopApi()).coupons.acquire(offer.id);
+                        setNotice({ tone: 'info', message: '쿠폰을 받았습니다.' });
+                        await refreshCoupons();
+                      } catch (error) {
+                        setNotice({
+                          tone: 'warning',
+                          message: couponMutationErrorMessage(error, '쿠폰을 받지 못했습니다.'),
+                        });
+                      } finally {
+                        setIsSubmitting(false);
+                      }
+                    })();
+                  }}
+                />
               </li>
             ))}
           </ul>
@@ -234,16 +292,25 @@ export function CouponsView({
                     : formatMyPagePrice(coupon.discountValue)}
                 </p>
                 <p className="mt-4 text-label-m">{coupon.name}</p>
+                <CouponKindBadges
+                  couponType={coupon.couponType}
+                  memberTarget={coupon.memberTarget}
+                />
                 <p className="mt-8 text-caption text-text-2">
                   {formatMyPagePrice(coupon.minOrderAmount)} 이상 구매 시 적용
                 </p>
                 <p className="mt-4 text-caption text-text-3">
                   {formatMyPageDate(coupon.expiresAt)}까지
                 </p>
+                {coupon.isUsed || coupon.status === 'used' ? (
+                  <p className="mt-4 text-caption text-text-3">
+                    {coupon.usedAt ? `${formatMyPageDate(coupon.usedAt)} 사용` : '사용 완료'}
+                  </p>
+                ) : null}
               </div>
               <div className="flex w-88 shrink-0 flex-col items-center justify-center gap-8 border-l border-dashed border-line bg-surface text-center text-caption text-text-2">
                 <TicketPercent size={20} aria-hidden="true" />
-                <span>적용 상품</span>
+                <span>{describeCouponTarget(coupon.targetType)}</span>
               </div>
               {coupon.isUsed ||
               coupon.status === 'paused' ||

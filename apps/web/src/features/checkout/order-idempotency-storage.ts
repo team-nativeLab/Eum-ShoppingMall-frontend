@@ -308,7 +308,7 @@ export function recordOrderAttemptUnverified(
 }
 
 /**
- * 서버가 주문을 만들지 않았다고 확정한 경우(VALIDATION·400·422)에 이 시도의 기록만 지웁니다.
+ * 서버가 주문을 만들지 않았다고 확정한 경우에 이 시도의 기록만 지웁니다. 확정 기준은 order-failure.ts의 분류(rejected·notProcessed)입니다.
  * 메모리 재시도 키는 키가 같을 때만, 미확인 표식은 시도 시각이 같을 때만 지웁니다.
  */
 export function clearOwnOrderAttempt(

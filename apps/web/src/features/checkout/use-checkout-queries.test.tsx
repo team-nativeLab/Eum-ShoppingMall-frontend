@@ -78,6 +78,12 @@ beforeEach(() => {
     totalAmount: 21000,
     pointBalance: 0,
     maxUsablePoints: 0,
+    couponDiscountAmount: 0,
+    businessDiscountAmount: 0,
+    firstPurchaseDiscountAmount: 0,
+    availableCoupons: [],
+    couponWithPointsAllowed: true,
+    productAndOrderCouponAllowed: true,
   } satisfies OrderPreview);
   queryMocks.apiMode = 'mock';
   queryMocks.useMemberSession.mockReturnValue({ member, status: 'ready' });
@@ -91,6 +97,11 @@ const memberCoupon: Coupon = {
   minOrderAmount: 0,
   expiresAt: '2027-01-01T00:00:00+09:00',
   isUsed: false,
+  couponType: 'ORDER',
+  targetType: 'ALL',
+  memberTarget: 'ALL',
+  productIds: [],
+  categoryIds: [],
 };
 
 describe('useAddressesQuery member cache', () => {
@@ -129,6 +140,11 @@ describe('useCouponsQuery member cache', () => {
         minOrderAmount: memberCoupon.minOrderAmount,
         expiresAt: memberCoupon.expiresAt,
         status: 'AVAILABLE',
+        couponType: 'ORDER',
+        targetType: 'ALL',
+        memberTarget: 'ALL',
+        productIds: [],
+        categoryIds: [],
       } satisfies MemberCheckoutCoupon,
     ]);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -148,6 +164,11 @@ describe('useCouponsQuery member cache', () => {
         minOrderAmount: memberCoupon.minOrderAmount,
         expiresAt: memberCoupon.expiresAt,
         isUsed: false,
+        couponType: 'ORDER',
+        targetType: 'ALL',
+        memberTarget: 'ALL',
+        productIds: [],
+        categoryIds: [],
       },
     ]);
     expect(queryClient.getQueryData(queryKeys.coupons.all)).toBeUndefined();
@@ -165,6 +186,11 @@ describe('useCouponsQuery member cache', () => {
         minOrderAmount: 10000,
         expiresAt: '2027-01-01T00:00:00+09:00',
         status: 'AVAILABLE',
+        couponType: 'ORDER',
+        targetType: 'ALL',
+        memberTarget: 'ALL',
+        productIds: [],
+        categoryIds: [],
       } satisfies MemberCheckoutCoupon,
     ]);
     const { result } = renderHook(() => useCouponsQuery(), {
@@ -183,6 +209,11 @@ describe('useCouponsQuery member cache', () => {
         minOrderAmount: 10000,
         expiresAt: '2027-01-01T00:00:00+09:00',
         isUsed: false,
+        couponType: 'ORDER',
+        targetType: 'ALL',
+        memberTarget: 'ALL',
+        productIds: [],
+        categoryIds: [],
       },
     ]);
     expect(queryMocks.listCoupons).not.toHaveBeenCalled();

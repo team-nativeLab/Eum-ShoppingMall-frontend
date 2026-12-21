@@ -49,6 +49,7 @@ const EMPTY_HOME_CONTENT: HomeContent = {
   promoBanners: [],
   serviceBenefits: [],
   featuredProducts: [],
+  newProducts: [],
 };
 
 function InternalDestination({

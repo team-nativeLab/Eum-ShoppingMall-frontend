@@ -1,7 +1,7 @@
 'use client';
 
 import { formatKrw } from '@eum/api/price';
-import type { CartItem, CheckoutOptions, Coupon, OrderPreview } from '@eum/api/types';
+import type { CartItem, CheckoutOptions, OrderPreview } from '@eum/api/types';
 import { Button } from '@eum/ui/components/Button';
 import { Icon } from '@eum/ui/components/Icon';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
@@ -79,7 +79,6 @@ export function CheckoutOrderSummary({
   cartItems: readonly CartItem[];
   selectedCartItemIds: readonly string[];
   options: CheckoutOptions;
-  coupon?: Coupon;
   serverPreview?: OrderPreview;
   pointsToUse?: number;
   showPointsRow?: boolean;
@@ -92,39 +91,25 @@ export function CheckoutOrderSummary({
 }) {
   const amounts = serverPreview
     ? {
-        productTotal: serverPreview.itemAmount,
+        itemAmount: serverPreview.itemAmount,
+        discountAmount: serverPreview.discountAmount,
+        couponDiscountAmount: serverPreview.couponDiscountAmount,
+        businessDiscountAmount: serverPreview.businessDiscountAmount,
+        firstPurchaseDiscountAmount: serverPreview.firstPurchaseDiscountAmount,
         pointsUsed: serverPreview.pointsUsed,
-        shippingFee: serverPreview.shippingFee,
+        shippingFee: amountsStatus === 'ready' ? serverPreview.shippingFee : null,
         paymentTotal: serverPreview.totalAmount,
       }
     : null;
   const selectedCount = cartItems.filter((item) => selectedCartItemIds.includes(item.id)).length;
-  const couponDiscount = serverPreview?.discountAmount ?? null;
   const unresolvedAmountLabel = amountsStatus === 'loading' ? '확인 중' : '확인 필요';
   return (
     <aside className="h-fit rounded-12 border border-line bg-bg-subtle p-24 lg:sticky lg:top-96">
       <h2 className="text-h3">결제 금액</h2>
       <dl className="mt-20 flex flex-col gap-12">
-        <MoneyRow
-          label="상품금액"
-          amount={amounts?.productTotal ?? null}
-          unavailableLabel={unresolvedAmountLabel}
-        />
-        <MoneyRow
-          label="할인"
-          amount={couponDiscount === null ? null : -couponDiscount}
-          unavailableLabel={unresolvedAmountLabel}
-        />
-        {showPointsRow ? (
-          <MoneyRow
-            label="적립금"
-            amount={amounts ? -amounts.pointsUsed : null}
-            unavailableLabel={unresolvedAmountLabel}
-          />
-        ) : null}
-        <MoneyRow
-          label="배송비"
-          amount={amountsStatus === 'ready' ? (amounts?.shippingFee ?? null) : null}
+        <OrderAmountRows
+          amounts={amounts}
+          showPointsRow={showPointsRow}
           unavailableLabel={unresolvedAmountLabel}
         />
       </dl>
@@ -158,12 +143,29 @@ export function MoneyRow({
   label,
   amount,
   unavailableLabel = '확인 필요',
+  variant = 'default',
 }: {
   label: string;
   amount: number | null;
   unavailableLabel?: string;
+  /** sub는 합계 아래에 들여써서 보이는 항목별 내역입니다. */
+  variant?: 'default' | 'sub';
 }) {
   const isDiscount = amount !== null && amount < 0;
+  if (variant === 'sub') {
+    return (
+      <div className="flex items-center justify-between gap-12 pl-12 text-caption text-text-3">
+        <dt>{label}</dt>
+        <dd>
+          {amount === null
+            ? unavailableLabel
+            : isDiscount
+              ? `-${formatKrw(Math.abs(amount))}`
+              : formatKrw(amount)}
+        </dd>
+      </div>
+    );
+  }
   return (
     <div className="flex items-center justify-between gap-12 text-body-s">
       <dt className="text-text-2">{label}</dt>
@@ -203,5 +205,91 @@ export function CheckoutPageShell({
       ) : null}
       {children}
     </PageContainer>
+  );
+}
+
+export interface OrderAmountRowsInput {
+  itemAmount?: number | null;
+  /** 쿠폰·사업자·첫 구매 할인의 서버 합계 */
+  discountAmount?: number | null;
+  couponDiscountAmount?: number | null;
+  businessDiscountAmount?: number | null;
+  firstPurchaseDiscountAmount?: number | null;
+  pointsUsed?: number | null;
+  shippingFee?: number | null;
+}
+
+/**
+ * 주문 금액 행(상품 금액·할인과 항목별 내역·적립금·배송비). 모든 값은 서버 응답 그대로이고 여기서 계산하지 않습니다.
+ * `amounts`가 null이거나 값이 비어 있을 때 unavailableLabel을 주면 그 자리에 문구를 보이고, 주지 않으면 그 행을 숨깁니다.
+ * 부모는 `<dl>` 안에 둡니다.
+ */
+export function OrderAmountRows({
+  amounts,
+  showPointsRow = true,
+  unavailableLabel,
+}: {
+  amounts: OrderAmountRowsInput | null;
+  showPointsRow?: boolean;
+  unavailableLabel?: string;
+}) {
+  const isPlaceholderMode = unavailableLabel !== undefined;
+  const hasValue = (value: number | null | undefined): value is number =>
+    value !== null && value !== undefined;
+  const fallbackLabel = unavailableLabel ?? '확인 필요';
+  const itemAmount = amounts?.itemAmount;
+  const discountAmount = amounts?.discountAmount;
+  const pointsUsed = amounts?.pointsUsed;
+  const shippingFee = amounts?.shippingFee;
+  const subRows = [
+    { label: '쿠폰 할인', amount: amounts?.couponDiscountAmount },
+    { label: '사업자 할인', amount: amounts?.businessDiscountAmount },
+    { label: '첫 구매 할인', amount: amounts?.firstPurchaseDiscountAmount },
+  ].filter((row): row is { label: string; amount: number } => hasValue(row.amount));
+  // 항목 합이 서버 합계와 다르면 어느 쪽이 맞는지 알 수 없으므로 합계만 보입니다.
+  const isBreakdownConsistent =
+    hasValue(discountAmount) &&
+    subRows.reduce((sum, row) => sum + row.amount, 0) === discountAmount;
+  const isDiscountVisible = hasValue(discountAmount) ? discountAmount > 0 : isPlaceholderMode;
+  const isPointsVisible =
+    showPointsRow && (hasValue(pointsUsed) ? pointsUsed > 0 : isPlaceholderMode);
+  return (
+    <>
+      {hasValue(itemAmount) || isPlaceholderMode ? (
+        <MoneyRow
+          label="상품 금액"
+          amount={hasValue(itemAmount) ? itemAmount : null}
+          unavailableLabel={fallbackLabel}
+        />
+      ) : null}
+      {isDiscountVisible ? (
+        <MoneyRow
+          label="할인"
+          amount={hasValue(discountAmount) ? -discountAmount : null}
+          unavailableLabel={fallbackLabel}
+        />
+      ) : null}
+      {isDiscountVisible && isBreakdownConsistent
+        ? subRows
+            .filter((row) => row.amount > 0)
+            .map((row) => (
+              <MoneyRow key={row.label} variant="sub" label={row.label} amount={-row.amount} />
+            ))
+        : null}
+      {isPointsVisible ? (
+        <MoneyRow
+          label="적립금"
+          amount={hasValue(pointsUsed) ? -pointsUsed : null}
+          unavailableLabel={fallbackLabel}
+        />
+      ) : null}
+      {hasValue(shippingFee) || isPlaceholderMode ? (
+        <MoneyRow
+          label="배송비"
+          amount={hasValue(shippingFee) ? shippingFee : null}
+          unavailableLabel={fallbackLabel}
+        />
+      ) : null}
+    </>
   );
 }

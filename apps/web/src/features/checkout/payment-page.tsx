@@ -2,14 +2,13 @@
 
 import { ApiError } from '@eum/api/errors';
 import { formatKrw } from '@eum/api/price';
-import type { OrderReceipt } from '@eum/api/types';
+import type { OrderPreview, OrderReceipt } from '@eum/api/types';
 import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { Checkbox } from '@eum/ui/components/Checkbox';
 import { Modal } from '@eum/ui/components/Modal';
 import { NoticeInline } from '@eum/ui/components/NoticeInline';
 import { TextField } from '@eum/ui/components/TextField';
 import { cx } from '@eum/ui/lib/cx';
-import { ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -28,14 +27,23 @@ import {
 } from './checkout-common';
 import { resolveAvailablePaymentMethod, resolveCheckoutOptions } from './checkout-utils';
 import { buildServerCheckoutItems } from './direct-checkout-items';
+import { useCheckoutOptionsQuery, useOrderPreviewQuery } from './use-checkout-queries';
 import {
-  useCheckoutOptionsQuery,
-  useCouponsQuery,
-  useOrderPreviewQuery,
-} from './use-checkout-queries';
+  applyItemCoupons,
+  selectOrderCouponOptions,
+  selectProductCouponOptions,
+  type ItemCouponSelection,
+} from './order-coupon-options';
+import { OrderCouponSelect } from './order-coupon-select';
 import { useDirectCheckoutItems } from './use-direct-checkout-items';
 import { writeOrderNotice } from './accepted-order-notice';
 import { runWithOrderRecordLock } from './member-record-storage';
+import {
+  getCouponPreviewErrorMessage,
+  classifyOrderFailure,
+  getOrderRejectionMessage,
+  shouldRefreshPreviewAfterFailure,
+} from './order-failure';
 import {
   clearOwnOrderAttempt,
   hashOrderFingerprint,
@@ -80,7 +88,6 @@ export function PaymentPageView() {
   const { member, status: memberStatus, refreshMember } = useMemberSession();
   const checkout = useCheckout();
   const optionsQuery = useCheckoutOptionsQuery();
-  const couponsQuery = useCouponsQuery();
   const resolvedOptions = optionsQuery.isError ? null : resolveCheckoutOptions(optionsQuery.data);
   const options = resolvedOptions?.options;
   const hasOptionsError = optionsQuery.isError || (optionsQuery.isSuccess && !resolvedOptions);
@@ -104,6 +111,11 @@ export function PaymentPageView() {
   const serverItems = buildServerCheckoutItems(selectedItems);
   const paymentMethod = checkout.paymentMethod;
   const [couponId, setCouponId] = useState<string | null>(checkout.couponId);
+  // 옵션(SKU)별 상품 쿠폰 선택. 한 쿠폰은 한 옵션에만 쓸 수 있습니다.
+  const [itemCouponIds, setItemCouponIds] = useState<ItemCouponSelection>({});
+  const [isItemCouponCleared, setIsItemCouponCleared] = useState(false);
+  // 미리보기가 쿠폰·적립금 코드로 거절돼 선택을 해제했을 때 보여 줄 로컬 문구
+  const [previewRejectionMessage, setPreviewRejectionMessage] = useState<string | null>(null);
   const [pointsInput, setPointsInput] = useState(
     checkout.pointsToUse ? String(checkout.pointsToUse) : '0',
   );
@@ -116,6 +128,15 @@ export function PaymentPageView() {
   const [orderError, setOrderError] = useState<OrderError | null>(null);
   // 접수 안내는 완료 처리로 세대가 바뀌어도 남아야 하므로 세대 없이 다음 주문 시도 전까지 유지합니다.
   const [orderNotice, setOrderNotice] = useState<string | null>(null);
+  // 쿠폰 해제·적립금 해제·금액 재조회 안내. 사용자 동작 결과를 role="status"/"alert"로 알립니다.
+  const [couponNotice, setCouponNotice] = useState<'cleared' | null>(null);
+  const [isPointsClearedNotice, setIsPointsClearedNotice] = useState(false);
+  const [isPreviewRefreshedNotice, setIsPreviewRefreshedNotice] = useState(false);
+  // 재조회 중에도 옵션이 사라지지 않도록 마지막으로 성공한 미리보기를 회원별로 보관합니다.
+  const [lastGoodPreview, setLastGoodPreview] = useState<{
+    memberId: string;
+    preview: OrderPreview;
+  } | null>(null);
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
   const activeOrderControllerRef = useRef<AbortController | null>(null);
   const previousMemberIdRef = useRef<string | null>(member?.id ?? null);
@@ -130,15 +151,23 @@ export function PaymentPageView() {
       previousMemberIdRef.current = nextMemberId;
       setPaymentFormMemberId(nextMemberId);
       setCouponId(null);
+      setItemCouponIds({});
+      setPreviewRejectionMessage(null);
       setPointsInput('0');
       setAcceptedTerms({ order: false, privacy: false, payment: false });
       setOrderError(null);
     }
   }, [member?.id, memberStatus]);
 
-  const availableCoupons = couponsQuery.data?.filter((coupon) => !coupon.isUsed) ?? [];
-  const selectedCoupon = availableCoupons.find((coupon) => coupon.id === couponId);
-  const requestedPoints = Math.max(0, Number(pointsInput) || 0);
+  const couponPolicyPreview =
+    lastGoodPreview?.memberId === member?.id ? lastGoodPreview?.preview : undefined;
+  // 쿠폰과 적립금을 함께 쓸 수 없는 정책이면 쿠폰 선택 중에는 적립금 0으로 미리보기를 요청합니다.
+  const hasItemCoupon = Object.keys(itemCouponIds).length > 0;
+  const isPointsLockedByCoupon =
+    couponPolicyPreview?.couponWithPointsAllowed === false && (couponId !== null || hasItemCoupon);
+  // 상품 쿠폰과 주문 쿠폰을 함께 쓸 수 없는 정책이면 한쪽을 고른 동안 다른 쪽을 막습니다(자동 해제하지 않음).
+  const isExclusiveCouponPolicy = couponPolicyPreview?.productAndOrderCouponAllowed === false;
+  const requestedPoints = isPointsLockedByCoupon ? 0 : Math.max(0, Number(pointsInput) || 0);
   const isCheckoutMemberDataReady =
     Boolean(member) &&
     memberStatus === 'ready' &&
@@ -146,7 +175,7 @@ export function PaymentPageView() {
     paymentFormMemberId === member?.id;
   const previewQuery = useOrderPreviewQuery(
     {
-      items: serverItems ?? [],
+      items: applyItemCoupons(serverItems ?? [], isCheckoutMemberDataReady ? itemCouponIds : {}),
       zipCode: isCheckoutMemberDataReady ? (checkout.shippingAddress?.postalCode ?? null) : null,
       memberCouponId:
         isCheckoutMemberDataReady && couponId && /^\d+$/.test(couponId) ? Number(couponId) : null,
@@ -155,10 +184,20 @@ export function PaymentPageView() {
     isCheckoutMemberDataReady && Boolean(checkout.shippingAddress) && Boolean(serverItems?.length),
   );
   const currentPreview = previewQuery.isFetching ? undefined : previewQuery.data;
-  const productTotal = currentPreview?.itemAmount ?? 0;
   const pointsBalance = currentPreview?.pointBalance;
   const hasPointBalance = typeof pointsBalance === 'number';
   const pointsToUse = currentPreview?.pointsUsed ?? requestedPoints;
+  const orderCouponOptions = selectOrderCouponOptions(couponPolicyPreview?.availableCoupons ?? []);
+  const isCouponListLoading = !couponPolicyPreview && !previewQuery.isError;
+  const selectedOrderCoupon = couponId
+    ? orderCouponOptions.find((coupon) => String(coupon.memberCouponId) === couponId)
+    : undefined;
+  const isOrderCouponBlockedByItemCoupon = isExclusiveCouponPolicy && hasItemCoupon;
+  const isItemCouponBlockedByOrderCoupon = isExclusiveCouponPolicy && couponId !== null;
+  const hasProductCouponOption = (couponPolicyPreview?.availableCoupons ?? []).some(
+    (coupon) => coupon.couponType === 'PRODUCT',
+  );
+  const selectedItemCouponIdSet = new Set(Object.values(itemCouponIds));
   const areTermsAccepted = REQUIRED_TERMS.every((term) => acceptedTerms[term]);
   const selectedPaymentMethod = options
     ? resolveAvailablePaymentMethod(paymentMethod, options.paymentMethods)
@@ -168,6 +207,63 @@ export function PaymentPageView() {
     setAcceptedTerms({ order: checked, privacy: checked, payment: checked });
   const toggleTerm = (term: RequiredTerm, checked: boolean) =>
     setAcceptedTerms((current) => ({ ...current, [term]: checked }));
+
+  // 아래 세 가지는 서버 미리보기 응답에서 파생되는 상태 보정이라 렌더 중 조건부 setState로 처리합니다(effect 연쇄 렌더 방지).
+  // 1) 재조회가 끝난 최신 미리보기만 기억합니다. 응답은 요청 키별이라 오래된 응답이 최신 선택을 덮지 않습니다.
+  if (
+    member &&
+    !previewQuery.isFetching &&
+    previewQuery.data &&
+    (lastGoodPreview?.memberId !== member.id || lastGoodPreview.preview !== previewQuery.data)
+  ) {
+    setLastGoodPreview({ memberId: member.id, preview: previewQuery.data });
+  }
+  // 2) 선택한 쿠폰이 목록에서 사라졌거나 적용 불가가 되면 해제하고 알립니다.
+  if (couponId && !previewQuery.isFetching && previewQuery.data) {
+    const stillApplicable = selectOrderCouponOptions(previewQuery.data.availableCoupons).some(
+      (coupon) => String(coupon.memberCouponId) === couponId && coupon.applicable,
+    );
+    if (!stillApplicable) {
+      setCouponId(null);
+      setCouponNotice('cleared');
+    }
+  }
+  // 2-1) 미리보기가 문서화된 쿠폰·적립금 코드로 거절되면 선택을 해제해 새 요청으로 복구합니다. 서버 message는 쓰지 않습니다.
+  const previewRejection = previewQuery.isError
+    ? getCouponPreviewErrorMessage(previewQuery.error)
+    : null;
+  if (previewRejection && !previewQuery.isFetching) {
+    const isPointsRejection =
+      previewQuery.error instanceof ApiError &&
+      previewQuery.error.serverCode?.startsWith('POINTS_') === true;
+    if (isPointsRejection ? pointsInput !== '0' : couponId !== null || hasItemCoupon) {
+      if (isPointsRejection) {
+        setPointsInput('0');
+      } else {
+        setCouponId(null);
+        setItemCouponIds({});
+      }
+      setPreviewRejectionMessage(previewRejection);
+    }
+  }
+  // 2-2) 상품 쿠폰도 같은 방식으로, 서버 목록에서 사라졌거나 적용 불가가 된 품목 선택만 해제합니다.
+  if (hasItemCoupon && !previewQuery.isFetching && previewQuery.data) {
+    const freshCoupons = previewQuery.data.availableCoupons;
+    const retainedEntries = Object.entries(itemCouponIds).filter(([skuId, memberCouponId]) =>
+      selectProductCouponOptions(freshCoupons, Number(skuId)).some(
+        (coupon) => String(coupon.memberCouponId) === memberCouponId && coupon.applicable,
+      ),
+    );
+    if (retainedEntries.length !== Object.keys(itemCouponIds).length) {
+      setItemCouponIds(Object.fromEntries(retainedEntries));
+      setIsItemCouponCleared(true);
+    }
+  }
+  // 3) 쿠폰과 적립금을 함께 쓸 수 없는 정책에서 쿠폰을 고르면 입력된 적립금을 0으로 되돌리고 한 번 알립니다.
+  if (isPointsLockedByCoupon && pointsInput !== '0') {
+    if (Number(pointsInput) > 0) setIsPointsClearedNotice(true);
+    setPointsInput('0');
+  }
 
   const handleOrder = async () => {
     const isSelectionReadyForSubmission =
@@ -193,7 +289,6 @@ export function PaymentPageView() {
       !options ||
       !currentPreview ||
       previewQuery.isError ||
-      couponsQuery.isError ||
       selectedIds.length === 0 ||
       !areTermsAccepted ||
       isOrdering
@@ -203,6 +298,7 @@ export function PaymentPageView() {
     if (requestId === null) return;
     setOrderError(null);
     setOrderNotice(null);
+    setIsPreviewRefreshedNotice(false);
     const safePoints = currentPreview?.pointsUsed ?? 0;
     const expectedGeneration = checkout.setPayment(
       selectedPaymentMethod ?? 'creditCard',
@@ -220,7 +316,7 @@ export function PaymentPageView() {
     let createdReceipt: OrderReceipt;
     let acceptedAttempt: StartedOrderAttempt;
     const serverOrderInput = {
-      items: serverItems ?? [],
+      items: applyItemCoupons(serverItems ?? [], itemCouponIds),
       delivery: {
         recipient: checkout.shippingAddress.recipientName,
         recipientPhone: checkout.shippingAddress.phone,
@@ -293,6 +389,9 @@ export function PaymentPageView() {
             ...createdReceipt,
             productTotal: detail.itemAmount,
             discountTotal: detail.discountAmount,
+            couponDiscountAmount: detail.couponDiscountAmount,
+            businessDiscountAmount: detail.businessDiscountAmount,
+            firstPurchaseDiscountAmount: detail.firstPurchaseDiscountAmount,
             shippingFee: detail.shippingFee,
           };
         }
@@ -342,10 +441,17 @@ export function PaymentPageView() {
               revertOrderAttemptInFlight(failedAttempt.memberId, failedAttempt.attemptedAt),
             );
           }
+          if (outcome === 'rejected' && shouldRefreshPreviewAfterFailure(orderFailure)) {
+            // 쿠폰·적립금·첫 구매 할인이 서버 판단과 달라졌으므로 금액을 서버에서 다시 받아 옵니다.
+            setIsPreviewRefreshedNotice(true);
+            void previewQuery.refetch();
+          }
           if (checkout.isOrderRequestCurrent(requestId, expectedGeneration)) {
             setOrderError({
               generation: expectedGeneration,
-              message: '주문을 완료하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.',
+              message:
+                getOrderRejectionMessage(orderFailure) ??
+                '주문을 완료하지 못했습니다. 입력 내용을 확인하고 다시 시도해 주세요.',
             });
           }
         }
@@ -492,7 +598,7 @@ export function PaymentPageView() {
     (isDirectCheckout &&
       checkout.directLines.length > 0 &&
       (directItemsQuery.isPending || directItemsQuery.isFetching)) ||
-    (!hasOptionsError && (optionsQuery.isPending || couponsQuery.isPending))
+    (!hasOptionsError && optionsQuery.isPending)
   ) {
     return (
       <CheckoutPageShell>
@@ -500,7 +606,7 @@ export function PaymentPageView() {
       </CheckoutPageShell>
     );
   }
-  if (hasOptionsError || couponsQuery.isError) {
+  if (hasOptionsError) {
     return (
       <CheckoutPageShell>
         <CheckoutPageTitle>주문/결제</CheckoutPageTitle>
@@ -517,21 +623,6 @@ export function PaymentPageView() {
                 onClick={() => void optionsQuery.refetch()}
               >
                 {optionsQuery.isFetching ? '불러오는 중…' : '다시 시도'}
-              </Button>
-            </div>
-          ) : null}
-          {couponsQuery.isError ? (
-            <div className="flex w-full flex-col items-start gap-8 sm:flex-row sm:items-center">
-              <NoticeInline tone="danger" role="alert" className="w-full sm:flex-1">
-                쿠폰 정보를 불러오지 못했습니다. 다시 시도해 주세요.
-              </NoticeInline>
-              <Button
-                variant="secondary"
-                size="s"
-                disabled={couponsQuery.isFetching}
-                onClick={() => void couponsQuery.refetch()}
-              >
-                {couponsQuery.isFetching ? '불러오는 중…' : '다시 시도'}
               </Button>
             </div>
           ) : null}
@@ -647,7 +738,6 @@ export function PaymentPageView() {
     );
   }
 
-  const couponDiscount = currentPreview?.discountAmount ?? 0;
   return (
     <CheckoutPageShell>
       <CheckoutPageTitle>주문/결제</CheckoutPageTitle>
@@ -659,27 +749,78 @@ export function PaymentPageView() {
           <CheckoutSection
             title={`주문 상품 (${selectedItems.length})`}
             aside={
-              <details>
+              <details open={hasProductCouponOption || undefined}>
                 <summary className="cursor-pointer rounded-4 text-caption text-text-2 focus-ring">
                   상품 보기
                 </summary>
                 <ul className="mt-12 divide-y divide-line">
-                  {selectedItems.map((item) => (
-                    <li key={item.id} className="flex justify-between gap-12 py-8 text-body-s">
-                      <span>
-                        {item.product.name} · {item.quantity}개
-                      </span>
-                      <span>
-                        {isDirectCheckout
-                          ? '확인 필요'
-                          : formatOptionalAmount(
-                              serverCart?.items.find(
-                                (serverItem) => `server-cart-${serverItem.skuId}` === item.id,
-                              )?.amount ?? null,
-                            )}
-                      </span>
-                    </li>
-                  ))}
+                  {selectedItems.map((item, itemIndex) => {
+                    const itemSkuId = serverItems?.[itemIndex]?.skuId;
+                    const productCouponOptions =
+                      itemSkuId === undefined
+                        ? []
+                        : selectProductCouponOptions(
+                            couponPolicyPreview?.availableCoupons ?? [],
+                            itemSkuId,
+                          );
+                    const selectedItemCouponId =
+                      itemSkuId === undefined ? undefined : itemCouponIds[itemSkuId];
+                    const selectedItemCoupon = productCouponOptions.find(
+                      (coupon) => String(coupon.memberCouponId) === selectedItemCouponId,
+                    );
+                    return (
+                      <li key={item.id} className="py-8 text-body-s">
+                        <div className="flex justify-between gap-12">
+                          <span>
+                            {item.product.name} · {item.quantity}개
+                          </span>
+                          <span>
+                            {isDirectCheckout
+                              ? '확인 필요'
+                              : formatOptionalAmount(
+                                  serverCart?.items.find(
+                                    (serverItem) => `server-cart-${serverItem.skuId}` === item.id,
+                                  )?.amount ?? null,
+                                )}
+                          </span>
+                        </div>
+                        {itemSkuId !== undefined && productCouponOptions.length > 0 ? (
+                          <div className="mt-8">
+                            <OrderCouponSelect
+                              size="item"
+                              label={`${item.product.name} 상품 쿠폰`}
+                              coupons={productCouponOptions}
+                              value={selectedItemCouponId ?? null}
+                              blockedCouponIds={selectedItemCouponIdSet}
+                              disabled={isOrdering || isItemCouponBlockedByOrderCoupon}
+                              isBusy={previewQuery.isFetching}
+                              helperText={
+                                isItemCouponBlockedByOrderCoupon
+                                  ? '주문 쿠폰을 사용 중이라 상품 쿠폰은 함께 쓸 수 없어요.'
+                                  : undefined
+                              }
+                              onChange={(nextCouponId) => {
+                                setPreviewRejectionMessage(null);
+                                setIsItemCouponCleared(false);
+                                setIsPointsClearedNotice(false);
+                                setItemCouponIds((current) => {
+                                  const { [itemSkuId]: _removed, ...rest } = current;
+                                  return nextCouponId
+                                    ? { ...rest, [itemSkuId]: nextCouponId }
+                                    : rest;
+                                });
+                              }}
+                            />
+                            {selectedItemCoupon ? (
+                              <p className="mt-4 text-caption text-success">
+                                상품 쿠폰 {selectedItemCoupon.name} 적용
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </li>
+                    );
+                  })}
                 </ul>
               </details>
             }
@@ -722,82 +863,102 @@ export function PaymentPageView() {
             ) : null}
           </CheckoutSection>
           <CheckoutSection title="할인">
-            {couponsQuery.isError ? (
+            {previewQuery.isError ? (
               <div className="mb-12 flex flex-wrap items-center gap-8">
-                <NoticeInline tone="danger" role="alert">
-                  사용 가능한 쿠폰을 불러오지 못했습니다.
-                </NoticeInline>
+                {previewRejectionMessage ? null : (
+                  <NoticeInline tone="danger" role="alert">
+                    쿠폰 정보를 불러오지 못했어요. 다시 시도해 주세요.
+                  </NoticeInline>
+                )}
                 <Button
                   variant="secondary"
                   size="s"
-                  onClick={() =>
-                    void queryClient.invalidateQueries({
-                      queryKey: queryKeys.coupons.byMember(member?.id ?? 'anonymous'),
-                    })
-                  }
-                  disabled={isOrdering}
+                  disabled={previewQuery.isFetching || isOrdering}
+                  onClick={() => void previewQuery.refetch()}
                 >
                   다시 시도
                 </Button>
               </div>
             ) : null}
-            <label className="flex flex-col gap-8 text-label-m">
-              쿠폰
-              <div className="relative">
-                <select
-                  disabled={isOrdering}
-                  value={couponId ?? ''}
-                  onChange={(event) => setCouponId(event.target.value || null)}
-                  className="h-48 w-full appearance-none rounded-8 border border-line-strong bg-bg pr-40 pl-14 text-body-m focus-ring"
-                >
-                  <option value="">사용 가능한 쿠폰을 선택해 주세요</option>
-                  {availableCoupons.map((coupon) => (
-                    <option
-                      key={coupon.id}
-                      value={coupon.id}
-                      disabled={productTotal < coupon.minOrderAmount}
-                    >
-                      {coupon.name} ·{' '}
-                      {productTotal >= coupon.minOrderAmount
-                        ? '사용 가능'
-                        : `${formatKrw(coupon.minOrderAmount)} 이상`}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  size={20}
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 right-14 -translate-y-1/2 text-text-1"
-                />
-              </div>
-            </label>
-            {selectedCoupon ? (
-              <p className="mt-8 text-caption text-success">
-                {formatKrw(couponDiscount)} 할인이 적용됩니다.
-              </p>
+            {couponNotice === 'cleared' ? (
+              <NoticeInline tone="warning" role="status" className="mb-12">
+                선택한 쿠폰을 사용할 수 없게 되어 해제했어요.
+              </NoticeInline>
+            ) : null}
+            {previewRejectionMessage ? (
+              <NoticeInline tone="warning" role="alert" className="mb-12">
+                {previewRejectionMessage}
+              </NoticeInline>
+            ) : null}
+            {isExclusiveCouponPolicy ? (
+              <NoticeInline tone="info" className="mb-12">
+                상품 쿠폰과 주문 쿠폰은 둘 중 하나만 쓸 수 있어요.
+              </NoticeInline>
+            ) : null}
+            {isItemCouponCleared ? (
+              <NoticeInline tone="warning" role="status" className="mb-12">
+                선택한 상품 쿠폰을 사용할 수 없게 되어 해제했어요.
+              </NoticeInline>
+            ) : null}
+            <OrderCouponSelect
+              label="주문 쿠폰"
+              coupons={orderCouponOptions}
+              value={couponId}
+              disabled={isOrdering || isOrderCouponBlockedByItemCoupon}
+              isLoading={isCouponListLoading}
+              isBusy={previewQuery.isFetching}
+              emptyLabel="사용 가능한 주문 쿠폰이 없어요"
+              helperText={
+                isOrderCouponBlockedByItemCoupon
+                  ? '상품 쿠폰을 사용 중이라 주문 쿠폰은 함께 쓸 수 없어요.'
+                  : undefined
+              }
+              onChange={(nextCouponId) => {
+                setPreviewRejectionMessage(null);
+                setCouponNotice(null);
+                setIsPointsClearedNotice(false);
+                setCouponId(nextCouponId);
+              }}
+            />
+            <p aria-live="polite" className="mt-8 min-h-20 text-caption text-text-2">
+              {selectedOrderCoupon
+                ? currentPreview
+                  ? `쿠폰 할인 ${formatKrw(currentPreview.couponDiscountAmount)} 적용`
+                  : '할인액 확인 중…'
+                : ''}
+            </p>
+            {isPointsClearedNotice ? (
+              <NoticeInline tone="info" role="status" className="mt-8">
+                쿠폰을 선택해 적립금 사용이 해제됐어요.
+              </NoticeInline>
             ) : null}
             <div className="mt-16 grid gap-8 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
               <TextField
                 label="적립금"
                 type="number"
-                disabled={isOrdering || !hasPointBalance}
+                disabled={isOrdering || !hasPointBalance || isPointsLockedByCoupon}
                 inputMode="numeric"
                 min={0}
                 max={currentPreview?.maxUsablePoints ?? 0}
                 value={pointsInput}
                 onChange={(event) => setPointsInput(event.target.value.replace(/\D/g, ''))}
                 helperText={
-                  hasPointBalance
-                    ? `보유 적립금 ${formatKrw(pointsBalance)}`
-                    : '적립금 정보가 제공되지 않아 사용할 수 없습니다.'
+                  isPointsLockedByCoupon
+                    ? '쿠폰과 적립금은 함께 쓸 수 없어요. 쿠폰을 해제하면 적립금을 쓸 수 있어요.'
+                    : hasPointBalance
+                      ? `보유 적립금 ${formatKrw(pointsBalance)}`
+                      : '적립금 정보가 제공되지 않아 사용할 수 없습니다.'
                 }
               />
               <Button
                 variant="secondary"
                 size="s"
                 className="mb-24"
-                disabled={isOrdering || !hasPointBalance}
-                onClick={() => setPointsInput(String(currentPreview?.maxUsablePoints ?? 0))}
+                disabled={isOrdering || !hasPointBalance || isPointsLockedByCoupon}
+                onClick={() => {
+                  setIsPointsClearedNotice(false);
+                  setPointsInput(String(currentPreview?.maxUsablePoints ?? 0));
+                }}
               >
                 전액 사용
               </Button>
@@ -893,9 +1054,11 @@ export function PaymentPageView() {
           ) : null}
           {previewQuery.isError ? (
             <div className="flex flex-wrap items-center gap-8">
-              <NoticeInline tone="danger" role="alert">
-                주문 금액을 확인하지 못했습니다.
-              </NoticeInline>
+              {previewRejectionMessage ? null : (
+                <NoticeInline tone="danger" role="alert">
+                  주문 금액을 확인하지 못했습니다.
+                </NoticeInline>
+              )}
               <Button
                 variant="secondary"
                 size="s"
@@ -906,13 +1069,17 @@ export function PaymentPageView() {
               </Button>
             </div>
           ) : null}
+          {isPreviewRefreshedNotice ? (
+            <NoticeInline tone="warning" role="alert">
+              주문서 금액을 다시 불러왔어요. 할인이 달라졌을 수 있으니 확인 후 다시 주문해 주세요.
+            </NoticeInline>
+          ) : null}
           {orderNotice ? <OrderNoticeLine message={orderNotice} /> : null}
         </div>
         <CheckoutOrderSummary
           cartItems={checkoutItems}
           selectedCartItemIds={selectedIds}
           options={options}
-          coupon={selectedCoupon}
           serverPreview={currentPreview}
           amountsStatus={previewQuery.isError ? 'error' : currentPreview ? 'ready' : 'loading'}
           pointsToUse={pointsToUse}
@@ -921,7 +1088,6 @@ export function PaymentPageView() {
             !currentPreview ||
             previewQuery.isFetching ||
             previewQuery.isError ||
-            couponsQuery.isError ||
             !areTermsAccepted ||
             pointsToUse > (pointsBalance ?? 0) ||
             isOrdering
@@ -947,32 +1113,6 @@ function resolveDeliveryRequestLabel(
   return (
     deliveryRequestOptions.find((option) => option.id === deliveryRequest)?.label ?? deliveryRequest
   );
-}
-
-/**
- * 서버로 실제 전송되는 값만 모아 재시도 키를 같이 쓸지 정합니다.
- * 결제 수단·쿠폰·적립금은 주문 생성 계약에 없으므로 여기서 뺍니다.
- */
-type OrderFailureOutcome = 'rejected' | 'notProcessed' | 'unverified';
-
-/**
- * 주문 요청 실패를 세 가지로 나눕니다. 표식을 지울지, 되돌릴지, 미확인으로 남길지는 이 결과만 보고 정합니다.
- * - rejected: 요청을 보내기 전 클라이언트 사전 검증 실패(VALIDATION, status 없음)만 해당합니다. 이 시도의 기록을 지웁니다.
- * - notProcessed: 요청 전 실패 전부와 INVALID_CREDENTIALS입니다. 이 시도의 진행 중 표식만 되돌립니다.
- * - unverified: 접수 여부를 알 수 없습니다(서버 400·422와 401은 백엔드 계약 확인 전까지 미확인으로 둠(보안 재검토 권장), 429, 403, 그 밖의 4xx, 네트워크·타임아웃·5xx·409·응답 형식 오류).
- *   미확인 표식을 남깁니다. 429는 처리 여부가 보장되지 않으므로 되돌리지 않습니다.
- */
-function classifyOrderFailure(error: unknown, isRequestSent: boolean): OrderFailureOutcome {
-  // 요청 전 실패는 오류 코드·상태와 무관하게 처리 전 실패입니다. 코드 판정보다 먼저 봅니다.
-  if (!isRequestSent) return 'notProcessed';
-  if (error instanceof ApiError) {
-    // 클라이언트 사전 검증 실패(요청 전이라 status가 없음)만 확정 거절입니다. 서버가 보낸 VALIDATION은 미확인으로 둡니다.
-    if (error.code === 'VALIDATION' && error.status === undefined) return 'rejected';
-    if (error.code === 'INVALID_CREDENTIALS') return 'notProcessed';
-    // 서버 400·422는 계약 확인 전까지 미확인으로 둠(보안 재검토 권장).
-    // 401도 주문 생성 여부를 계약으로 확인하지 못했으므로 미확인으로 둡니다. 백엔드 계약 확인 전까지 미확인으로 둠(보안 재검토 권장). 2분 가드가 유지됩니다.
-  }
-  return 'unverified';
 }
 
 /** 접수됐거나 접수 여부를 모르는 주문이 생기면 해당 회원의 주문 목록 캐시를 다시 불러오게 합니다. */

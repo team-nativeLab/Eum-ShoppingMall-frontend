@@ -424,6 +424,9 @@ describe('company support routes', () => {
       reviewCount: 0,
       isFeatured: false,
       todayDeal: false,
+      shippingFeeType: 'DEFAULT',
+      shippingFee: null,
+      freeShippingThreshold: null,
     };
     vi.mocked(getShopApi).mockResolvedValue({
       ...createApi([]),
@@ -463,6 +466,9 @@ describe('company support routes', () => {
       reviewCount: 0,
       isFeatured: false,
       todayDeal: false,
+      shippingFeeType: 'DEFAULT',
+      shippingFee: null,
+      freeShippingThreshold: null,
     };
     const getDetailById = vi.fn(async () => product);
     vi.mocked(getShopApi).mockResolvedValue({

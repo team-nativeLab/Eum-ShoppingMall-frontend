@@ -1,4 +1,4 @@
-import type { AdminUser, Member } from '../types';
+import type { AdminUser, BusinessProfile, Member } from '../types';
 
 /**
  * 목 일반 회원 목록입니다. 비밀번호는 저장하지 않습니다(목 로그인은 계정 존재 여부만 확인).
@@ -41,3 +41,16 @@ export const mockAdminUsers: AdminUser[] = [
     role: 'manager',
   },
 ];
+
+/** 목 사업자 신청 정보. 승인된 회원만 사업자 할인 대상입니다. */
+export const mockBusinessProfiles: Readonly<Record<string, BusinessProfile>> = {
+  'mem-002': {
+    status: 'APPROVED',
+    businessRegistrationNumber: '000-00-00000',
+    companyName: '목 건설',
+    representative: '이현장',
+    requestedAt: '2026-06-01T09:00:00+09:00',
+    reviewedAt: '2026-06-02T09:00:00+09:00',
+    rejectReason: null,
+  },
+};

@@ -659,6 +659,7 @@ describe('createRealMemberAuth 회원가입과 이메일 인증', () => {
       phone: null,
       joinedAt: '2026-11-28T00:00:00+09:00',
       marketingAgreed: false,
+      business: null,
     });
     expect(session).not.toHaveProperty('pointBalance');
   });
@@ -1292,6 +1293,7 @@ describe('createRealMemberAuth 세션 경합', () => {
         phone: null,
         joinedAt: '2026-11-28T00:00:00+09:00',
         marketingAgreed: false,
+        business: null,
       },
     });
     const meRequest = fetcher.mock.calls.find(([url]) => String(url).endsWith('/me'))?.[1];
@@ -1502,6 +1504,55 @@ describe('createRealMemberAuth 세션 경합', () => {
     ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
   });
 
+  describe('business profile on /me', () => {
+    const validBusiness = {
+      status: 'APPROVED',
+      businessRegistrationNumber: '123-45-67890',
+      companyName: '이음건설',
+      representative: '홍길동',
+      requestedAt: '2026-11-01T09:00:00+09:00',
+      reviewedAt: '2026-11-02T09:00:00+09:00',
+      rejectReason: null,
+    };
+
+    async function loginWithBusiness(business: unknown, isOmitted = false) {
+      setBrowserStorage();
+      const fetcher = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith('/auth/login')) return envelope({ accessToken: 'access', expiresIn: 900 });
+        if (url.endsWith('/me')) {
+          const response: Record<string, unknown> = member('business-member');
+          if (!isOmitted) response.business = business;
+          return envelope(response);
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      });
+      vi.stubGlobal('fetch', fetcher);
+      return createRealMemberAuth(config).login({ email: 'x@example.test', password: 'secret' });
+    }
+
+    it('reads a valid business profile', async () => {
+      await expect(loginWithBusiness(validBusiness)).resolves.toMatchObject({
+        id: 'business-member',
+        business: { status: 'APPROVED', companyName: '이음건설', rejectReason: null },
+      });
+    });
+
+    it.each([
+      ['null', null, false],
+      ['omitted', undefined, true],
+      ['unknown status', { ...validBusiness, status: 'SUSPENDED' }, false],
+      ['wrong field type', { ...validBusiness, companyName: 7 }, false],
+      ['invalid requestedAt', { ...validBusiness, requestedAt: 'not-a-date' }, false],
+      ['not an object', 'APPROVED', false],
+    ])('keeps login working with business null for %s', async (_name, business, isOmitted) => {
+      await expect(loginWithBusiness(business, isOmitted)).resolves.toMatchObject({
+        id: 'business-member',
+        business: null,
+      });
+    });
+  });
+
   it('sends the requested marketing consent with the access token and validates changedAt', async () => {
     setBrowserStorage();
     const fetcher = vi.fn<typeof fetch>(async (input) => {
@@ -1624,6 +1675,7 @@ describe('createRealMemberAuth 세션 경합', () => {
       phone: null,
       joinedAt: '2026-11-28T00:00:00+09:00',
       marketingAgreed: false,
+      business: null,
     });
     expect(session).not.toHaveProperty('role');
   });
@@ -1926,6 +1978,7 @@ describe('createRealMemberAuth 세션 경합', () => {
         phone: null,
         joinedAt: '2026-11-28T00:00:00+09:00',
         marketingAgreed: false,
+        business: null,
       },
       {
         id: 'member-1',
@@ -1934,6 +1987,7 @@ describe('createRealMemberAuth 세션 경합', () => {
         phone: null,
         joinedAt: '2026-11-28T00:00:00+09:00',
         marketingAgreed: false,
+        business: null,
       },
     ]);
   });
@@ -1980,6 +2034,7 @@ describe('createRealMemberAuth 세션 경합', () => {
         phone: null,
         joinedAt: '2026-11-28T00:00:00+09:00',
         marketingAgreed: false,
+        business: null,
       },
       {
         id: 'current-member',
@@ -1988,6 +2043,7 @@ describe('createRealMemberAuth 세션 경합', () => {
         phone: null,
         joinedAt: '2026-11-28T00:00:00+09:00',
         marketingAgreed: false,
+        business: null,
       },
     ]);
     expect(refreshRequestCount).toBe(1);
@@ -2141,6 +2197,7 @@ describe('createRealMemberAuth 세션 경합', () => {
       phone: null,
       joinedAt: '2026-11-28T00:00:00+09:00',
       marketingAgreed: false,
+      business: null,
     });
     expect(refreshRequestCount).toBe(1);
     const memberCalls = fetcher.mock.calls.filter(([input]) =>
@@ -2284,6 +2341,7 @@ describe('createRealMemberAuth 세션 경합', () => {
       phone: null,
       joinedAt: '2026-11-28T00:00:00+09:00',
       marketingAgreed: false,
+      business: null,
     });
     const memberCalls = fetcher.mock.calls.filter(([input]) =>
       String(input).endsWith('/api/v1/me'),

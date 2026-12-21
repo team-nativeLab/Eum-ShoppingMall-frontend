@@ -500,6 +500,11 @@ describe('MyPageScreen claim application', () => {
       expiresAt: '2099-12-31T23:59:00+09:00',
       isUsed: false,
       status: 'paused',
+      couponType: 'ORDER',
+      targetType: 'ALL',
+      memberTarget: 'ALL',
+      productIds: [],
+      categoryIds: [],
     };
     vi.mocked(useMyPageData).mockReturnValue({
       data: { ...myPageData, coupons: [pausedCoupon] },
