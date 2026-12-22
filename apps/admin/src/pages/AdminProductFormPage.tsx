@@ -1,4 +1,5 @@
 import { Button, buttonClassName } from '@eum/ui/components/Button';
+import { Modal } from '@eum/ui/components/Modal';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   useLayoutEffect,
@@ -194,6 +195,8 @@ function RealAdminProductWriteForm({
   const queryClient = useQueryClient();
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [createdModalOpen, setCreatedModalOpen] = useState(false);
+  const submitGuard = useRef(false);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [isImageDragActive, setIsImageDragActive] = useState(false);
@@ -297,6 +300,7 @@ function RealAdminProductWriteForm({
   };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitGuard.current || createdModalOpen) return;
     // 목록을 못 받은 상태에서 저장하면 기존 카테고리가 비워질 수 있어 막습니다(신규 등록 실패 시에는 비워 둘 수 있습니다).
     if (
       categoriesQuery.isPending ||
@@ -336,6 +340,7 @@ function RealAdminProductWriteForm({
           : 0,
       priceVisible: data.get('priceVisible') === 'on',
     };
+    submitGuard.current = true;
     setBusy(true);
     setError('');
     setSuccess('');
@@ -353,11 +358,12 @@ function RealAdminProductWriteForm({
         queryClient.invalidateQueries({ queryKey: ['home', 'content'] }),
       ]);
       setSuccess(isNew ? '상품을 등록했습니다.' : '상품 정보를 수정했습니다.');
-      if (isNew) navigate(`/products/${saved.id}`, { state: { created: true } });
+      if (isNew) setCreatedModalOpen(true);
     } catch (cause) {
       setError(getAdminWriteErrorMessage(cause));
       setFieldErrors(getProductFieldErrors(cause));
     } finally {
+      submitGuard.current = false;
       setBusy(false);
     }
   };
@@ -642,6 +648,17 @@ function RealAdminProductWriteForm({
           if (!uploading) setPendingImageUpload(null);
         }}
         onConfirm={confirmImageUpload}
+      />
+      <Modal
+        isOpen={createdModalOpen}
+        title="상품 등록 완료"
+        description="상품이 등록되었습니다. 확인을 누르면 상품 목록으로 이동합니다."
+        onClose={() => navigate('/products')}
+        actions={
+          <Button type="button" onClick={() => navigate('/products')}>
+            확인
+          </Button>
+        }
       />
     </form>
   );
