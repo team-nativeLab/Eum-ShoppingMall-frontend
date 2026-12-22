@@ -55,7 +55,61 @@ describe('Admin real product form API integration', () => {
     shopMocks.getShopApi.mockReset();
   });
 
-  it('creates a product with the server create endpoint and does not invent SKU data', async () => {
+  it('blocks registration and identifies missing initial option fields', async () => {
+    const createAdmin = vi.fn();
+    shopMocks.getShopApi.mockResolvedValue({
+      categories: { adminList: vi.fn().mockResolvedValue([]) },
+      brands: { adminList: vi.fn().mockResolvedValue([]) },
+      products: { createAdmin },
+    });
+    const user = userEvent.setup();
+    renderProductForm();
+    await user.type(await screen.findByLabelText('상품명'), '안전모');
+    await user.clear(screen.getByLabelText('기본 가격'));
+    await user.type(screen.getByLabelText('기본 가격'), '12000');
+    await waitFor(() => expect(screen.getByLabelText('카테고리')).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: '상품 등록' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('옵션 1 옵션명');
+    expect(screen.getByRole('alert')).toHaveTextContent('옵션 1 최종 판매가');
+    expect(screen.getByRole('alert')).toHaveTextContent('옵션 1 초기 재고');
+    expect(createAdmin).not.toHaveBeenCalled();
+  });
+
+  it('keeps option inputs when creation fails and prevents duplicate submission', async () => {
+    let rejectRequest: (reason: Error) => void = () => {};
+    const createAdmin = vi.fn(
+      () =>
+        new Promise((_, reject) => {
+          rejectRequest = reject;
+        }),
+    );
+    shopMocks.getShopApi.mockResolvedValue({
+      categories: { adminList: vi.fn().mockResolvedValue([]) },
+      brands: { adminList: vi.fn().mockResolvedValue([]) },
+      products: { createAdmin },
+    });
+    const user = userEvent.setup();
+    renderProductForm();
+    await user.type(await screen.findByLabelText('상품명'), '안전모');
+    await user.clear(screen.getByLabelText('기본 가격'));
+    await user.type(screen.getByLabelText('기본 가격'), '12000');
+    await user.type(screen.getByLabelText(/옵션명/), '기본');
+    await user.type(screen.getByLabelText(/최종 판매가/), '0');
+    await user.type(screen.getByLabelText(/초기 재고/), '0');
+    await waitFor(() => expect(screen.getByLabelText('카테고리')).toBeEnabled());
+    await user.dblClick(screen.getByRole('button', { name: '상품 등록' }));
+    await waitFor(() => expect(createAdmin).toHaveBeenCalledOnce());
+    rejectRequest(new Error('network'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('상품 목록에서 등록 여부를 확인');
+    expect(screen.getByLabelText(/옵션명/)).toHaveValue('기본');
+    expect(screen.getByRole('button', { name: '상품 등록' })).toBeDisabled();
+    expect(screen.getByRole('link', { name: '상품 목록에서 등록 여부 확인' })).toHaveAttribute(
+      'href',
+      '/products',
+    );
+  });
+
+  it('creates a product and its initial SKU in one request', async () => {
     const createAdmin = vi.fn().mockResolvedValue(detail);
     shopMocks.getShopApi.mockResolvedValue({
       categories: {
@@ -108,6 +162,9 @@ describe('Admin real product form API integration', () => {
     );
     await user.type(screen.getByLabelText('원산지'), '대한민국');
     await user.type(screen.getByLabelText('배송 예상'), '3일 이내 출고');
+    await user.type(screen.getByLabelText(/옵션명/), '기본');
+    await user.type(screen.getByLabelText(/최종 판매가/), '12000');
+    await user.type(screen.getByLabelText(/초기 재고/), '0');
     await waitFor(() => expect(screen.getByLabelText('카테고리')).toBeEnabled());
     await user.selectOptions(screen.getByLabelText('카테고리'), '3');
     await user.selectOptions(screen.getByLabelText('브랜드'), '한결안전');
@@ -126,7 +183,9 @@ describe('Admin real product form API integration', () => {
         brand: '한결안전',
       }),
     );
-    expect(createAdmin.mock.calls[0]?.[0]).not.toHaveProperty('skus');
+    expect(createAdmin.mock.calls[0]?.[0].skus).toEqual([
+      { optionName: '기본', price: 12000, stock: 0 },
+    ]);
     expect(await screen.findByRole('dialog', { name: '상품 등록 완료' })).toBeInTheDocument();
     expect(screen.queryByText('상품 목록 화면')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '확인' }));
@@ -144,6 +203,9 @@ describe('Admin real product form API integration', () => {
     renderProductForm();
     await user.type(await screen.findByLabelText('상품명'), '안전모');
     await user.type(screen.getByLabelText('기본 가격'), '12000');
+    await user.type(screen.getByLabelText(/옵션명/), '기본');
+    await user.type(screen.getByLabelText(/최종 판매가/), '12000');
+    await user.type(screen.getByLabelText(/초기 재고/), '1');
     await waitFor(() => expect(screen.getByRole('button', { name: '상품 등록' })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: '상품 등록' }));
     await waitFor(() => expect(createAdmin).toHaveBeenCalledOnce());

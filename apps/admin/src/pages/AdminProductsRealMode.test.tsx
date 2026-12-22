@@ -126,6 +126,9 @@ describe('Admin products API integration', () => {
     await user.type(screen.getByLabelText('상품명'), '안전모');
     await user.clear(screen.getByLabelText('기본 가격'));
     await user.type(screen.getByLabelText('기본 가격'), '12000');
+    await user.type(screen.getByLabelText(/옵션명/), '기본');
+    await user.type(screen.getByLabelText(/최종 판매가/), '12000');
+    await user.type(screen.getByLabelText(/초기 재고/), '0');
     await waitFor(() => expect(screen.getByLabelText('카테고리')).toBeEnabled());
     await user.selectOptions(screen.getByLabelText('카테고리'), '3');
     await user.upload(
@@ -134,7 +137,6 @@ describe('Admin products API integration', () => {
     );
     await confirmOriginalImageUpload();
     await screen.findByRole('img', { name: '상품 대표 이미지 미리보기' });
-    expect(screen.getByText(/옵션과 재고는 등록한 뒤/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '상품 등록' }));
     await waitFor(() =>
       expect(createAdmin).toHaveBeenCalledWith(
@@ -147,7 +149,9 @@ describe('Admin products API integration', () => {
         }),
       ),
     );
-    expect(createAdmin.mock.calls[0]?.[0]).not.toHaveProperty('skus');
+    expect(createAdmin.mock.calls[0]?.[0].skus).toEqual([
+      { optionName: '기본', price: 12000, stock: 0 },
+    ]);
   });
 
   it('updates the product loaded from getAdminById through the Swagger PATCH method', async () => {
@@ -266,7 +270,7 @@ describe('Admin products API integration', () => {
     // 판매 중지는 되돌리는 API가 없어 이번 범위에서 계속 비활성입니다.
     expect(within(skuCard).getByRole('button', { name: '판매 중지' })).toBeDisabled();
 
-    const priceInput = within(skuCard).getByLabelText('최종 판매가');
+    const priceInput = within(skuCard).getByLabelText(/최종 판매가/);
     await user.clear(priceInput);
     await user.type(priceInput, '13000');
     await user.click(within(skuCard).getByRole('button', { name: '옵션 저장' }));
@@ -371,9 +375,9 @@ describe('Admin products API integration', () => {
     renderRoute('/products/12');
     await getSkuCard();
     const createForm = getCreateForm();
-    await user.type(within(createForm).getByLabelText('옵션명'), '추가 옵션');
-    await user.type(within(createForm).getByLabelText('최종 판매가'), '13000');
-    await user.type(within(createForm).getByLabelText('초기 재고'), '5');
+    await user.type(within(createForm).getByLabelText(/옵션명/), '추가 옵션');
+    await user.type(within(createForm).getByLabelText(/최종 판매가/), '13000');
+    await user.type(within(createForm).getByLabelText(/초기 재고/), '5');
     await user.click(within(createForm).getByRole('button', { name: '옵션 추가' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.',
@@ -405,9 +409,9 @@ describe('Admin products API integration', () => {
     renderRoute('/products/12');
     await getSkuCard();
     const createForm = getCreateForm();
-    await user.type(within(createForm).getByLabelText('옵션명'), '추가 옵션');
-    await user.type(within(createForm).getByLabelText('최종 판매가'), '13000');
-    await user.type(within(createForm).getByLabelText('초기 재고'), '5');
+    await user.type(within(createForm).getByLabelText(/옵션명/), '추가 옵션');
+    await user.type(within(createForm).getByLabelText(/최종 판매가/), '13000');
+    await user.type(within(createForm).getByLabelText(/초기 재고/), '5');
     const addButton = within(createForm).getByRole('button', { name: '옵션 추가' });
     await user.click(addButton);
     await user.click(addButton);
@@ -423,7 +427,7 @@ describe('Admin products API integration', () => {
     const skuCard = await getSkuCard();
     const form = within(skuCard).getByRole('button', { name: '옵션 저장' }).closest('form');
     if (!form) throw new Error('SKU 저장 폼이 없습니다.');
-    fireEvent.change(within(skuCard).getByLabelText('최종 판매가'), { target: { value: '' } });
+    fireEvent.change(within(skuCard).getByLabelText(/최종 판매가/), { target: { value: '' } });
     fireEvent.submit(form);
     expect(await screen.findByRole('alert')).toHaveTextContent('판매가를 입력해 주세요.');
     expect(updateAdminSku).not.toHaveBeenCalled();
@@ -438,16 +442,16 @@ describe('Admin products API integration', () => {
     });
     renderRoute('/products/12');
     const skuCard = await getSkuCard();
-    await user.clear(within(skuCard).getByLabelText('옵션명'));
-    await user.type(within(skuCard).getByLabelText('옵션명'), '   ');
+    await user.clear(within(skuCard).getByLabelText(/옵션명/));
+    await user.type(within(skuCard).getByLabelText(/옵션명/), '   ');
     await user.click(within(skuCard).getByRole('button', { name: '옵션 저장' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('옵션명을 입력해 주세요.');
     expect(updateAdminSku).not.toHaveBeenCalled();
 
     const createForm = getCreateForm();
-    await user.type(within(createForm).getByLabelText('옵션명'), '  ');
-    await user.type(within(createForm).getByLabelText('최종 판매가'), '13000');
-    await user.type(within(createForm).getByLabelText('초기 재고'), '5');
+    await user.type(within(createForm).getByLabelText(/옵션명/), '  ');
+    await user.type(within(createForm).getByLabelText(/최종 판매가/), '13000');
+    await user.type(within(createForm).getByLabelText(/초기 재고/), '5');
     await user.click(within(createForm).getByRole('button', { name: '옵션 추가' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('옵션명을 입력해 주세요.');
     expect(createAdminSku).not.toHaveBeenCalled();
@@ -462,8 +466,8 @@ describe('Admin products API integration', () => {
     renderRoute('/products/12');
     await getSkuCard();
     const createForm = getCreateForm();
-    await user.type(within(createForm).getByLabelText('옵션명'), '추가 옵션');
-    await user.type(within(createForm).getByLabelText('최종 판매가'), '13000');
+    await user.type(within(createForm).getByLabelText(/옵션명/), '추가 옵션');
+    await user.type(within(createForm).getByLabelText(/최종 판매가/), '13000');
     fireEvent.submit(createForm);
     expect(await screen.findByRole('alert')).toHaveTextContent('초기 재고를 입력해 주세요.');
     expect(createAdminSku).not.toHaveBeenCalled();
@@ -503,9 +507,9 @@ describe('Admin products API integration', () => {
     await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
     expect(await screen.findByText('재고를 조정했습니다.')).toHaveAttribute('role', 'status');
     const createForm = getCreateForm();
-    await user.type(within(createForm).getByLabelText('옵션명'), '추가 옵션');
-    await user.type(within(createForm).getByLabelText('최종 판매가'), '13000');
-    await user.type(within(createForm).getByLabelText('초기 재고'), '5');
+    await user.type(within(createForm).getByLabelText(/옵션명/), '추가 옵션');
+    await user.type(within(createForm).getByLabelText(/최종 판매가/), '13000');
+    await user.type(within(createForm).getByLabelText(/초기 재고/), '5');
     await user.click(within(createForm).getByRole('button', { name: '옵션 추가' }));
     expect(await screen.findByText('옵션을 추가했습니다.')).toHaveAttribute('role', 'status');
   });
