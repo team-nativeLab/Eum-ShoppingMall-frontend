@@ -153,6 +153,15 @@ describe('Admin real product form API integration', () => {
     await user.clear(screen.getByLabelText('정가'));
     expect(screen.getByLabelText('정가')).toHaveValue('');
     await user.paste('25000');
+    expect(screen.getByLabelText('원산지')).toHaveAccessibleDescription(
+      '상품의 제조 국가를 입력해 주세요.',
+    );
+    expect(screen.getByLabelText('배송 예상')).toHaveAttribute(
+      'placeholder',
+      '예: 결제 후 2~3영업일',
+    );
+    await user.type(screen.getByLabelText('원산지'), '대한민국');
+    await user.type(screen.getByLabelText('배송 예상'), '3일 이내 출고');
     await user.type(screen.getByLabelText(/옵션명/), '기본');
     await user.type(screen.getByLabelText(/최종 판매가/), '12000');
     await user.type(screen.getByLabelText(/초기 재고/), '0');
@@ -167,6 +176,8 @@ describe('Admin real product form API integration', () => {
         name: '안전모',
         basePrice: 12000,
         listPrice: 25000,
+        countryOfOrigin: '대한민국',
+        shippingEstimate: '3일 이내 출고',
         status: 'HIDDEN',
         categoryId: 3,
         brand: '한결안전',
