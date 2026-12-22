@@ -1,5 +1,17 @@
 import type { AdminCoupon, AdminPoint, Coupon, Point } from '../types';
 
+/** 대상 설정이 없는 목 쿠폰은 전체 주문에 쓰는 주문 쿠폰입니다. */
+const MOCK_ORDER_COUPON_SCOPE: Pick<
+  Coupon,
+  'couponType' | 'targetType' | 'memberTarget' | 'productIds' | 'categoryIds'
+> = {
+  couponType: 'ORDER',
+  targetType: 'ALL',
+  memberTarget: 'ALL',
+  productIds: [],
+  categoryIds: [],
+};
+
 /** 목 쿠폰 */
 export const mockCoupons: Coupon[] = [
   {
@@ -11,6 +23,7 @@ export const mockCoupons: Coupon[] = [
     minOrderAmount: 50000,
     expiresAt: '2026-12-31T23:59:59+09:00',
     isUsed: false,
+    ...MOCK_ORDER_COUPON_SCOPE,
   },
   {
     id: 'cpn-002',
@@ -21,6 +34,23 @@ export const mockCoupons: Coupon[] = [
     minOrderAmount: 30000,
     expiresAt: '2026-11-30T23:59:59+09:00',
     isUsed: true,
+    ...MOCK_ORDER_COUPON_SCOPE,
+  },
+  {
+    // 품목 쿠폰 시드: 특정 상품에만 적용되며 주문 쿠폰과 함께 쓸 수 있는지 시험할 때 씁니다.
+    id: 'cpn-003',
+    adminCouponId: 'coupon-demo-004',
+    name: '지정 상품 3천원 할인',
+    discountType: 'amount',
+    discountValue: 3000,
+    minOrderAmount: 0,
+    expiresAt: '2026-12-31T23:59:59+09:00',
+    isUsed: false,
+    couponType: 'PRODUCT',
+    targetType: 'PRODUCTS',
+    memberTarget: 'ALL',
+    productIds: ['prd-1001'],
+    categoryIds: [],
   },
 ];
 
@@ -82,6 +112,31 @@ export const mockAdminCoupons: AdminCoupon[] = [
     usedCount: 0,
     status: 'ended',
     notice: '',
+  },
+  {
+    // 특정 상품에만 쓰는 상품 쿠폰 카탈로그. 보유 쿠폰 cpn-003이 이 정의를 가리킵니다.
+    id: 'coupon-demo-004',
+    name: '지정 상품 3천원 할인',
+    code: 'DEMOITEM',
+    benefitType: 'amount',
+    benefitValue: 3000,
+    maxDiscountAmount: 3000,
+    minimumOrderAmount: 0,
+    issueMethod: 'code',
+    issueLimit: null,
+    validityMode: 'period',
+    validityDays: null,
+    startsAt: '2026-01-01',
+    endsAt: '2026-12-31',
+    issuedCount: 0,
+    usedCount: 0,
+    status: 'active',
+    notice: '',
+    couponType: 'PRODUCT',
+    targetType: 'PRODUCTS',
+    memberTarget: 'ALL',
+    productIds: ['prd-1001'],
+    categoryIds: [],
   },
 ];
 

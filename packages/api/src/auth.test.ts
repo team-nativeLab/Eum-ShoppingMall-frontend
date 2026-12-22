@@ -1502,6 +1502,26 @@ describe('createRealMemberAuth 세션 경합', () => {
     ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
   });
 
+  it.each([
+    ['a valid business object', { status: 'APPROVED', companyName: '이음건설' }],
+    ['a malformed business value', 'APPROVED'],
+  ])('ignores %s on /me without failing login or exposing it', async (_name, business) => {
+    setBrowserStorage();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/login')) return envelope({ accessToken: 'access', expiresIn: 900 });
+      if (url.endsWith('/me')) return envelope({ ...member('plain-member'), business });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const session = await createRealMemberAuth(config).login({
+      email: 'x@example.test',
+      password: 'secret',
+    });
+    expect(session).toMatchObject({ id: 'plain-member' });
+    expect(session).not.toHaveProperty('business');
+  });
+
   it('sends the requested marketing consent with the access token and validates changedAt', async () => {
     setBrowserStorage();
     const fetcher = vi.fn<typeof fetch>(async (input) => {

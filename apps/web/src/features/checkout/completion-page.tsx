@@ -7,7 +7,7 @@ import { CircleCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemberSession } from '@/features/auth/member-session';
-import { CheckoutPageShell } from './checkout-common';
+import { CheckoutPageShell, OrderAmountRows } from './checkout-common';
 import { useCheckout } from './checkout-context';
 
 /** 결제 기한을 한국 시간 기준 날짜·시각으로 보여 줍니다. 값이 잘못되면 대체 문구를 씁니다. */
@@ -120,24 +120,16 @@ export function CompletionPageView() {
           ) : null}
         </dl>
         <dl className="mt-24 flex flex-col gap-12">
-          {receipt.productTotal !== undefined ? (
-            <div className="flex justify-between gap-12 text-body-s">
-              <dt className="text-text-2">상품 금액</dt>
-              <dd>{formatKrw(receipt.productTotal)}</dd>
-            </div>
-          ) : null}
-          {receipt.discountTotal !== undefined ? (
-            <div className="flex justify-between gap-12 text-body-s">
-              <dt className="text-text-2">할인</dt>
-              <dd>-{formatKrw(receipt.discountTotal)}</dd>
-            </div>
-          ) : null}
-          {receipt.shippingFee !== undefined ? (
-            <div className="flex justify-between gap-12 text-body-s">
-              <dt className="text-text-2">배송비</dt>
-              <dd>{formatKrw(receipt.shippingFee)}</dd>
-            </div>
-          ) : null}
+          <OrderAmountRows
+            amounts={{
+              itemAmount: receipt.productTotal,
+              discountAmount: receipt.discountTotal,
+              couponDiscountAmount: receipt.couponDiscountAmount,
+              firstPurchaseDiscountAmount: receipt.firstPurchaseDiscountAmount,
+              pointsUsed: receipt.pointsUsed,
+              shippingFee: receipt.shippingFee,
+            }}
+          />
           <div className="mt-4 flex justify-between gap-12 border-t border-line-strong pt-16">
             <dt className="text-label-l">결제 예정 금액</dt>
             <dd className="text-price-l">{formatKrw(receipt.paymentTotal)}</dd>

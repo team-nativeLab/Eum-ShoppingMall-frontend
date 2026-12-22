@@ -8,6 +8,8 @@ import type {
   ProductDetailItem,
   ServerCart,
   OrderPreview,
+  OrderPreviewCoupon,
+  OrderPreviewInput,
 } from '@eum/api/types';
 import type { MockApiConfig } from '@eum/api/config';
 import { ApiError } from '@eum/api/errors';
@@ -164,16 +166,6 @@ const member: Member = {
   pointBalance: 0,
 };
 
-const activeCoupon: Coupon = {
-  id: 'payment-test-coupon',
-  name: '테스트 쿠폰',
-  discountType: 'amount',
-  discountValue: 1000,
-  minOrderAmount: 0,
-  expiresAt: '2026-12-31T23:59:59+09:00',
-  isUsed: false,
-};
-
 const shippingAddress: Address = {
   id: 'payment-test-address',
   label: '집',
@@ -234,6 +226,27 @@ const orderPreview: OrderPreview = {
   totalAmount: 21_000,
   pointBalance: 0,
   maxUsablePoints: 0,
+  couponDiscountAmount: 0,
+  firstPurchaseDiscountAmount: 0,
+  availableCoupons: [],
+  couponWithPointsAllowed: true,
+  productAndOrderCouponAllowed: true,
+};
+
+const orderCoupon: OrderPreviewCoupon = {
+  memberCouponId: 11,
+  couponId: 1,
+  name: '테스트 쿠폰',
+  couponType: 'ORDER',
+  discountType: 'AMOUNT',
+  discountValue: 1000,
+  minOrderAmount: 0,
+  maxDiscountAmount: null,
+  expectedDiscountAmount: 1000,
+  expiresAt: '2027-12-31T23:59:59+09:00',
+  applicable: true,
+  unavailableReason: null,
+  applicableSkuIds: [123],
 };
 
 const PAYMENT_INTEGRATION_NOTICE = '결제 수단 선택과 승인은 결제 연동 후 진행할 수 있습니다.';
@@ -261,7 +274,7 @@ function configureApi({
   listCheckoutAvailable?: () => Promise<Coupon[]>;
   productResponses?: ReadonlyMap<string, Product>;
   listAddresses?: () => Promise<Address[]>;
-  previewOrder?: () => Promise<OrderPreview>;
+  previewOrder?: (input?: OrderPreviewInput) => Promise<OrderPreview>;
   createFromCheckout?: ShopApi['orders']['createFromCheckout'];
 } = {}) {
   const resolvedProductResponses = new Map(productById);
@@ -722,12 +735,11 @@ describe('PaymentPageView', () => {
     ]);
   });
 
-  it('shows checkout option failure while the coupon request is still pending', async () => {
+  it('shows checkout option failure with a retry button', async () => {
     configureApi({
       getOptions: async () => {
         throw new Error('Checkout options unavailable');
       },
-      listCheckoutAvailable: () => new Promise<Coupon[]>(() => undefined),
     });
     renderPaymentPage();
 
@@ -737,12 +749,8 @@ describe('PaymentPageView', () => {
     expect(screen.getByRole('button', { name: '다시 시도' })).toBeEnabled();
   });
 
-  it('retries checkout options while coupons are pending and renders after coupons resolve', async () => {
+  it('retries checkout options after a failure and renders the payment page normally', async () => {
     const user = userEvent.setup();
-    let resolveCoupons: ((coupons: Coupon[]) => void) | undefined;
-    const couponsPending = new Promise<Coupon[]>((resolve) => {
-      resolveCoupons = resolve;
-    });
     let optionsRequestCount = 0;
     configureApi({
       getOptions: async () => {
@@ -750,7 +758,6 @@ describe('PaymentPageView', () => {
         if (optionsRequestCount === 1) throw new Error('Checkout options unavailable');
         return checkoutOptions;
       },
-      listCheckoutAvailable: () => couponsPending,
     });
     savePaymentCart();
     renderPaymentPage();
@@ -760,15 +767,31 @@ describe('PaymentPageView', () => {
     );
     await user.click(screen.getByRole('button', { name: '다시 시도' }));
 
-    await waitFor(() => {
-      expect(optionsRequestCount).toBe(2);
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-      expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
-    });
-    if (!resolveCoupons) throw new Error('Expected the pending coupon request to be captured.');
-    resolveCoupons([]);
-
+    await waitFor(() => expect(optionsRequestCount).toBe(2));
     await expectPaymentIntegrationNotice();
+    expect(
+      screen.queryByText('주문서 선택지를 확인할 수 없습니다. 다시 시도해 주세요.'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows a coupon loading placeholder until the preview resolves', async () => {
+    let resolvePreview: ((preview: OrderPreview) => void) | undefined;
+    configureApi({
+      previewOrder: () =>
+        new Promise<OrderPreview>((resolve) => {
+          resolvePreview = resolve;
+        }),
+    });
+    savePaymentCart();
+    renderPaymentPage();
+
+    const couponSelect = await screen.findByLabelText('주문 쿠폰');
+    expect(couponSelect).toBeDisabled();
+    expect(couponSelect).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('option', { name: '쿠폰을 불러오는 중이에요' })).toBeInTheDocument();
+    if (!resolvePreview) throw new Error('Expected the pending preview request to be captured.');
+    await act(async () => resolvePreview?.({ ...orderPreview, availableCoupons: [orderCoupon] }));
+    await waitFor(() => expect(screen.getByLabelText('주문 쿠폰')).toBeEnabled());
   });
 
   it('결제 연동 전에는 결제 수단을 선택하지 않고 주문 요청에서 제외한다', async () => {
@@ -1072,7 +1095,7 @@ describe('PaymentPageView', () => {
         }),
     );
     configureApi({
-      listCheckoutAvailable: async () => [activeCoupon],
+      previewOrder: async () => ({ ...orderPreview, availableCoupons: [orderCoupon] }),
       productResponses: new Map([[productWithOption.id, productWithOption]]),
       createFromCheckout,
     });
@@ -1087,7 +1110,7 @@ describe('PaymentPageView', () => {
     expect(
       screen.queryByRole('radio', { name: /계좌 이체|가상계좌|신용카드/ }),
     ).not.toBeInTheDocument();
-    const couponSelect = screen.getByLabelText('쿠폰');
+    const couponSelect = screen.getByLabelText('주문 쿠폰');
     expect(couponSelect).toBeDisabled();
     expect(screen.getByRole('option', { name: /테스트 쿠폰/ })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '테스트용 배송지 변경' }));
@@ -1122,7 +1145,7 @@ describe('PaymentPageView', () => {
         }),
     );
     configureApi({
-      listCheckoutAvailable: async () => [activeCoupon],
+      previewOrder: async () => ({ ...orderPreview, availableCoupons: [orderCoupon] }),
       productResponses: new Map([[productWithOption.id, productWithOption]]),
       createFromCheckout,
     });
@@ -1133,7 +1156,7 @@ describe('PaymentPageView', () => {
     const shippingContinueButton = await screen.findByRole('button', {
       name: '결제 단계로 (1)',
     });
-    const couponSelect = screen.getByLabelText('쿠폰');
+    const couponSelect = screen.getByLabelText('주문 쿠폰');
     const deliveryRequestSelect = screen.getByRole('combobox', { name: '배송 요청사항' });
     expect(couponSelect.parentElement).toHaveClass('relative');
     expect(couponSelect).toHaveClass('appearance-none');
@@ -2208,5 +2231,590 @@ describe('ShippingPageView 저장 배송지 목록', () => {
     expect(
       within(savedAddressGroup).getByText('경기도 예시시 현장길 22', { exact: false }),
     ).toBeInTheDocument();
+  });
+});
+
+describe('PaymentPageView order coupons and discount rows', () => {
+  const lockedCoupon: OrderPreviewCoupon = {
+    ...orderCoupon,
+    memberCouponId: 12,
+    name: '조건 미달 쿠폰',
+    minOrderAmount: 50_000,
+    expectedDiscountAmount: 0,
+    applicable: false,
+    unavailableReason: 'COUPON_MINIMUM_ORDER_NOT_MET',
+  };
+  const bigCoupon: OrderPreviewCoupon = {
+    ...orderCoupon,
+    memberCouponId: 13,
+    name: '큰 쿠폰',
+    expectedDiscountAmount: 3000,
+  };
+  const productCoupon: OrderPreviewCoupon = {
+    ...orderCoupon,
+    memberCouponId: 14,
+    name: '상품 쿠폰',
+    couponType: 'PRODUCT',
+  };
+
+  function previewWith(overrides: Partial<OrderPreview> = {}): OrderPreview {
+    return { ...orderPreview, pointBalance: 5000, maxUsablePoints: 5000, ...overrides };
+  }
+
+  it('lists only order coupons sorted by applicability and expected discount, with local reasons', async () => {
+    configureApi({
+      previewOrder: async () =>
+        previewWith({ availableCoupons: [lockedCoupon, orderCoupon, productCoupon, bigCoupon] }),
+    });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+
+    const select = await screen.findByLabelText('주문 쿠폰');
+    const labels = within(select)
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+    expect(labels).toEqual([
+      '쿠폰 사용 안 함',
+      '큰 쿠폰 · 약 ₩3,000 할인 예상',
+      '테스트 쿠폰 · 약 ₩1,000 할인 예상',
+      '조건 미달 쿠폰 · 사용 불가 (₩50,000 이상 주문 시 사용)',
+    ]);
+    expect(screen.getByRole('option', { name: /조건 미달 쿠폰/ })).toBeDisabled();
+    expect(within(select).queryByRole('option', { name: /상품 쿠폰/ })).not.toBeInTheDocument();
+  });
+
+  it('shows the server discount for the chosen coupon and keeps options while refetching', async () => {
+    const user = userEvent.setup();
+    let pendingResolve: ((preview: OrderPreview) => void) | undefined;
+    const previewOrder = vi.fn(async (input?: OrderPreviewInput) => {
+      if (input?.memberCouponId === 11)
+        return new Promise<OrderPreview>((resolve) => {
+          pendingResolve = resolve;
+        });
+      return previewWith({ availableCoupons: [orderCoupon] });
+    });
+    configureApi({ previewOrder });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+
+    const select = await screen.findByLabelText('주문 쿠폰');
+    await waitFor(() => expect(select).toBeEnabled());
+    await user.selectOptions(select, '11');
+
+    expect(await screen.findByText('할인액 확인 중…')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /테스트 쿠폰/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /주문 접수하기/ })).toBeDisabled();
+    await act(async () =>
+      pendingResolve?.(
+        previewWith({
+          availableCoupons: [orderCoupon],
+          discountAmount: 1000,
+          couponDiscountAmount: 1000,
+          totalAmount: 20_000,
+        }),
+      ),
+    );
+    expect(await screen.findByText('쿠폰 할인 ₩1,000 적용')).toBeInTheDocument();
+    expect(previewOrder.mock.calls.at(-1)?.[0]).toMatchObject({ memberCouponId: 11 });
+  });
+
+  it('releases a selected coupon that is no longer applicable and says so', async () => {
+    const user = userEvent.setup();
+    configureApi({
+      previewOrder: async (input) =>
+        input?.memberCouponId === 11
+          ? previewWith({ availableCoupons: [{ ...orderCoupon, applicable: false }] })
+          : previewWith({ availableCoupons: [orderCoupon] }),
+    });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    const select = await screen.findByLabelText('주문 쿠폰');
+    await waitFor(() => expect(select).toBeEnabled());
+    await user.selectOptions(select, '11');
+
+    expect(
+      await screen.findByText('선택한 쿠폰을 사용할 수 없게 되어 해제했어요.'),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('주문 쿠폰')).toHaveValue(''));
+  });
+
+  it('shows an empty state when there is no order coupon', async () => {
+    configureApi({ previewOrder: async () => previewWith({ availableCoupons: [productCoupon] }) });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    const select = await screen.findByLabelText('주문 쿠폰');
+    await waitFor(() => expect(select).toBeDisabled());
+    expect(screen.getByRole('option', { name: '사용 가능한 주문 쿠폰이 없어요' })).toBeVisible();
+  });
+
+  it('locks points when coupons cannot be combined with points and clears the typed amount', async () => {
+    const user = userEvent.setup();
+    const previewOrder = vi.fn(async (_input?: OrderPreviewInput) =>
+      previewWith({ availableCoupons: [orderCoupon], couponWithPointsAllowed: false }),
+    );
+    configureApi({ previewOrder });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    const select = await screen.findByLabelText('주문 쿠폰');
+    await waitFor(() => expect(select).toBeEnabled());
+    const points = screen.getByLabelText('적립금');
+    await user.clear(points);
+    await user.type(points, '500');
+    await user.selectOptions(select, '11');
+
+    expect(await screen.findByText('쿠폰을 선택해 적립금 사용이 해제됐어요.')).toBeInTheDocument();
+    expect(points).toBeDisabled();
+    expect(points).toHaveValue(0);
+    expect(
+      screen.getByText('쿠폰과 적립금은 함께 쓸 수 없어요. 쿠폰을 해제하면 적립금을 쓸 수 있어요.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '전액 사용' })).toBeDisabled();
+    expect(previewOrder.mock.calls.at(-1)?.[0]).toMatchObject({
+      memberCouponId: 11,
+      pointsToUse: 0,
+    });
+  });
+
+  it('shows the discount total with server item breakdown, or only the total when they disagree', async () => {
+    configureApi({
+      previewOrder: async () =>
+        previewWith({
+          discountAmount: 2800,
+          couponDiscountAmount: 1000,
+          firstPurchaseDiscountAmount: 1800,
+          totalAmount: 18_200,
+        }),
+    });
+    savePaymentCart();
+    const { unmount } = renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    expect(await screen.findByText('-₩2,800')).toBeInTheDocument();
+    expect(screen.getByText('쿠폰 할인')).toBeInTheDocument();
+    expect(screen.getByText('첫 구매 할인')).toBeInTheDocument();
+    unmount();
+
+    configureApi({
+      previewOrder: async () =>
+        previewWith({
+          discountAmount: 2800,
+          couponDiscountAmount: 1000,
+          firstPurchaseDiscountAmount: 0,
+        }),
+    });
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    expect(await screen.findByText('-₩2,800')).toBeInTheDocument();
+    expect(screen.queryByText('쿠폰 할인')).not.toBeInTheDocument();
+  });
+
+  it('recovers from a documented 409 rejection: refetches the preview, warns, and allows ordering again', async () => {
+    const user = userEvent.setup();
+    const previewOrder = vi.fn(async (_input?: OrderPreviewInput) => previewWith());
+    const createFromCheckout = vi
+      .fn<ShopApi['orders']['createFromCheckout']>()
+      .mockRejectedValueOnce(
+        new ApiError('HTTP', '서버 원문', {
+          status: 409,
+          serverCode: 'FIRST_PURCHASE_DISCOUNT_UNAVAILABLE',
+        }),
+      )
+      .mockResolvedValue(receipt);
+    configureApi({ previewOrder, createFromCheckout });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+    const callsBefore = previewOrder.mock.calls.length;
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
+
+    expect(
+      await screen.findByText(
+        '주문서 금액을 다시 불러왔어요. 할인이 달라졌을 수 있으니 확인 후 다시 주문해 주세요.',
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(previewOrder.mock.calls.length).toBeGreaterThan(callsBefore));
+    const retryButton = screen.getByRole('button', { name: '주문 접수하기 (1)' });
+    await waitFor(() => expect(retryButton).toBeEnabled());
+    await user.click(retryButton);
+    await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(2));
+    // 확정 거절 뒤 재주문은 새 Idempotency-Key를 씁니다.
+    expect(createFromCheckout.mock.calls[1]?.[1]).not.toBe(createFromCheckout.mock.calls[0]?.[1]);
+  });
+
+  it('uses a new Idempotency-Key after the coupon selection changes', async () => {
+    const user = userEvent.setup();
+    const createFromCheckout = vi
+      .fn<ShopApi['orders']['createFromCheckout']>()
+      .mockRejectedValueOnce(new ApiError('INVALID_CREDENTIALS', '로그인 필요'))
+      .mockResolvedValue(receipt);
+    configureApi({
+      previewOrder: async () => previewWith({ availableCoupons: [orderCoupon] }),
+      createFromCheckout,
+    });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+    const orderButton = screen.getByRole('button', { name: '주문 접수하기 (1)' });
+    await waitFor(() => expect(orderButton).toBeEnabled());
+    await user.click(orderButton);
+    await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(1));
+
+    const select = screen.getByLabelText('주문 쿠폰');
+    await waitFor(() => expect(select).toBeEnabled());
+    await user.selectOptions(select, '11');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '주문 접수하기 (1)' })).toBeEnabled(),
+    );
+    await user.click(screen.getByRole('button', { name: '주문 접수하기 (1)' }));
+    await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(2));
+    expect(createFromCheckout.mock.calls[1]?.[1]).not.toBe(createFromCheckout.mock.calls[0]?.[1]);
+    expect(createFromCheckout.mock.calls[1]?.[0]).toMatchObject({ memberCouponId: 11 });
+  });
+
+  it('shows a local message and releases coupons when the preview is rejected with a documented coupon code', async () => {
+    const user = userEvent.setup();
+    const previewOrder = vi.fn(async (input?: OrderPreviewInput) => {
+      if (input?.memberCouponId === 11)
+        throw new ApiError('HTTP', '서버 원문 노출 금지', {
+          status: 409,
+          serverCode: 'COUPON_NOT_COMBINABLE',
+        });
+      return previewWith({ availableCoupons: [orderCoupon] });
+    });
+    configureApi({ previewOrder });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    const select = await screen.findByLabelText('주문 쿠폰');
+    await waitFor(() => expect(select).toBeEnabled());
+    await user.selectOptions(select, '11');
+
+    expect(
+      await screen.findByText('선택한 쿠폰은 함께 사용할 수 없습니다. 쿠폰을 다시 선택해 주세요.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('서버 원문 노출 금지')).not.toBeInTheDocument();
+    // 구체 문구가 있으면 일반 오류 문구는 중복으로 보이지 않습니다.
+    expect(screen.queryByText('주문 금액을 확인하지 못했습니다.')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('쿠폰 정보를 불러오지 못했어요. 다시 시도해 주세요.'),
+    ).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('주문 쿠폰')).toHaveValue(''));
+    // 해제 뒤 쿠폰 없이 다시 조회돼 주문서를 계속 쓸 수 있습니다.
+    await waitFor(() =>
+      expect(previewOrder.mock.calls.at(-1)?.[0]?.memberCouponId ?? null).toBeNull(),
+    );
+    expect(screen.getByLabelText('주문 쿠폰')).toBeEnabled();
+  });
+});
+
+describe('PaymentPageView item (product) coupons', () => {
+  const productCouponA: OrderPreviewCoupon = {
+    ...orderCoupon,
+    memberCouponId: 21,
+    name: '첫째 상품 쿠폰',
+    couponType: 'PRODUCT',
+    expectedDiscountAmount: 2000,
+    applicableSkuIds: [123],
+  };
+  const productCouponOtherSku: OrderPreviewCoupon = {
+    ...productCouponA,
+    memberCouponId: 22,
+    name: '다른 옵션 전용 쿠폰',
+    applicableSkuIds: [456],
+  };
+  const sharedProductCoupon: OrderPreviewCoupon = {
+    ...productCouponA,
+    memberCouponId: 23,
+    name: '공용 상품 쿠폰',
+    applicableSkuIds: [123, 456],
+  };
+  const secondProduct: Product = {
+    ...product,
+    id: '3',
+    name: '둘째 상품',
+    skus: [{ ...product.skus![0]!, id: '456' }],
+  };
+
+  function previewWith(overrides: Partial<OrderPreview> = {}): OrderPreview {
+    return { ...orderPreview, pointBalance: 5000, maxUsablePoints: 5000, ...overrides };
+  }
+
+  function saveTwoItemCart() {
+    const secondItem = {
+      ...serverCart.items[0]!,
+      skuId: 456,
+      productId: 3,
+      productName: '둘째 상품',
+    };
+    activeServerCart = {
+      ...serverCart,
+      items: [serverCart.items[0]!, secondItem],
+      orderableCount: 2,
+    };
+    window.sessionStorage.setItem(
+      CHECKOUT_SELECTION_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        cartItemIds: ['server-cart-123', 'server-cart-456'],
+        selectionMode: 'explicit',
+        checkoutStarted: true,
+      }),
+    );
+  }
+
+  async function findItemSelect(name: string) {
+    return screen.findByLabelText(`${name} 상품 쿠폰`);
+  }
+
+  it('shows only coupons that fit the item and no select when none fit', async () => {
+    configureApi({
+      previewOrder: async () =>
+        previewWith({ availableCoupons: [productCouponA, productCouponOtherSku, orderCoupon] }),
+    });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+
+    const select = await findItemSelect('테스트 상품');
+    expect(
+      within(select).getByRole('option', { name: /첫째 상품 쿠폰 · 최대 약 ₩2,000 할인 예상/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(select).queryByRole('option', { name: /다른 옵션 전용/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('상품 보기').closest('details')).toHaveAttribute('open');
+  });
+
+  it('renders no item select when the preview has no product coupon', async () => {
+    configureApi({ previewOrder: async () => previewWith({ availableCoupons: [orderCoupon] }) });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    await screen.findByLabelText('주문 쿠폰');
+    expect(screen.queryByLabelText('테스트 상품 상품 쿠폰')).not.toBeInTheDocument();
+  });
+
+  it('sends the chosen item coupon in the preview and the same items in the order request', async () => {
+    const user = userEvent.setup();
+    const previewOrder = vi.fn(async (_input?: OrderPreviewInput) =>
+      previewWith({ availableCoupons: [productCouponA] }),
+    );
+    const createFromCheckout = configureApi({ previewOrder });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    await user.selectOptions(await findItemSelect('테스트 상품'), '21');
+
+    expect(await screen.findByText('상품 쿠폰 첫째 상품 쿠폰 적용')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(previewOrder.mock.calls.at(-1)?.[0]?.items).toEqual([
+        { skuId: 123, quantity: 1, memberCouponId: 21 },
+      ]),
+    );
+    await user.click(screen.getByRole('checkbox', { name: '전체 동의' }));
+    const orderButton = screen.getByRole('button', { name: '주문 접수하기 (1)' });
+    await waitFor(() => expect(orderButton).toBeEnabled());
+    await user.click(orderButton);
+    await waitFor(() => expect(createFromCheckout).toHaveBeenCalledTimes(1));
+    expect(createFromCheckout.mock.calls[0]?.[0].items).toEqual(
+      previewOrder.mock.calls.at(-1)?.[0]?.items,
+    );
+  });
+
+  it('works on the direct checkout path too', async () => {
+    const user = userEvent.setup();
+    const previewOrder = vi.fn(async (_input?: OrderPreviewInput) =>
+      previewWith({ availableCoupons: [productCouponA] }),
+    );
+    configureApi({
+      previewOrder,
+      productResponses: new Map([[productWithOption.id, productWithOption]]),
+    });
+    saveDirectPaymentIntent();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    await user.selectOptions(await findItemSelect(productWithOption.name), '21');
+    await waitFor(() =>
+      expect(previewOrder.mock.calls.at(-1)?.[0]?.items?.[0]).toMatchObject({
+        skuId: 123,
+        memberCouponId: 21,
+      }),
+    );
+  });
+
+  it('disables a coupon already used on another item', async () => {
+    const user = userEvent.setup();
+    configureApi({
+      previewOrder: async () => previewWith({ availableCoupons: [sharedProductCoupon] }),
+      productResponses: new Map([[secondProduct.id, secondProduct]]),
+    });
+    saveTwoItemCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    await user.selectOptions(await findItemSelect('테스트 상품'), '23');
+
+    const otherSelect = await findItemSelect('둘째 상품');
+    await waitFor(() =>
+      expect(
+        within(otherSelect).getByRole('option', { name: /다른 상품에 적용 중/ }),
+      ).toBeDisabled(),
+    );
+  });
+
+  it('blocks order and item coupons against each other when the policy is exclusive, without auto-clearing', async () => {
+    const user = userEvent.setup();
+    configureApi({
+      previewOrder: async () =>
+        previewWith({
+          availableCoupons: [productCouponA, orderCoupon],
+          productAndOrderCouponAllowed: false,
+        }),
+    });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    expect(
+      await screen.findByText('상품 쿠폰과 주문 쿠폰은 둘 중 하나만 쓸 수 있어요.'),
+    ).toBeInTheDocument();
+
+    const itemSelect = await findItemSelect('테스트 상품');
+    await user.selectOptions(itemSelect, '21');
+    await waitFor(() => expect(screen.getByLabelText('주문 쿠폰')).toBeDisabled());
+    expect(
+      screen.getByText('상품 쿠폰을 사용 중이라 주문 쿠폰은 함께 쓸 수 없어요.'),
+    ).toBeInTheDocument();
+    expect(itemSelect).toHaveValue('21');
+
+    await user.selectOptions(itemSelect, '');
+    await waitFor(() => expect(screen.getByLabelText('주문 쿠폰')).toBeEnabled());
+    await user.selectOptions(screen.getByLabelText('주문 쿠폰'), '11');
+    await waitFor(() => expect(itemSelect).toBeDisabled());
+    expect(
+      screen.getByText('주문 쿠폰을 사용 중이라 상품 쿠폰은 함께 쓸 수 없어요.'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('주문 쿠폰')).toHaveValue('11');
+  });
+
+  it('shows no exclusivity notice when both coupon kinds are allowed together', async () => {
+    configureApi({
+      previewOrder: async () => previewWith({ availableCoupons: [productCouponA, orderCoupon] }),
+    });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    await findItemSelect('테스트 상품');
+    expect(screen.queryByText(/둘 중 하나만 쓸 수 있어요/)).not.toBeInTheDocument();
+  });
+
+  it('releases an item coupon the server no longer offers and says so', async () => {
+    const user = userEvent.setup();
+    configureApi({
+      previewOrder: async (input) =>
+        input?.items[0]?.memberCouponId === 21
+          ? previewWith({ availableCoupons: [{ ...productCouponA, applicable: false }] })
+          : previewWith({ availableCoupons: [productCouponA] }),
+    });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    const select = await findItemSelect('테스트 상품');
+    await user.selectOptions(select, '21');
+
+    expect(
+      await screen.findByText('선택한 상품 쿠폰을 사용할 수 없게 되어 해제했어요.'),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('테스트 상품 상품 쿠폰')).toHaveValue(''));
+  });
+
+  it('locks points when an item coupon is chosen and points cannot be combined with coupons', async () => {
+    const user = userEvent.setup();
+    const previewOrder = vi.fn(async (_input?: OrderPreviewInput) =>
+      previewWith({ availableCoupons: [productCouponA], couponWithPointsAllowed: false }),
+    );
+    configureApi({ previewOrder });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    const select = await findItemSelect('테스트 상품');
+    const points = screen.getByLabelText('적립금');
+    await user.clear(points);
+    await user.type(points, '500');
+    await user.selectOptions(select, '21');
+
+    expect(await screen.findByText('쿠폰을 선택해 적립금 사용이 해제됐어요.')).toBeInTheDocument();
+    expect(points).toBeDisabled();
+    expect(previewOrder.mock.calls.at(-1)?.[0]).toMatchObject({ pointsToUse: 0 });
+  });
+});
+
+describe('PaymentPageView preview rejection recovery branches', () => {
+  const productCoupon: OrderPreviewCoupon = {
+    ...orderCoupon,
+    memberCouponId: 21,
+    name: '품목 쿠폰',
+    couponType: 'PRODUCT',
+    applicableSkuIds: [123],
+  };
+  const base = (overrides: Partial<OrderPreview> = {}): OrderPreview => ({
+    ...orderPreview,
+    pointBalance: 5000,
+    maxUsablePoints: 5000,
+    ...overrides,
+  });
+
+  it.each([
+    ['POINTS_INSUFFICIENT', 409, '보유 적립금이 부족합니다. 사용할 적립금을 줄여 주세요.'],
+    ['POINTS_EXCEED_ORDER', 400, '쿠폰 할인 후 상품 금액보다 많은 적립금을 사용할 수 없습니다.'],
+  ])('resets points to 0 with a local message on %s', async (serverCode, status, message) => {
+    const user = userEvent.setup();
+    configureApi({
+      previewOrder: async (input) => {
+        if ((input?.pointsToUse ?? 0) > 0)
+          throw new ApiError('HTTP', '서버 원문 노출 금지', { status, serverCode });
+        return base();
+      },
+    });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    const points = screen.getByLabelText('적립금');
+    await waitFor(() => expect(points).toBeEnabled());
+    await user.clear(points);
+    await user.type(points, '500');
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText('서버 원문 노출 금지')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('적립금')).toHaveValue(0));
+  });
+
+  it('releases a chosen item coupon when the preview is rejected with a coupon code', async () => {
+    const user = userEvent.setup();
+    configureApi({
+      previewOrder: async (input) => {
+        if (input?.items[0]?.memberCouponId === 21)
+          throw new ApiError('HTTP', '서버 원문 노출 금지', {
+            status: 409,
+            serverCode: 'COUPON_TARGET_MISMATCH',
+          });
+        return base({ availableCoupons: [productCoupon] });
+      },
+    });
+    savePaymentCart();
+    renderPaymentPage();
+    await expectPaymentIntegrationNotice();
+    await user.selectOptions(await screen.findByLabelText('테스트 상품 상품 쿠폰'), '21');
+
+    expect(
+      await screen.findByText(
+        '선택한 쿠폰을 쓸 수 없는 상품이 있습니다. 쿠폰을 다시 선택해 주세요.',
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('테스트 상품 상품 쿠폰')).toHaveValue(''));
   });
 });

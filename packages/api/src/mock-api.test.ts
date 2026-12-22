@@ -2565,7 +2565,10 @@ describe('관리자 발주 관리 목 API', () => {
     );
     expect(buyerOrderFromList).toBeDefined();
     for (const candidate of [buyerOrder, buyerOrderFromList]) {
-      expect(JSON.stringify(candidate)).not.toMatch(
+      // 첫 구매 할인 금액 필드명은 발주(purchase) 정보가 아니므로 키를 제거한 뒤 검사합니다.
+      const { firstPurchaseDiscountAmount: _firstPurchaseDiscountAmount, ...withoutDiscountField } =
+        { ...candidate };
+      expect(JSON.stringify(withoutDiscountField)).not.toMatch(
         /supplier|purchase|orderDeadline|autoOrder|sentAt/i,
       );
     }

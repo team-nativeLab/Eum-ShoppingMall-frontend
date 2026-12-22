@@ -91,6 +91,7 @@ function createProductSummary(overrides: Partial<ProductSummary> = {}): ProductS
     isFeatured: false,
     todayDeal: false,
     optionRequired: false,
+    defaultSkuId: null,
     ...overrides,
   };
 }

@@ -206,6 +206,9 @@ describe('useMyPageData', () => {
       reviewCount: 0,
       isFeatured: false,
       todayDeal: false,
+      shippingFeeType: 'DEFAULT',
+      shippingFee: null,
+      freeShippingThreshold: null,
     };
     apiMocks.productDetailById.mockResolvedValue(apiProductDetail);
 
@@ -252,6 +255,9 @@ describe('useMyPageData', () => {
       reviewCount: 0,
       isFeatured: false,
       todayDeal: false,
+      shippingFeeType: 'DEFAULT',
+      shippingFee: null,
+      freeShippingThreshold: null,
     } satisfies ApiProductDetail);
 
     const { Wrapper } = createWrapper();

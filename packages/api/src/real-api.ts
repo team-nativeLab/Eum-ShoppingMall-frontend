@@ -99,7 +99,10 @@ import type {
   BuyerOrderSummary,
   Claim,
   Coupon,
+  CouponKind,
+  CouponMemberTarget,
   CouponOffer,
+  CouponTargetType,
   Point,
   ShopEvent,
   Order,
@@ -112,6 +115,8 @@ import type {
   CartItemInput,
   CartItemUpdateInput,
   OrderPreview,
+  OrderPreviewCoupon,
+  ProductShippingFeeType,
   ServerOrderCreateInput,
   MemberCheckoutCoupon,
   AdminShippingPolicy,
@@ -356,11 +361,115 @@ function mapServerCart(input: unknown): ServerCart {
   };
 }
 
+const COUPON_KINDS: readonly CouponKind[] = ['PRODUCT', 'ORDER'];
+const COUPON_TARGET_TYPES: readonly CouponTargetType[] = ['ALL', 'PRODUCTS', 'CATEGORIES'];
+const COUPON_MEMBER_TARGETS: readonly CouponMemberTarget[] = ['ALL', 'BUSINESS', 'PERSONAL'];
+
+function asEnumValue<Value extends string>(
+  input: unknown,
+  allowed: readonly Value[],
+  field: string,
+): Value {
+  const value = asString(input, field);
+  const matched = allowed.find((candidate) => candidate === value);
+  if (matched === undefined)
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 값이 올바르지 않습니다.`);
+  return matched;
+}
+
+function asSafeIdList(input: unknown, field: string): string[] {
+  if (!Array.isArray(input))
+    throw new ApiError('INVALID_RESPONSE', `실제 API 응답(${field}) 형식이 올바르지 않습니다.`);
+  return input.map((entry) => asSafeId(entry, field));
+}
+
+/** 쿠폰 응답이 공통으로 가지는 대상 범위 필드 */
+function mapCouponScope(coupon: JsonRecord) {
+  return {
+    couponType: asEnumValue(coupon.couponType, COUPON_KINDS, '쿠폰 유형'),
+    targetType: asEnumValue(coupon.targetType, COUPON_TARGET_TYPES, '쿠폰 적용 대상'),
+    memberTarget: asEnumValue(coupon.memberTarget, COUPON_MEMBER_TARGETS, '쿠폰 회원 대상'),
+    productIds: asSafeIdList(coupon.productIds, '쿠폰 대상 상품'),
+    categoryIds: asSafeIdList(coupon.categoryIds, '쿠폰 대상 카테고리'),
+  };
+}
+
+function mapOrderPreviewCoupon(input: unknown): OrderPreviewCoupon {
+  const coupon = asRecord(input, '주문서 쿠폰');
+  const discountType = asEnumValue(
+    coupon.discountType,
+    ['RATE', 'AMOUNT'] as const,
+    '쿠폰 할인 종류',
+  );
+  const expiresAt = asString(coupon.expiresAt, '쿠폰 만료 시각');
+  if (Number.isNaN(Date.parse(expiresAt)))
+    throw new ApiError('INVALID_RESPONSE', '쿠폰 만료일 형식이 올바르지 않습니다.');
+  if (!Array.isArray(coupon.applicableSkuIds))
+    throw new ApiError('INVALID_RESPONSE', '쿠폰 적용 가능 옵션 형식이 올바르지 않습니다.');
+  return {
+    memberCouponId: asNonNegativeSafeInteger(coupon.memberCouponId, '보유 쿠폰 ID'),
+    couponId: asNonNegativeSafeInteger(coupon.couponId, '쿠폰 ID'),
+    name: asString(coupon.name, '쿠폰명'),
+    couponType: asEnumValue(coupon.couponType, COUPON_KINDS, '쿠폰 유형'),
+    discountType,
+    discountValue: asNonNegativeSafeInteger(coupon.discountValue, '쿠폰 할인 값'),
+    minOrderAmount: asNonNegativeSafeInteger(coupon.minOrderAmount, '최소 주문 금액'),
+    maxDiscountAmount:
+      coupon.maxDiscountAmount === null
+        ? null
+        : asNonNegativeSafeInteger(coupon.maxDiscountAmount, '최대 할인 금액'),
+    expectedDiscountAmount: asNonNegativeSafeInteger(
+      coupon.expectedDiscountAmount,
+      '쿠폰 예상 할인 금액',
+    ),
+    expiresAt,
+    applicable: asBoolean(coupon.applicable, '쿠폰 적용 가능 여부'),
+    // 사유 코드는 서버에서 늘어날 수 있어 문자열 그대로 보관합니다. 사용자 문구는 화면이 로컬에서 고릅니다.
+    unavailableReason: asNullableString(coupon.unavailableReason, '쿠폰 적용 불가 사유'),
+    applicableSkuIds: coupon.applicableSkuIds.map((skuId) =>
+      asNonNegativeSafeInteger(skuId, '쿠폰 적용 가능 옵션'),
+    ),
+  };
+}
+
+/**
+ * 쿠폰 목록처럼 항목 하나가 깨져도 나머지가 의미 있는 목록용입니다.
+ * 형식이 이상한 항목은 값을 고쳐 쓰지 않고 목록에서 제외합니다(조용히 숨기는 동작이므로 테스트로 고정).
+ * 금액 필드처럼 틀리면 안 되는 값에는 쓰지 않습니다.
+ */
+function mapListSkippingInvalid<T>(items: readonly unknown[], mapItem: (item: unknown) => T): T[] {
+  const mapped: T[] = [];
+  for (const item of items) {
+    try {
+      mapped.push(mapItem(item));
+    } catch {
+      // 형식이 이상한 항목만 제외합니다.
+    }
+  }
+  // 전부 제외됐다면 일부 항목 문제가 아니라 응답 계약이 바뀐 것이므로 숨기지 않고 실패시킵니다.
+  if (items.length > 0 && mapped.length === 0)
+    throw new ApiError('INVALID_RESPONSE', '목록의 모든 항목 형식이 올바르지 않습니다.');
+  return mapped;
+}
+
 function mapOrderPreview(input: unknown): OrderPreview {
   const value = asRecord(input, '주문 미리보기');
+  if (!Array.isArray(value.availableCoupons))
+    throw new ApiError('INVALID_RESPONSE', '주문서 쿠폰 목록 형식이 올바르지 않습니다.');
   return {
     itemAmount: asNonNegativeSafeInteger(value.itemAmount, '상품 금액'),
     discountAmount: asNonNegativeSafeInteger(value.discountAmount, '할인 금액'),
+    couponDiscountAmount: asNonNegativeSafeInteger(value.couponDiscountAmount, '쿠폰 할인 금액'),
+    firstPurchaseDiscountAmount: asNonNegativeSafeInteger(
+      value.firstPurchaseDiscountAmount,
+      '첫 구매 할인 금액',
+    ),
+    availableCoupons: mapListSkippingInvalid(value.availableCoupons, mapOrderPreviewCoupon),
+    couponWithPointsAllowed: asBoolean(value.couponWithPointsAllowed, '쿠폰·적립금 동시 사용 여부'),
+    productAndOrderCouponAllowed: asBoolean(
+      value.productAndOrderCouponAllowed,
+      '상품·주문 쿠폰 동시 사용 여부',
+    ),
     shippingFee: asNonNegativeSafeInteger(value.shippingFee, '배송비'),
     remoteAreaFee: asNonNegativeSafeInteger(value.remoteAreaFee, '도서산간 배송비'),
     pointsUsed: asNonNegativeSafeInteger(value.pointsUsed, '사용 포인트'),
@@ -383,6 +492,7 @@ function mapCheckoutCoupon(input: unknown): MemberCheckoutCoupon {
   if (Number.isNaN(Date.parse(expiresAt)))
     throw new ApiError('INVALID_RESPONSE', '쿠폰 만료일 형식이 올바르지 않습니다.');
   return {
+    ...mapCouponScope(coupon),
     id: asNonNegativeSafeInteger(coupon.id, '쿠폰 ID'),
     name: asString(coupon.name, '쿠폰명'),
     discountType,
@@ -734,6 +844,11 @@ function mapBuyerOrderDetail(input: unknown): BuyerOrderDetail {
     refundAccountRequired: asBoolean(order.refundAccountRequired, '환불 계좌 필요 여부'),
     itemAmount: asNonNegativeSafeInteger(order.itemAmount, '상품 금액'),
     discountAmount: asNonNegativeSafeInteger(order.discountAmount, '할인 금액'),
+    couponDiscountAmount: asNonNegativeSafeInteger(order.couponDiscountAmount, '쿠폰 할인 금액'),
+    firstPurchaseDiscountAmount: asNonNegativeSafeInteger(
+      order.firstPurchaseDiscountAmount,
+      '첫 구매 할인 금액',
+    ),
     pointsUsed: asNonNegativeSafeInteger(order.pointsUsed, '사용 적립금'),
     shippingFee: asNonNegativeSafeInteger(order.shippingFee, '배송비'),
     shippingAddress:
@@ -876,7 +991,11 @@ function mapMemberCoupon(input: unknown): Coupon {
   const status = asString(coupon.status, '쿠폰 상태');
   if (!['AVAILABLE', 'PAUSED', 'USED', 'EXPIRED'].includes(status))
     throw new ApiError('INVALID_RESPONSE', '쿠폰 상태가 올바르지 않습니다.');
+  const issuedAt = asString(coupon.issuedAt, '쿠폰 발급 시각');
   return {
+    ...mapCouponScope(coupon),
+    issuedAt,
+    usedAt: asNullableString(coupon.usedAt, '쿠폰 사용 시각'),
     id: asSafeId(coupon.id, '쿠폰'),
     adminCouponId: asSafeId(coupon.couponId, '쿠폰 카탈로그'),
     name: asString(coupon.name, '쿠폰 이름'),
@@ -906,10 +1025,11 @@ function mapCouponOffer(input: unknown): CouponOffer {
   const issueMethod = asString(offer.issueMethod, '쿠폰 발급 방법');
   if (
     (discountType !== 'RATE' && discountType !== 'AMOUNT') ||
-    !['AUTOMATIC', 'DOWNLOAD', 'CODE'].includes(issueMethod)
+    !['AUTOMATIC', 'DOWNLOAD', 'CODE', 'ADMIN'].includes(issueMethod)
   )
     throw new ApiError('INVALID_RESPONSE', '쿠폰 제안 형식이 올바르지 않습니다.');
   return {
+    ...mapCouponScope(offer),
     id: asSafeId(offer.id, '쿠폰'),
     name: asString(offer.name, '쿠폰 이름'),
     discountType: discountType === 'RATE' ? 'rate' : 'amount',
@@ -921,7 +1041,13 @@ function mapCouponOffer(input: unknown): CouponOffer {
     minOrderAmount: asNonNegativeSafeInteger(offer.minOrderAmount, '최소 주문 금액'),
     expiresAt: asString(offer.expiresAt, '쿠폰 만료 시각'),
     issueMethod:
-      issueMethod === 'AUTOMATIC' ? 'automatic' : issueMethod === 'DOWNLOAD' ? 'download' : 'code',
+      issueMethod === 'AUTOMATIC'
+        ? 'automatic'
+        : issueMethod === 'DOWNLOAD'
+          ? 'download'
+          : issueMethod === 'ADMIN'
+            ? 'admin'
+            : 'code',
     isAcquired: asBoolean(offer.acquired, '쿠폰 발급 여부'),
   };
 }
@@ -991,6 +1117,8 @@ function mapBuyerDetailToOrder(detail: BuyerOrderDetail): Order {
     productTotal: detail.itemAmount,
     shippingFee: detail.shippingFee,
     discountTotal: detail.discountAmount,
+    couponDiscountAmount: detail.couponDiscountAmount,
+    firstPurchaseDiscountAmount: detail.firstPurchaseDiscountAmount,
     pointUsed: detail.pointsUsed,
     paymentTotal: detail.totalAmount,
     refundAccountRequired: detail.refundAccountRequired,
@@ -1522,6 +1650,13 @@ function mapProductDetailSku(input: unknown, priceVisible: boolean): ApiProductD
   };
 }
 
+const PRODUCT_SHIPPING_FEE_TYPES: readonly ProductShippingFeeType[] = [
+  'DEFAULT',
+  'FREE',
+  'FIXED',
+  'CONDITIONAL_FREE',
+];
+
 function mapProductDetail(input: unknown, requestedProductId: string): ApiProductDetail {
   const detail = asRecord(input, '상품 상세');
   const productId = asSafeId(detail.id, '상품');
@@ -1608,6 +1743,19 @@ function mapProductDetail(input: unknown, requestedProductId: string): ApiProduc
     reviewCount,
     isFeatured: asBoolean(detail.featured, '추천 상품 여부'),
     todayDeal: asBoolean(detail.todayDeal, '오늘의 상품 여부'),
+    // 필드가 없는 응답은 전역 배송 정책을 따르는 DEFAULT로 봅니다. 알 수 없는 값은 거부합니다.
+    shippingFeeType:
+      detail.shippingFeeType === undefined
+        ? 'DEFAULT'
+        : asEnumValue(detail.shippingFeeType, PRODUCT_SHIPPING_FEE_TYPES, '상품 배송비 유형'),
+    shippingFee:
+      detail.shippingFee === undefined || detail.shippingFee === null
+        ? null
+        : asNonNegativeSafeInteger(detail.shippingFee, '상품 배송비'),
+    freeShippingThreshold:
+      detail.freeShippingThreshold === undefined || detail.freeShippingThreshold === null
+        ? null
+        : asNonNegativeSafeInteger(detail.freeShippingThreshold, '상품 무료배송 기준'),
   };
 }
 
@@ -1654,6 +1802,10 @@ function mapProductSummary(input: unknown): ProductSummary {
     isFeatured: asBoolean(summary.featured, '추천 상품 여부'),
     todayDeal: asBoolean(summary.todayDeal, '오늘의 상품 여부'),
     optionRequired: asBoolean(summary.optionRequired, '옵션 필수 여부'),
+    defaultSkuId:
+      summary.defaultSkuId === undefined || summary.defaultSkuId === null
+        ? null
+        : asSafeId(summary.defaultSkuId, '기본 옵션'),
   };
 }
 
@@ -1761,6 +1913,7 @@ function mapHomeContent(input: unknown): HomeContent {
     promoBanners,
     serviceBenefits,
     featuredProducts: readArray('featuredProducts').map(mapProductSummary),
+    newProducts: readArray('newProducts').map(mapProductSummary),
   };
 }
 
@@ -5427,7 +5580,7 @@ export function createRealApi(
         );
         if (!Array.isArray(response))
           throw new ApiError('INVALID_RESPONSE', '보유 쿠폰 목록 형식이 올바르지 않습니다.');
-        return response.map(mapCheckoutCoupon);
+        return mapListSkippingInvalid(response, mapCheckoutCoupon);
       },
       list: async (options) => {
         const result = await getAuthenticated(
@@ -5437,19 +5590,19 @@ export function createRealApi(
         );
         if (!Array.isArray(result))
           throw new ApiError('INVALID_RESPONSE', '쿠폰 목록 형식이 올바르지 않습니다.');
-        return result.map(mapMemberCoupon);
+        return mapListSkippingInvalid(result, mapMemberCoupon);
       },
       historyList: async (options) => {
         const result = await getAuthenticated('/api/v1/me/coupons', options?.signal, true);
         if (!Array.isArray(result))
           throw new ApiError('INVALID_RESPONSE', '쿠폰 목록 형식이 올바르지 않습니다.');
-        return result.map(mapMemberCoupon);
+        return mapListSkippingInvalid(result, mapMemberCoupon);
       },
       availableList: async (options) => {
         const result = await getAuthenticated('/api/v1/me/coupons/offers', options?.signal, true);
         if (!Array.isArray(result))
           throw new ApiError('INVALID_RESPONSE', '쿠폰 제안 목록 형식이 올바르지 않습니다.');
-        return result.map(mapCouponOffer);
+        return mapListSkippingInvalid(result, mapCouponOffer);
       },
       acquire: async (couponId, options) =>
         mapMemberCoupon(

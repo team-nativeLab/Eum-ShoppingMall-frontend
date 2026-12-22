@@ -322,6 +322,17 @@ function productDetailResponse(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function couponScopeResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    couponType: 'ORDER',
+    targetType: 'ALL',
+    memberTarget: 'ALL',
+    productIds: [],
+    categoryIds: [],
+    ...overrides,
+  };
+}
+
 function homeResponse(overrides: Record<string, unknown> = {}) {
   return {
     heroSlides: [
@@ -369,8 +380,28 @@ function homeResponse(overrides: Record<string, unknown> = {}) {
         todayDeal: false,
       },
     ],
+    newProducts: [
+      {
+        id: 13,
+        name: '안전화',
+        brand: '이음',
+        categoryId: 3,
+        imageUrl: null,
+        price: 30000,
+        listPrice: null,
+        priceVisible: true,
+        status: 'ON_SALE',
+        soldOut: false,
+        optionRequired: false,
+        defaultSkuId: 130,
+        certifications: [],
+        rating: null,
+        reviewCount: 0,
+        featured: false,
+        todayDeal: false,
+      },
+    ],
     banners: [{ id: 999 }],
-    newProducts: [{ id: 998 }],
     ...overrides,
   };
 }
@@ -560,6 +591,14 @@ describe('real ShopApi stubs', () => {
       minOrderAmount: 0,
       expiresAt: '2026-12-31T23:59:00+09:00',
       status: 'AVAILABLE',
+      issuedAt: '2026-12-01T09:00:00+09:00',
+      usedAt: null,
+      ...couponScopeResponse({
+        couponType: 'PRODUCT',
+        targetType: 'PRODUCTS',
+        memberTarget: 'BUSINESS',
+        productIds: [12, 13],
+      }),
     };
     const event = {
       id: 4,
@@ -602,6 +641,19 @@ describe('real ShopApi stubs', () => {
             expiresAt: '2026-12-31T23:59:00+09:00',
             issueMethod: 'DOWNLOAD',
             acquired: false,
+            ...couponScopeResponse({ targetType: 'CATEGORIES', categoryIds: [3] }),
+          },
+          {
+            id: 9,
+            name: '운영 지급 쿠폰',
+            discountType: 'RATE',
+            discountValue: 10,
+            maxDiscountAmount: 5000,
+            minOrderAmount: 0,
+            expiresAt: '2026-12-31T23:59:00+09:00',
+            issueMethod: 'ADMIN',
+            acquired: true,
+            ...couponScopeResponse(),
           },
         ];
       if (url.pathname === '/api/v1/me/points')
@@ -648,10 +700,27 @@ describe('real ShopApi stubs', () => {
       page: 0,
     });
     await expect(api.coupons.historyList()).resolves.toMatchObject([
-      { id: '3', status: 'available' },
+      {
+        id: '3',
+        status: 'available',
+        couponType: 'PRODUCT',
+        targetType: 'PRODUCTS',
+        memberTarget: 'BUSINESS',
+        productIds: ['12', '13'],
+        categoryIds: [],
+        issuedAt: '2026-12-01T09:00:00+09:00',
+        usedAt: null,
+      },
     ]);
     await expect(api.coupons.availableList()).resolves.toMatchObject([
-      { id: '8', issueMethod: 'download', isAcquired: false },
+      {
+        id: '8',
+        issueMethod: 'download',
+        isAcquired: false,
+        targetType: 'CATEGORIES',
+        categoryIds: ['3'],
+      },
+      { id: '9', issueMethod: 'admin', isAcquired: true, couponType: 'ORDER' },
     ]);
     await expect(api.points.getBuyerBalance?.()).resolves.toBe(2500);
     await expect(api.points.list()).resolves.toEqual([]);
@@ -813,6 +882,9 @@ describe('real ShopApi stubs', () => {
       refundAccountRequired: false,
       itemAmount: 10000,
       discountAmount: 0,
+      couponDiscountAmount: 0,
+      businessDiscountAmount: 0,
+      firstPurchaseDiscountAmount: 0,
       pointsUsed: 0,
       shippingFee: 5000,
       shippingAddress: {
@@ -906,6 +978,9 @@ describe('real ShopApi stubs', () => {
             refundAccountRequired: true,
             itemAmount: 12000,
             discountAmount: 0,
+            couponDiscountAmount: 0,
+            businessDiscountAmount: 0,
+            firstPurchaseDiscountAmount: 0,
             pointsUsed: 0,
             shippingFee: 0,
             shippingAddress: null,
@@ -1331,11 +1406,18 @@ describe('real ShopApi stubs', () => {
                 minOrderAmount: 1000,
                 expiresAt: '2027-01-01T00:00:00Z',
                 status: 'AVAILABLE',
+                ...couponScopeResponse(),
               },
             ]
           : {
               itemAmount: 2400,
               discountAmount: 0,
+              couponDiscountAmount: 0,
+              businessDiscountAmount: 0,
+              firstPurchaseDiscountAmount: 0,
+              availableCoupons: [],
+              couponWithPointsAllowed: true,
+              productAndOrderCouponAllowed: true,
               shippingFee: 3000,
               remoteAreaFee: 0,
               pointsUsed: 0,
@@ -1947,7 +2029,15 @@ describe('real ShopApi stubs', () => {
       optionRequired: true,
     });
     expect('banners' in home).toBe(false);
-    expect('newProducts' in home).toBe(false);
+    expect(home.newProducts).toHaveLength(1);
+    expect(home.newProducts[0]).toMatchObject({
+      kind: 'summary',
+      id: '13',
+      categoryId: '3',
+      defaultSkuId: '130',
+    });
+    // defaultSkuId가 없는 응답은 null로 읽습니다.
+    expect(home.featuredProducts[0]).toMatchObject({ defaultSkuId: null });
     expect(new URL(fetchMock.mock.calls[0]?.[0] as string).pathname).toBe('/api/v1/home');
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(abortController.signal);
   });
@@ -1974,6 +2064,7 @@ describe('real ShopApi stubs', () => {
       serviceBenefits: [{ id: 'mock-benefit-1', title: '배송' }],
       featuredProducts: [],
     });
+    // newProducts가 응답에 없으면 빈 목록입니다.
     const api = createRealApi(
       buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
     );
@@ -1982,6 +2073,7 @@ describe('real ShopApi stubs', () => {
       heroSlides: [{ id: 'mock-hero-1' }],
       promoBanners: [{ id: 'mock-promo-1' }],
       serviceBenefits: [{ id: 'mock-benefit-1' }],
+      newProducts: [],
     });
   });
 
@@ -6669,6 +6761,9 @@ describe('real ShopApi orders.create', () => {
       refundAccountRequired: false,
       itemAmount: 12000,
       discountAmount: 0,
+      couponDiscountAmount: 0,
+      businessDiscountAmount: 0,
+      firstPurchaseDiscountAmount: 0,
       pointsUsed: 0,
       shippingFee: 3000,
       shippingAddress: null,
@@ -7266,6 +7361,9 @@ describe('real ShopApi Swagger 신규 어댑터', () => {
       refundAccountRequired: false,
       itemAmount: 12000,
       discountAmount: 0,
+      couponDiscountAmount: 0,
+      businessDiscountAmount: 0,
+      firstPurchaseDiscountAmount: 0,
       pointsUsed: 0,
       shippingFee: 3000,
       shippingAddress: null,

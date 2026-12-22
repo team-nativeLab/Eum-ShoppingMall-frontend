@@ -1,4 +1,4 @@
-import type { CartItem, CheckoutOptions, Product } from '@eum/api/types';
+import type { CartItem, CheckoutOptions, Coupon, Product } from '@eum/api/types';
 import { describe, expect, it } from 'vitest';
 import {
   calculateCheckoutAmounts,
@@ -59,15 +59,20 @@ const cartItems: CartItem[] = [
 
 describe('checkout option resolution and shipping amounts', () => {
   it('uses the published coupon cap in the buyer checkout estimate', () => {
-    const coupon = {
+    const coupon: Coupon = {
       id: 'coupon-test',
       name: '할인',
-      discountType: 'rate' as const,
+      discountType: 'rate',
       discountValue: 50,
       maxDiscountAmount: 4000,
       minOrderAmount: 0,
       expiresAt: '2026-12-31',
       isUsed: false,
+      couponType: 'ORDER',
+      targetType: 'ALL',
+      memberTarget: 'ALL',
+      productIds: [],
+      categoryIds: [],
     };
     expect(getCouponDiscount(coupon, 18000)).toBe(4000);
   });

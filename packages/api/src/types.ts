@@ -166,7 +166,15 @@ export interface ApiProductDetail {
   reviewCount: number;
   isFeatured: boolean;
   todayDeal: boolean;
+  shippingFeeType: ProductShippingFeeType;
+  /** FIXED·CONDITIONAL_FREE일 때 서버가 주는 상품 배송비. 그 밖에는 null일 수 있습니다. */
+  shippingFee: number | null;
+  /** CONDITIONAL_FREE의 무료배송 기준 금액 */
+  freeShippingThreshold: number | null;
 }
+
+/** 상품 배송비 유형. DEFAULT는 전역 기본 배송비 정책을 따릅니다. */
+export type ProductShippingFeeType = 'DEFAULT' | 'FREE' | 'FIXED' | 'CONDITIONAL_FREE';
 
 export type ProductDetailItem = Product | ApiProductDetail;
 
@@ -188,6 +196,8 @@ export interface ProductSummary {
   isFeatured: boolean;
   todayDeal: boolean;
   optionRequired: boolean;
+  /** 옵션이 하나뿐인 상품의 기본 SKU ID. 없으면 null입니다. */
+  defaultSkuId: string | null;
 }
 
 export type ProductListItem = Product | ProductSummary;
@@ -461,6 +471,7 @@ export interface HomeContent {
   promoBanners: PromoBanner[];
   serviceBenefits: ServiceBenefit[];
   featuredProducts: ProductListItem[];
+  newProducts: ProductListItem[];
 }
 
 /** 관리자 홈 편성 저장 모델. 상품 상세는 ID로 연결해 Web 응답에서 최신 데이터를 구성합니다. */
@@ -666,15 +677,49 @@ export interface CartItemUpdateInput {
   quantity?: number;
   selected?: boolean;
 }
+/** 주문서·주문 생성 품목. 상품 쿠폰(couponType PRODUCT)은 품목별 memberCouponId로만 보냅니다. */
+export type OrderItemInput = CartItemInput & { memberCouponId?: number | null };
 export interface OrderPreviewInput {
-  items: CartItemInput[];
+  items: OrderItemInput[];
   zipCode?: string | null;
+  /** 주문 쿠폰(couponType ORDER) 전용. 상품 쿠폰을 보내면 서버가 400 COUPON_TYPE_MISMATCH를 돌려줍니다. */
   memberCouponId?: number | null;
   pointsToUse?: number | null;
 }
+
+export type CouponKind = 'PRODUCT' | 'ORDER';
+export type CouponTargetType = 'ALL' | 'PRODUCTS' | 'CATEGORIES';
+export type CouponMemberTarget = 'ALL' | 'BUSINESS' | 'PERSONAL';
+
+/** 주문서 미리보기가 돌려주는 쿠폰 후보. 할인액·적용 가능 여부는 서버가 계산한 값만 씁니다. */
+export interface OrderPreviewCoupon {
+  memberCouponId: number;
+  couponId: number;
+  name: string;
+  couponType: CouponKind;
+  discountType: 'RATE' | 'AMOUNT';
+  discountValue: number;
+  minOrderAmount: number;
+  maxDiscountAmount: number | null;
+  expectedDiscountAmount: number;
+  expiresAt: string;
+  applicable: boolean;
+  /** 적용 불가 사유. 서버 값이 늘어날 수 있어 알 수 없는 문자열도 그대로 보관합니다. */
+  unavailableReason: string | null;
+  applicableSkuIds: number[];
+}
+
 export interface OrderPreview {
   itemAmount: number;
+  /** 쿠폰·첫 구매 할인의 합계. 항목별 값과 다르더라도 서버 값을 그대로 보관합니다. */
   discountAmount: number;
+  couponDiscountAmount: number;
+  firstPurchaseDiscountAmount: number;
+  availableCoupons: OrderPreviewCoupon[];
+  /** false이면 쿠폰과 적립금을 함께 쓸 수 없습니다. */
+  couponWithPointsAllowed: boolean;
+  /** false이면 상품 쿠폰과 주문 쿠폰을 함께 쓸 수 없습니다. */
+  productAndOrderCouponAllowed: boolean;
   shippingFee: number;
   remoteAreaFee: number;
   pointsUsed: number;
@@ -683,7 +728,7 @@ export interface OrderPreview {
   maxUsablePoints: number;
 }
 export interface ServerOrderCreateInput {
-  items: CartItemInput[];
+  items: OrderItemInput[];
   memberCouponId?: number | null;
   pointsToUse?: number | null;
   delivery: {
@@ -709,6 +754,11 @@ export interface MemberCheckoutCoupon {
   minOrderAmount: number;
   expiresAt: string;
   status: 'AVAILABLE' | 'PAUSED' | 'USED' | 'EXPIRED';
+  couponType: CouponKind;
+  targetType: CouponTargetType;
+  memberTarget: CouponMemberTarget;
+  productIds: string[];
+  categoryIds: string[];
 }
 
 /** 관리자 배송·할인 정책. 목 주문의 배송비 계산과 checkout 표시에서 사용합니다. */
@@ -734,6 +784,10 @@ export interface AdminShopSettings {
   firstPurchaseMaxDiscount: number;
   firstPurchaseMinimumOrder: number;
   firstPurchasePaymentScope: 'all' | 'newOnly';
+  /** 목 주문 전용 쿠폰 정책. 없으면 허용(true)입니다. */
+  couponWithPointsAllowed?: boolean;
+  /** 목 주문 전용 쿠폰 정책. 없으면 허용(true)입니다. */
+  productAndOrderCouponAllowed?: boolean;
 }
 
 /** 목 주문 생성 요청. real API에서는 서버가 상품·쿠폰·배송비·합계를 다시 계산해야 합니다. */
@@ -762,6 +816,9 @@ export interface OrderReceipt {
   orderNumber: string;
   productTotal?: number;
   discountTotal?: number;
+  /** 항목별 할인액. 주문 상세 응답에서 받은 값만 채웁니다. */
+  couponDiscountAmount?: number;
+  firstPurchaseDiscountAmount?: number;
   shippingFee?: number;
   pointsUsed: number;
   paymentTotal: number;
@@ -807,6 +864,9 @@ export interface Order {
   shippingAddress: Address;
   trackingCarrier?: string | null;
   trackingNumber?: string | null;
+  /** 구매자 주문 상세 응답에서만 채워지는 항목별 할인액. 서버 값 그대로입니다. */
+  couponDiscountAmount?: number;
+  firstPurchaseDiscountAmount?: number;
 }
 
 export type BuyerOrderStatus =
@@ -834,6 +894,8 @@ export interface BuyerOrderDetail extends BuyerOrderSummary {
   refundAccountRequired: boolean;
   itemAmount: number;
   discountAmount: number;
+  couponDiscountAmount: number;
+  firstPurchaseDiscountAmount: number;
   pointsUsed: number;
   shippingFee: number;
   shippingAddress: {
@@ -866,6 +928,8 @@ export interface AdminOrder extends Order {
   statusHistory: { status: OrderStatus; occurredAt: string; note: string }[];
   /** Internal mock ownership key of a coupon consumed by this order. */
   usedCouponId?: string | null;
+  /** Internal mock ownership keys of every coupon (product and order) consumed by this order. */
+  usedCouponIds?: string[];
 }
 
 /**
@@ -1239,7 +1303,21 @@ export interface Coupon {
   status?: 'available' | 'paused' | 'used' | 'expired';
   /** 회원에게 이미 발급된 쿠폰의 운영 카탈로그 ID */
   adminCouponId?: string;
+  couponType: CouponKind;
+  targetType: CouponTargetType;
+  memberTarget: CouponMemberTarget;
+  /** targetType이 PRODUCTS일 때 대상 상품 ID */
+  productIds: string[];
+  /** targetType이 CATEGORIES일 때 대상 카테고리 ID */
+  categoryIds: string[];
+  /** 발급 시각. 서버 쿠폰 목록에서만 제공합니다. */
+  issuedAt?: string;
+  /** 사용 시각. 사용하지 않았으면 null입니다. */
+  usedAt?: string | null;
 }
+
+/** 쿠폰 제안 발급 방법. admin은 운영자 지급 쿠폰입니다. */
+export type CouponOfferIssueMethod = 'automatic' | 'download' | 'code' | 'admin';
 
 /** 구매자가 획득할 수 있는 운영 쿠폰 제안. 실제 코드와 회원 식별자는 포함하지 않습니다. */
 export interface CouponOffer {
@@ -1250,8 +1328,13 @@ export interface CouponOffer {
   maxDiscountAmount?: number;
   minOrderAmount: number;
   expiresAt: string;
-  issueMethod: 'automatic' | 'download' | 'code';
+  issueMethod: CouponOfferIssueMethod;
   isAcquired: boolean;
+  couponType: CouponKind;
+  targetType: CouponTargetType;
+  memberTarget: CouponMemberTarget;
+  productIds: string[];
+  categoryIds: string[];
 }
 
 export type AdminCouponStatus = 'active' | 'scheduled' | 'paused' | 'ended';
@@ -1273,6 +1356,12 @@ export interface AdminCoupon {
   usedCount: number;
   status: AdminCouponStatus;
   notice: string | null;
+  /** 목 쿠폰 대상 설정. 없으면 전체 주문·전체 상품·전체 회원 대상의 주문 쿠폰으로 봅니다. */
+  couponType?: CouponKind;
+  targetType?: CouponTargetType;
+  memberTarget?: CouponMemberTarget;
+  productIds?: string[];
+  categoryIds?: string[];
 }
 
 /** 적립금 내역 한 줄 */

@@ -115,6 +115,7 @@ const homeContent: HomeContent = {
       isFeatured: true,
     } satisfies Product,
   ],
+  newProducts: [],
 };
 
 function createWrapper() {

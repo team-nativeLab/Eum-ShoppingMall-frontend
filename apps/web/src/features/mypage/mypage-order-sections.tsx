@@ -37,6 +37,7 @@ import {
   type UnknownOrderAnswer,
 } from '@/features/checkout/order-idempotency-storage';
 import { getShopApi } from '@/lib/shop-api';
+import { OrderAmountRows } from '@/features/checkout/checkout-common';
 import { MyPageActionLink } from './mypage-shell';
 import { formatMyPageDate, formatMyPagePrice, type MyPageData } from './mypage-data';
 import { dateInputValue, getTrackingProgressIndex, subtractMonthsClamped } from './mypage-utils';
@@ -1246,9 +1247,18 @@ export function BuyerOrderDetailView({ order }: { order: BuyerOrderDetail | null
         </section>
       ) : null}
       <section className="border-t border-line pt-16">
-        <p>상품 금액 {formatMyPagePrice(order.itemAmount)}</p>
-        <p className="mt-4">할인 {formatMyPagePrice(order.discountAmount)}</p>
-        <p className="mt-4">배송비 {formatMyPagePrice(order.shippingFee)}</p>
+        <dl className="flex flex-col gap-8">
+          <OrderAmountRows
+            amounts={{
+              itemAmount: order.itemAmount,
+              discountAmount: order.discountAmount,
+              couponDiscountAmount: order.couponDiscountAmount,
+              firstPurchaseDiscountAmount: order.firstPurchaseDiscountAmount,
+              pointsUsed: order.pointsUsed,
+              shippingFee: order.shippingFee,
+            }}
+          />
+        </dl>
         <strong className="mt-8 block text-price-m">
           결제 금액 {formatMyPagePrice(order.totalAmount)}
         </strong>

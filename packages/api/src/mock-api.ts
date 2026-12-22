@@ -99,6 +99,8 @@ import type {
   CartItemInput,
   CartItemUpdateInput,
   OrderPreview,
+  OrderPreviewCoupon,
+  BuyerOrderDetail,
   ServerOrderCreateInput,
   RemoteAreaPolicy,
   CreateOrderInput,
@@ -488,12 +490,66 @@ function toBuyerOrder(order: AdminOrder): Order {
     adminMemo: _adminMemo,
     statusHistory: _statusHistory,
     usedCouponId: _usedCouponId,
+    usedCouponIds: _usedCouponIds,
     memberId: _memberId,
     ...buyerOrder
   } = order;
   const { memberId: _addressMemberId, ...shippingAddress } =
     order.shippingAddress as Order['shippingAddress'] & { memberId?: string };
   return { ...buyerOrder, shippingAddress };
+}
+
+const MOCK_BUYER_ORDER_STATUSES: Record<Order['status'], BuyerOrderDetail['status']> = {
+  paymentPending: 'PENDING',
+  paid: 'PAID',
+  preparing: 'PREPARING',
+  shipping: 'SHIPPED',
+  delivered: 'DELIVERED',
+  canceled: 'CANCELED',
+};
+
+// 저장된 목 주문을 서버 구매자 주문 상세 형식으로 읽어 오는 함수. 금액은 주문에 저장된 값 그대로입니다.
+function toBuyerOrderDetail(order: AdminOrder): BuyerOrderDetail {
+  const [firstLine] = order.lines;
+  const address = order.shippingAddress;
+  return {
+    orderNo: order.orderNumber,
+    status: MOCK_BUYER_ORDER_STATUSES[order.status],
+    orderName: firstLine
+      ? order.lines.length > 1
+        ? `${firstLine.productName} 외 ${order.lines.length - 1}건`
+        : firstLine.productName
+      : '',
+    totalAmount: order.paymentTotal,
+    createdAt: order.orderedAt,
+    cancellable: ['paymentPending', 'paid', 'preparing'].includes(order.status),
+    refundAccountRequired: false,
+    itemAmount: order.productTotal,
+    discountAmount: order.discountTotal,
+    couponDiscountAmount: order.couponDiscountAmount ?? 0,
+    firstPurchaseDiscountAmount: order.firstPurchaseDiscountAmount ?? 0,
+    pointsUsed: order.pointUsed,
+    shippingFee: order.shippingFee,
+    shippingAddress: {
+      recipient: address.recipientName,
+      recipientPhone: address.phone,
+      zipCode: address.postalCode,
+      address: address.address1,
+      addressDetail: address.address2 === '' ? null : address.address2,
+      deliveryRequest: null,
+    },
+    courier: order.trackingCarrier ?? null,
+    trackingNumber: order.trackingNumber ?? null,
+    items: order.lines.map((line, lineIndex) => ({
+      id: line.orderItemId ?? `${order.orderNumber}-${lineIndex + 1}`,
+      skuId: line.skuId ?? line.productId,
+      productName: line.productName,
+      optionName: line.optionLabel ?? '',
+      orderPrice: line.unitPrice,
+      quantity: line.quantity,
+      returnedQuantity: line.quantity - (line.remainingQuantity ?? line.quantity),
+    })),
+  };
 }
 
 // 취소 신호를 fetch와 같은 AbortError로 바꾸는 함수
@@ -933,6 +989,14 @@ export function createMockApi(
       (ownedCoupon) =>
         ownedCoupon.memberId === memberId && ownedCoupon.adminCouponId === adminCouponId,
     );
+  // 대상 설정이 없는 운영 쿠폰은 전체 주문·전체 상품·전체 회원 대상의 주문 쿠폰입니다.
+  const getCouponScope = (coupon: AdminCoupon) => ({
+    couponType: coupon.couponType ?? ('ORDER' as const),
+    targetType: coupon.targetType ?? ('ALL' as const),
+    memberTarget: coupon.memberTarget ?? ('ALL' as const),
+    productIds: [...(coupon.productIds ?? [])],
+    categoryIds: [...(coupon.categoryIds ?? [])],
+  });
   const issueOwnedCoupon = (coupon: AdminCoupon, memberId: string): MockOwnedCoupon => {
     const existing = findOwnedCoupon(memberId, coupon.id);
     if (existing) return existing;
@@ -951,8 +1015,12 @@ export function createMockApi(
       minOrderAmount: coupon.minimumOrderAmount,
       expiresAt: couponExpiry(coupon),
       isUsed: false,
+      issuedAt: new Date().toISOString(),
+      usedAt: null,
+      ...getCouponScope(coupon),
     };
     ownedCoupons.unshift(ownedCoupon);
+    toNumericCouponId(ownedCoupon.id);
     coupon.issuedCount += 1;
     return ownedCoupon;
   };
@@ -975,6 +1043,7 @@ export function createMockApi(
         : { maxDiscountAmount: catalogCoupon.maxDiscountAmount }),
       minOrderAmount: catalogCoupon.minimumOrderAmount,
       expiresAt: couponExpiry(catalogCoupon),
+      ...getCouponScope(catalogCoupon),
     };
   };
   function getOwnedBuyerCoupons(memberId: string): Coupon[] {
@@ -1024,6 +1093,7 @@ export function createMockApi(
         expiresAt: couponExpiry(coupon),
         issueMethod: coupon.issueMethod,
         isAcquired: Boolean(findOwnedCoupon(memberId, coupon.id)),
+        ...getCouponScope(coupon),
       }));
   }
 
@@ -1065,6 +1135,543 @@ export function createMockApi(
       pageSize,
       totalCount: items.length,
     };
+  }
+
+  // 소유 쿠폰 ID(문자열)를 서버 형식의 숫자 ID로 고정 매핑합니다. 사용·만료 여부와 무관하게 바뀌지 않습니다.
+  const ownedCouponNumericIds = new Map<string, number>();
+  const toNumericCouponId = (ownedCouponId: string): number => {
+    const existing = ownedCouponNumericIds.get(ownedCouponId);
+    if (existing !== undefined) return existing;
+    const assigned = ownedCouponNumericIds.size + 1;
+    ownedCouponNumericIds.set(ownedCouponId, assigned);
+    return assigned;
+  };
+  for (const ownedCoupon of ownedCoupons) toNumericCouponId(ownedCoupon.id);
+  const findOwnedCouponByNumericId = (memberId: string, numericId: number) =>
+    ownedCoupons.find(
+      (ownedCoupon) =>
+        ownedCoupon.memberId === memberId &&
+        ownedCouponNumericIds.get(ownedCoupon.id) === numericId,
+    );
+
+  const catalogCouponNumericIds = new Map<string, number>();
+  const toNumericCatalogId = (catalogCouponId: string): number => {
+    const existing = catalogCouponNumericIds.get(catalogCouponId);
+    if (existing !== undefined) return existing;
+    const assigned = catalogCouponNumericIds.size + 1;
+    catalogCouponNumericIds.set(catalogCouponId, assigned);
+    return assigned;
+  };
+
+  const mockCouponError = (status: number, serverCode: string, message: string) =>
+    new ApiError('VALIDATION', message, { status, serverCode });
+
+  interface MockPricingLine {
+    productId: string;
+    categoryId: string | null;
+    skuId: string | null;
+    amount: number;
+    /** 이 품목에 쓸 상품 쿠폰(소유 쿠폰 ID) */
+    ownedCouponId: string | null;
+  }
+
+  type MockCouponEvaluation =
+    | { applicable: true; discount: number; matchedLines: MockPricingLine[] }
+    | { applicable: false; reason: string; serverCode: string; message: string };
+
+  // 쿠폰이 대상으로 삼는 품목만 고릅니다. 카테고리 대상은 하위 카테고리까지 포함합니다.
+  const selectCouponTargetLines = (definition: AdminCoupon, lines: readonly MockPricingLine[]) => {
+    const targetType = definition.targetType ?? 'ALL';
+    if (targetType === 'ALL') return [...lines];
+    if (targetType === 'PRODUCTS')
+      return lines.filter((line) => definition.productIds?.includes(line.productId));
+    const categoryIds = new Set(
+      (definition.categoryIds ?? []).flatMap((categoryId) => [
+        ...collectCategoryIdsWithDescendants(categories, categoryId),
+      ]),
+    );
+    return lines.filter((line) => line.categoryId !== null && categoryIds.has(line.categoryId));
+  };
+
+  const calculateMockCouponDiscount = (definition: AdminCoupon, base: number) => {
+    const rawDiscount =
+      definition.benefitType === 'amount'
+        ? definition.benefitValue
+        : Math.floor((base * definition.benefitValue) / 100);
+    return Math.min(base, rawDiscount, definition.maxDiscountAmount ?? base);
+  };
+
+  // 한 쿠폰이 지금 주문에 적용 가능한지와 단독 할인액을 서버 규칙에 맞춰 계산합니다.
+  const evaluateMockCoupon = (
+    buyerId: string,
+    ownedCoupon: MockOwnedCoupon,
+    lines: readonly MockPricingLine[],
+    itemAmount: number,
+    targetLine?: MockPricingLine,
+  ): MockCouponEvaluation => {
+    const definition = adminCoupons.find((candidate) => candidate.id === ownedCoupon.adminCouponId);
+    const unavailable = (serverCode: string, reason: string, message: string) =>
+      ({ applicable: false, reason, serverCode, message }) as const;
+    if (
+      !definition ||
+      ownedCoupon.isUsed ||
+      !isCouponAvailableToMockBuyer(definition) ||
+      ownedCoupon.expiresAt.slice(0, 10) < couponToday()
+    )
+      return unavailable(
+        'COUPON_NOT_APPLICABLE',
+        'COUPON_NOT_APPLICABLE',
+        '사용할 수 없는 쿠폰입니다.',
+      );
+    const memberTarget = definition.memberTarget ?? 'ALL';
+    // 개인회원만 있는 서비스라 사업자 전용 쿠폰은 누구에게도 적용되지 않습니다.
+    if (memberTarget === 'BUSINESS')
+      return unavailable(
+        'COUPON_MEMBER_TARGET_MISMATCH',
+        'COUPON_MEMBER_TARGET_MISMATCH',
+        '회원 유형이 맞지 않는 쿠폰입니다.',
+      );
+    const isProductCoupon = (definition.couponType ?? 'ORDER') === 'PRODUCT';
+    const targetLines = selectCouponTargetLines(definition, targetLine ? [targetLine] : lines);
+    if (targetLines.length === 0)
+      return unavailable(
+        'COUPON_TARGET_MISMATCH',
+        'COUPON_TARGET_MISMATCH',
+        '쿠폰을 쓸 수 있는 상품이 아닙니다.',
+      );
+    const base = targetLines.reduce((sum, line) => sum + line.amount, 0);
+    if ((isProductCoupon ? base : itemAmount) < definition.minimumOrderAmount)
+      return unavailable(
+        'COUPON_MINIMUM_ORDER_NOT_MET',
+        'COUPON_MINIMUM_ORDER_NOT_MET',
+        '최소 주문 금액을 채우지 못했습니다.',
+      );
+    return {
+      applicable: true,
+      discount: calculateMockCouponDiscount(definition, base),
+      matchedLines: targetLines,
+    };
+  };
+
+  const buildMockPreviewCoupons = (
+    buyerId: string,
+    lines: readonly MockPricingLine[],
+    itemAmount: number,
+  ): OrderPreviewCoupon[] =>
+    getCheckoutBuyerCoupons(buyerId).flatMap((buyerCoupon) => {
+      const ownedCoupon = ownedCoupons.find((candidate) => candidate.id === buyerCoupon.id);
+      const definition = adminCoupons.find(
+        (candidate) => candidate.id === ownedCoupon?.adminCouponId,
+      );
+      if (!ownedCoupon || !definition) return [];
+      const evaluation = evaluateMockCoupon(buyerId, ownedCoupon, lines, itemAmount);
+      return [
+        {
+          memberCouponId: toNumericCouponId(ownedCoupon.id),
+          couponId: toNumericCatalogId(definition.id),
+          name: definition.name,
+          couponType: definition.couponType ?? 'ORDER',
+          discountType: definition.benefitType === 'amount' ? 'AMOUNT' : 'RATE',
+          discountValue: definition.benefitValue,
+          minOrderAmount: definition.minimumOrderAmount,
+          maxDiscountAmount: definition.maxDiscountAmount,
+          expectedDiscountAmount: evaluation.applicable ? evaluation.discount : 0,
+          expiresAt: couponExpiry(definition),
+          applicable: evaluation.applicable,
+          unavailableReason: evaluation.applicable ? null : evaluation.reason,
+          applicableSkuIds: evaluation.applicable
+            ? evaluation.matchedLines.flatMap((line) =>
+                line.skuId !== null && /^\d+$/.test(line.skuId) ? [Number(line.skuId)] : [],
+              )
+            : [],
+        } satisfies OrderPreviewCoupon,
+      ];
+    });
+
+  interface MockPricingInput {
+    buyer: MockMember;
+    lines: readonly MockPricingLine[];
+    orderCouponId: string | null;
+    pointsToUse: number;
+    /** 미리보기는 적립금을 가능한 만큼으로 줄여 보여 주고, 주문은 초과하면 거절합니다. */
+    isPointsClamped: boolean;
+  }
+
+  // 주문서 미리보기와 주문 생성이 같은 금액을 내도록 하는 목 전용 계산입니다. 서버 규칙(#283)을 흉내 냅니다.
+  const priceMockCheckout = (pricingInput: MockPricingInput) => {
+    const { buyer, lines, orderCouponId, pointsToUse, isPointsClamped } = pricingInput;
+    const itemAmount = lines.reduce((sum, line) => sum + line.amount, 0);
+    const productCouponIds = lines.flatMap((line) =>
+      line.ownedCouponId === null ? [] : [line.ownedCouponId],
+    );
+    const selectedCouponIds = [...productCouponIds, ...(orderCouponId ? [orderCouponId] : [])];
+    if (new Set(selectedCouponIds).size !== selectedCouponIds.length)
+      throw mockCouponError(400, 'INVALID_INPUT', '같은 쿠폰을 두 곳에 쓸 수 없습니다.');
+    if (!Number.isInteger(pointsToUse) || pointsToUse < 0)
+      throw new ApiError('VALIDATION', '사용할 적립금을 확인해 주세요.');
+    if (
+      selectedCouponIds.length > 0 &&
+      pointsToUse > 0 &&
+      adminSettings.couponWithPointsAllowed === false
+    )
+      throw mockCouponError(
+        409,
+        'COUPON_WITH_POINTS_NOT_ALLOWED',
+        '쿠폰과 적립금은 함께 쓸 수 없습니다.',
+      );
+    if (
+      productCouponIds.length > 0 &&
+      orderCouponId &&
+      adminSettings.productAndOrderCouponAllowed === false
+    )
+      throw mockCouponError(
+        409,
+        'COUPON_NOT_COMBINABLE',
+        '상품 쿠폰과 주문 쿠폰은 함께 쓸 수 없습니다.',
+      );
+
+    // 1) 첫 구매 할인 2) 상품 쿠폰 3) 주문 쿠폰 순으로, 남은 금액을 넘지 않게 뺍니다.
+    let remaining = itemAmount;
+    const hasPriorOrder = orders.some(
+      (order) => order.memberId === buyer.id && order.status !== 'canceled',
+    );
+    const firstPurchaseDiscountAmount =
+      adminSettings.firstPurchaseEnabled &&
+      !hasPriorOrder &&
+      itemAmount >= adminSettings.firstPurchaseMinimumOrder
+        ? Math.min(
+            remaining,
+            adminSettings.firstPurchaseBenefitType === 'amount'
+              ? adminSettings.firstPurchaseBenefitValue
+              : Math.min(
+                  Math.floor((remaining * adminSettings.firstPurchaseBenefitValue) / 100),
+                  adminSettings.firstPurchaseMaxDiscount > 0
+                    ? adminSettings.firstPurchaseMaxDiscount
+                    : remaining,
+                ),
+          )
+        : 0;
+    remaining -= firstPurchaseDiscountAmount;
+
+    const findSelectedCoupon = (ownedCouponId: string, couponKind: 'PRODUCT' | 'ORDER') => {
+      const ownedCoupon = ownedCoupons.find(
+        (candidate) => candidate.id === ownedCouponId && candidate.memberId === buyer.id,
+      );
+      if (!ownedCoupon) throw mockCouponError(404, 'COUPON_NOT_FOUND', '쿠폰을 찾을 수 없습니다.');
+      const definition = adminCoupons.find(
+        (candidate) => candidate.id === ownedCoupon.adminCouponId,
+      );
+      if ((definition?.couponType ?? 'ORDER') !== couponKind)
+        throw mockCouponError(
+          400,
+          'COUPON_TYPE_MISMATCH',
+          '상품 쿠폰은 주문 상품에, 주문 쿠폰은 주문에 골라 주세요.',
+        );
+      return ownedCoupon;
+    };
+    let couponDiscountAmount = 0;
+    for (const line of lines) {
+      if (line.ownedCouponId === null) continue;
+      const evaluation = evaluateMockCoupon(
+        buyer.id,
+        findSelectedCoupon(line.ownedCouponId, 'PRODUCT'),
+        lines,
+        itemAmount,
+        line,
+      );
+      if (!evaluation.applicable)
+        throw mockCouponError(409, evaluation.serverCode, evaluation.message);
+      const discount = Math.min(remaining, evaluation.discount);
+      couponDiscountAmount += discount;
+      remaining -= discount;
+    }
+    if (orderCouponId) {
+      const evaluation = evaluateMockCoupon(
+        buyer.id,
+        findSelectedCoupon(orderCouponId, 'ORDER'),
+        lines,
+        itemAmount,
+      );
+      if (!evaluation.applicable)
+        throw mockCouponError(409, evaluation.serverCode, evaluation.message);
+      const discount = Math.min(remaining, evaluation.discount);
+      couponDiscountAmount += discount;
+      remaining -= discount;
+    }
+    const discountAmount = itemAmount - remaining;
+
+    const maxUsablePoints = Math.min(buyer.pointBalance, remaining);
+    if (!isPointsClamped && pointsToUse > remaining)
+      throw mockCouponError(
+        400,
+        'POINTS_EXCEED_ORDER',
+        '주문 금액보다 많은 적립금을 사용할 수 없습니다.',
+      );
+    if (!isPointsClamped && pointsToUse > buyer.pointBalance)
+      throw mockCouponError(409, 'POINTS_INSUFFICIENT', '보유 적립금이 부족합니다.');
+    const pointsUsed = isPointsClamped ? Math.min(pointsToUse, maxUsablePoints) : pointsToUse;
+    const shippingBasis = adminSettings.freeShippingScope === 'all' ? itemAmount : remaining;
+    const isFreeShipping =
+      adminSettings.freeShippingEnabled && shippingBasis >= adminSettings.freeShippingThreshold;
+    const shippingFee =
+      itemAmount === 0 || isFreeShipping || adminSettings.baseFeeMode === 'included'
+        ? 0
+        : adminSettings.baseShippingFee;
+    return {
+      itemAmount,
+      discountAmount,
+      couponDiscountAmount,
+      firstPurchaseDiscountAmount,
+      pointsUsed,
+      maxUsablePoints,
+      shippingFee,
+      paymentTotal: Math.max(0, remaining - pointsUsed + shippingFee),
+      usedOwnedCouponIds: selectedCouponIds,
+    };
+  };
+
+  // 목 주문 생성 본문. 주문 생성과 주문서 주문(createFromCheckout)이 같은 금액 계산·사용 처리를 씁니다.
+  async function createMockOrder(
+    input: CreateOrderInput,
+    lineCouponIds: readonly (string | null)[] | undefined,
+    options: RequestOptions | undefined,
+  ): Promise<OrderReceipt> {
+    const buyerMember = await getCurrentMember();
+    const key = input.idempotencyKey?.trim();
+    if (input.idempotencyKey !== undefined && !key)
+      throw new ApiError('VALIDATION', '주문 재시도 키가 비어 있습니다.');
+    const { idempotencyKey: _idempotencyKey, ...requestPayload } = input;
+    const fingerprint = JSON.stringify(requestPayload);
+    const scopedKey = key ? `${buyerMember.id}:${key}` : undefined;
+    if (scopedKey) {
+      const previousRequest = orderReceiptsByIdempotencyKey.get(scopedKey);
+      if (previousRequest) {
+        if (previousRequest.fingerprint !== fingerprint) {
+          throw new ApiError(
+            'VALIDATION',
+            '이미 처리된 주문 키를 다른 요청 내용에 사용할 수 없습니다.',
+          );
+        }
+        return structuredClone(previousRequest.receipt);
+      }
+      const inFlightRequest = inFlightOrdersByIdempotencyKey.get(scopedKey);
+      if (inFlightRequest) {
+        if (inFlightRequest.fingerprint !== fingerprint) {
+          throw new ApiError(
+            'VALIDATION',
+            '처리 중인 주문 키를 다른 요청 내용에 사용할 수 없습니다.',
+          );
+        }
+        return structuredClone(await inFlightRequest.promise);
+      }
+    }
+    const createOrder = async (): Promise<OrderReceipt> => {
+      await wait(config.mockLatencyMs, options?.signal);
+      grantAutomaticCoupons(buyerMember.id);
+      if (config.mockScenario === 'error') {
+        throw new ApiError('NETWORK', '목 API 오류 시나리오입니다.');
+      }
+      if (input.lines.length === 0) {
+        throw new ApiError('VALIDATION', '주문할 상품을 선택해 주세요.');
+      }
+
+      let productTotal = 0;
+      const skuReservations = new Map<
+        string,
+        { product: AdminProduct; skuId: string; quantity: number }
+      >();
+      const orderLines: Order['lines'] = [];
+      // orderLines와 같은 인덱스로, 주문 시점의 라인별 발주처 ID를 모읍니다.
+      const orderLineSupplierIds: (string | null)[] = [];
+      for (const orderLine of input.lines) {
+        if (!Number.isInteger(orderLine.quantity) || orderLine.quantity < 1) {
+          throw new ApiError('VALIDATION', '상품 수량을 확인해 주세요.');
+        }
+        const adminProduct = products.find((product) => product.id === orderLine.productId);
+        const product = adminProduct ? toBuyerProduct(adminProduct) : undefined;
+        if (
+          !adminProduct ||
+          !isBuyerVisibleProduct(adminProduct) ||
+          !product ||
+          !canBuyNow(product)
+        ) {
+          throw new ApiError('VALIDATION', '주문할 수 없는 상품이 포함되어 있습니다.');
+        }
+        // 주문서 주문은 옵션 ID 없이 SKU ID만 보냅니다. 미리보기와 같은 SKU 금액을 쓰도록 SKU를 직접 찾습니다.
+        const requestedSku =
+          orderLine.optionId === null && orderLine.skuId
+            ? product.skus?.find((candidate) => candidate.id === orderLine.skuId)
+            : undefined;
+        const option = requestedSku
+          ? {
+              isAvailable: requestedSku.isAvailable,
+              optionLabel: requestedSku.optionLabels.join(' / '),
+              priceDelta: requestedSku.priceDelta,
+              sku: requestedSku,
+            }
+          : resolveCartOption(product, orderLine.optionId);
+        if (!option.isAvailable) {
+          throw new ApiError('VALIDATION', '상품 옵션을 다시 선택해 주세요.');
+        }
+        if (option.sku) {
+          const adminSku = adminProduct.skus?.find((candidate) => candidate.id === option.sku?.id);
+          if (!adminSku || adminSku.salesStatus !== 'active' || adminSku.stockCount < 1) {
+            throw new ApiError('VALIDATION', '선택한 상품 옵션을 구매할 수 없습니다.');
+          }
+          const reservationKey = `${adminProduct.id}:${option.sku.id}`;
+          const previous = skuReservations.get(reservationKey);
+          const reservedQuantity = (previous?.quantity ?? 0) + orderLine.quantity;
+          if (reservedQuantity > adminSku.stockCount) {
+            throw new ApiError('VALIDATION', '선택한 상품 옵션의 재고가 부족합니다.');
+          }
+          skuReservations.set(reservationKey, {
+            product: adminProduct,
+            skuId: option.sku.id,
+            quantity: reservedQuantity,
+          });
+        }
+        productTotal += ((product.price ?? 0) + option.priceDelta) * orderLine.quantity;
+        orderLineSupplierIds.push(adminProduct.supplierId ?? null);
+        orderLines.push({
+          productId: product.id,
+          productName: product.name,
+          unitPrice: (product.price ?? 0) + option.priceDelta,
+          quantity: orderLine.quantity,
+          optionId: orderLine.optionId,
+          skuId: option.sku?.id ?? null,
+          optionLabel: option.optionLabel,
+        });
+      }
+
+      const orderCouponId = input.couponId;
+      const pricing = priceMockCheckout({
+        buyer: buyerMember,
+        lines: orderLines.map((orderLine, lineIndex) => {
+          const lineProduct = products.find((candidate) => candidate.id === orderLine.productId);
+          return {
+            productId: orderLine.productId,
+            categoryId: lineProduct?.categoryId ?? null,
+            skuId: orderLine.skuId ?? null,
+            amount: orderLine.unitPrice * orderLine.quantity,
+            ownedCouponId: lineCouponIds?.[lineIndex] ?? null,
+          };
+        }),
+        orderCouponId,
+        pointsToUse: input.pointsToUse,
+        isPointsClamped: false,
+      });
+      const {
+        discountAmount: discountTotal,
+        pointsUsed,
+        shippingFee,
+        paymentTotal,
+        couponDiscountAmount,
+        firstPurchaseDiscountAmount,
+      } = pricing;
+      const now = new Date();
+      const timestamp = now
+        .toISOString()
+        .replace(/[-:TZ.]/g, '')
+        .slice(0, 14);
+      const orderNumber = `${timestamp}-${String(++orderSequence).padStart(4, '0')}`;
+      const newOrder: AdminOrder = {
+        id: `ord-${orderNumber}`,
+        orderNumber,
+        orderedAt: now.toISOString(),
+        status: 'paymentPending',
+        memberId: buyerMember.id,
+        lines: orderLines,
+        productTotal,
+        shippingFee,
+        discountTotal,
+        couponDiscountAmount,
+        firstPurchaseDiscountAmount,
+        pointUsed: pointsUsed,
+        paymentTotal,
+        shippingAddress: structuredClone(input.shippingAddress),
+        trackingCarrier: null,
+        trackingNumber: null,
+        adminMemo: '',
+        statusHistory: [
+          {
+            status: 'paymentPending',
+            occurredAt: now.toISOString(),
+            note: '주문 접수',
+          },
+        ],
+        usedCouponId: orderCouponId ?? pricing.usedOwnedCouponIds[0] ?? null,
+        usedCouponIds: [...pricing.usedOwnedCouponIds],
+      };
+      for (const reservation of skuReservations.values()) {
+        const sku = reservation.product.skus?.find((item) => item.id === reservation.skuId);
+        if (sku) sku.stockCount -= reservation.quantity;
+        if (
+          reservation.product.autoSoldOut !== false &&
+          reservation.product.skus?.length &&
+          reservation.product.skus.every(
+            (item) => item.salesStatus !== 'active' || item.stockCount < 1,
+          )
+        ) {
+          reservation.product.stockStatus = 'soldOut';
+        }
+      }
+      for (const usedOwnedCouponId of pricing.usedOwnedCouponIds) {
+        const usedOwnedCoupon = ownedCoupons.find(
+          (candidate) => candidate.id === usedOwnedCouponId,
+        );
+        const usedDefinition = adminCoupons.find(
+          (candidate) => candidate.id === usedOwnedCoupon?.adminCouponId,
+        );
+        if (!usedOwnedCoupon || !usedDefinition) continue;
+        usedOwnedCoupon.isUsed = true;
+        usedDefinition.usedCount += 1;
+      }
+      if (pointsUsed > 0) {
+        const point: AdminPoint = {
+          id: `pt-order-${pointSequence++}`,
+          memberId: buyerMember.id,
+          description: '주문 적립금 사용',
+          reason: '주문 적립금 사용',
+          amount: -pointsUsed,
+          occurredAt: now.toISOString(),
+          expiresAt: null,
+        };
+        adminPoints.unshift(point);
+        buyerMember.pointBalance -= pointsUsed;
+      }
+      orders.unshift(newOrder);
+      // 주문이 확정된 뒤에만 스냅샷을 남깁니다. 이후 상품 발주처를 바꿔도 이 주문은 원래 발주처로 묶입니다.
+      orderLineSupplierIds.forEach((supplierId, lineIndex) => {
+        purchaseSupplierSnapshots.set(buildPurchaseLineKey(newOrder.id, lineIndex), supplierId);
+      });
+      const receipt = {
+        orderNumber,
+        productTotal,
+        discountTotal,
+        couponDiscountAmount,
+        firstPurchaseDiscountAmount,
+        shippingFee,
+        pointsUsed,
+        paymentTotal,
+      };
+      return structuredClone(receipt);
+    };
+    if (!scopedKey) return createOrder();
+    const operation = createOrder();
+    inFlightOrdersByIdempotencyKey.set(scopedKey, {
+      fingerprint,
+      promise: operation,
+    });
+    try {
+      const receipt = await operation;
+      orderReceiptsByIdempotencyKey.set(scopedKey, {
+        fingerprint,
+        receipt,
+      });
+      return structuredClone(receipt);
+    } finally {
+      inFlightOrdersByIdempotencyKey.delete(scopedKey);
+    }
   }
 
   const api: ShopApi = {
@@ -2109,31 +2716,56 @@ export function createMockApi(
         );
       },
       async preview(input, options): Promise<OrderPreview> {
-        const itemAmount = input.items.reduce((sum, item) => {
+        const member = await getCurrentMember();
+        const lines = input.items.map((item): MockPricingLine => {
           const product = products.find((candidate) =>
             candidate.skus?.some((sku) => Number(sku.id) === item.skuId),
           );
           const sku = product?.skus?.find((candidate) => Number(candidate.id) === item.skuId);
           if (!product || !sku || !product.priceVisible)
             throw new ApiError('VALIDATION', '주문할 수 없는 상품이 포함되어 있습니다.');
-          return sum + ((product.price ?? 0) + sku.priceDelta) * item.quantity;
-        }, 0);
-        const shippingFee =
-          adminSettings.baseFeeMode === 'included' ||
-          (adminSettings.freeShippingEnabled && itemAmount >= adminSettings.freeShippingThreshold)
-            ? 0
-            : adminSettings.baseShippingFee;
-        const pointsUsed = Math.max(0, Math.min(input.pointsToUse ?? 0, itemAmount));
+          const lineCoupon =
+            item.memberCouponId == null
+              ? null
+              : findOwnedCouponByNumericId(member.id, item.memberCouponId);
+          if (item.memberCouponId != null && !lineCoupon)
+            throw mockCouponError(404, 'COUPON_NOT_FOUND', '쿠폰을 찾을 수 없습니다.');
+          return {
+            productId: product.id,
+            categoryId: product.categoryId ?? null,
+            skuId: sku.id,
+            amount: ((product.price ?? 0) + sku.priceDelta) * item.quantity,
+            ownedCouponId: lineCoupon?.id ?? null,
+          };
+        });
+        const orderCoupon =
+          input.memberCouponId == null
+            ? null
+            : findOwnedCouponByNumericId(member.id, input.memberCouponId);
+        if (input.memberCouponId != null && !orderCoupon)
+          throw mockCouponError(404, 'COUPON_NOT_FOUND', '쿠폰을 찾을 수 없습니다.');
+        const pricing = priceMockCheckout({
+          buyer: member,
+          lines,
+          orderCouponId: orderCoupon?.id ?? null,
+          pointsToUse: input.pointsToUse ?? 0,
+          isPointsClamped: true,
+        });
         return respondOne(
           {
-            itemAmount,
-            discountAmount: 0,
-            shippingFee,
+            itemAmount: pricing.itemAmount,
+            discountAmount: pricing.discountAmount,
+            couponDiscountAmount: pricing.couponDiscountAmount,
+            firstPurchaseDiscountAmount: pricing.firstPurchaseDiscountAmount,
+            shippingFee: pricing.shippingFee,
             remoteAreaFee: 0,
-            pointsUsed,
-            totalAmount: Math.max(0, itemAmount + shippingFee - pointsUsed),
-            pointBalance: 0,
-            maxUsablePoints: itemAmount,
+            pointsUsed: pricing.pointsUsed,
+            totalAmount: pricing.paymentTotal,
+            pointBalance: member.pointBalance,
+            maxUsablePoints: pricing.maxUsablePoints,
+            availableCoupons: buildMockPreviewCoupons(member.id, lines, pricing.itemAmount),
+            couponWithPointsAllowed: adminSettings.couponWithPointsAllowed !== false,
+            productAndOrderCouponAllowed: adminSettings.productAndOrderCouponAllowed !== false,
           },
           '주문 미리보기',
           options,
@@ -2290,6 +2922,7 @@ export function createMockApi(
             promoBanners: [],
             serviceBenefits: [],
             featuredProducts: [],
+            newProducts: [],
           };
         }
         const serviceBenefits = refreshServiceBenefits();
@@ -2313,6 +2946,11 @@ export function createMockApi(
             .filter((product): product is AdminProduct =>
               Boolean(product && isBuyerVisibleProduct(product)),
             )
+            .map(toBuyerProduct),
+          newProducts: products
+            .filter(isBuyerVisibleProduct)
+            .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+            .slice(0, DEFAULT_COLLECTION_LIMIT)
             .map(toBuyerProduct),
         });
       },
@@ -2514,262 +3152,31 @@ export function createMockApi(
         );
         return respondOne(order ? toBuyerOrder(order) : undefined, '주문', options);
       },
-      async create(input: CreateOrderInput, options): Promise<OrderReceipt> {
-        const buyerMember = await getCurrentMember();
-        const key = input.idempotencyKey?.trim();
-        if (input.idempotencyKey !== undefined && !key)
-          throw new ApiError('VALIDATION', '주문 재시도 키가 비어 있습니다.');
-        const { idempotencyKey: _idempotencyKey, ...requestPayload } = input;
-        const fingerprint = JSON.stringify(requestPayload);
-        const scopedKey = key ? `${buyerMember.id}:${key}` : undefined;
-        if (scopedKey) {
-          const previousRequest = orderReceiptsByIdempotencyKey.get(scopedKey);
-          if (previousRequest) {
-            if (previousRequest.fingerprint !== fingerprint) {
-              throw new ApiError(
-                'VALIDATION',
-                '이미 처리된 주문 키를 다른 요청 내용에 사용할 수 없습니다.',
-              );
-            }
-            return structuredClone(previousRequest.receipt);
-          }
-          const inFlightRequest = inFlightOrdersByIdempotencyKey.get(scopedKey);
-          if (inFlightRequest) {
-            if (inFlightRequest.fingerprint !== fingerprint) {
-              throw new ApiError(
-                'VALIDATION',
-                '처리 중인 주문 키를 다른 요청 내용에 사용할 수 없습니다.',
-              );
-            }
-            return structuredClone(await inFlightRequest.promise);
-          }
-        }
-        const createOrder = async (): Promise<OrderReceipt> => {
-          await wait(config.mockLatencyMs, options?.signal);
-          grantAutomaticCoupons(buyerMember.id);
-          if (config.mockScenario === 'error') {
-            throw new ApiError('NETWORK', '목 API 오류 시나리오입니다.');
-          }
-          if (input.lines.length === 0) {
-            throw new ApiError('VALIDATION', '주문할 상품을 선택해 주세요.');
-          }
-
-          let productTotal = 0;
-          const skuReservations = new Map<
-            string,
-            { product: AdminProduct; skuId: string; quantity: number }
-          >();
-          const orderLines: Order['lines'] = [];
-          // orderLines와 같은 인덱스로, 주문 시점의 라인별 발주처 ID를 모읍니다.
-          const orderLineSupplierIds: (string | null)[] = [];
-          for (const orderLine of input.lines) {
-            if (!Number.isInteger(orderLine.quantity) || orderLine.quantity < 1) {
-              throw new ApiError('VALIDATION', '상품 수량을 확인해 주세요.');
-            }
-            const adminProduct = products.find((product) => product.id === orderLine.productId);
-            const product = adminProduct ? toBuyerProduct(adminProduct) : undefined;
-            if (
-              !adminProduct ||
-              !isBuyerVisibleProduct(adminProduct) ||
-              !product ||
-              !canBuyNow(product)
-            ) {
-              throw new ApiError('VALIDATION', '주문할 수 없는 상품이 포함되어 있습니다.');
-            }
-            const option = resolveCartOption(product, orderLine.optionId);
-            if (!option.isAvailable) {
-              throw new ApiError('VALIDATION', '상품 옵션을 다시 선택해 주세요.');
-            }
-            if (option.sku) {
-              const adminSku = adminProduct.skus?.find(
-                (candidate) => candidate.id === option.sku?.id,
-              );
-              if (!adminSku || adminSku.salesStatus !== 'active' || adminSku.stockCount < 1) {
-                throw new ApiError('VALIDATION', '선택한 상품 옵션을 구매할 수 없습니다.');
-              }
-              const reservationKey = `${adminProduct.id}:${option.sku.id}`;
-              const previous = skuReservations.get(reservationKey);
-              const reservedQuantity = (previous?.quantity ?? 0) + orderLine.quantity;
-              if (reservedQuantity > adminSku.stockCount) {
-                throw new ApiError('VALIDATION', '선택한 상품 옵션의 재고가 부족합니다.');
-              }
-              skuReservations.set(reservationKey, {
-                product: adminProduct,
-                skuId: option.sku.id,
-                quantity: reservedQuantity,
-              });
-            }
-            productTotal += ((product.price ?? 0) + option.priceDelta) * orderLine.quantity;
-            orderLineSupplierIds.push(adminProduct.supplierId ?? null);
-            orderLines.push({
-              productId: product.id,
-              productName: product.name,
-              unitPrice: (product.price ?? 0) + option.priceDelta,
-              quantity: orderLine.quantity,
-              optionId: orderLine.optionId,
-              skuId: option.sku?.id ?? null,
-              optionLabel: option.optionLabel,
-            });
-          }
-
-          const ownedCoupon = input.couponId
-            ? ownedCoupons.find(
-                (candidate) =>
-                  candidate.id === input.couponId && candidate.memberId === buyerMember.id,
-              )
-            : undefined;
-          const couponDefinition = ownedCoupon?.adminCouponId
-            ? adminCoupons.find((candidate) => candidate.id === ownedCoupon.adminCouponId)
-            : undefined;
-          const today = new Date().toISOString().slice(0, 10);
-          const couponEligible = Boolean(
-            ownedCoupon &&
-            !ownedCoupon.isUsed &&
-            couponDefinition &&
-            couponDefinition.status === 'active' &&
-            couponDefinition.startsAt <= today &&
-            couponDefinition.endsAt >= today &&
-            productTotal >= couponDefinition.minimumOrderAmount,
-          );
-          if (input.couponId && !couponEligible) {
-            throw new ApiError('VALIDATION', '사용할 수 없는 쿠폰입니다.');
-          }
-          const rawDiscount = couponDefinition
-            ? couponDefinition.benefitType === 'amount'
-              ? couponDefinition.benefitValue
-              : Math.floor((productTotal * couponDefinition.benefitValue) / 100)
-            : 0;
-          const discountTotal = Math.min(
-            productTotal,
-            rawDiscount,
-            couponDefinition?.maxDiscountAmount ?? productTotal,
-          );
-          const remainingAfterDiscount = productTotal - discountTotal;
-          if (!Number.isInteger(input.pointsToUse) || input.pointsToUse < 0) {
-            throw new ApiError('VALIDATION', '사용할 적립금을 확인해 주세요.');
-          }
-          const pointsUsed = Math.min(input.pointsToUse, remainingAfterDiscount);
-          if (input.pointsToUse > remainingAfterDiscount)
-            throw new ApiError('VALIDATION', '주문 금액보다 많은 적립금을 사용할 수 없습니다.');
-          if (pointsUsed > buyerMember.pointBalance)
-            throw new ApiError('VALIDATION', '보유 적립금이 부족합니다.');
-          const shippingBasis =
-            adminSettings.freeShippingScope === 'all' ? productTotal : remainingAfterDiscount;
-          const isFreeShipping =
-            adminSettings.freeShippingEnabled &&
-            shippingBasis >= adminSettings.freeShippingThreshold;
-          const shippingFee =
-            productTotal === 0 || isFreeShipping || adminSettings.baseFeeMode === 'included'
-              ? 0
-              : adminSettings.baseShippingFee;
-          const paymentTotal = Math.max(0, remainingAfterDiscount - pointsUsed + shippingFee);
-          const now = new Date();
-          const timestamp = now
-            .toISOString()
-            .replace(/[-:TZ.]/g, '')
-            .slice(0, 14);
-          const orderNumber = `${timestamp}-${String(++orderSequence).padStart(4, '0')}`;
-          const newOrder: AdminOrder = {
-            id: `ord-${orderNumber}`,
-            orderNumber,
-            orderedAt: now.toISOString(),
-            status: 'paymentPending',
-            memberId: buyerMember.id,
-            lines: orderLines,
-            productTotal,
-            shippingFee,
-            discountTotal,
-            pointUsed: pointsUsed,
-            paymentTotal,
-            shippingAddress: structuredClone(input.shippingAddress),
-            trackingCarrier: null,
-            trackingNumber: null,
-            adminMemo: '',
-            statusHistory: [
-              {
-                status: 'paymentPending',
-                occurredAt: now.toISOString(),
-                note: '주문 접수',
-              },
-            ],
-            usedCouponId: ownedCoupon && couponEligible ? ownedCoupon.id : null,
-          };
-          for (const reservation of skuReservations.values()) {
-            const sku = reservation.product.skus?.find((item) => item.id === reservation.skuId);
-            if (sku) sku.stockCount -= reservation.quantity;
-            if (
-              reservation.product.autoSoldOut !== false &&
-              reservation.product.skus?.length &&
-              reservation.product.skus.every(
-                (item) => item.salesStatus !== 'active' || item.stockCount < 1,
-              )
-            ) {
-              reservation.product.stockStatus = 'soldOut';
-            }
-          }
-          if (ownedCoupon && couponEligible && couponDefinition) {
-            ownedCoupon.isUsed = true;
-            couponDefinition.usedCount += 1;
-          }
-          if (pointsUsed > 0) {
-            const point: AdminPoint = {
-              id: `pt-order-${pointSequence++}`,
-              memberId: buyerMember.id,
-              description: '주문 적립금 사용',
-              reason: '주문 적립금 사용',
-              amount: -pointsUsed,
-              occurredAt: now.toISOString(),
-              expiresAt: null,
-            };
-            adminPoints.unshift(point);
-            buyerMember.pointBalance -= pointsUsed;
-          }
-          orders.unshift(newOrder);
-          // 주문이 확정된 뒤에만 스냅샷을 남깁니다. 이후 상품 발주처를 바꿔도 이 주문은 원래 발주처로 묶입니다.
-          orderLineSupplierIds.forEach((supplierId, lineIndex) => {
-            purchaseSupplierSnapshots.set(buildPurchaseLineKey(newOrder.id, lineIndex), supplierId);
-          });
-          const receipt = {
-            orderNumber,
-            productTotal,
-            discountTotal,
-            shippingFee,
-            pointsUsed,
-            paymentTotal,
-          };
-          return structuredClone(receipt);
-        };
-        if (!scopedKey) return createOrder();
-        const operation = createOrder();
-        inFlightOrdersByIdempotencyKey.set(scopedKey, {
-          fingerprint,
-          promise: operation,
-        });
-        try {
-          const receipt = await operation;
-          orderReceiptsByIdempotencyKey.set(scopedKey, {
-            fingerprint,
-            receipt,
-          });
-          return structuredClone(receipt);
-        } finally {
-          inFlightOrdersByIdempotencyKey.delete(scopedKey);
-        }
+      async getBuyerDetail(orderNo, options) {
+        const currentMember = await getCurrentMember();
+        const order = orders.find(
+          (candidate) =>
+            candidate.orderNumber === orderNo && candidate.memberId === currentMember.id,
+        );
+        return respondOne(order ? toBuyerOrderDetail(order) : undefined, '주문', options);
       },
+      create: (input: CreateOrderInput, options): Promise<OrderReceipt> =>
+        createMockOrder(input, undefined, options),
       async createFromCheckout(
         input: ServerOrderCreateInput,
         idempotencyKey: string,
         options,
       ): Promise<OrderReceipt> {
-        const preview = await api.checkout.preview!(input, options);
         const member = await getCurrentMember();
-        const availableCoupons = getCheckoutBuyerCoupons(member.id);
-        const couponIndex = input.memberCouponId == null ? -1 : input.memberCouponId - 1;
-        const selectedCouponId =
-          couponIndex >= 0 && couponIndex < availableCoupons.length
-            ? (availableCoupons[couponIndex]?.id ?? null)
-            : null;
-        const receipt = await api.orders.create(
+        const resolveOwnedCouponId = (memberCouponId: number | null | undefined) => {
+          if (memberCouponId == null) return null;
+          const ownedCoupon = findOwnedCouponByNumericId(member.id, memberCouponId);
+          if (!ownedCoupon)
+            throw mockCouponError(404, 'COUPON_NOT_FOUND', '쿠폰을 찾을 수 없습니다.');
+          return ownedCoupon.id;
+        };
+        // 영수증 금액은 주문에 실제 저장된 값 그대로입니다. 미리보기와 같은 계산 함수를 거칩니다.
+        return createMockOrder(
           {
             idempotencyKey,
             lines: input.items.map((item) => ({
@@ -2794,19 +3201,12 @@ export function createMockApi(
             },
             deliveryRequest: input.delivery.deliveryRequest ?? '',
             paymentMethod: 'creditCard',
-            couponId: selectedCouponId,
+            couponId: resolveOwnedCouponId(input.memberCouponId),
             pointsToUse: input.pointsToUse ?? 0,
           },
+          input.items.map((item) => resolveOwnedCouponId(item.memberCouponId)),
           options,
         );
-        return {
-          ...receipt,
-          paymentTotal: preview.totalAmount,
-          pointsUsed: preview.pointsUsed,
-          productTotal: preview.itemAmount,
-          discountTotal: preview.discountAmount,
-          shippingFee: preview.shippingFee,
-        };
       },
     },
     claims: {
@@ -3057,17 +3457,20 @@ export function createMockApi(
             quantity: (previous?.quantity ?? 0) + line.quantity,
           });
         }
-        const usedCoupon = order.usedCouponId
-          ? ownedCoupons.find(
-              (coupon) => coupon.id === order.usedCouponId && coupon.memberId === order.memberId,
-            )
-          : undefined;
-        const usedCouponDefinition = usedCoupon?.adminCouponId
-          ? adminCoupons.find((coupon) => coupon.id === usedCoupon.adminCouponId)
-          : undefined;
-        if (order.usedCouponId && (!usedCoupon || !usedCouponDefinition)) {
-          throw new ApiError('VALIDATION', '주문에 사용한 쿠폰을 찾아 취소할 수 없습니다.');
-        }
+        const usedCouponPairs = (
+          order.usedCouponIds ?? (order.usedCouponId ? [order.usedCouponId] : [])
+        ).map((usedCouponId) => {
+          const usedCoupon = ownedCoupons.find(
+            (coupon) => coupon.id === usedCouponId && coupon.memberId === order.memberId,
+          );
+          const usedCouponDefinition = usedCoupon?.adminCouponId
+            ? adminCoupons.find((coupon) => coupon.id === usedCoupon.adminCouponId)
+            : undefined;
+          if (!usedCoupon || !usedCouponDefinition) {
+            throw new ApiError('VALIDATION', '주문에 사용한 쿠폰을 찾아 취소할 수 없습니다.');
+          }
+          return { usedCoupon, usedCouponDefinition };
+        });
         const occurredAt = new Date().toISOString();
         for (const restoration of skuRestorations.values()) {
           const sku = restoration.product.skus?.find((item) => item.id === restoration.skuId);
@@ -3094,7 +3497,8 @@ export function createMockApi(
           adminPoints.unshift(point);
           buyerMember.pointBalance += order.pointUsed;
         }
-        if (usedCoupon && usedCouponDefinition && usedCoupon.isUsed) {
+        for (const { usedCoupon, usedCouponDefinition } of usedCouponPairs) {
+          if (!usedCoupon.isUsed) continue;
           usedCoupon.isUsed = false;
           usedCouponDefinition.usedCount = Math.max(0, usedCouponDefinition.usedCount - 1);
         }
@@ -3163,8 +3567,14 @@ export function createMockApi(
       },
       async listCheckoutAvailable(options) {
         const member = await getCurrentMember();
-        const coupons = getCheckoutBuyerCoupons(member.id).map((coupon, index) => ({
-          id: index + 1,
+        const coupons = getCheckoutBuyerCoupons(member.id).map((coupon) => ({
+          // 소유 쿠폰별 고정 숫자 ID. 목록 순서나 다른 쿠폰의 사용·만료로 바뀌지 않습니다.
+          id: toNumericCouponId(coupon.id),
+          couponType: coupon.couponType,
+          targetType: coupon.targetType,
+          memberTarget: coupon.memberTarget,
+          productIds: coupon.productIds,
+          categoryIds: coupon.categoryIds,
           name: coupon.name,
           discountType: coupon.discountType === 'amount' ? ('AMOUNT' as const) : ('RATE' as const),
           discountValue: coupon.discountValue,

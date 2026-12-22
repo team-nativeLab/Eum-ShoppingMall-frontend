@@ -157,6 +157,9 @@ const apiProductDetail: ApiProductDetail = {
   reviewCount: 3,
   isFeatured: false,
   todayDeal: false,
+  shippingFeeType: 'DEFAULT',
+  shippingFee: null,
+  freeShippingThreshold: null,
 };
 
 const sizeOption: ProductOption = {

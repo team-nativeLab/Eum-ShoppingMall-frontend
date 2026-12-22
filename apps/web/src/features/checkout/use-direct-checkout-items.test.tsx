@@ -71,6 +71,9 @@ const apiProductDetail: ApiProductDetail = {
   reviewCount: 0,
   isFeatured: false,
   todayDeal: false,
+  shippingFeeType: 'DEFAULT',
+  shippingFee: null,
+  freeShippingThreshold: null,
 };
 
 function createWrapper() {
