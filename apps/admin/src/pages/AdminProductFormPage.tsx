@@ -198,6 +198,9 @@ function RealAdminProductWriteForm({
   const [createdModalOpen, setCreatedModalOpen] = useState(false);
   const submitGuard = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [uncertainCreate, setUncertainCreate] = useState(false);
+  const [initialOptions, setInitialOptions] = useState([{ name: '', price: '', stock: '' }]);
+  const [optionErrors, setOptionErrors] = useState('');
   const [uploading, setUploading] = useState(false);
   const [isImageDragActive, setIsImageDragActive] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -315,6 +318,34 @@ function RealAdminProductWriteForm({
       setError('이미지 업로드가 끝난 뒤 저장해 주세요.');
       return;
     }
+    if (submitGuard.current || uncertainCreate) return;
+    if (isNew) {
+      const missing = initialOptions.flatMap((option, index) => [
+        ...(!option.name.trim() ? [`옵션 ${index + 1} 옵션명`] : []),
+        ...(option.price === '' ? [`옵션 ${index + 1} 최종 판매가`] : []),
+        ...(option.stock === '' ? [`옵션 ${index + 1} 초기 재고`] : []),
+      ]);
+      if (missing.length) {
+        setOptionErrors(`필수 항목을 입력해 주세요. ${missing.join(', ')}`);
+        return;
+      }
+      if (
+        initialOptions.some(
+          (o) =>
+            o.name.trim().length > 100 ||
+            !Number.isSafeInteger(Number(o.price)) ||
+            Number(o.price) < 0 ||
+            Number(o.price) > 1e12 ||
+            !Number.isSafeInteger(Number(o.stock)) ||
+            Number(o.stock) < 0 ||
+            Number(o.stock) > 1e9,
+        )
+      ) {
+        setOptionErrors('옵션명, 최종 판매가 및 초기 재고의 입력 범위를 확인해 주세요.');
+        return;
+      }
+      setOptionErrors('');
+    }
     const data = new FormData(event.currentTarget);
     const name = String(data.get('name') ?? '').trim();
     const basePrice = Number(String(data.get('basePrice') ?? '').replace(/,/g, ''));
@@ -323,6 +354,15 @@ function RealAdminProductWriteForm({
     ) as AdminProductCreateInput['status'];
     const input = {
       name,
+      ...(isNew
+        ? {
+            skus: initialOptions.map((o) => ({
+              optionName: o.name.trim(),
+              price: Number(o.price),
+              stock: Number(o.stock),
+            })),
+          }
+        : {}),
       basePrice,
       ...(isStatusEditable ? { status } : {}),
       categoryId: String(data.get('categoryId') ?? '') ? Number(data.get('categoryId')) : undefined,
@@ -360,7 +400,18 @@ function RealAdminProductWriteForm({
       setSuccess(isNew ? '상품을 등록했습니다.' : '상품 정보를 수정했습니다.');
       if (isNew) setCreatedModalOpen(true);
     } catch (cause) {
-      setError(getAdminWriteErrorMessage(cause));
+      const unknownResult =
+        isNew &&
+        (!(cause instanceof ApiError) ||
+          cause.status === undefined ||
+          cause.status === 408 ||
+          cause.status >= 500);
+      if (unknownResult) setUncertainCreate(true);
+      setError(
+        unknownResult
+          ? '등록 결과를 확인하지 못했습니다. 상품 목록에서 등록 여부를 확인한 뒤 다시 시도해 주세요.'
+          : getAdminWriteErrorMessage(cause),
+      );
       setFieldErrors(getProductFieldErrors(cause));
     } finally {
       submitGuard.current = false;
@@ -373,7 +424,7 @@ function RealAdminProductWriteForm({
         <h2 className="text-heading-s">{isNew ? '상품 등록' : '상품 정보 수정'}</h2>
         <p className="text-caption text-text-3">
           {isNew
-            ? '상품 기본 정보만 등록합니다. 옵션과 재고는 등록한 뒤 상품 상세의 "옵션"에서 추가합니다.'
+            ? '상품 기본 정보와 옵션·초기 재고를 함께 등록합니다.'
             : '상품 기본 정보만 수정합니다. 옵션과 재고는 아래 "옵션" 영역에서 관리합니다.'}
         </p>
       </div>
@@ -637,9 +688,81 @@ function RealAdminProductWriteForm({
           {success}
         </p>
       ) : null}
-      <Button type="submit" disabled={busy || uploading}>
+      {isNew ? (
+        <fieldset className="grid gap-12 rounded-12 border border-line bg-bg p-24">
+          <legend className="text-heading-xs px-4">상품 옵션</legend>
+          {initialOptions.map((option, index) => (
+            <div key={index} className="grid gap-8 rounded-8 border border-line p-12">
+              <div className="flex items-center justify-between">
+                <span className="text-label-s">옵션 {index + 1}</span>
+                {initialOptions.length > 1 ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() =>
+                      setInitialOptions((previous) => previous.filter((_, i) => i !== index))
+                    }
+                  >
+                    옵션 제거
+                  </Button>
+                ) : null}
+              </div>
+              <div className="grid items-end gap-8 lg:grid-cols-3">
+                {(['name', 'price', 'stock'] as const).map((field) => (
+                  <label key={field} className="grid gap-4 text-caption">
+                    <span>
+                      {{ name: '옵션명', price: '최종 판매가', stock: '초기 재고' }[field]}{' '}
+                      <span aria-hidden="true" className="text-danger">
+                        *
+                      </span>
+                    </span>
+                    <input
+                      aria-required="true"
+                      type={field === 'name' ? 'text' : 'number'}
+                      maxLength={field === 'name' ? 100 : undefined}
+                      min={field === 'name' ? undefined : 0}
+                      max={field === 'price' ? 1e12 : field === 'stock' ? 1e9 : undefined}
+                      step={field === 'name' ? undefined : 1}
+                      value={option[field]}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setInitialOptions((previous) =>
+                          previous.map((item, i) =>
+                            i === index ? { ...item, [field]: value } : item,
+                          ),
+                        );
+                      }}
+                      className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() =>
+              setInitialOptions((previous) => [...previous, { name: '', price: '', stock: '' }])
+            }
+          >
+            옵션 추가
+          </Button>
+          {optionErrors ? (
+            <p role="alert" className="text-caption text-danger">
+              {optionErrors}
+            </p>
+          ) : null}
+        </fieldset>
+      ) : null}
+      <Button type="submit" disabled={busy || uploading || uncertainCreate}>
         {busy ? '저장 중' : isNew ? '상품 등록' : '상품 정보 저장'}
       </Button>
+      {uncertainCreate ? (
+        <Link to="/products" className="text-body-s underline">
+          상품 목록에서 등록 여부 확인
+        </Link>
+      ) : null}
       <AdminImageAdjustmentDialog
         file={pendingImageUpload?.file ?? null}
         selectionId={pendingImageUpload?.selectionId ?? 0}
