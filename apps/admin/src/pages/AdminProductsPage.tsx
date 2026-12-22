@@ -243,7 +243,7 @@ function RealAdminProductsPage() {
                   <th className="px-16 py-12">상품</th>
                   <th className="px-16 py-12">카테고리</th>
                   <th className="px-16 py-12 text-right">판매가</th>
-                  <th className="px-16 py-12">금액 표시</th>
+                  <th className="px-16 py-12 whitespace-nowrap">금액 표시</th>
                   <th className="px-16 py-12">상태</th>
                   <th className="px-16 py-12">등록일</th>
                   <th className="px-16 py-12">작업</th>
@@ -272,7 +272,9 @@ function RealAdminProductsPage() {
                     <td className="px-16 py-12 text-right">
                       {formatAdminCurrency(product.basePrice)}
                     </td>
-                    <td className="px-16 py-12">{product.priceVisible ? '표시' : '미표시'}</td>
+                    <td className="px-16 py-12 whitespace-nowrap">
+                      {product.priceVisible ? '표시' : '미표시'}
+                    </td>
                     <td className="px-16 py-12">{realStatusLabel(product.status)}</td>
                     <td className="px-16 py-12">{formatAdminDate(product.createdAt)}</td>
                     <td className="px-16 py-12">
