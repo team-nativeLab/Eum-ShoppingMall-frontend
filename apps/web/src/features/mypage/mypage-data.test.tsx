@@ -84,17 +84,16 @@ describe('useMyPageData', () => {
   });
 
   it('looks up only product IDs from the active collection section', () => {
-    const wishlistIds = ['wish-a', 'wish-b'];
     const recentIds = ['recent-a'];
 
-    expect(getCollectionProductIds('wishlist', wishlistIds, recentIds)).toEqual(wishlistIds);
-    expect(getCollectionProductIds('recent', wishlistIds, recentIds)).toEqual(recentIds);
-    expect(getCollectionProductIds('orders', wishlistIds, recentIds)).toEqual([]);
+    expect(getCollectionProductIds('wishlist', recentIds)).toEqual([]);
+    expect(getCollectionProductIds('recent', recentIds)).toEqual(recentIds);
+    expect(getCollectionProductIds('orders', recentIds)).toEqual([]);
   });
 
   it('collection routes skip member and unrelated API requests', async () => {
     const { Wrapper } = createWrapper();
-    const { result } = renderHook(() => useMyPageData(['product-a'], 'wishlist', 'member-a'), {
+    const { result } = renderHook(() => useMyPageData(['product-a'], 'recent', 'member-a'), {
       wrapper: Wrapper,
     });
 
@@ -213,7 +212,7 @@ describe('useMyPageData', () => {
     apiMocks.productDetailById.mockResolvedValue(apiProductDetail);
 
     const { Wrapper } = createWrapper();
-    const { result } = renderHook(() => useMyPageData(['product-api'], 'wishlist', 'member-a'), {
+    const { result } = renderHook(() => useMyPageData(['product-api'], 'recent', 'member-a'), {
       wrapper: Wrapper,
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -261,12 +260,9 @@ describe('useMyPageData', () => {
     } satisfies ApiProductDetail);
 
     const { Wrapper } = createWrapper();
-    const { result } = renderHook(
-      () => useMyPageData(['product-no-skus'], 'wishlist', 'member-a'),
-      {
-        wrapper: Wrapper,
-      },
-    );
+    const { result } = renderHook(() => useMyPageData(['product-no-skus'], 'recent', 'member-a'), {
+      wrapper: Wrapper,
+    });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(result.current.data?.products).toEqual([]);

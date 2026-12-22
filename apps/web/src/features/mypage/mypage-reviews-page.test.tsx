@@ -23,8 +23,18 @@ vi.mock('@/features/auth/member-session', () => ({
     clearMember: async () => undefined,
   }),
 }));
+vi.mock('@/features/wishlist/wishlist-context', () => ({
+  useWishlist: () => ({
+    isReady: true,
+    isWishlisted: () => false,
+    count: 0,
+    ids: [],
+    add: vi.fn(),
+    remove: vi.fn(),
+  }),
+}));
 vi.mock('@/features/products/local-collections-context', () => ({
-  useLocalCollections: () => ({ wishlistIds: [], recentIds: [] }),
+  useLocalCollections: () => ({ recentIds: [] }),
 }));
 vi.mock('@/lib/shop-api', () => ({
   getShopApi: async () => ({ products: { listReviewableItems: mocks.listReviewableItems } }),

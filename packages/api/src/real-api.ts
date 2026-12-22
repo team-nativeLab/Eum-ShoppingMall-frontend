@@ -124,6 +124,7 @@ import type {
   Category,
   FacetCount,
   PagedResult,
+  WishlistItem,
   ProductFacets,
   ProductImage,
   ProductQuestion,
@@ -571,6 +572,23 @@ function mapBuyerProductQuestion(input: unknown, productId: string): ProductQues
     answer: redacted ? null : asNullableString(question.answer, '상품 문의 답변'),
     isMine,
   };
+}
+
+function mapWishlistItem(input: unknown): WishlistItem {
+  const item = asRecord(input, '찜 항목');
+  const wishedAt = asString(item.wishedAt, '찜한 시각');
+  if (Number.isNaN(Date.parse(wishedAt)))
+    throw new ApiError('INVALID_RESPONSE', '찜한 시각 형식이 올바르지 않습니다.');
+  return { product: mapProductSummary(item.product), wishedAt };
+}
+
+function mapWishlistProductIds(input: unknown): string[] {
+  if (!Array.isArray(input))
+    throw new ApiError(
+      'INVALID_RESPONSE',
+      '실제 API 응답(찜 상품 ID 목록) 형식이 올바르지 않습니다.',
+    );
+  return [...new Set(input.map((entry) => asSafeId(entry, '찜 상품')))];
 }
 
 function mapBuyerPage<T>(
@@ -4929,6 +4947,41 @@ export function createRealApi(
             requireEnvelope: true,
           }),
         ),
+    },
+    wishlist: {
+      listProductIds: async (requestOptions) =>
+        mapWishlistProductIds(
+          await getAuthenticated('/api/v1/me/wishlist/product-ids', requestOptions?.signal, true),
+        ),
+      list: async (page = 0, size = 20, requestOptions) => {
+        const result = mapBuyerPage(
+          await getAuthenticated(
+            `/api/v1/me/wishlist?${buildBuyerPageQuery(page, size)}`,
+            requestOptions?.signal,
+            true,
+          ),
+          '찜 목록',
+          mapWishlistItem,
+        );
+        assertBuyerPageRequest(result, page, size, '찜 목록');
+        return result;
+      },
+      add: async (productId, requestOptions) => {
+        await requestAuthenticated(`/api/v1/me/wishlist/${encodeAdminId(productId, '상품')}`, {
+          method: 'PUT',
+          signal: requestOptions?.signal,
+          requireEnvelope: true,
+          allowVoidEnvelope: true,
+        });
+      },
+      remove: async (productId, requestOptions) => {
+        await requestAuthenticated(`/api/v1/me/wishlist/${encodeAdminId(productId, '상품')}`, {
+          method: 'DELETE',
+          signal: requestOptions?.signal,
+          requireEnvelope: true,
+          allowVoidEnvelope: true,
+        });
+      },
     },
     shippingPolicy: {
       get: async (requestOptions): Promise<ShippingPolicy> => {

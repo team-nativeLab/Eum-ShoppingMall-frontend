@@ -11,7 +11,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useCartActions, useCartStatus } from '@/features/cart/cart-context';
 import { useMemberSession } from '@/features/auth/member-session';
-import { useLocalCollections } from './local-collections-context';
+import { useWishlistProduct } from '@/features/wishlist/wishlist-context';
 import { ProductImage } from './product-image';
 import { ProductRatingStars } from './product-rating-stars';
 
@@ -46,9 +46,12 @@ function FullProductCard({
   const { addToCart } = useCartActions();
   const { isOrderPending } = useCartStatus();
   const { member, status: memberStatus } = useMemberSession();
-  const { wishlistIds, toggleWishlist } = useLocalCollections();
+  const {
+    isWishlisted,
+    isReady: isWishlistReady,
+    toggle: toggleWishlist,
+  } = useWishlistProduct(product.id);
   const priceDisplay = getPriceDisplay(product);
-  const isWishlisted = wishlistIds.includes(product.id);
   const isSoldOut = product.stockStatus === 'soldOut';
   const isCompactOnMobile = mobileVariant === 'compact';
   const isHomeCarouselCard = cardVariant === 'home-carousel';
@@ -82,7 +85,9 @@ function FullProductCard({
       type="button"
       aria-label={isWishlisted ? `${product.name} 찜 취소` : `${product.name} 찜하기`}
       aria-pressed={isWishlisted}
-      onClick={() => toggleWishlist(product.id)}
+      onClick={toggleWishlist}
+      disabled={!isWishlistReady}
+      aria-busy={!isWishlistReady}
       className={cx(
         'absolute inline-flex items-center justify-center rounded-capsule focus-ring',
         isWishlisted ? 'text-danger' : 'text-text-1',
@@ -324,8 +329,11 @@ function ProductSummaryCard({
   mobileVariant?: 'full' | 'compact';
   cardVariant?: 'default' | 'home-carousel';
 }) {
-  const { wishlistIds, toggleWishlist } = useLocalCollections();
-  const isWishlisted = wishlistIds.includes(product.id);
+  const {
+    isWishlisted,
+    isReady: isWishlistReady,
+    toggle: toggleWishlist,
+  } = useWishlistProduct(product.id);
   const priceDisplay = getPriceDisplay(product);
   const isSoldOut = product.stockStatus === 'soldOut';
   const isCompactOnMobile = mobileVariant === 'compact';
@@ -355,7 +363,9 @@ function ProductSummaryCard({
       type="button"
       aria-label={isWishlisted ? `${product.name} 찜 취소` : `${product.name} 찜하기`}
       aria-pressed={isWishlisted}
-      onClick={() => toggleWishlist(product.id)}
+      onClick={toggleWishlist}
+      disabled={!isWishlistReady}
+      aria-busy={!isWishlistReady}
       className={cx(
         'absolute inline-flex items-center justify-center rounded-capsule focus-ring',
         isWishlisted ? 'text-danger' : 'text-text-1',

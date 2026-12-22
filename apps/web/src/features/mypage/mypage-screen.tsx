@@ -6,6 +6,8 @@ import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRef } from 'react';
 import { useLocalCollections } from '@/features/products/local-collections-context';
+import { useWishlistPage } from '@/features/wishlist/use-wishlist-queries';
+import { MyPageWishlistSection } from './mypage-wishlist-section';
 import { useMemberSession } from '@/features/auth/member-session';
 import { MyPageShell, type MyPageSection } from './mypage-shell';
 import { getCollectionProductIds, useMyPageData, type MyPageData } from './mypage-data';
@@ -47,9 +49,10 @@ function MyPageContent({
 }) {
   const addAddressActionRef = useRef<(() => void) | null>(null);
   const { member, status: memberStatus, refreshMember } = useMemberSession();
-  const { wishlistIds, recentIds } = useLocalCollections();
+  const { recentIds } = useLocalCollections();
+  const wishlistPage = useWishlistPage(0, 1, section === 'dashboard');
   const query = useMyPageData(
-    getCollectionProductIds(section, wishlistIds, recentIds),
+    getCollectionProductIds(section, recentIds),
     section,
     member?.id ?? null,
     itemId,
@@ -60,16 +63,15 @@ function MyPageContent({
       <DashboardSummary
         member={query.data.member}
         coupons={query.data.coupons}
-        wishlistCount={wishlistIds.length}
+        wishlistCount={wishlistPage.data?.totalCount ?? null}
         recentCount={recentIds.length}
       />
     ) : undefined;
 
   function renderSectionContent(data: MyPageData) {
-    if (section === 'wishlist' || section === 'recent') {
+    if (section === 'recent') {
       return (
         <ProductCollectionView
-          mode={section}
           products={data.products}
           unavailableProductIds={data.unavailableProductIds}
           deletedProductIds={data.deletedProductIds ?? []}
@@ -180,14 +182,16 @@ function MyPageContent({
             로그인
           </Link>
         </div>
+      ) : section === 'wishlist' ? (
+        <MyPageWishlistSection />
       ) : query.isPending ? (
         <PageLoadingState />
       ) : query.isError ? (
         <PageErrorState onRetry={() => void query.refetch()} />
       ) : (
         <>
-          {/* 찜·최근 본 화면은 목록 안에서 한 번만 다시 시도를 안내합니다(중복 버튼 방지). */}
-          {query.data.loadWarnings.length && section !== 'wishlist' && section !== 'recent' ? (
+          {/* 최근 본 화면은 목록 안에서 한 번만 다시 시도를 안내합니다(중복 버튼 방지). */}
+          {query.data.loadWarnings.length && section !== 'recent' ? (
             <NoticeInline tone="warning" role="status" className="mb-16">
               <div className="flex flex-wrap items-center justify-between gap-8">
                 <span>{query.data.loadWarnings.join(' ')}</span>

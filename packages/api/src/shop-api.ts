@@ -79,6 +79,7 @@ import type {
   Order,
   OrderReceipt,
   PagedResult,
+  WishlistItem,
   Point,
   Product,
   ProductDetailItem,
@@ -655,6 +656,21 @@ export interface ShopApi {
       options?: RequestOptions,
     ): Promise<ServerCart>;
     delete(skuId: number, options?: RequestOptions): Promise<ServerCart>;
+  };
+  /** 로그인 회원의 서버 찜. 회원 전용이라 비로그인 호출은 인증 오류입니다. */
+  wishlist: {
+    /** 찜한 상품 ID 전체(최근 찜 먼저). 하트 표시용입니다. */
+    listProductIds(options?: RequestOptions): Promise<string[]>;
+    /** 찜 목록 페이지(0부터, 최근 찜 먼저). */
+    list(
+      page?: number,
+      size?: number,
+      options?: RequestOptions,
+    ): Promise<PagedResult<WishlistItem>>;
+    /** 이미 찜한 상품도 성공합니다. 최대 1,000개(WISHLIST_LIMIT_EXCEEDED). */
+    add(productId: string, options?: RequestOptions): Promise<void>;
+    /** 찜하지 않은 상품도 성공합니다. */
+    remove(productId: string, options?: RequestOptions): Promise<void>;
   };
   shippingPolicy?: {
     get(options?: RequestOptions): Promise<ShippingPolicy>;
