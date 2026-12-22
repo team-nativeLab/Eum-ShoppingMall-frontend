@@ -529,24 +529,36 @@ function RealAdminProductWriteForm({
         <aside className="grid min-w-0 content-start gap-16">
           <fieldset className="grid min-w-0 gap-12 rounded-12 border border-line bg-bg p-24">
             <legend className="text-heading-xs mb-4 px-4">배송 안내</legend>
-            <label className="grid gap-4 text-caption">
-              원산지
+            <div className="grid gap-4 text-caption">
+              <label htmlFor="product-country-of-origin">원산지</label>
               <input
+                id="product-country-of-origin"
                 name="countryOfOrigin"
+                placeholder="예: 대한민국"
+                aria-describedby="product-country-of-origin-help"
                 maxLength={50}
                 defaultValue={product?.countryOfOrigin ?? ''}
                 className="h-40 rounded-8 border border-line-control px-8 text-body-s"
               />
-            </label>
-            <label className="grid gap-4 text-caption">
-              배송 예상
+              <p id="product-country-of-origin-help" className="text-text-2">
+                상품의 제조 국가를 입력해 주세요.
+              </p>
+            </div>
+            <div className="grid gap-4 text-caption">
+              <label htmlFor="product-shipping-estimate">배송 예상</label>
               <input
+                id="product-shipping-estimate"
                 name="shippingEstimate"
+                placeholder="예: 결제 후 2~3영업일"
+                aria-describedby="product-shipping-estimate-help"
                 maxLength={100}
                 defaultValue={product?.shippingEstimate ?? ''}
                 className="h-40 rounded-8 border border-line-control px-8 text-body-s"
               />
-            </label>
+              <p id="product-shipping-estimate-help" className="text-text-2">
+                출고 또는 배송까지 걸리는 예상 기간을 입력해 주세요.
+              </p>
+            </div>
           </fieldset>
           <fieldset className="grid min-w-0 gap-12 rounded-12 border border-line bg-bg p-24">
             <legend className="text-heading-xs mb-4 px-4">대표 이미지</legend>
