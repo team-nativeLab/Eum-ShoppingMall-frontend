@@ -964,7 +964,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                               }))
                             }
                             maxLength={100}
-                            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+                            className="h-40 w-168 max-w-full rounded-8 border border-line-control px-8 text-body-s"
                           />
                         </label>
                         <label className="grid gap-4 text-caption">
@@ -986,12 +986,13 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                             className="h-40 w-144 rounded-8 border border-line-control px-8 text-body-s"
                           />
                         </label>
-                        <Button type="submit" size="s" disabled={pending}>
+                        <Button type="submit" size="s" className="h-40" disabled={pending}>
                           {pending ? '저장 중' : '옵션 저장'}
                         </Button>
                         <Button
                           type="button"
                           size="s"
+                          className="h-40"
                           variant="secondary"
                           disabled
                           onClick={() => void handleDeactivateSku(sku.id)}
@@ -1037,10 +1038,16 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                                 [sku.id]: { ...adjustment, reason: event.target.value },
                               }))
                             }
-                            className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+                            className="h-40 w-168 max-w-full rounded-8 border border-line-control px-8 text-body-s"
                           />
                         </label>
-                        <Button type="submit" size="s" variant="secondary" disabled={pending}>
+                        <Button
+                          type="submit"
+                          size="s"
+                          className="h-40"
+                          variant="secondary"
+                          disabled={pending}
+                        >
                           {pending ? '처리 중' : '재고 조정'}
                         </Button>
                       </form>
