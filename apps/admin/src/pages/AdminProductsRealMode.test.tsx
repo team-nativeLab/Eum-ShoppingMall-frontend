@@ -242,7 +242,10 @@ describe('Admin products API integration', () => {
     const user = userEvent.setup();
     const createAdminSku = vi.fn();
     const updateAdminSku = vi.fn().mockResolvedValue(detail);
-    const adjustAdminSkuStock = vi.fn().mockResolvedValue(detail);
+    const adjustAdminSkuStock = vi.fn().mockResolvedValue({
+      ...detail,
+      skus: [{ ...detail.skus[0], stock: 2 }],
+    });
     const deactivateAdminSku = vi.fn();
     const getAdminById = vi.fn().mockResolvedValue(detail);
     mocks.getShopApi.mockResolvedValue({
@@ -258,6 +261,7 @@ describe('Admin products API integration', () => {
 
     const skuCard = (await screen.findByText('기본')).closest('article');
     if (!skuCard) throw new Error('SKU 행이 없습니다.');
+    expect(within(skuCard).getByText('현재 재고: 4개')).toBeInTheDocument();
     expect(getAdminById).toHaveBeenCalledWith('12', expect.anything());
     // 판매 중지는 되돌리는 API가 없어 이번 범위에서 계속 비활성입니다.
     expect(within(skuCard).getByRole('button', { name: '판매 중지' })).toBeDisabled();
@@ -282,6 +286,7 @@ describe('Admin products API integration', () => {
         reason: '실사 차이',
       }),
     );
+    expect(await within(skuCard).findByText('현재 재고: 2개')).toBeInTheDocument();
     expect(createAdminSku).not.toHaveBeenCalled();
     expect(deactivateAdminSku).not.toHaveBeenCalled();
   });
@@ -323,7 +328,13 @@ describe('Admin products API integration', () => {
     const user = userEvent.setup();
     mocks.getShopApi.mockResolvedValue({
       products: {
-        getAdminById: vi.fn().mockResolvedValue(detail),
+        getAdminById: vi.fn().mockResolvedValue({
+          ...detail,
+          skus: [
+            detail.skus[0],
+            { id: '1202', optionName: '중지 옵션', price: 10000, stock: 0, active: false },
+          ],
+        }),
         adjustAdminSkuStock: vi
           .fn()
           .mockRejectedValue(
@@ -333,12 +344,18 @@ describe('Admin products API integration', () => {
     });
     renderRoute('/products/12');
     const skuCard = await getSkuCard();
+    expect(within(skuCard).getByText('현재 재고: 4개')).toBeInTheDocument();
+    const inactiveCard = (await screen.findByText('중지 옵션')).closest('article');
+    if (!inactiveCard) throw new Error('SKU 행이 없습니다.');
+    expect(within(inactiveCard).getByText('현재 재고: 0개')).toBeInTheDocument();
+    expect(within(inactiveCard).getByText('판매중지')).toBeInTheDocument();
     await user.type(within(skuCard).getByLabelText('재고 증감'), '-10');
     await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '재고가 0개 아래로 내려갈 수 없습니다. 조정 수량을 확인해 주세요.',
     );
     expect(screen.queryByText('서버 원문 재고')).not.toBeInTheDocument();
+    expect(within(skuCard).getByText('현재 재고: 4개')).toBeInTheDocument();
   });
 
   it('shows a fixed message without the raw server text when adding an SKU fails', async () => {

@@ -737,13 +737,12 @@ function HomeProductShowcase({
             ? '할인 상품 조회 기능을 준비하고 있습니다.'
             : '할인 상품을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'}
           {onRetry ? (
-            <button
-              type="button"
-              onClick={onRetry}
-              className={buttonClassName({ variant: 'secondary', size: 's' })}
-            >
-              다시 시도
-            </button>
+            <>
+              {' '}
+              <button type="button" onClick={onRetry} className="rounded-4 underline focus-ring">
+                다시 시도
+              </button>
+            </>
           ) : null}
         </NoticeInline>
       ) : status === 'empty' ? (

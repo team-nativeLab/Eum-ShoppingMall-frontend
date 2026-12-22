@@ -36,6 +36,7 @@ function renderProductForm(path = '/products/new') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter(
     [
+      { path: '/products', element: <p>상품 목록 화면</p> },
       { path: '/products/new', element: <AdminProductFormPage /> },
       { path: '/products/:productId', element: <AdminProductFormPage /> },
     ],
@@ -69,6 +70,35 @@ describe('Admin real product form API integration', () => {
     await user.type(await screen.findByLabelText('상품명'), '안전모');
     await user.clear(screen.getByLabelText('기본 가격'));
     await user.type(screen.getByLabelText('기본 가격'), '12000');
+    expect(screen.getByLabelText('기본 가격')).toHaveValue('12,000');
+    const priceInput = screen.getByLabelText('기본 가격') as HTMLInputElement;
+    priceInput.setSelectionRange(2, 2);
+    await user.keyboard('3');
+    expect(priceInput).toHaveValue('123,000');
+    expect(priceInput.selectionStart).toBe(3);
+    await user.keyboard('{Backspace}');
+    expect(priceInput).toHaveValue('12,000');
+    expect(priceInput.selectionStart).toBe(2);
+    priceInput.setSelectionRange(3, 3);
+    await user.keyboard('{Backspace}');
+    expect(priceInput).toHaveValue('1,000');
+    await user.keyboard('2');
+    expect(priceInput).toHaveValue('12,000');
+    priceInput.setSelectionRange(2, 2);
+    await user.keyboard('{Delete}');
+    expect(priceInput).toHaveValue('1,200');
+    await user.clear(priceInput);
+    await user.type(priceInput, '12000');
+    fireEvent.change(screen.getByLabelText('기본 가격'), { target: { value: '1000000000001' } });
+    expect(screen.getByLabelText('기본 가격')).toHaveValue('12,000');
+    fireEvent.change(screen.getByLabelText('기본 가격'), { target: { value: '-1' } });
+    expect(screen.getByLabelText('기본 가격')).toHaveValue('12,000');
+    await user.click(screen.getByLabelText('정가'));
+    await user.paste('25,000');
+    expect(screen.getByLabelText('정가')).toHaveValue('25,000');
+    await user.clear(screen.getByLabelText('정가'));
+    expect(screen.getByLabelText('정가')).toHaveValue('');
+    await user.paste('25000');
     expect(screen.getByLabelText('원산지')).toHaveAccessibleDescription(
       '상품의 제조 국가를 입력해 주세요.',
     );
@@ -88,6 +118,7 @@ describe('Admin real product form API integration', () => {
       expect.objectContaining({
         name: '안전모',
         basePrice: 12000,
+        listPrice: 25000,
         countryOfOrigin: '대한민국',
         shippingEstimate: '3일 이내 출고',
         status: 'HIDDEN',
@@ -96,6 +127,29 @@ describe('Admin real product form API integration', () => {
       }),
     );
     expect(createAdmin.mock.calls[0]?.[0]).not.toHaveProperty('skus');
+    expect(await screen.findByRole('dialog', { name: '상품 등록 완료' })).toBeInTheDocument();
+    expect(screen.queryByText('상품 목록 화면')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '확인' }));
+    expect(await screen.findByText('상품 목록 화면')).toBeInTheDocument();
+  });
+
+  it('keeps the form open when creation fails', async () => {
+    const createAdmin = vi.fn().mockRejectedValue(new Error('failed'));
+    shopMocks.getShopApi.mockResolvedValue({
+      categories: { adminList: vi.fn().mockResolvedValue([]) },
+      brands: { adminList: vi.fn().mockResolvedValue([]) },
+      products: { createAdmin },
+    });
+    const user = userEvent.setup();
+    renderProductForm();
+    await user.type(await screen.findByLabelText('상품명'), '안전모');
+    await user.type(screen.getByLabelText('기본 가격'), '12000');
+    await waitFor(() => expect(screen.getByRole('button', { name: '상품 등록' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: '상품 등록' }));
+    await waitFor(() => expect(createAdmin).toHaveBeenCalledOnce());
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '상품 등록 완료' })).not.toBeInTheDocument();
+    expect(screen.queryByText('상품 목록 화면')).not.toBeInTheDocument();
   });
 
   it('uploads a selected image through the admin upload API and previews the returned URL', async () => {
@@ -250,6 +304,7 @@ describe('Admin real product form API integration', () => {
       ),
     );
     expect(getAdminById).toHaveBeenCalledWith('product-12', expect.anything());
+    expect(screen.queryByRole('dialog', { name: '상품 등록 완료' })).not.toBeInTheDocument();
   });
 
   it('sends the selected sales status when editing an existing product', async () => {

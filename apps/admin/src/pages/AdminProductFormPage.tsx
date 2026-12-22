@@ -1,6 +1,14 @@
 import { Button, buttonClassName } from '@eum/ui/components/Button';
+import { Modal } from '@eum/ui/components/Modal';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { AdminImageAdjustmentDialog } from '@/components/AdminImageAdjustmentDialog';
 import {
@@ -107,6 +115,75 @@ function buildCategoryOptions(
   return options;
 }
 
+function PriceInput({
+  name,
+  initialValue,
+  required = false,
+}: {
+  name: string;
+  initialValue: number | null | undefined;
+  required?: boolean;
+}) {
+  const [value, setValue] = useState(initialValue == null ? '' : String(initialValue));
+  const inputRef = useRef<HTMLInputElement>(null);
+  const digitsBeforeCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    const count = digitsBeforeCaret.current;
+    if (!input || count === null) return;
+    let position = 0;
+    let digits = 0;
+    while (position < input.value.length && digits < count) {
+      if (/\d/.test(input.value[position]!)) digits++;
+      position++;
+    }
+    input.setSelectionRange(position, position);
+    digitsBeforeCaret.current = null;
+  }, [value]);
+  return (
+    <span className="flex items-center gap-8">
+      <input
+        ref={inputRef}
+        name={name}
+        aria-label={name === 'basePrice' ? '기본 가격' : '정가'}
+        type="text"
+        inputMode="numeric"
+        required={required}
+        pattern="(?:[0-9]{1,3}(?:,[0-9]{3})*|1000000000000)"
+        value={value ? Number(value).toLocaleString('ko-KR') : ''}
+        onKeyDown={(event) => {
+          const input = event.currentTarget;
+          const start = input.selectionStart;
+          if (start === null || start !== input.selectionEnd) return;
+          const backward = event.key === 'Backspace';
+          if (!backward && event.key !== 'Delete') return;
+          const commaIndex = backward ? start - 1 : start;
+          if (input.value[commaIndex] !== ',') return;
+          event.preventDefault();
+          const digitIndex = backward ? commaIndex - 1 : commaIndex + 1;
+          const before = input.value.slice(0, digitIndex).replace(/,/g, '');
+          const after = input.value.slice(digitIndex + 1).replace(/,/g, '');
+          digitsBeforeCaret.current = before.length;
+          setValue(before + after);
+        }}
+        onChange={(event) => {
+          const raw = event.target.value.replace(/,/g, '');
+          if (/^\d*$/.test(raw) && Number(raw) <= 1_000_000_000_000) {
+            digitsBeforeCaret.current = event.target.value
+              .slice(0, event.target.selectionStart ?? event.target.value.length)
+              .replace(/,/g, '').length;
+            setValue(raw);
+          }
+        }}
+        className="h-40 min-w-0 flex-1 rounded-8 border border-line-control px-8 text-body-s"
+      />
+      <span aria-hidden="true" className="text-body-s">
+        원
+      </span>
+    </span>
+  );
+}
+
 function RealAdminProductWriteForm({
   product,
   productId,
@@ -118,6 +195,8 @@ function RealAdminProductWriteForm({
   const queryClient = useQueryClient();
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [createdModalOpen, setCreatedModalOpen] = useState(false);
+  const submitGuard = useRef(false);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [isImageDragActive, setIsImageDragActive] = useState(false);
@@ -221,6 +300,7 @@ function RealAdminProductWriteForm({
   };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitGuard.current || createdModalOpen) return;
     // 목록을 못 받은 상태에서 저장하면 기존 카테고리가 비워질 수 있어 막습니다(신규 등록 실패 시에는 비워 둘 수 있습니다).
     if (
       categoriesQuery.isPending ||
@@ -237,7 +317,7 @@ function RealAdminProductWriteForm({
     }
     const data = new FormData(event.currentTarget);
     const name = String(data.get('name') ?? '').trim();
-    const basePrice = Number(data.get('basePrice'));
+    const basePrice = Number(String(data.get('basePrice') ?? '').replace(/,/g, ''));
     const status = (
       isNew ? 'HIDDEN' : String(data.get('status'))
     ) as AdminProductCreateInput['status'];
@@ -254,12 +334,13 @@ function RealAdminProductWriteForm({
       countryOfOrigin: String(data.get('countryOfOrigin') ?? '') || (isNew ? undefined : ''),
       shippingEstimate: String(data.get('shippingEstimate') ?? '') || (isNew ? undefined : ''),
       listPrice: String(data.get('listPrice') ?? '')
-        ? Number(data.get('listPrice'))
+        ? Number(String(data.get('listPrice')).replace(/,/g, ''))
         : isNew
           ? undefined
           : 0,
       priceVisible: data.get('priceVisible') === 'on',
     };
+    submitGuard.current = true;
     setBusy(true);
     setError('');
     setSuccess('');
@@ -277,11 +358,12 @@ function RealAdminProductWriteForm({
         queryClient.invalidateQueries({ queryKey: ['home', 'content'] }),
       ]);
       setSuccess(isNew ? '상품을 등록했습니다.' : '상품 정보를 수정했습니다.');
-      if (isNew) navigate(`/products/${saved.id}`, { state: { created: true } });
+      if (isNew) setCreatedModalOpen(true);
     } catch (cause) {
       setError(getAdminWriteErrorMessage(cause));
       setFieldErrors(getProductFieldErrors(cause));
     } finally {
+      submitGuard.current = false;
       setBusy(false);
     }
   };
@@ -402,31 +484,14 @@ function RealAdminProductWriteForm({
           </fieldset>
           <fieldset className="grid min-w-0 gap-12 rounded-12 border border-line bg-bg p-24">
             <legend className="text-heading-xs mb-4 px-4">가격 설정</legend>
-            <label className="grid gap-4 text-caption">
+            <div className="grid gap-4 text-caption">
               기본 가격
-              <input
-                name="basePrice"
-                type="number"
-                min="0"
-                max="1000000000000"
-                step="1"
-                required
-                defaultValue={product?.basePrice ?? ''}
-                className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-              />
-            </label>
-            <label className="grid gap-4 text-caption">
+              <PriceInput name="basePrice" initialValue={product?.basePrice} required />
+            </div>
+            <div className="grid gap-4 text-caption">
               정가
-              <input
-                name="listPrice"
-                type="number"
-                min="0"
-                max="1000000000000"
-                step="1"
-                defaultValue={product?.listPrice ?? ''}
-                className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-              />
-            </label>
+              <PriceInput name="listPrice" initialValue={product?.listPrice} />
+            </div>
             <label className="flex h-40 items-center gap-8 text-body-s">
               <input
                 name="priceVisible"
@@ -442,6 +507,7 @@ function RealAdminProductWriteForm({
               요약
               <input
                 name="summary"
+                placeholder="예: 충격 흡수 기능을 갖춘 산업용 안전모"
                 maxLength={300}
                 defaultValue={product?.summary ?? ''}
                 className="h-40 rounded-8 border border-line-control px-8 text-body-s"
@@ -451,6 +517,7 @@ function RealAdminProductWriteForm({
               설명
               <textarea
                 name="description"
+                placeholder="주요 특징, 사용 용도, 주의사항을 입력해 주세요."
                 maxLength={20000}
                 rows={7}
                 defaultValue={product?.description ?? ''}
@@ -593,6 +660,17 @@ function RealAdminProductWriteForm({
           if (!uploading) setPendingImageUpload(null);
         }}
         onConfirm={confirmImageUpload}
+      />
+      <Modal
+        isOpen={createdModalOpen}
+        title="상품 등록 완료"
+        description="상품이 등록되었습니다. 확인을 누르면 상품 목록으로 이동합니다."
+        onClose={() => navigate('/products')}
+        actions={
+          <Button type="button" onClick={() => navigate('/products')}>
+            확인
+          </Button>
+        }
       />
     </form>
   );
@@ -874,6 +952,9 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                       {sku.active ? '판매중' : '판매중지'}
                     </span>
                   </div>
+                  <p className="mt-4 text-body-s text-text-3">
+                    현재 재고: {sku.stock.toLocaleString('ko-KR')}개
+                  </p>
                   {sku.active ? (
                     <>
                       <form
