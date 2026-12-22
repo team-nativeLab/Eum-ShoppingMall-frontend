@@ -460,10 +460,6 @@ function mapOrderPreview(input: unknown): OrderPreview {
     itemAmount: asNonNegativeSafeInteger(value.itemAmount, '상품 금액'),
     discountAmount: asNonNegativeSafeInteger(value.discountAmount, '할인 금액'),
     couponDiscountAmount: asNonNegativeSafeInteger(value.couponDiscountAmount, '쿠폰 할인 금액'),
-    businessDiscountAmount: asNonNegativeSafeInteger(
-      value.businessDiscountAmount,
-      '사업자 할인 금액',
-    ),
     firstPurchaseDiscountAmount: asNonNegativeSafeInteger(
       value.firstPurchaseDiscountAmount,
       '첫 구매 할인 금액',
@@ -849,10 +845,6 @@ function mapBuyerOrderDetail(input: unknown): BuyerOrderDetail {
     itemAmount: asNonNegativeSafeInteger(order.itemAmount, '상품 금액'),
     discountAmount: asNonNegativeSafeInteger(order.discountAmount, '할인 금액'),
     couponDiscountAmount: asNonNegativeSafeInteger(order.couponDiscountAmount, '쿠폰 할인 금액'),
-    businessDiscountAmount: asNonNegativeSafeInteger(
-      order.businessDiscountAmount,
-      '사업자 할인 금액',
-    ),
     firstPurchaseDiscountAmount: asNonNegativeSafeInteger(
       order.firstPurchaseDiscountAmount,
       '첫 구매 할인 금액',
@@ -1126,7 +1118,6 @@ function mapBuyerDetailToOrder(detail: BuyerOrderDetail): Order {
     shippingFee: detail.shippingFee,
     discountTotal: detail.discountAmount,
     couponDiscountAmount: detail.couponDiscountAmount,
-    businessDiscountAmount: detail.businessDiscountAmount,
     firstPurchaseDiscountAmount: detail.firstPurchaseDiscountAmount,
     pointUsed: detail.pointsUsed,
     paymentTotal: detail.totalAmount,

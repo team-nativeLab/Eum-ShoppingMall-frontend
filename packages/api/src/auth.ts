@@ -9,7 +9,7 @@
 import type { ApiConfig } from './config';
 import { ApiError } from './errors';
 import { createApiClient } from './http-client';
-import type { AdminUser, BusinessProfile, BuyerSessionMember } from './types';
+import type { AdminUser, BuyerSessionMember } from './types';
 import type { WithdrawalCheck } from './shop-api';
 
 export const HOME_SERVICE_BENEFITS_STORAGE_KEY = 'eum.mock.home.service-benefits.v1';
@@ -381,37 +381,6 @@ function readMemberResponse(response: unknown): BuyerSessionMember {
     phone: response.phone,
     joinedAt: response.joinedAt,
     marketingAgreed: response.marketingAgreed,
-    business: readBusinessProfile(response.business),
-  };
-}
-
-/**
- * 사업자 신청 정보는 로그인·세션 확립과 분리해 읽습니다.
- * 누락·null·형식 오류는 모두 null로 두어 사업자 정보 때문에 로그인이 실패하지 않게 합니다.
- */
-function readBusinessProfile(value: unknown): BusinessProfile | null {
-  if (!isRecord(value)) return null;
-  const { status } = value;
-  if (status !== 'PENDING' && status !== 'APPROVED' && status !== 'REJECTED') return null;
-  if (
-    typeof value.businessRegistrationNumber !== 'string' ||
-    typeof value.companyName !== 'string' ||
-    typeof value.representative !== 'string' ||
-    !isDateTimeString(value.requestedAt)
-  )
-    return null;
-  const { reviewedAt, rejectReason } = value;
-  if (reviewedAt !== undefined && reviewedAt !== null && !isDateTimeString(reviewedAt)) return null;
-  if (rejectReason !== undefined && rejectReason !== null && typeof rejectReason !== 'string')
-    return null;
-  return {
-    status,
-    businessRegistrationNumber: value.businessRegistrationNumber,
-    companyName: value.companyName,
-    representative: value.representative,
-    requestedAt: value.requestedAt,
-    reviewedAt: reviewedAt ?? null,
-    rejectReason: rejectReason ?? null,
   };
 }
 

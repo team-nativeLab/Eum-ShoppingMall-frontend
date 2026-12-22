@@ -227,7 +227,6 @@ const orderPreview: OrderPreview = {
   pointBalance: 0,
   maxUsablePoints: 0,
   couponDiscountAmount: 0,
-  businessDiscountAmount: 0,
   firstPurchaseDiscountAmount: 0,
   availableCoupons: [],
   couponWithPointsAllowed: true,
@@ -2387,8 +2386,7 @@ describe('PaymentPageView order coupons and discount rows', () => {
         previewWith({
           discountAmount: 2800,
           couponDiscountAmount: 1000,
-          businessDiscountAmount: 1800,
-          firstPurchaseDiscountAmount: 0,
+          firstPurchaseDiscountAmount: 1800,
           totalAmount: 18_200,
         }),
     });
@@ -2397,8 +2395,7 @@ describe('PaymentPageView order coupons and discount rows', () => {
     await expectPaymentIntegrationNotice();
     expect(await screen.findByText('-₩2,800')).toBeInTheDocument();
     expect(screen.getByText('쿠폰 할인')).toBeInTheDocument();
-    expect(screen.getByText('사업자 할인')).toBeInTheDocument();
-    expect(screen.queryByText('첫 구매 할인')).not.toBeInTheDocument();
+    expect(screen.getByText('첫 구매 할인')).toBeInTheDocument();
     unmount();
 
     configureApi({
@@ -2406,14 +2403,13 @@ describe('PaymentPageView order coupons and discount rows', () => {
         previewWith({
           discountAmount: 2800,
           couponDiscountAmount: 1000,
-          businessDiscountAmount: 0,
+          firstPurchaseDiscountAmount: 0,
         }),
     });
     renderPaymentPage();
     await expectPaymentIntegrationNotice();
     expect(await screen.findByText('-₩2,800')).toBeInTheDocument();
     expect(screen.queryByText('쿠폰 할인')).not.toBeInTheDocument();
-    expect(screen.queryByText('사업자 할인')).not.toBeInTheDocument();
   });
 
   it('recovers from a documented 409 rejection: refetches the preview, warns, and allows ordering again', async () => {

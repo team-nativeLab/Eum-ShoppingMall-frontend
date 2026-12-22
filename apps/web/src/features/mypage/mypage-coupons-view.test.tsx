@@ -9,7 +9,7 @@ vi.mock('@/lib/shop-api', () => ({ getShopApi: vi.fn() }));
 
 const baseCoupon: Coupon = {
   id: 'cpn-1',
-  name: '사업자 전용 쿠폰',
+  name: '카테고리 쿠폰',
   discountType: 'amount',
   discountValue: 3000,
   minOrderAmount: 10_000,
@@ -50,7 +50,8 @@ describe('CouponsView', () => {
   it('shows coupon type, member target and target scope without exposing IDs', () => {
     renderCoupons([baseCoupon], []);
     expect(screen.getByText('상품 쿠폰')).toBeInTheDocument();
-    expect(screen.getByText('사업자 전용')).toBeInTheDocument();
+    // BUSINESS 값은 파싱만 허용하고 전용 배지는 보이지 않습니다.
+    expect(screen.queryByText('사업자 전용')).not.toBeInTheDocument();
     expect(screen.getByText('일부 카테고리')).toBeInTheDocument();
     expect(screen.queryByText('7')).not.toBeInTheDocument();
   });

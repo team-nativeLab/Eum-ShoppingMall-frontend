@@ -79,7 +79,6 @@ beforeEach(() => {
     pointBalance: 0,
     maxUsablePoints: 0,
     couponDiscountAmount: 0,
-    businessDiscountAmount: 0,
     firstPurchaseDiscountAmount: 0,
     availableCoupons: [],
     couponWithPointsAllowed: true,

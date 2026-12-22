@@ -125,7 +125,6 @@ export function CompletionPageView() {
               itemAmount: receipt.productTotal,
               discountAmount: receipt.discountTotal,
               couponDiscountAmount: receipt.couponDiscountAmount,
-              businessDiscountAmount: receipt.businessDiscountAmount,
               firstPurchaseDiscountAmount: receipt.firstPurchaseDiscountAmount,
               pointsUsed: receipt.pointsUsed,
               shippingFee: receipt.shippingFee,

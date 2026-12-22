@@ -1253,7 +1253,6 @@ export function BuyerOrderDetailView({ order }: { order: BuyerOrderDetail | null
               itemAmount: order.itemAmount,
               discountAmount: order.discountAmount,
               couponDiscountAmount: order.couponDiscountAmount,
-              businessDiscountAmount: order.businessDiscountAmount,
               firstPurchaseDiscountAmount: order.firstPurchaseDiscountAmount,
               pointsUsed: order.pointsUsed,
               shippingFee: order.shippingFee,

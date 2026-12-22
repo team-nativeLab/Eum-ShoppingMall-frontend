@@ -390,7 +390,6 @@ export function PaymentPageView() {
             productTotal: detail.itemAmount,
             discountTotal: detail.discountAmount,
             couponDiscountAmount: detail.couponDiscountAmount,
-            businessDiscountAmount: detail.businessDiscountAmount,
             firstPurchaseDiscountAmount: detail.firstPurchaseDiscountAmount,
             shippingFee: detail.shippingFee,
           };

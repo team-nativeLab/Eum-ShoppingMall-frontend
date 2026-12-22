@@ -12,7 +12,7 @@ import { mockCheckoutOptions } from './mock/checkout';
 import { mockAdminShopSettings } from './mock/settings';
 import { mockCompanyInfo } from './mock/company';
 import { mockHeroSlides, mockPromoBanners, mockServiceBenefits } from './mock/home';
-import { mockBusinessProfiles, mockMembers } from './mock/members';
+import { mockMembers } from './mock/members';
 import { mockClaims, mockOrders } from './mock/orders';
 import { mockProducts } from './mock/products';
 import { mockReviews } from './mock/reviews';
@@ -527,7 +527,6 @@ function toBuyerOrderDetail(order: AdminOrder): BuyerOrderDetail {
     itemAmount: order.productTotal,
     discountAmount: order.discountTotal,
     couponDiscountAmount: order.couponDiscountAmount ?? 0,
-    businessDiscountAmount: order.businessDiscountAmount ?? 0,
     firstPurchaseDiscountAmount: order.firstPurchaseDiscountAmount ?? 0,
     pointsUsed: order.pointUsed,
     shippingFee: order.shippingFee,
@@ -1166,8 +1165,6 @@ export function createMockApi(
 
   const mockCouponError = (status: number, serverCode: string, message: string) =>
     new ApiError('VALIDATION', message, { status, serverCode });
-  const isApprovedBusinessMember = (memberId: string) =>
-    mockBusinessProfiles[memberId]?.status === 'APPROVED';
 
   interface MockPricingLine {
     productId: string;
@@ -1227,8 +1224,8 @@ export function createMockApi(
         '사용할 수 없는 쿠폰입니다.',
       );
     const memberTarget = definition.memberTarget ?? 'ALL';
-    const isBusiness = isApprovedBusinessMember(buyerId);
-    if ((memberTarget === 'BUSINESS' && !isBusiness) || (memberTarget === 'PERSONAL' && isBusiness))
+    // 개인회원만 있는 서비스라 사업자 전용 쿠폰은 누구에게도 적용되지 않습니다.
+    if (memberTarget === 'BUSINESS')
       return unavailable(
         'COUPON_MEMBER_TARGET_MISMATCH',
         'COUPON_MEMBER_TARGET_MISMATCH',
@@ -1260,7 +1257,6 @@ export function createMockApi(
     buyerId: string,
     lines: readonly MockPricingLine[],
     itemAmount: number,
-    isBusinessDiscountApplied: boolean,
   ): OrderPreviewCoupon[] =>
     getCheckoutBuyerCoupons(buyerId).flatMap((buyerCoupon) => {
       const ownedCoupon = ownedCoupons.find((candidate) => candidate.id === buyerCoupon.id);
@@ -1269,8 +1265,6 @@ export function createMockApi(
       );
       if (!ownedCoupon || !definition) return [];
       const evaluation = evaluateMockCoupon(buyerId, ownedCoupon, lines, itemAmount);
-      const isCombinable = !isBusinessDiscountApplied || adminSettings.businessCouponStacking;
-      const isApplicable = evaluation.applicable && isCombinable;
       return [
         {
           memberCouponId: toNumericCouponId(ownedCoupon.id),
@@ -1281,14 +1275,10 @@ export function createMockApi(
           discountValue: definition.benefitValue,
           minOrderAmount: definition.minimumOrderAmount,
           maxDiscountAmount: definition.maxDiscountAmount,
-          expectedDiscountAmount: evaluation.applicable && isCombinable ? evaluation.discount : 0,
+          expectedDiscountAmount: evaluation.applicable ? evaluation.discount : 0,
           expiresAt: couponExpiry(definition),
-          applicable: isApplicable,
-          unavailableReason: isApplicable
-            ? null
-            : evaluation.applicable
-              ? 'COUPON_NOT_COMBINABLE'
-              : evaluation.reason,
+          applicable: evaluation.applicable,
+          unavailableReason: evaluation.applicable ? null : evaluation.reason,
           applicableSkuIds: evaluation.applicable
             ? evaluation.matchedLines.flatMap((line) =>
                 line.skuId !== null && /^\d+$/.test(line.skuId) ? [Number(line.skuId)] : [],
@@ -1340,14 +1330,8 @@ export function createMockApi(
         '상품 쿠폰과 주문 쿠폰은 함께 쓸 수 없습니다.',
       );
 
-    // 1) 사업자 할인 2) 첫 구매 할인 3) 상품 쿠폰 4) 주문 쿠폰 순으로, 남은 금액을 넘지 않게 뺍니다.
-    // 사업자 할인 범위가 카테고리여도 목에는 대상 카테고리 설정이 없어 전체 품목에 적용합니다.
+    // 1) 첫 구매 할인 2) 상품 쿠폰 3) 주문 쿠폰 순으로, 남은 금액을 넘지 않게 뺍니다.
     let remaining = itemAmount;
-    const businessDiscountAmount =
-      adminSettings.businessDiscountEnabled && isApprovedBusinessMember(buyer.id)
-        ? Math.min(remaining, Math.floor((itemAmount * adminSettings.businessDiscountRate) / 100))
-        : 0;
-    remaining -= businessDiscountAmount;
     const hasPriorOrder = orders.some(
       (order) => order.memberId === buyer.id && order.status !== 'canceled',
     );
@@ -1368,17 +1352,6 @@ export function createMockApi(
           )
         : 0;
     remaining -= firstPurchaseDiscountAmount;
-    const isBusinessDiscountApplied = businessDiscountAmount > 0;
-    if (
-      selectedCouponIds.length > 0 &&
-      isBusinessDiscountApplied &&
-      !adminSettings.businessCouponStacking
-    )
-      throw mockCouponError(
-        409,
-        'COUPON_NOT_COMBINABLE',
-        '사업자 할인과 쿠폰은 함께 쓸 수 없습니다.',
-      );
 
     const findSelectedCoupon = (ownedCouponId: string, couponKind: 'PRODUCT' | 'ORDER') => {
       const ownedCoupon = ownedCoupons.find(
@@ -1448,14 +1421,12 @@ export function createMockApi(
       itemAmount,
       discountAmount,
       couponDiscountAmount,
-      businessDiscountAmount,
       firstPurchaseDiscountAmount,
       pointsUsed,
       maxUsablePoints,
       shippingFee,
       paymentTotal: Math.max(0, remaining - pointsUsed + shippingFee),
       usedOwnedCouponIds: selectedCouponIds,
-      isBusinessDiscountApplied,
     };
   };
 
@@ -1595,7 +1566,6 @@ export function createMockApi(
         shippingFee,
         paymentTotal,
         couponDiscountAmount,
-        businessDiscountAmount,
         firstPurchaseDiscountAmount,
       } = pricing;
       const now = new Date();
@@ -1615,7 +1585,6 @@ export function createMockApi(
         shippingFee,
         discountTotal,
         couponDiscountAmount,
-        businessDiscountAmount,
         firstPurchaseDiscountAmount,
         pointUsed: pointsUsed,
         paymentTotal,
@@ -1680,7 +1649,6 @@ export function createMockApi(
         productTotal,
         discountTotal,
         couponDiscountAmount,
-        businessDiscountAmount,
         firstPurchaseDiscountAmount,
         shippingFee,
         pointsUsed,
@@ -2788,7 +2756,6 @@ export function createMockApi(
             itemAmount: pricing.itemAmount,
             discountAmount: pricing.discountAmount,
             couponDiscountAmount: pricing.couponDiscountAmount,
-            businessDiscountAmount: pricing.businessDiscountAmount,
             firstPurchaseDiscountAmount: pricing.firstPurchaseDiscountAmount,
             shippingFee: pricing.shippingFee,
             remoteAreaFee: 0,
@@ -2796,12 +2763,7 @@ export function createMockApi(
             totalAmount: pricing.paymentTotal,
             pointBalance: member.pointBalance,
             maxUsablePoints: pricing.maxUsablePoints,
-            availableCoupons: buildMockPreviewCoupons(
-              member.id,
-              lines,
-              pricing.itemAmount,
-              pricing.isBusinessDiscountApplied,
-            ),
+            availableCoupons: buildMockPreviewCoupons(member.id, lines, pricing.itemAmount),
             couponWithPointsAllowed: adminSettings.couponWithPointsAllowed !== false,
             productAndOrderCouponAllowed: adminSettings.productAndOrderCouponAllowed !== false,
           },

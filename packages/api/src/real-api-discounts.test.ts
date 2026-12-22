@@ -61,17 +61,17 @@ function previewResponse(overrides: Record<string, unknown> = {}) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('real checkout discount fields', () => {
-  it('maps the three discount amounts, available coupons and policy flags', async () => {
+  it('maps the discount amounts, ignores an unknown businessDiscountAmount, and maps available coupons and policy flags', async () => {
     stub(previewResponse());
     const preview = await createApi().checkout.preview!({ items: [{ skuId: 15, quantity: 2 }] });
     expect(preview).toMatchObject({
       discountAmount: 600,
       couponDiscountAmount: 240,
-      businessDiscountAmount: 240,
       firstPurchaseDiscountAmount: 120,
       couponWithPointsAllowed: false,
       productAndOrderCouponAllowed: true,
     });
+    expect(preview).not.toHaveProperty('businessDiscountAmount');
     expect(preview.availableCoupons[0]).toMatchObject({
       memberCouponId: 5,
       couponType: 'PRODUCT',
@@ -90,7 +90,7 @@ describe('real checkout discount fields', () => {
 
   it.each([
     ['non-boolean flag', { couponWithPointsAllowed: 'yes' }],
-    ['negative discount', { businessDiscountAmount: -1 }],
+    ['negative discount', { couponDiscountAmount: -1 }],
     ['missing coupon list', { availableCoupons: undefined }],
   ])('rejects a malformed preview: %s', async (_name, overrides) => {
     stub(previewResponse(overrides));
@@ -233,14 +233,13 @@ describe('real buyer order detail discount fields', () => {
     items: [],
   };
 
-  it('maps the three amounts and rejects a response without them', async () => {
+  it('maps the amounts, ignores businessDiscountAmount, and rejects a response without them', async () => {
     stub(order);
     await expect(createApi().orders.getBuyerDetail!('EUM-1')).resolves.toMatchObject({
       couponDiscountAmount: 240,
-      businessDiscountAmount: 240,
       firstPurchaseDiscountAmount: 120,
     });
-    const { businessDiscountAmount: _omitted, ...incomplete } = order;
+    const { firstPurchaseDiscountAmount: _omitted, ...incomplete } = order;
     stub(incomplete);
     await expect(createApi().orders.getBuyerDetail!('EUM-1')).rejects.toMatchObject({
       code: 'INVALID_RESPONSE',

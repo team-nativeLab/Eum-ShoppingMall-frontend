@@ -94,7 +94,6 @@ export function CheckoutOrderSummary({
         itemAmount: serverPreview.itemAmount,
         discountAmount: serverPreview.discountAmount,
         couponDiscountAmount: serverPreview.couponDiscountAmount,
-        businessDiscountAmount: serverPreview.businessDiscountAmount,
         firstPurchaseDiscountAmount: serverPreview.firstPurchaseDiscountAmount,
         pointsUsed: serverPreview.pointsUsed,
         shippingFee: amountsStatus === 'ready' ? serverPreview.shippingFee : null,
@@ -210,10 +209,9 @@ export function CheckoutPageShell({
 
 export interface OrderAmountRowsInput {
   itemAmount?: number | null;
-  /** 쿠폰·사업자·첫 구매 할인의 서버 합계 */
+  /** 쿠폰·첫 구매 할인의 서버 합계 */
   discountAmount?: number | null;
   couponDiscountAmount?: number | null;
-  businessDiscountAmount?: number | null;
   firstPurchaseDiscountAmount?: number | null;
   pointsUsed?: number | null;
   shippingFee?: number | null;
@@ -243,7 +241,6 @@ export function OrderAmountRows({
   const shippingFee = amounts?.shippingFee;
   const subRows = [
     { label: '쿠폰 할인', amount: amounts?.couponDiscountAmount },
-    { label: '사업자 할인', amount: amounts?.businessDiscountAmount },
     { label: '첫 구매 할인', amount: amounts?.firstPurchaseDiscountAmount },
   ].filter((row): row is { label: string; amount: number } => hasValue(row.amount));
   // 항목 합이 서버 합계와 다르면 어느 쪽이 맞는지 알 수 없으므로 합계만 보입니다.

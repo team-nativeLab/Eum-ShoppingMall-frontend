@@ -41,8 +41,6 @@ async function enableDiscounts(api: Awaited<ReturnType<typeof createApiWithSku>>
   const current = await api.settings.getAdmin();
   await api.settings.saveAdmin({
     ...current,
-    businessDiscountEnabled: true,
-    businessDiscountRate: 10,
     firstPurchaseEnabled: true,
     firstPurchaseBenefitType: 'amount',
     firstPurchaseBenefitValue: 1000,
@@ -56,7 +54,6 @@ describe('mock checkout preview and order discounts', () => {
     const api = await createApiWithSku('mem-002');
     const preview = await api.checkout.preview!({ items: [{ skuId: SKU_ID, quantity: 1 }] });
     expect(preview).toMatchObject({
-      businessDiscountAmount: 0,
       firstPurchaseDiscountAmount: 0,
       couponDiscountAmount: 0,
       discountAmount: 0,
@@ -65,14 +62,14 @@ describe('mock checkout preview and order discounts', () => {
     });
   });
 
-  it('applies business and first purchase discounts, and the receipt and stored order match the preview', async () => {
+  it('applies the first purchase discount, and the receipt and stored order match the preview', async () => {
     const api = await createApiWithSku('mem-002');
     await enableDiscounts(api);
     const input = { items: [{ skuId: SKU_ID, quantity: 1 }] };
     const preview = await api.checkout.preview!(input);
-    expect(preview.businessDiscountAmount).toBe(1800);
     expect(preview.firstPurchaseDiscountAmount).toBe(1000);
-    expect(preview.discountAmount).toBe(2800);
+    expect(preview.discountAmount).toBe(1000);
+    expect(preview).not.toHaveProperty('businessDiscountAmount');
 
     const receipt = await api.orders.createFromCheckout!(
       { ...input, delivery },
@@ -90,7 +87,6 @@ describe('mock checkout preview and order discounts', () => {
       totalAmount: preview.totalAmount,
       itemAmount: preview.itemAmount,
       discountAmount: preview.discountAmount,
-      businessDiscountAmount: 1800,
       firstPurchaseDiscountAmount: 1000,
       couponDiscountAmount: 0,
     });

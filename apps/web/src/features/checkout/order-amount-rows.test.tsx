@@ -17,16 +17,14 @@ describe('OrderAmountRows', () => {
         itemAmount: 20_000,
         discountAmount: 3000,
         couponDiscountAmount: 1000,
-        businessDiscountAmount: 2000,
-        firstPurchaseDiscountAmount: 0,
+        firstPurchaseDiscountAmount: 2000,
         pointsUsed: 0,
         shippingFee: 0,
       },
     });
     expect(screen.getByText('할인')).toBeInTheDocument();
     expect(screen.getByText('쿠폰 할인')).toBeInTheDocument();
-    expect(screen.getByText('사업자 할인')).toBeInTheDocument();
-    expect(screen.queryByText('첫 구매 할인')).not.toBeInTheDocument();
+    expect(screen.getByText('첫 구매 할인')).toBeInTheDocument();
     expect(screen.queryByText('적립금')).not.toBeInTheDocument();
     expect(screen.getByText('배송비')).toBeInTheDocument();
   });

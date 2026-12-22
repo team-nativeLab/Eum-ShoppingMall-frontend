@@ -711,10 +711,9 @@ export interface OrderPreviewCoupon {
 
 export interface OrderPreview {
   itemAmount: number;
-  /** 쿠폰·사업자·첫 구매 할인의 합계. 항목별 값과 다르더라도 서버 값을 그대로 보관합니다. */
+  /** 쿠폰·첫 구매 할인의 합계. 항목별 값과 다르더라도 서버 값을 그대로 보관합니다. */
   discountAmount: number;
   couponDiscountAmount: number;
-  businessDiscountAmount: number;
   firstPurchaseDiscountAmount: number;
   availableCoupons: OrderPreviewCoupon[];
   /** false이면 쿠폰과 적립금을 함께 쓸 수 없습니다. */
@@ -819,7 +818,6 @@ export interface OrderReceipt {
   discountTotal?: number;
   /** 항목별 할인액. 주문 상세 응답에서 받은 값만 채웁니다. */
   couponDiscountAmount?: number;
-  businessDiscountAmount?: number;
   firstPurchaseDiscountAmount?: number;
   shippingFee?: number;
   pointsUsed: number;
@@ -868,7 +866,6 @@ export interface Order {
   trackingNumber?: string | null;
   /** 구매자 주문 상세 응답에서만 채워지는 항목별 할인액. 서버 값 그대로입니다. */
   couponDiscountAmount?: number;
-  businessDiscountAmount?: number;
   firstPurchaseDiscountAmount?: number;
 }
 
@@ -898,7 +895,6 @@ export interface BuyerOrderDetail extends BuyerOrderSummary {
   itemAmount: number;
   discountAmount: number;
   couponDiscountAmount: number;
-  businessDiscountAmount: number;
   firstPurchaseDiscountAmount: number;
   pointsUsed: number;
   shippingFee: number;
@@ -1396,19 +1392,6 @@ export interface Member {
   pointBalance: number;
 }
 
-export type BusinessProfileStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
-
-/** 사업자 회원 신청 정보. 사업자등록번호 등은 로그·분석에 남기지 않습니다. */
-export interface BusinessProfile {
-  status: BusinessProfileStatus;
-  businessRegistrationNumber: string;
-  companyName: string;
-  representative: string;
-  requestedAt: string;
-  reviewedAt: string | null;
-  rejectReason: string | null;
-}
-
 /** 실제 구매자 인증 응답. 서버가 제공하지 않는 가입일·포인트는 합성하지 않습니다. */
 export interface BuyerSessionMember {
   id: string;
@@ -1419,8 +1402,6 @@ export interface BuyerSessionMember {
   joinedAt?: string;
   pointBalance?: number;
   marketingAgreed?: boolean;
-  /** 사업자 신청 정보. 없거나 형식이 올바르지 않으면 null이며 로그인에는 영향이 없습니다. */
-  business?: BusinessProfile | null;
 }
 
 /** 관리자 권한 */

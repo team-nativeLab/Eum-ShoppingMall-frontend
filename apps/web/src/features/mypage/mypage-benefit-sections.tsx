@@ -56,7 +56,6 @@ function CouponKindBadges({
   return (
     <div className="mt-8 flex flex-wrap gap-4">
       <Badge tone="outline">{couponType === 'PRODUCT' ? '상품 쿠폰' : '주문 쿠폰'}</Badge>
-      {memberTarget === 'BUSINESS' ? <Badge tone="neutral">사업자 전용</Badge> : null}
       {memberTarget === 'PERSONAL' ? <Badge tone="neutral">개인 전용</Badge> : null}
     </div>
   );

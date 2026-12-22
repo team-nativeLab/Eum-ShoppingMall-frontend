@@ -309,7 +309,6 @@ describe('목 인증과 모드 연결', () => {
         phone: null,
         joinedAt: '2026-11-30T09:00:00+09:00',
         marketingAgreed: false,
-        business: null,
       });
     } finally {
       vi.unstubAllGlobals();

@@ -22,7 +22,7 @@ export function describeCouponUnavailableReason(coupon: OrderPreviewCoupon): str
       return '적용 대상 상품이 아니에요';
     case 'COUPON_MINIMUM_ORDER_NOT_MET':
       return `${formatKrw(coupon.minOrderAmount)} 이상 주문 시 사용`;
-    // 미리보기 쿠폰에는 회원 대상이 없어 사업자·개인 중 어느 쪽인지 단정하지 않습니다.
+    // 미리보기 쿠폰에는 회원 대상이 없어 어느 유형 쿠폰인지 단정하지 않습니다.
     case 'COUPON_MEMBER_TARGET_MISMATCH':
       return '회원 유형이 맞지 않아요';
     default:
