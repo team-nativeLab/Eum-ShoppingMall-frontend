@@ -18,6 +18,8 @@ import {
   getAdminLabel,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
+import { currentAdminQueryKey, getAdminAuth } from '@/lib/admin-auth';
+import type { AdminAssignableRole } from '@eum/api/shop-api';
 
 /** 반환된 회원 정보와 회원별 주문 이력을 표시합니다. */
 function RealAdminMemberDetailPage() {
@@ -30,7 +32,13 @@ function RealAdminMemberDetailPage() {
   const [pendingStatusChange, setPendingStatusChange] = useState<'ACTIVE' | 'SUSPENDED' | null>(
     null,
   );
+  const [pendingRoleChange, setPendingRoleChange] = useState<AdminAssignableRole | null>(null);
   const pendingRef = useRef(false);
+  const currentAdmin = useQuery({
+    queryKey: currentAdminQueryKey,
+    queryFn: async ({ signal }) => (await getAdminAuth()).getCurrentUser({ signal }),
+    retry: false,
+  });
   const query = useQuery({
     queryKey: ['admin', 'members', 'contract-detail', memberId],
     enabled: Boolean(memberId),
@@ -53,6 +61,44 @@ function RealAdminMemberDetailPage() {
   const memberIdForMutation = member.id;
   const canChangeStatus =
     memberIdForMutation !== undefined && member.status !== undefined && !withdrawn;
+  const canChangeRole =
+    currentAdmin.isSuccess &&
+    currentAdmin.data?.role === 'SUPER_ADMIN' &&
+    Boolean(
+      currentAdmin.data.id &&
+      member.id &&
+      member.id === memberId &&
+      currentAdmin.data.id !== member.id,
+    ) &&
+    (member.role === 'USER' || member.role === 'ADMIN') &&
+    (member.status === 'ACTIVE' || member.status === 'SUSPENDED');
+  const updateRole = async (role: AdminAssignableRole) => {
+    if (
+      !canChangeRole ||
+      !member.id ||
+      member.role === role ||
+      (role === 'ADMIN' && member.status === 'SUSPENDED') ||
+      pendingRef.current
+    )
+      return;
+    pendingRef.current = true;
+    setPending(true);
+    setMessage('');
+    try {
+      await (await getShopApi()).adminMembers.updateRole(member.id, role);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['admin', 'members', 'contract-detail', memberId] }),
+        client.invalidateQueries({ queryKey: ['admin', 'members', 'contract-list'] }),
+      ]);
+      setMessage('회원 권한을 저장했습니다.');
+    } catch {
+      setMessage('회원 권한을 저장하지 못했습니다. 회원 정보를 확인한 후 다시 시도해 주세요.');
+      void query.refetch();
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  };
   const update = async (status: 'ACTIVE' | 'SUSPENDED') => {
     if (!canChangeStatus || pendingRef.current) return;
     pendingRef.current = true;
@@ -94,7 +140,7 @@ function RealAdminMemberDetailPage() {
         }
       />
       <AdminNotice className="mb-16">
-        회원 권한은 현재 조회 전용입니다. 탈퇴 회원은 상태와 권한을 변경할 수 없습니다.
+        최고 관리자만 다른 회원의 권한을 변경할 수 있습니다.
       </AdminNotice>
       <div className="grid gap-16 lg:grid-cols-2">
         <AdminPanel title="회원 정보">
@@ -161,6 +207,33 @@ function RealAdminMemberDetailPage() {
             ) : null}
           </dl>
         </AdminPanel>
+        <AdminPanel title="권한 변경">
+          <div className="p-20">
+            <div className="flex flex-wrap gap-8">
+              {(['USER', 'ADMIN'] as const).map((role) => (
+                <Button
+                  key={role}
+                  variant="secondary"
+                  disabled={
+                    !canChangeRole ||
+                    pending ||
+                    member.role === role ||
+                    (role === 'ADMIN' && member.status === 'SUSPENDED')
+                  }
+                  onClick={() => setPendingRoleChange(role)}
+                >
+                  {getAdminLabel(ADMIN_MEMBER_ROLE_LABEL, role)} 권한으로 변경
+                </Button>
+              ))}
+            </div>
+            {member.status === 'SUSPENDED' ? (
+              <p className="mt-8">정지 회원은 관리자 권한으로 변경할 수 없습니다.</p>
+            ) : null}
+            {!canChangeRole ? (
+              <p className="mt-8">현재 계정이나 대상 회원은 권한 변경이 제한됩니다.</p>
+            ) : null}
+          </div>
+        </AdminPanel>
         <AdminPanel title="상태 변경">
           <div className="p-20">
             <label htmlFor="member-suspension-reason">정지 사유 (200자 이내)</label>
@@ -201,6 +274,20 @@ function RealAdminMemberDetailPage() {
           </div>
         </AdminPanel>
       </div>
+      <AdminConfirmDialog
+        isOpen={pendingRoleChange !== null}
+        title="회원 권한을 변경할까요?"
+        description={`${member.name ?? '이 회원'}의 권한을 ${pendingRoleChange ? getAdminLabel(ADMIN_MEMBER_ROLE_LABEL, pendingRoleChange) : ''}로 변경합니다.`}
+        confirmLabel="권한 변경 저장"
+        tone="confirm"
+        isPending={pending}
+        onCancel={() => setPendingRoleChange(null)}
+        onConfirm={() => {
+          const role = pendingRoleChange;
+          setPendingRoleChange(null);
+          if (role) void updateRole(role);
+        }}
+      />
       <AdminConfirmDialog
         isOpen={pendingStatusChange !== null}
         title={
@@ -273,5 +360,6 @@ function RealAdminMemberDetailPage() {
   );
 }
 export function AdminMemberDetailPage() {
-  return <RealAdminMemberDetailPage />;
+  const { memberId } = useParams();
+  return <RealAdminMemberDetailPage key={memberId} />;
 }

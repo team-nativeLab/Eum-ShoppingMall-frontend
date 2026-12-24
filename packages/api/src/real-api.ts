@@ -96,6 +96,7 @@ import type {
   BrandSummary,
   BuyerSessionMember,
   BuyerOrderDetail,
+  BuyerOrderTracking,
   BuyerOrderSummary,
   Claim,
   Coupon,
@@ -847,6 +848,26 @@ function mapBuyerOrderSummary(input: unknown): BuyerOrderSummary {
     totalAmount: asNonNegativeSafeInteger(order.totalAmount, '주문 금액'),
     createdAt,
     cancellable: asBoolean(order.cancellable, '주문 취소 가능 여부'),
+  };
+}
+
+function mapBuyerOrderTracking(input: unknown): BuyerOrderTracking {
+  const tracking = asRecord(input, '배송 조회');
+  if (!Array.isArray(tracking.details)) {
+    throw new ApiError('INVALID_RESPONSE', '배송 이력 형식이 올바르지 않습니다.');
+  }
+  return {
+    level: asNonNegativeSafeInteger(tracking.level, '배송 단계'),
+    complete: asBoolean(tracking.complete, '배송 완료 여부'),
+    details: tracking.details.map((entry: unknown) => {
+      const detail = asRecord(entry, '배송 이력');
+      return {
+        level: asNonNegativeSafeInteger(detail.level, '배송 이력 단계'),
+        time: asNullableString(detail.time, '배송 시각'),
+        location: asNullableString(detail.location, '배송 위치'),
+        description: asNullableString(detail.description, '배송 설명'),
+      };
+    }),
   };
 }
 
@@ -5394,6 +5415,10 @@ export function createRealApi(
         assertBuyerPageRequest(result, page, 20, '주문');
         return result;
       },
+      getBuyerTracking: async (orderNo, options) =>
+        mapBuyerOrderTracking(
+          await getAuthenticated(buildBuyerOrderPath(orderNo, '/tracking'), options?.signal, true),
+        ),
       getBuyerDetail: async (orderNo, options) =>
         mapBuyerOrderDetail(
           await getAuthenticated(buildBuyerOrderPath(orderNo), options?.signal, true),

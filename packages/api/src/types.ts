@@ -890,6 +890,18 @@ export interface BuyerOrderSummary {
   cancellable: boolean;
 }
 
+/** 구매자 배송 조회 응답에는 배송 진행 정보만 포함합니다. */
+export interface BuyerOrderTracking {
+  level: number;
+  complete: boolean;
+  details: {
+    level: number;
+    time: string | null;
+    location: string | null;
+    description: string | null;
+  }[];
+}
+
 export interface BuyerOrderDetail extends BuyerOrderSummary {
   refundAccountRequired: boolean;
   itemAmount: number;

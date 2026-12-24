@@ -35,6 +35,7 @@ import type {
   BuyerSessionMember,
   BuyerOrderSummary,
   BuyerOrderDetail,
+  BuyerOrderTracking,
   AdminCoupon,
   AdminFaq,
   AdminNotice,
@@ -736,6 +737,7 @@ export interface ShopApi {
       options?: RequestOptions,
     ): Promise<PagedResult<Order>>;
     getBuyerDetail?(orderNo: string, options?: RequestOptions): Promise<BuyerOrderDetail>;
+    getBuyerTracking?(orderNo: string, options?: RequestOptions): Promise<BuyerOrderTracking>;
     cancelBuyerOrder?(orderNo: string, options?: RequestOptions): Promise<BuyerOrderDetail>;
     cancelBuyerOrderWithRefundAccount?(
       orderNo: string,

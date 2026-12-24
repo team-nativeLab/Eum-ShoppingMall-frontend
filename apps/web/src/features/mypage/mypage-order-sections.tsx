@@ -11,15 +11,14 @@ import type {
 import { ApiError } from '@eum/api/errors';
 import { queryKeys } from '@eum/api/query-keys';
 import type { RefundAccountInput } from '@eum/api/shop-api';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@eum/ui/components/Badge';
 import { Button } from '@eum/ui/components/Button';
 import { EmptyState } from '@eum/ui/components/EmptyState';
 import { isValidOrderNo } from '@eum/api/order-no';
 import { Modal } from '@eum/ui/components/Modal';
 import { Pagination } from '@eum/ui/components/Pagination';
-import { cx } from '@eum/ui/lib/cx';
-import { ArrowRight, Check, ChevronRight, Package, ShoppingBag, UserRound, X } from 'lucide-react';
+import { ArrowRight, ChevronRight, Package, ShoppingBag, UserRound, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -40,7 +39,7 @@ import { getShopApi } from '@/lib/shop-api';
 import { OrderAmountRows } from '@/features/checkout/checkout-common';
 import { MyPageActionLink } from './mypage-shell';
 import { formatMyPageDate, formatMyPagePrice, type MyPageData } from './mypage-data';
-import { dateInputValue, getTrackingProgressIndex, subtractMonthsClamped } from './mypage-utils';
+import { dateInputValue, subtractMonthsClamped } from './mypage-utils';
 import { DateRangeFilter, DividerTitle, StatusBadge, TabBar } from './mypage-ui';
 
 type OrderTab = OrderStatus | 'all';
@@ -273,7 +272,7 @@ function OrderCard({ order, compact = false }: { order: Order; compact?: boolean
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-8 sm:justify-end">
           {!compact && ['shipping', 'delivered'].includes(order.status) ? (
-            <TrackingButton order={order} />
+            <TrackingButton orderNo={order.orderNumber} />
           ) : null}
           {!compact && ['shipping', 'delivered'].includes(order.status) ? (
             <MyPageActionLink href={`/mypage/claims/new?orderId=${encodeURIComponent(order.id)}`}>
@@ -296,10 +295,79 @@ function OrderCard({ order, compact = false }: { order: Order; compact?: boolean
   );
 }
 
-function TrackingButton({ order }: { order: Order }) {
+function TrackingHistory({ orderNo, memberId }: { orderNo: string; memberId: string | undefined }) {
+  const query = useQuery({
+    queryKey: ['buyer-order-tracking', memberId, orderNo],
+    enabled: Boolean(memberId),
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryFn: async ({ signal }) => {
+      const api = await getShopApi();
+      if (!api.orders.getBuyerTracking) throw new Error('배송 조회를 사용할 수 없습니다.');
+      return api.orders.getBuyerTracking(orderNo, { signal });
+    },
+  });
+  if (!memberId) return <p role="alert">로그인 후 배송 이력을 조회해 주세요.</p>;
+  if (query.isPending) return <p role="status">배송 이력을 불러오고 있습니다.</p>;
+  if (query.isError) {
+    const error = query.error;
+    const code = error instanceof ApiError ? error.serverCode : undefined;
+    if (code === 'TRACKING_NOT_REGISTERED') return <p>아직 배송 정보가 등록되지 않았습니다.</p>;
+    if (code === 'TRACKING_INVALID_INVOICE')
+      return <p role="alert">송장 번호 또는 택배사를 확인해 주세요.</p>;
+    if (code === 'TRACKING_CARRIER_NOT_SUPPORTED') return <p>지원하지 않는 택배사입니다.</p>;
+    if (code === 'TRACKING_RATE_LIMITED' || (error instanceof ApiError && error.status === 429))
+      return <p role="alert">배송 조회 요청이 많습니다. 잠시 후 다시 조회해 주세요.</p>;
+    if (
+      error instanceof ApiError &&
+      (error.status === 401 || error.status === 403 || error.status === 404)
+    )
+      return <p role="alert">배송 이력을 조회할 권한이 없거나 주문을 찾을 수 없습니다.</p>;
+    return (
+      <div role="alert">
+        <p>배송 이력을 불러오지 못했습니다.</p>
+        <Button
+          size="s"
+          variant="secondary"
+          onClick={() => void query.refetch()}
+          disabled={query.isFetching}
+        >
+          다시 조회
+        </Button>
+      </div>
+    );
+  }
+  const tracking = query.data;
+  return (
+    <section aria-label="배송 진행 내역">
+      <p className="text-label-m">{tracking.complete ? '배송 완료' : '배송 진행 중'}</p>
+      {tracking.details.length === 0 ? (
+        <p className="mt-12 text-body-s text-text-2">등록된 배송 이력이 없습니다.</p>
+      ) : (
+        <ol className="mt-12 space-y-0">
+          {tracking.details.map((detail, index) => (
+            <li
+              key={`${detail.level}-${detail.time ?? ''}-${index}`}
+              className="border-b border-line py-12"
+            >
+              <p className="text-body-s">{detail.description || '배송 진행'}</p>
+              {detail.location ? (
+                <p className="text-caption text-text-2">{detail.location}</p>
+              ) : null}
+              {detail.time ? <p className="text-caption text-text-2">{detail.time}</p> : null}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+function TrackingButton({ orderNo }: { orderNo: string }) {
   const [isOpen, setIsOpen] = useState(false);
-  const activeIndex = getTrackingProgressIndex(order.status);
-  const shipmentSteps = ['결제완료', '상품준비', '배송시작', '배송중', '배송완료'];
+  const { member } = useMemberSession();
   return (
     <>
       <Button size="s" variant="secondary" onClick={() => setIsOpen(true)}>
@@ -320,77 +388,15 @@ function TrackingButton({ order }: { order: Order }) {
         >
           <X size={20} aria-hidden="true" />
         </button>
-        <div className="mt-20 rounded-12 bg-surface px-16 py-16">
-          <dl className="grid gap-12 sm:grid-cols-3">
-            {[
-              ['도착 예정일', '서버에서 제공하지 않음'],
-              ['택배사', order.trackingCarrier || '등록되지 않음'],
-              ['송장 번호', order.trackingNumber || '등록되지 않음'],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <dt className="text-caption text-text-3">{label}</dt>
-                <dd className="mt-4 text-label-m">{value}</dd>
-              </div>
-            ))}
-          </dl>
-          <p className="mt-12 border-t border-line pt-12 text-caption text-text-2">
-            주문번호 {order.orderNumber} · 상세 배송 정보는 서버에서 제공하지 않습니다.
-          </p>
+        <div className="mt-20">
+          {isOpen ? (
+            <TrackingHistory
+              key={`${member?.id ?? ''}:${orderNo}`}
+              orderNo={orderNo}
+              memberId={member?.id}
+            />
+          ) : null}
         </div>
-        <ol aria-label="배송 진행 5단계" className="mt-24 grid grid-cols-5 gap-4">
-          {shipmentSteps.map((step, index) => {
-            const complete = index <= activeIndex;
-            return (
-              <li key={step} className="relative min-w-0 text-center">
-                {index < shipmentSteps.length - 1 ? (
-                  <span
-                    aria-hidden="true"
-                    className={cx(
-                      'absolute top-10 left-1/2 h-2 w-full',
-                      index < activeIndex ? 'bg-text-1' : 'bg-line',
-                    )}
-                  />
-                ) : null}
-                <span
-                  className={cx(
-                    'relative z-1 mx-auto flex size-24 items-center justify-center rounded-capsule border bg-bg',
-                    complete
-                      ? 'border-text-1 bg-text-1 text-inverse'
-                      : 'border-line-strong text-text-3',
-                  )}
-                >
-                  {complete ? <Check size={14} aria-hidden="true" /> : index + 1}
-                </span>
-                <span
-                  className={cx(
-                    'mt-8 block text-caption break-keep',
-                    complete ? 'text-text-1' : 'text-text-3',
-                  )}
-                >
-                  {step}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-        <section className="mt-24 border-t border-line pt-16">
-          <h3 className="text-label-m">배송 진행 내역</h3>
-          <ol className="mt-12 space-y-0">
-            {shipmentSteps.map((step) => (
-              <li
-                key={step}
-                className="flex min-h-48 items-center gap-12 border-b border-line py-10"
-              >
-                <span
-                  className="size-8 shrink-0 rounded-capsule bg-line-strong"
-                  aria-hidden="true"
-                />
-                <span className="min-w-100 text-body-s">{step}</span>
-                <span className="text-caption text-text-3">배송 이력 미제공</span>
-              </li>
-            ))}
-          </ol>
-        </section>
       </Modal>
     </>
   );
@@ -1014,6 +1020,9 @@ export function BuyerOrdersView({
             >
               주문 상세
             </Link>
+            {['SHIPPED', 'DELIVERED'].includes(order.status) ? (
+              <TrackingButton orderNo={order.orderNo} />
+            ) : null}
             {order.cancellable ? (
               <Button
                 size="s"
@@ -1218,6 +1227,9 @@ export function BuyerOrderDetailView({ order }: { order: BuyerOrderDetail | null
           {formatMyPageDate(order.createdAt)} · {BUYER_ORDER_STATUS_LABEL[order.status]}
         </p>
       </header>
+      {['SHIPPED', 'DELIVERED'].includes(order.status) ? (
+        <TrackingButton orderNo={order.orderNo} />
+      ) : null}
       <section>
         <h3 className="text-label-m">주문 상품</h3>
         <ul className="mt-8 divide-y divide-line">
@@ -1332,7 +1344,7 @@ export function OrderDetailView({ order }: { order?: Order }) {
               </div>
               <div className="flex flex-wrap gap-8 lg:flex-col">
                 {['shipping', 'delivered'].includes(order.status) ? (
-                  <TrackingButton order={order} />
+                  <TrackingButton orderNo={order.orderNumber} />
                 ) : null}
                 {['shipping', 'delivered'].includes(order.status) ? (
                   <MyPageActionLink
@@ -1369,7 +1381,6 @@ export function OrderDetailView({ order }: { order?: Order }) {
             <PriceRow label="적립금 사용" amount={-order.pointUsed} />
           </dl>
         </div>
-        <p className="mt-12 text-caption text-text-3">배송 추적 서비스 연동은 제공하지 않습니다.</p>
         <div className="rounded-12 bg-surface p-16 lg:p-24">
           <p className="text-label-m">총 결제 금액</p>
           <p className="mt-8 text-web-price-xl">{formatMyPagePrice(order.paymentTotal)}</p>
