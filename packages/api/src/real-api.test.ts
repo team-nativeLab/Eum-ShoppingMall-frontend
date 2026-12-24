@@ -8770,3 +8770,67 @@ describe('real ShopApi products.listReviews photoOnly', () => {
     );
   });
 });
+
+describe('구매자 배송 조회', () => {
+  it('구매자 인증으로 조회하고 배송 정보 필드만 반환한다', async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _options?: RequestInit) =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              level: 2,
+              complete: false,
+              recipient: '제외',
+              details: [
+                { level: 2, time: null, location: '서울', description: '배송 출발', phone: '제외' },
+              ],
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      {
+        getAuthorizationHeader: async () => 'Bearer member-access',
+      },
+    );
+    await expect(api.orders.getBuyerTracking?.('EUM-123')).resolves.toEqual({
+      level: 2,
+      complete: false,
+      details: [{ level: 2, time: null, location: '서울', description: '배송 출발' }],
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      'https://api.example.test/api/v1/orders/EUM-123/tracking',
+    );
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe(
+      'Bearer member-access',
+    );
+  });
+  it('잘못된 배송 응답과 주문번호를 거절한다', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: { level: 2, complete: false, details: [{ level: -1 }] },
+          }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+      {
+        getAuthorizationHeader: async () => 'Bearer member-access',
+      },
+    );
+    await expect(api.orders.getBuyerTracking?.('..')).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(api.orders.getBuyerTracking?.('EUM-123')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+});
