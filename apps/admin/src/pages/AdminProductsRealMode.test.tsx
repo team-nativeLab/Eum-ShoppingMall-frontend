@@ -11,7 +11,7 @@ import type {
 } from '@eum/api/types';
 import { AdminProductFormPage } from './AdminProductFormPage';
 import { AdminProductsPage } from './AdminProductsPage';
-import { confirmOriginalImageUpload, mockImageDecoding } from '../test-utils/mock-image-decoding';
+import { mockImageDecoding } from '../test-utils/mock-image-decoding';
 
 const mocks = vi.hoisted(() => ({ getShopApi: vi.fn() }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: mocks.getShopApi }));
@@ -108,16 +108,14 @@ describe('Admin products API integration', () => {
     expect(screen.getByText('총 31개')).toBeInTheDocument();
   });
 
-  it('creates a product with supported server fields and keeps SKU registration deferred', async () => {
+  it('creates a product with supported fields and selected image files', async () => {
     mockImageDecoding();
     const createAdmin = vi.fn().mockResolvedValue(detail);
-    const uploadImage = vi.fn().mockResolvedValue('/uploads/helmet.png');
     mocks.getShopApi.mockResolvedValue({
       categories: {
         adminList: vi.fn().mockResolvedValue([{ id: '3', name: '안전용품', parentId: null }]),
       },
       products: { createAdmin },
-      adminUploads: { uploadImage },
       brands: { adminList: vi.fn().mockResolvedValue([]) },
     });
     const user = userEvent.setup();
@@ -131,12 +129,10 @@ describe('Admin products API integration', () => {
     await user.type(screen.getByLabelText(/초기 재고/), '0');
     await waitFor(() => expect(screen.getByLabelText('카테고리')).toBeEnabled());
     await user.selectOptions(screen.getByLabelText('카테고리'), '3');
-    await user.upload(
-      screen.getByLabelText('이미지 파일 선택'),
-      new File(['img'], 'helmet.png', { type: 'image/png' }),
-    );
-    await confirmOriginalImageUpload();
-    await screen.findByRole('img', { name: '상품 대표 이미지 미리보기' });
+    const image = new File(['img'], 'helmet.png', { type: 'image/png' });
+    await user.upload(screen.getByLabelText('이미지 파일 선택'), image);
+    await screen.findByRole('img', { name: /helmet.png/ });
+    expect(createAdmin).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: '상품 등록' }));
     await waitFor(() =>
       expect(createAdmin).toHaveBeenCalledWith(
@@ -145,10 +141,11 @@ describe('Admin products API integration', () => {
           basePrice: 12000,
           status: 'HIDDEN',
           categoryId: 3,
-          imageUrl: '/uploads/helmet.png',
         }),
+        { imageFiles: [image] },
       ),
     );
+    expect(createAdmin.mock.calls[0]?.[0]).not.toHaveProperty('imageUrl');
     expect(createAdmin.mock.calls[0]?.[0].skus).toEqual([
       { optionName: '기본', price: 12000, stock: 0 },
     ]);
@@ -178,7 +175,6 @@ describe('Admin products API integration', () => {
           name: '수정된 안전모',
           basePrice: 12000,
           description: '',
-          imageUrl: '',
           brand: '',
           modelName: '',
           summary: '',
@@ -189,6 +185,49 @@ describe('Admin products API integration', () => {
       ),
     );
     expect(getAdminById).toHaveBeenCalledWith('12', expect.anything());
+    expect(updateAdmin.mock.calls[0]).toHaveLength(2);
+    expect(updateAdmin.mock.calls[0]?.[1]).not.toHaveProperty('imageUrl');
+  });
+
+  it('keeps the existing gallery on cancel and sends selected files only after confirmation', async () => {
+    mockImageDecoding();
+    const updateAdmin = vi.fn().mockResolvedValue(detail);
+    const confirm = vi
+      .spyOn(window, 'confirm')
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    mocks.getShopApi.mockResolvedValue({
+      categories: { adminList: vi.fn().mockResolvedValue(categories) },
+      brands: { adminList: vi.fn().mockResolvedValue([]) },
+      products: {
+        getAdminById: vi.fn().mockResolvedValue({
+          ...detail,
+          imageUrl: '/uploads/old.png',
+          images: [{ id: 'old', url: '/uploads/old.png', alt: '기존 이미지' }],
+        }),
+        updateAdmin,
+      },
+    });
+    const user = userEvent.setup();
+    renderRoute('/products/12');
+    await screen.findByLabelText('상품명');
+    await waitFor(() => expect(screen.getByLabelText('카테고리')).toBeEnabled());
+    const image = new File(['new'], 'new.png', { type: 'image/png' });
+    await user.upload(screen.getByLabelText('이미지 파일 선택'), image);
+    expect(screen.getByRole('img', { name: /new.png/ })).toBeInTheDocument();
+    expect(updateAdmin).not.toHaveBeenCalled();
+    const save = screen.getByRole('button', { name: '상품 정보 저장' });
+    await user.click(save);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('기존 이미지 전체가 교체'));
+    expect(updateAdmin).not.toHaveBeenCalled();
+    await user.click(save);
+    await waitFor(() => expect(updateAdmin).toHaveBeenCalledOnce());
+    expect(updateAdmin).toHaveBeenCalledWith(
+      '12',
+      expect.not.objectContaining({ imageUrl: expect.anything() }),
+      { imageFiles: [image] },
+    );
+    confirm.mockRestore();
   });
 
   it('requires confirmation before real product deletion and calls deleteAdmin only after confirm', async () => {
