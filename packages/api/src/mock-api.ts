@@ -598,6 +598,7 @@ function toAdminProductDetailResponse(product: AdminProduct): AdminProductDetail
     productCode: product.productCode ?? null,
     supplierId: product.supplierId ?? null,
     description: product.detailDescription ?? '',
+    images: product.images,
     skus: (product.skus ?? []).map((sku) => ({
       id: sku.id,
       optionName: sku.optionLabels.join(' / '),

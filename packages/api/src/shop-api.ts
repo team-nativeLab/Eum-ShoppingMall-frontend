@@ -254,6 +254,11 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
+/** 상품 저장 시 순서대로 전송할 이미지 파일입니다. */
+export interface AdminProductWriteOptions extends RequestOptions {
+  imageFiles?: readonly File[];
+}
+
 export type AdminProductInput = Omit<
   AdminProduct,
   'id' | 'createdAt' | 'rating' | 'reviewCount'
@@ -486,12 +491,12 @@ export interface ShopApi {
     getAdminById(productId: string, options?: RequestOptions): Promise<AdminProductDetailResponse>;
     createAdmin(
       input: AdminProductCreateInput,
-      options?: RequestOptions,
+      options?: AdminProductWriteOptions,
     ): Promise<AdminProductDetailResponse>;
     updateAdmin(
       productId: string,
       input: AdminProductUpdateInput,
-      options?: RequestOptions,
+      options?: AdminProductWriteOptions,
     ): Promise<AdminProductDetailResponse>;
     createAdminSku(
       productId: string,

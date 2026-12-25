@@ -1,11 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminProductDetailResponse } from '@eum/api/types';
 import { AdminProductFormPage } from './AdminProductFormPage';
-import { confirmOriginalImageUpload, mockImageDecoding } from '../test-utils/mock-image-decoding';
 
 const shopMocks = vi.hoisted(() => ({ getShopApi: vi.fn() }));
 vi.mock('@/lib/shop-api', () => ({ getShopApi: shopMocks.getShopApi }));
@@ -51,7 +50,12 @@ function renderProductForm(path = '/products/new') {
 
 describe('Admin real product form API integration', () => {
   beforeEach(() => {
-    mockImageDecoding();
+    let sequence = 0;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: vi.fn(() => `blob:preview-${++sequence}`),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
     shopMocks.getShopApi.mockReset();
   });
 
@@ -214,130 +218,96 @@ describe('Admin real product form API integration', () => {
     expect(screen.queryByText('상품 목록 화면')).not.toBeInTheDocument();
   });
 
-  it('uploads a selected image through the admin upload API and previews the returned URL', async () => {
-    const uploadImage = vi.fn().mockResolvedValue('/uploads/helmet-new.png');
+  it('keeps existing images when no files are selected', async () => {
+    const updateAdmin = vi.fn().mockResolvedValue(detail);
     shopMocks.getShopApi.mockResolvedValue({
       categories: { adminList: vi.fn().mockResolvedValue([]) },
       brands: { adminList: vi.fn().mockResolvedValue([]) },
-      adminUploads: { uploadImage },
-    });
-    const file = new File(['image'], 'helmet.png', { type: 'image/png' });
-    renderProductForm();
-
-    fireEvent.change(await screen.findByLabelText('이미지 파일 선택'), {
-      target: { files: [file] },
-    });
-    await confirmOriginalImageUpload();
-
-    await waitFor(() => expect(uploadImage).toHaveBeenCalledWith(file));
-    expect(await screen.findByRole('img', { name: '상품 대표 이미지 미리보기' })).toHaveAttribute(
-      'src',
-      '/uploads/helmet-new.png',
-    );
-    expect(screen.getByLabelText('상품 이미지 URL')).toHaveTextContent('/uploads/helmet-new.png');
-  });
-
-  it('does not upload an image selection canceled from the adjustment dialog', async () => {
-    const uploadImage = vi.fn();
-    shopMocks.getShopApi.mockResolvedValue({
-      categories: { adminList: vi.fn().mockResolvedValue([]) },
-      brands: { adminList: vi.fn().mockResolvedValue([]) },
-      adminUploads: { uploadImage },
-    });
-    const user = userEvent.setup();
-    renderProductForm();
-    const fileInput = await screen.findByLabelText('이미지 파일 선택');
-    await waitFor(() => expect(fileInput).toBeEnabled());
-    fireEvent.change(fileInput, {
-      target: { files: [new File(['first'], 'first.png', { type: 'image/png' })] },
-    });
-    const adjustmentDialog = await screen.findByRole('dialog', { name: '이미지 크기 조절' });
-    await user.click(within(adjustmentDialog).getByRole('button', { name: '취소' }));
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog', { name: '이미지 크기 조절' })).not.toBeInTheDocument(),
-    );
-    expect(uploadImage).not.toHaveBeenCalled();
-  });
-
-  it('blocks saving during upload and blocks new uploads while saving', async () => {
-    let finishUpload: ((url: string) => void) | undefined;
-    let finishSave: ((value: typeof detail) => void) | undefined;
-    const uploadImage = vi.fn(() => new Promise<string>((resolve) => (finishUpload = resolve)));
-    const updateAdmin = vi.fn(
-      () => new Promise<typeof detail>((resolve) => (finishSave = resolve)),
-    );
-    shopMocks.getShopApi.mockResolvedValue({
-      categories: { adminList: vi.fn().mockResolvedValue([]) },
-      brands: { adminList: vi.fn().mockResolvedValue([]) },
-      adminUploads: { uploadImage },
       products: { getAdminById: vi.fn().mockResolvedValue(detail), updateAdmin },
     });
     renderProductForm('/products/product-12');
-    const fileInput = await screen.findByLabelText('이미지 파일 선택');
-    fireEvent.change(fileInput, {
-      target: { files: [new File(['image'], 'first.png', { type: 'image/png' })] },
-    });
-    await confirmOriginalImageUpload();
-    await waitFor(() => expect(uploadImage).toHaveBeenCalledOnce());
-    expect(screen.getByRole('button', { name: '상품 정보 저장' })).toBeDisabled();
-    fireEvent.submit(fileInput.closest('form')!);
-    expect(updateAdmin).not.toHaveBeenCalled();
-    finishUpload?.('/uploads/first.png');
-
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '상품 정보 저장' })).toBeEnabled(),
-    );
+    await screen.findByLabelText('상품명');
+    await waitFor(() => expect(screen.getByLabelText('카테고리')).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: '상품 정보 저장' }));
     await waitFor(() => expect(updateAdmin).toHaveBeenCalledOnce());
-    expect(fileInput).toBeDisabled();
-    fireEvent.drop(screen.getByRole('group', { name: '대표 이미지 업로드' }), {
-      dataTransfer: { files: [new File(['image'], 'second.png', { type: 'image/png' })] },
-    });
-    expect(uploadImage).toHaveBeenCalledOnce();
-    finishSave?.(detail);
+    expect(updateAdmin.mock.calls[0]).toHaveLength(2);
+    expect(updateAdmin.mock.calls[0]?.[1]).not.toHaveProperty('imageUrl');
   });
 
-  it('uploads a dropped image through the same API and shows an error if upload fails', async () => {
-    const uploadImage = vi.fn().mockRejectedValue(new Error('upload failed'));
+  it('confirms replacement, preserves file order and retains selection after failure', async () => {
+    const updateAdmin = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('failed'))
+      .mockResolvedValue(detail);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
     shopMocks.getShopApi.mockResolvedValue({
       categories: { adminList: vi.fn().mockResolvedValue([]) },
       brands: { adminList: vi.fn().mockResolvedValue([]) },
-      adminUploads: { uploadImage },
+      products: { getAdminById: vi.fn().mockResolvedValue(detail), updateAdmin },
     });
-    const file = new File(['image'], 'helmet.webp', { type: 'image/webp' });
-    renderProductForm();
-    const dropzone = await screen.findByRole('group', { name: '대표 이미지 업로드' });
-
-    fireEvent.dragOver(dropzone, { dataTransfer: { files: [file] } });
-    fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
-
-    await confirmOriginalImageUpload();
-    await waitFor(() => expect(uploadImage).toHaveBeenCalledWith(file));
-    expect(
-      await screen.findAllByText('이미지를 업로드하지 못했습니다. 다시 시도해 주세요.', {
-        selector: '[role="alert"]',
-      }),
-    ).not.toHaveLength(0);
-    expect(screen.getByText('대표 이미지 미리보기')).toBeInTheDocument();
+    const first = new File(['one'], 'first.png', { type: 'image/png' });
+    const second = new File(['two'], 'second.webp', { type: 'image/webp' });
+    const view = renderProductForm('/products/product-12');
+    fireEvent.change(await screen.findByLabelText('이미지 파일 선택'), {
+      target: { files: [first, second] },
+    });
+    expect(updateAdmin).not.toHaveBeenCalled();
+    expect(screen.getByRole('img', { name: /first.png/ })).toBeInTheDocument();
+    expect(screen.getByText('대표 이미지')).toBeInTheDocument();
+    expect(screen.getByText('상세 이미지 2')).toBeInTheDocument();
+    const save = screen.getByRole('button', { name: '상품 정보 저장' });
+    fireEvent.click(save);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(updateAdmin).not.toHaveBeenCalled();
+    fireEvent.click(save);
+    await waitFor(() => expect(updateAdmin).toHaveBeenCalledOnce());
+    expect(updateAdmin.mock.calls[0]?.[2]).toEqual({ imageFiles: [first, second] });
+    await screen.findByRole('alert');
+    expect(screen.getByRole('img', { name: /second.webp/ })).toBeInTheDocument();
+    fireEvent.click(save);
+    await waitFor(() => expect(updateAdmin).toHaveBeenCalledTimes(2));
+    expect(updateAdmin.mock.calls[1]?.[2]).toEqual({ imageFiles: [first, second] });
+    view.unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalled();
+    confirm.mockRestore();
   });
 
-  it('rejects dropped files outside the supported types and size limit before upload', async () => {
-    const uploadImage = vi.fn();
+  it('replaces the previous selection when files are dropped again', async () => {
     shopMocks.getShopApi.mockResolvedValue({
       categories: { adminList: vi.fn().mockResolvedValue([]) },
       brands: { adminList: vi.fn().mockResolvedValue([]) },
-      adminUploads: { uploadImage },
     });
-    const file = new File(['document'], 'manual.pdf', { type: 'application/pdf' });
     renderProductForm();
-    const dropzone = await screen.findByRole('group', { name: '대표 이미지 업로드' });
+    const input = await screen.findByLabelText('이미지 파일 선택');
+    const first = new File(['one'], 'first.png', { type: 'image/png' });
+    const second = new File(['two'], 'second.png', { type: 'image/png' });
+    fireEvent.change(input, { target: { files: [first] } });
+    fireEvent.drop(screen.getByRole('group', { name: '상품 이미지 선택' }), {
+      dataTransfer: { files: [second] },
+    });
+    expect(screen.queryByRole('img', { name: /first.png/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /second.png/ })).toBeInTheDocument();
+    expect(screen.getByText('대표 이미지')).toBeInTheDocument();
+    expect(screen.getByText(/파일을 다시 선택하거나 끌어 놓으면/)).toBeInTheDocument();
+    expect(URL.revokeObjectURL).toHaveBeenCalled();
+  });
 
-    fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'JPG, PNG, GIF, WebP 파일을 5MB 이하로 선택해 주세요.',
-    );
-    expect(uploadImage).not.toHaveBeenCalled();
+  it('rejects unsupported, oversized and excessive dropped files', async () => {
+    shopMocks.getShopApi.mockResolvedValue({
+      categories: { adminList: vi.fn().mockResolvedValue([]) },
+      brands: { adminList: vi.fn().mockResolvedValue([]) },
+    });
+    renderProductForm();
+    const dropzone = await screen.findByRole('group', { name: '상품 이미지 선택' });
+    const invalid = new File(['document'], 'manual.pdf', { type: 'application/pdf' });
+    const oversized = new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'large.png', {
+      type: 'image/png',
+    });
+    const valid = new File(['image'], 'image.png', { type: 'image/png' });
+    for (const files of [[invalid], [oversized], Array.from({ length: 11 }, () => valid)]) {
+      fireEvent.drop(dropzone, { dataTransfer: { files } });
+      expect(screen.getByRole('alert')).toHaveTextContent('최대 10장');
+    }
   });
 
   it('loads and updates a product through getAdminById and updateAdmin', async () => {
