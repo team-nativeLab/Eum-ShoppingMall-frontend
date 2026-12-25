@@ -4713,7 +4713,8 @@ describe('real ShopApi stubs', () => {
     await api.products.createAdmin(createInput, { imageFiles: [firstImage, secondImage] });
     const multipart = fetchMock.mock.calls.at(-1)?.[1]?.body as FormData;
     expect(multipart.getAll('images').map((file) => (file as File).name)).toEqual([
-      'first.png', 'second.webp',
+      'first.png',
+      'second.webp',
     ]);
     const requestPart = multipart.get('request') as Blob;
     expect(requestPart.type).toBe('application/json');
@@ -4739,7 +4740,8 @@ describe('real ShopApi stubs', () => {
     expect(patchJson.type).toBe('application/json');
     expect(JSON.parse(await patchJson.text())).toEqual(updateInput);
     expect(patchForm.getAll('images').map((file) => (file as File).name)).toEqual([
-      'second.webp', 'first.png',
+      'second.webp',
+      'first.png',
     ]);
     expect(new Headers(patchRequest?.headers).has('content-type')).toBe(false);
 

@@ -2309,7 +2309,9 @@ function mapAdminProductDetail(
     ...summary,
     description: asString(product.description, '상품 설명'),
     images: Array.isArray(product.images)
-      ? product.images.map((image, index) => mapProductDetailImage(image, requestedProductId, index))
+      ? product.images.map((image, index) =>
+          mapProductDetailImage(image, requestedProductId, index),
+        )
       : [],
     skus: product.skus.map(mapAdminProductSku),
     updatedAt,

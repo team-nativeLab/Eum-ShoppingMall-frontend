@@ -680,9 +680,9 @@ function RealAdminProductWriteForm({
               }`}
             >
               <p id="product-image-upload-help" className="text-caption text-text-2">
-                JPG, PNG, GIF, WebP · 각 5MB 이하 · 최대 10장. 저장할 때 전송됩니다.
-                파일을 다시 선택하거나 끌어 놓으면 이전에 선택한 파일 전체가 바뀝니다. 첫 번째 파일이
-                대표 이미지가 됩니다.
+                JPG, PNG, GIF, WebP · 각 5MB 이하 · 최대 10장. 저장할 때 전송됩니다. 파일을 다시
+                선택하거나 끌어 놓으면 이전에 선택한 파일 전체가 바뀝니다. 첫 번째 파일이 대표
+                이미지가 됩니다.
                 {isNew
                   ? ''
                   : ' 새로 선택하면 기존 이미지 전체를 교체합니다. 미선택 시 유지되며 전체 삭제는 지원하지 않습니다.'}
