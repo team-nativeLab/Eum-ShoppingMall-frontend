@@ -323,7 +323,7 @@ describe('MyPageScreen claim application', () => {
 
   it('submits the selected order claim and verifies it through the buyer claim list', async () => {
     const { container } = renderClaimApplication();
-    fireEvent.click(screen.getByRole('checkbox', { name: '안전모 선택' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '안전모 주문 품목 1 선택' }));
     fireEvent.click(getReasonCard('상품 불량·파손').radio);
     fireEvent.click(screen.getByRole('radio', { name: '직접 발송' }));
     const attachment = new File(['sample'], 'damage.jpg', { type: 'image/jpeg' });
@@ -391,7 +391,7 @@ describe('MyPageScreen claim application', () => {
         name: '취소',
       }),
     ).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('checkbox', { name: '안전모 선택' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '안전모 주문 품목 1 선택' }));
     fireEvent.click(getReasonCard('주문 변경').radio);
     fireEvent.change(screen.getByPlaceholderText('상세 사유를 입력해 주세요.'), {
       target: { value: '주문을 잘못했습니다.' },

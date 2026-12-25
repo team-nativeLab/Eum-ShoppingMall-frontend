@@ -31,6 +31,7 @@ import {
   clampReturnQuantity,
   dateInputValue,
   getInitialClaimOrderId,
+  getOrderLineKey,
   subtractMonthsClamped,
 } from './mypage-utils';
 import { DateRangeFilter, StatusBadge, TabBar } from './mypage-ui';
@@ -359,9 +360,7 @@ export function ClaimFormView({
   );
   const order = eligible.find((candidate) => candidate.id === orderId);
   const activeSelectedLines =
-    claimType === 'cancel' && order
-      ? order.lines.map((line, index) => `${line.productId}-${index}`)
-      : selectedLines;
+    claimType === 'cancel' && order ? order.lines.map(getOrderLineKey) : selectedLines;
   const reasonOptions =
     claimType === 'cancel'
       ? ['주문 변경', '주문 실수', '배송 지연', '기타']
@@ -575,12 +574,12 @@ export function ClaimFormView({
     setSubmitError('');
     try {
       const items = order.lines.flatMap((line, index) => {
-        const lineId = `${line.productId}-${index}`;
+        const lineId = getOrderLineKey(line, index);
         if (!activeSelectedLines.includes(lineId)) return [];
         const maxQuantity = line.remainingQuantity ?? line.quantity;
         return [
           {
-            productId: line.productId,
+            ...(line.productId ? { productId: line.productId } : {}),
             ...(line.orderItemId ? { orderItemId: line.orderItemId } : {}),
             quantity:
               claimType === 'return'
@@ -784,7 +783,8 @@ export function ClaimFormView({
           <ClaimFormSection title="상품 선택">
             <ul className="divide-y divide-line">
               {order.lines.map((line, index) => {
-                const lineId = `${line.productId}-${index}`;
+                const lineId = getOrderLineKey(line, index);
+                const lineLabel = `${line.productName}${line.optionLabel ? ` 옵션 ${line.optionLabel}` : ''} 주문 품목 ${index + 1}`;
                 const maxQuantity = line.remainingQuantity ?? line.quantity;
                 const isSelected = activeSelectedLines.includes(lineId);
                 const selectedQuantity = clampReturnQuantity(
@@ -794,7 +794,7 @@ export function ClaimFormView({
                 return (
                   <li key={lineId} className="flex flex-wrap items-center gap-12 py-14">
                     <Checkbox
-                      aria-label={`${line.productName} 선택`}
+                      aria-label={`${lineLabel} 선택`}
                       checked={isSelected}
                       disabled={claimType === 'cancel' || maxQuantity === 0}
                       onChange={(event) => {
@@ -840,7 +840,7 @@ export function ClaimFormView({
                           type="button"
                           size="s"
                           variant="secondary"
-                          aria-label={`${line.productName} 수량 감소`}
+                          aria-label={`${lineLabel} 수량 감소`}
                           disabled={selectedQuantity <= 1}
                           onClick={() =>
                             setReturnQuantities((previous) => ({
@@ -858,7 +858,7 @@ export function ClaimFormView({
                           type="button"
                           size="s"
                           variant="secondary"
-                          aria-label={`${line.productName} 수량 증가`}
+                          aria-label={`${lineLabel} 수량 증가`}
                           disabled={selectedQuantity >= maxQuantity}
                           onClick={() =>
                             setReturnQuantities((previous) => ({

@@ -971,6 +971,9 @@ function mapBuyerClaim(input: unknown): Claim {
           const item = asRecord(entry, '신청 품목');
           return {
             productId: asSafeId(item.productId, '상품'),
+            ...(item.orderItemId == null
+              ? {}
+              : { orderItemId: asSafeId(item.orderItemId, '주문 품목') }),
             quantity: asNonNegativeSafeInteger(item.quantity, '신청 수량'),
             ...(item.skuId === null || item.skuId === undefined
               ? {}
@@ -1146,7 +1149,6 @@ function mapBuyerDetailToOrder(detail: BuyerOrderDetail): Order {
     lines: detail.items.map((item) => ({
       orderItemId: item.id,
       remainingQuantity: Math.max(0, item.quantity - item.returnedQuantity),
-      productId: item.skuId,
       productName: item.productName,
       unitPrice: item.orderPrice,
       quantity: item.quantity,

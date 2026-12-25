@@ -17,7 +17,7 @@ import { mockBrands } from './mock/brands';
 import { mockProducts } from './mock/products';
 import { mockReviews } from './mock/reviews';
 import { mockAddresses } from './mock/addresses';
-import { mockClaims } from './mock/orders';
+import { mockClaims, mockOrders } from './mock/orders';
 import { mockMembers } from './mock/members';
 import { mockEvents, mockNotices } from './mock/support';
 import { buildMockConfig } from './test-fixtures';
@@ -46,6 +46,62 @@ function countBuyerVisibleMockProducts(brandName?: string): number {
 }
 
 describe('목 API 시나리오', () => {
+  it('주문 품목을 구분할 수 없는 과거 반품이 있으면 새 반품을 거절합니다', async () => {
+    const orderId = 'ambiguous-order';
+    const api = (() => {
+      mockOrders.push({
+        ...mockOrders[0]!,
+        id: orderId,
+        lines: [
+          {
+            orderItemId: '101',
+            productId: 'prd-1001',
+            skuId: '501',
+            productName: '안전모',
+            unitPrice: 1000,
+            quantity: 1,
+          },
+          {
+            orderItemId: '102',
+            productId: 'prd-1001',
+            skuId: '501',
+            productName: '안전모',
+            unitPrice: 1000,
+            quantity: 1,
+          },
+        ],
+      });
+      mockClaims.push({
+        id: 'ambiguous-claim',
+        orderId,
+        type: 'return',
+        status: 'completed',
+        reason: '불량',
+        requestedAt: '2026-10-05T10:00:00+09:00',
+        items: [{ productId: 'prd-1001', skuId: '501', quantity: 1 }],
+      });
+      try {
+        return createMockApi(testConfig);
+      } finally {
+        mockOrders.pop();
+        mockClaims.pop();
+      }
+    })();
+    await expect(
+      api.claims.submit({
+        orderId,
+        type: 'return',
+        reason: '불량',
+        description: '반품 신청',
+        items: [{ orderItemId: '102', productId: 'prd-1001', skuId: '501', quantity: 1 }],
+        ...returnDetails,
+      }),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION',
+      message: '기존 반품의 주문 품목을 확인할 수 없습니다.',
+    });
+  });
+
   it('관리자 배너 이미지 업로드는 목 URL을 반환하고 형식·크기를 검증합니다', async () => {
     const api = createMockApi(testConfig);
     const imageFile = new File(['image'], 'banner.png', { type: 'image/png' });

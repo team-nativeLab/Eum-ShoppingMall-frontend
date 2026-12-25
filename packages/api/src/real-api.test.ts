@@ -241,6 +241,7 @@ describe('buyer claim attachment request mapping', () => {
 
     const request = fetchMock.mock.calls[0]?.[1];
     expect(JSON.parse(String(request?.body))).toMatchObject({
+      items: [{ orderItemId: 99, quantity: 1 }],
       attachments: [{ fileName: 'damage.jpg', fileKey: 'claim-photo-key' }],
     });
   });
@@ -823,6 +824,7 @@ describe('real ShopApi stubs', () => {
       id: '81',
       items: [
         {
+          orderItemId: '10',
           productId: '12',
           skuId: '120',
           productName: '안전화',
@@ -949,6 +951,9 @@ describe('real ShopApi stubs', () => {
     await expect(api.orders.getBuyerDetail?.('EUM-123')).resolves.toMatchObject({
       items: [{ skuId: '8' }],
     });
+    const mappedOrder = await api.orders.getById('EUM-123');
+    expect(mappedOrder.lines[0]).toMatchObject({ orderItemId: '4', skuId: '8', productName: '안전모' });
+    expect(mappedOrder.lines[0]).not.toHaveProperty('productId');
     await expect(api.orders.cancelBuyerOrder?.('EUM-123')).resolves.toMatchObject({
       status: 'CANCEL_REQUESTED',
       cancellable: false,
