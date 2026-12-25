@@ -835,7 +835,7 @@ export type OrderStatus =
 export interface OrderLine {
   orderItemId?: string;
   remainingQuantity?: number;
-  productId: string;
+  productId?: string;
   productName: string;
   unitPrice: number;
   quantity: number;
@@ -1166,6 +1166,7 @@ export interface Claim {
   description?: string;
   items?: {
     productId: string;
+    orderItemId?: string;
     quantity: number;
     skuId?: string | null;
     optionLabel?: string | null;
@@ -1186,7 +1187,7 @@ export interface ClaimSubmitInput {
   reason: string;
   description: string;
   items: {
-    productId: string;
+    productId?: string;
     quantity: number;
     skuId?: string | null;
     orderItemId?: string;

@@ -72,7 +72,7 @@ function renderForm(claimOrder = order, preferredClaimType?: 'cancel' | 'return'
 }
 
 function prepareClaim() {
-  fireEvent.click(screen.getByRole('checkbox', { name: '안전화 선택' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '안전화 주문 품목 1 선택' }));
   fireEvent.click(screen.getByRole('radio', { name: '상품 불량·파손' }));
   fireEvent.change(screen.getByPlaceholderText('상세 사유를 입력해 주세요.'), {
     target: { value: '상품에 손상이 있습니다.' },
@@ -95,6 +95,49 @@ beforeEach(() => {
 });
 
 describe('구매자 반품·교환 사진 첨부', () => {
+  it('같은 상품의 다른 주문 품목 중 선택한 품목 ID만 신청에 전달합니다', async () => {
+    renderForm({
+      ...order,
+      lines: [
+        {
+          orderItemId: '11',
+          skuId: '101',
+          productName: '안전화',
+          optionLabel: '중형',
+          unitPrice: 12000,
+          quantity: 1,
+        },
+        {
+          orderItemId: '12',
+          skuId: '102',
+          productName: '안전화',
+          optionLabel: '대형',
+          unitPrice: 15000,
+          quantity: 2,
+        },
+      ],
+    });
+    expect(
+      screen.getByRole('checkbox', { name: '안전화 옵션 중형 주문 품목 1 선택' }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: '안전화 옵션 대형 주문 품목 2 선택' }));
+    expect(
+      screen.getByRole('button', { name: '안전화 옵션 대형 주문 품목 2 수량 감소' }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole('button', { name: '안전화 옵션 대형 주문 품목 2 수량 증가' }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole('radio', { name: '상품 불량·파손' }));
+    fireEvent.change(screen.getByPlaceholderText('상세 사유를 입력해 주세요.'), {
+      target: { value: '상품에 손상이 있습니다.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '신청하기' }));
+    await waitFor(() => expect(apiMocks.submitBuyer).toHaveBeenCalledOnce());
+    expect(apiMocks.submitBuyer.mock.calls[0]?.[1].items).toEqual([
+      { orderItemId: '12', skuId: '102', quantity: 2 },
+    ]);
+  });
+
   it('파일 선택 업로드 후 신청에 fileKey를 전달합니다', async () => {
     renderForm();
     prepareClaim();

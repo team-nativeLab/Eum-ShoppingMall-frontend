@@ -164,18 +164,22 @@ function ClaimDetailContent({
               ) : null}
               <ul className="mt-12 space-y-8">
                 {claim.items?.length
-                  ? claim.items.map((item) => {
-                      const orderLine = availableOrder?.lines.find(
-                        (line) => line.productId === item.productId,
-                      );
+                  ? claim.items.map((item, index) => {
+                      const orderLine = item.orderItemId
+                        ? availableOrder?.lines.find(
+                            (line) => line.orderItemId === item.orderItemId,
+                          )
+                        : undefined;
                       return (
                         <li
-                          key={`${claim.id}-${item.productId}-${item.skuId ?? ''}`}
+                          key={`${claim.id}-${item.orderItemId ?? `item-${index}`}`}
                           className="flex flex-wrap justify-between gap-8 text-body-s"
                         >
                           <span>
-                            {item.productName ?? orderLine?.productName ?? '상품 정보 미제공'}
-                            {item.optionName ? ` · ${item.optionName}` : ''}
+                            {item.productName || orderLine?.productName || '상품 정보 미제공'}
+                            {item.optionName || orderLine?.optionLabel
+                              ? ` · ${item.optionName || orderLine?.optionLabel}`
+                              : ''}
                           </span>
                           <span className="text-text-2">
                             {item.quantity.toLocaleString('ko-KR')}개
@@ -188,19 +192,8 @@ function ClaimDetailContent({
                         </li>
                       );
                     })
-                  : availableOrder?.lines.map((line) => (
-                      <li
-                        key={`${line.productId}-${line.productName}`}
-                        className="flex flex-wrap justify-between gap-8 text-body-s"
-                      >
-                        <span>{line.productName}</span>
-                        <span className="text-text-2">
-                          {line.quantity.toLocaleString('ko-KR')}개 ·{' '}
-                          {formatMyPagePrice(line.unitPrice)}
-                        </span>
-                      </li>
-                    ))}
-                {!availableOrder && !claim.items?.length ? (
+                  : null}
+                {!claim.items?.length ? (
                   <li className="text-body-s text-text-3">
                     {orderLookupFailed
                       ? isOrderApiUnimplemented

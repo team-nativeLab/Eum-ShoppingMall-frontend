@@ -39,7 +39,7 @@ import { getShopApi } from '@/lib/shop-api';
 import { OrderAmountRows } from '@/features/checkout/checkout-common';
 import { MyPageActionLink } from './mypage-shell';
 import { formatMyPageDate, formatMyPagePrice, type MyPageData } from './mypage-data';
-import { dateInputValue, subtractMonthsClamped } from './mypage-utils';
+import { dateInputValue, getOrderLineKey, subtractMonthsClamped } from './mypage-utils';
 import { DateRangeFilter, DividerTitle, StatusBadge, TabBar } from './mypage-ui';
 
 type OrderTab = OrderStatus | 'all';
@@ -1317,7 +1317,7 @@ export function OrderDetailView({ order }: { order?: Order }) {
         <ul className="divide-y divide-line">
           {order.lines.map((line, index) => (
             <li
-              key={`${line.productId}-${index}`}
+              key={getOrderLineKey(line, index)}
               className="grid gap-12 py-16 lg:grid-cols-[minmax(0,1fr)_72px_120px_96px_104px] lg:items-center lg:px-16"
             >
               <div className="flex min-w-0 items-center gap-12">
@@ -1332,7 +1332,9 @@ export function OrderDetailView({ order }: { order?: Order }) {
                   {line.optionLabel ? (
                     <p className="mt-4 text-caption text-text-2">옵션 {line.optionLabel}</p>
                   ) : null}
-                  <p className="mt-4 text-caption text-text-3">상품번호 {line.productId}</p>
+                  {line.productId ? (
+                    <p className="mt-4 text-caption text-text-3">상품번호 {line.productId}</p>
+                  ) : null}
                 </div>
               </div>
               <p className="text-body-s lg:text-center">수량 {line.quantity}개</p>

@@ -20,6 +20,13 @@ export function clampReturnQuantity(quantity: number, orderQuantity: number) {
   return Math.min(maximum, Math.max(1, Math.trunc(quantity)));
 }
 
+/** 주문 품목 ID가 없는 예전 주문도 서로 구분합니다. */
+export function getOrderLineKey(line: OrderLine, index: number) {
+  return line.orderItemId
+    ? `order-item-${line.orderItemId}`
+    : `${line.productId ?? 'legacy'}-${index}`;
+}
+
 /** Sums selected order lines using their requested return quantity when provided. */
 export function calculateSelectedOrderAmount(
   lines: readonly OrderLine[],
@@ -27,7 +34,7 @@ export function calculateSelectedOrderAmount(
   quantities: Readonly<Record<string, number>> = {},
 ) {
   return lines.reduce((total, line, index) => {
-    const lineId = `${line.productId}-${index}`;
+    const lineId = getOrderLineKey(line, index);
     if (!selectedLineIds.includes(lineId)) return total;
     const quantity = clampReturnQuantity(quantities[lineId] ?? line.quantity, line.quantity);
     return total + line.unitPrice * quantity;

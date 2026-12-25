@@ -196,6 +196,55 @@ describe('회원 클레임 상세', () => {
     expect(screen.queryByText('주문 상품 정보를 제공하지 않습니다.')).not.toBeInTheDocument();
   });
 
+  it('같은 상품의 여러 품목은 주문 품목 ID로 연결하고 미일치 품목은 추측하지 않습니다', async () => {
+    apiMocks.ordersList.mockResolvedValue([
+      {
+        ...order,
+        lines: [
+          {
+            orderItemId: '11',
+            productId: '7',
+            skuId: '70',
+            productName: '첫 품목',
+            unitPrice: 10000,
+            quantity: 1,
+          },
+          {
+            orderItemId: '12',
+            productId: '7',
+            skuId: '71',
+            productName: '둘째 품목',
+            optionLabel: '대형',
+            unitPrice: 20000,
+            quantity: 1,
+          },
+        ],
+      },
+    ]);
+    apiMocks.claimsList.mockResolvedValue([
+      {
+        ...claim,
+        items: [
+          { orderItemId: '12', productId: '7', quantity: 1 },
+          { orderItemId: '99', productId: '7', quantity: 1 },
+          {
+            orderItemId: '11',
+            productId: '7',
+            productName: '신청 당시 이름',
+            unitPrice: 30000,
+            quantity: 1,
+          },
+        ],
+      },
+    ]);
+    renderDetail('claim-a');
+    const section = await screen.findByRole('region', { name: '신청 내용' });
+    expect(await within(section).findByText('둘째 품목 · 대형')).toBeInTheDocument();
+    expect(within(section).getByText('상품 정보 미제공')).toBeInTheDocument();
+    expect(within(section).getByText('신청 당시 이름')).toBeInTheDocument();
+    expect(within(section).queryByText('첫 품목')).not.toBeInTheDocument();
+  });
+
   it('주문 API가 구현되지 않았으면 준비 안내만 표시하고 재시도를 숨깁니다', async () => {
     apiMocks.ordersList.mockRejectedValue(new ApiError('NOT_IMPLEMENTED', 'not connected'));
     renderDetail('claim-a');

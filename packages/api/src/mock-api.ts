@@ -62,6 +62,7 @@ import type {
   ShopApi,
 } from './shop-api';
 import type {
+  OrderLine,
   AdminBanner,
   AdminBannerCreateInput,
   AdminBannerUpdateInput,
@@ -543,7 +544,7 @@ function toBuyerOrderDetail(order: AdminOrder): BuyerOrderDetail {
     trackingNumber: order.trackingNumber ?? null,
     items: order.lines.map((line, lineIndex) => ({
       id: line.orderItemId ?? `${order.orderNumber}-${lineIndex + 1}`,
-      skuId: line.skuId ?? line.productId,
+      skuId: line.skuId ?? `mock-sku-${order.id}-${lineIndex + 1}`,
       productName: line.productName,
       optionName: line.optionLabel ?? '',
       orderPrice: line.unitPrice,
@@ -880,7 +881,9 @@ export function createMockApi(
       order.lines.forEach((line, lineIndex) => {
         lineSupplierIds.set(
           buildPurchaseLineKey(order.id, lineIndex),
-          resolvePurchaseLineSupplierId(order.id, lineIndex, line.productId),
+          line.productId
+            ? resolvePurchaseLineSupplierId(order.id, lineIndex, line.productId)
+            : null,
         );
       });
     }
@@ -1552,6 +1555,7 @@ export function createMockApi(
       const pricing = priceMockCheckout({
         buyer: buyerMember,
         lines: orderLines.map((orderLine, lineIndex) => {
+          if (!orderLine.productId) throw new ApiError('VALIDATION', '상품 정보를 확인해 주세요.');
           const lineProduct = products.find((candidate) => candidate.id === orderLine.productId);
           return {
             productId: orderLine.productId,
@@ -2272,7 +2276,9 @@ export function createMockApi(
             .filter((order) => order.memberId === member.id && order.status === 'delivered')
             .flatMap((order) =>
               order.lines
-                .filter((line) => line.orderItemId)
+                .filter((line): line is OrderLine & { productId: string; orderItemId: string } =>
+                  Boolean(line.orderItemId && line.productId),
+                )
                 .map((line) => ({
                   orderItemId: Number(line.orderItemId),
                   orderNo: order.orderNumber,
@@ -3357,11 +3363,31 @@ export function createMockApi(
         ) {
           throw new ApiError('VALIDATION', '첨부 파일 정보를 확인해 주세요.');
         }
-        const orderQuantities = new Map<string, number>();
-        for (const line of order.lines) {
-          const lineKey = `${line.productId}:${line.skuId ?? ''}`;
-          orderQuantities.set(lineKey, (orderQuantities.get(lineKey) ?? 0) + line.quantity);
-        }
+        const findClaimLineIndices = (item: {
+          orderItemId?: string;
+          productId?: string;
+          skuId?: string | null;
+        }) => {
+          return order.lines.flatMap((line, index) =>
+            (
+              item.orderItemId
+                ? line.orderItemId === item.orderItemId
+                : Boolean(item.productId) &&
+                  line.productId === item.productId &&
+                  (item.skuId == null || line.skuId === item.skuId)
+            )
+              ? [index]
+              : [],
+          );
+        };
+        const resolveClaimLineIndex = (item: {
+          orderItemId?: string;
+          productId?: string;
+          skuId?: string | null;
+        }) => {
+          const matches = findClaimLineIndices(item);
+          return matches.length === 1 ? matches[0] : undefined;
+        };
         const completedReturnQuantities = new Map<string, number>();
         if (input.type === 'return') {
           for (const previousClaim of claims) {
@@ -3372,7 +3398,13 @@ export function createMockApi(
             )
               continue;
             for (const previousItem of previousClaim.items ?? []) {
-              const lineKey = `${previousItem.productId}:${previousItem.skuId ?? ''}`;
+              const matches = findClaimLineIndices(previousItem);
+              if (matches.length > 1) {
+                throw new ApiError('VALIDATION', '기존 반품의 주문 품목을 확인할 수 없습니다.');
+              }
+              const index = matches[0];
+              if (index === undefined) continue;
+              const lineKey = String(index);
               completedReturnQuantities.set(
                 lineKey,
                 (completedReturnQuantities.get(lineKey) ?? 0) + previousItem.quantity,
@@ -3382,19 +3414,16 @@ export function createMockApi(
         }
         const requestedQuantities = new Map<string, number>();
         for (const item of input.items) {
-          const lineKey = `${item.productId}:${item.skuId ?? ''}`;
-          if (
-            !Number.isInteger(item.quantity) ||
-            item.quantity < 1 ||
-            !orderQuantities.has(lineKey)
-          ) {
+          const index = resolveClaimLineIndex(item);
+          const lineKey = String(index);
+          if (!Number.isInteger(item.quantity) || item.quantity < 1 || index === undefined) {
             throw new ApiError('VALIDATION', '신청 상품과 수량을 확인해 주세요.');
           }
           requestedQuantities.set(lineKey, (requestedQuantities.get(lineKey) ?? 0) + item.quantity);
         }
         if (
           [...requestedQuantities].some(([lineKey, quantity]) => {
-            const orderedQuantity = orderQuantities.get(lineKey) ?? 0;
+            const orderedQuantity = order.lines[Number(lineKey)]?.quantity ?? 0;
             const alreadyReturnedQuantity = completedReturnQuantities.get(lineKey) ?? 0;
             return (
               quantity > orderedQuantity - (input.type === 'return' ? alreadyReturnedQuantity : 0)
@@ -3411,15 +3440,17 @@ export function createMockApi(
           status: 'requested',
           reason: input.reason.trim(),
           description: input.description.trim(),
-          items: input.items.map((item) => ({
-            ...item,
-            optionLabel:
-              order.lines.find(
-                (line) =>
-                  line.productId === item.productId &&
-                  (line.skuId ?? null) === (item.skuId ?? null),
-              )?.optionLabel ?? null,
-          })),
+          items: input.items.map((item) => {
+            const index = resolveClaimLineIndex(item);
+            const line = index === undefined ? undefined : order.lines[index];
+            if (!line?.productId) throw new ApiError('VALIDATION', '상품 정보를 확인해 주세요.');
+            return {
+              ...item,
+              productId: line.productId,
+              ...(line.orderItemId ? { orderItemId: line.orderItemId } : {}),
+              optionLabel: line.optionLabel ?? null,
+            };
+          }),
           ...(input.type !== 'cancel' && input.returnMethod && input.returnAddress
             ? {
                 returnMethod: input.returnMethod,
