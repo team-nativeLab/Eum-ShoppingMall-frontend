@@ -2,6 +2,7 @@ import { Button, buttonClassName } from '@eum/ui/components/Button';
 import { Modal } from '@eum/ui/components/Modal';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -29,7 +30,7 @@ const REQUEST_FAILED_MESSAGE = '요청을 처리하지 못했습니다. 잠시 �
 const INPUT_CHECK_MESSAGE = '입력한 값을 확인해 주세요.';
 const NOT_FOUND_MESSAGE = '대상을 찾을 수 없습니다. 목록을 새로고침해 주세요.';
 const CONFLICT_MESSAGE = '현재 상태에서는 처리할 수 없습니다. 새로고침한 뒤 다시 확인해 주세요.';
-const PRODUCT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+export const PRODUCT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 const PRODUCT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const FIELD_LABELS: Readonly<Record<string, string>> = {
   name: '상품명',
@@ -201,17 +202,58 @@ function RealAdminProductWriteForm({
   const [uncertainCreate, setUncertainCreate] = useState(false);
   const [initialOptions, setInitialOptions] = useState([{ name: '', price: '', stock: '' }]);
   const [optionErrors, setOptionErrors] = useState('');
-  const [uploading, setUploading] = useState(false);
   const [isImageDragActive, setIsImageDragActive] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [uploadError, setUploadError] = useState('');
-  const [imageUrl, setImageUrl] = useState(product?.imageUrl ?? '');
-  const [pendingImageUpload, setPendingImageUpload] = useState<{
-    file: File;
-    form: HTMLFormElement | null;
-    selectionId: number;
-  } | null>(null);
-  const uploadRequestIdRef = useRef(0);
+  const [selectedImages, setSelectedImages] = useState<{ file: File; url: string }[]>([]);
+  const selectedImagesRef = useRef<{ file: File; url: string }[]>([]);
+  const [adjustIndex, setAdjustIndex] = useState<number | null>(null);
+  useEffect(
+    () => () => {
+      selectedImagesRef.current.forEach(({ url }) => URL.revokeObjectURL(url));
+    },
+    [],
+  );
+  const replaceSelectedImages = (files: File[]) => {
+    if (busy || !files.length) return;
+    if (
+      files.length > 10 ||
+      files.some(
+        (file) => !PRODUCT_IMAGE_TYPES.includes(file.type) || file.size > PRODUCT_IMAGE_MAX_BYTES,
+      )
+    ) {
+      setUploadError('JPG, PNG, GIF, WebP 파일을 각각 5MB 이하, 최대 10장까지 선택해 주세요.');
+      return;
+    }
+    const next = files.map((file) => ({ file, url: URL.createObjectURL(file) }));
+    selectedImagesRef.current.forEach(({ url }) => URL.revokeObjectURL(url));
+    selectedImagesRef.current = next;
+    setSelectedImages(next);
+    setUploadError('');
+  };
+  const removeSelectedImage = (index: number) => {
+    const current = selectedImagesRef.current;
+    const removed = current[index];
+    if (removed) URL.revokeObjectURL(removed.url);
+    const next = current.filter((_, i) => i !== index);
+    selectedImagesRef.current = next;
+    setSelectedImages(next);
+  };
+  const confirmImageAdjustment = async (file: File): Promise<string | null> => {
+    if (adjustIndex === null) return '이미지를 선택해 주세요.';
+    if (!PRODUCT_IMAGE_TYPES.includes(file.type) || file.size > PRODUCT_IMAGE_MAX_BYTES) {
+      return '이미지는 5MB 이하여야 합니다.';
+    }
+    const next = [...selectedImagesRef.current];
+    const previous = next[adjustIndex];
+    if (!previous) return '이미지를 찾을 수 없습니다.';
+    URL.revokeObjectURL(previous.url);
+    next[adjustIndex] = { file, url: URL.createObjectURL(file) };
+    selectedImagesRef.current = next;
+    setSelectedImages(next);
+    setAdjustIndex(null);
+    return null;
+  };
   const isNew = !productId;
   // 삭제된 상품은 판매 상태 select에 옵션이 없어 보내면 다른 상태로 되살아날 수 있으므로 상태를 보내지 않습니다.
   const isStatusEditable = isNew || product?.status !== 'DELETED';
@@ -224,60 +266,10 @@ function RealAdminProductWriteForm({
     queryKey: ['admin', 'brands'],
     queryFn: async ({ signal }) => (await getShopApi()).brands.adminList({ signal }),
   });
-  const uploadImageFile = async (
-    file: File,
-    form: HTMLFormElement | null,
-  ): Promise<string | null> => {
-    if (busy) return '상품을 저장하는 동안에는 이미지를 업로드할 수 없습니다.';
-    const requestId = ++uploadRequestIdRef.current;
-    if (!PRODUCT_IMAGE_TYPES.includes(file.type) || file.size > PRODUCT_IMAGE_MAX_BYTES) {
-      const errorMessage = 'JPG, PNG, GIF, WebP 파일을 5MB 이하로 선택해 주세요.';
-      setUploadError(errorMessage);
-      setUploading(false);
-      return errorMessage;
-    }
-    setUploading(true);
-    setUploadError('');
-    try {
-      const url = await (await getShopApi()).adminUploads.uploadImage(file);
-      if (requestId !== uploadRequestIdRef.current) return null;
-      setImageUrl(url);
-      const input = form?.elements.namedItem('imageUrl');
-      if (input instanceof HTMLInputElement) {
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-        setter?.call(input, url);
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-      setPendingImageUpload(null);
-      return null;
-    } catch {
-      const errorMessage = '이미지를 업로드하지 못했습니다. 다시 시도해 주세요.';
-      if (requestId === uploadRequestIdRef.current) setUploadError(errorMessage);
-      return errorMessage;
-    } finally {
-      if (requestId === uploadRequestIdRef.current) setUploading(false);
-    }
-  };
-
-  const requestImageAdjustment = (file: File, form: HTMLFormElement | null) => {
-    if (busy || uploading) return;
-    if (!PRODUCT_IMAGE_TYPES.includes(file.type) || file.size > PRODUCT_IMAGE_MAX_BYTES) {
-      setUploadError('JPG, PNG, GIF, WebP 파일을 5MB 이하로 선택해 주세요.');
-      return;
-    }
-    setUploadError('');
-    setPendingImageUpload({ file, form, selectionId: ++uploadRequestIdRef.current });
-  };
-
-  const confirmImageUpload = (file: File) =>
-    uploadImageFile(file, pendingImageUpload?.form ?? null);
-
   const uploadImage = (event: ChangeEvent<HTMLInputElement>) => {
-    const input = event.currentTarget;
-    const file = input.files?.[0];
-    input.value = '';
-    if (file) requestImageAdjustment(file, input.form);
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = '';
+    replaceSelectedImages(files);
   };
   const handleImageDragOver = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -292,14 +284,7 @@ function RealAdminProductWriteForm({
   const handleImageDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setIsImageDragActive(false);
-    if (busy || uploading) return;
-    const files = Array.from(event.dataTransfer.files);
-    if (files.length !== 1) {
-      setUploadError('이미지 파일을 한 개씩 선택해 주세요.');
-      return;
-    }
-    const form = event.currentTarget.closest('form');
-    requestImageAdjustment(files[0]!, form);
+    replaceSelectedImages(Array.from(event.dataTransfer.files));
   };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -312,10 +297,6 @@ function RealAdminProductWriteForm({
       brandsQuery.isError
     ) {
       setError('카테고리와 브랜드 목록을 불러온 뒤 다시 저장해 주세요.');
-      return;
-    }
-    if (uploading || pendingImageUpload) {
-      setError('이미지 업로드가 끝난 뒤 저장해 주세요.');
       return;
     }
     if (submitGuard.current || uncertainCreate) return;
@@ -367,7 +348,6 @@ function RealAdminProductWriteForm({
       ...(isStatusEditable ? { status } : {}),
       categoryId: String(data.get('categoryId') ?? '') ? Number(data.get('categoryId')) : undefined,
       description: String(data.get('description') ?? '') || (isNew ? undefined : ''),
-      imageUrl: String(data.get('imageUrl') ?? '') || (isNew ? undefined : ''),
       brand: String(data.get('brand') ?? '') || (isNew ? undefined : ''),
       modelName: String(data.get('modelName') ?? '') || (isNew ? undefined : ''),
       summary: String(data.get('summary') ?? '') || (isNew ? undefined : ''),
@@ -380,6 +360,12 @@ function RealAdminProductWriteForm({
           : 0,
       priceVisible: data.get('priceVisible') === 'on',
     };
+    if (
+      !isNew &&
+      selectedImages.length &&
+      !window.confirm('새 이미지를 저장하면 기존 이미지 전체가 교체됩니다. 계속할까요?')
+    )
+      return;
     submitGuard.current = true;
     setBusy(true);
     setError('');
@@ -387,9 +373,21 @@ function RealAdminProductWriteForm({
     setFieldErrors({});
     try {
       const api = await getShopApi();
+      const imageOptions = { imageFiles: selectedImages.map(({ file }) => file) };
       const saved = isNew
-        ? await api.products.createAdmin(input as AdminProductCreateInput)
-        : await api.products.updateAdmin(productId!, input as AdminProductUpdateInput);
+        ? selectedImages.length
+          ? await api.products.createAdmin(input as AdminProductCreateInput, imageOptions)
+          : await api.products.createAdmin(input as AdminProductCreateInput)
+        : selectedImages.length
+          ? await api.products.updateAdmin(
+              productId!,
+              input as AdminProductUpdateInput,
+              imageOptions,
+            )
+          : await api.products.updateAdmin(productId!, input as AdminProductUpdateInput);
+      selectedImagesRef.current.forEach(({ url }) => URL.revokeObjectURL(url));
+      selectedImagesRef.current = [];
+      setSelectedImages([]);
       queryClient.setQueryData(['admin', 'product-detail', saved.id], saved);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin', 'products'] }),
@@ -612,31 +610,67 @@ function RealAdminProductWriteForm({
             </div>
           </fieldset>
           <fieldset className="grid min-w-0 gap-12 rounded-12 border border-line bg-bg p-24">
-            <legend className="text-heading-xs mb-4 px-4">대표 이미지</legend>
-            <div className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded-8 bg-surface">
-              {imageUrl ? (
-                <img
-                  src={imageUrl}
-                  alt="상품 대표 이미지 미리보기"
-                  className="max-h-full max-w-full object-contain"
-                />
-              ) : (
-                <span className="text-caption text-text-3">대표 이미지 미리보기</span>
-              )}
-            </div>
-            {imageUrl ? (
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setImageUrl('')}
-                disabled={uploading}
-              >
-                대표 이미지 제거
-              </Button>
-            ) : null}
+            <legend className="text-heading-xs mb-4 px-4">상품 이미지</legend>
+            {selectedImages.length ? (
+              <div className="grid gap-8">
+                {selectedImages.map(({ file, url }, index) => (
+                  <div key={url} className="grid gap-8 rounded-8 bg-surface p-12">
+                    <p className="text-caption text-text-2">
+                      {index === 0 ? '대표 이미지' : `상세 이미지 ${index + 1}`}
+                    </p>
+                    <img
+                      src={url}
+                      alt={`선택한 이미지 ${index + 1}: ${file.name}`}
+                      className="aspect-[4/3] w-full object-contain"
+                    />
+                    <div className="flex flex-wrap gap-8">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => setAdjustIndex(index)}
+                      >
+                        이미지 조정
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => removeSelectedImage(index)}
+                      >
+                        선택 취소
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : product?.images?.length ? (
+              <div className="grid gap-8">
+                {product.images.map((image, index) => (
+                  <div key={image.id} className="grid gap-4">
+                    <p className="text-caption text-text-2">
+                      {index === 0 ? '기존 대표 이미지' : `기존 상세 이미지 ${index + 1}`}
+                    </p>
+                    <img
+                      src={image.url}
+                      alt={image.alt || `기존 이미지 ${index + 1}`}
+                      className="aspect-[4/3] w-full rounded-8 bg-surface object-contain"
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : product?.imageUrl ? (
+              <img
+                src={product.imageUrl}
+                alt="기존 대표 이미지"
+                className="aspect-[4/3] w-full rounded-8 bg-surface object-contain"
+              />
+            ) : (
+              <p className="text-caption text-text-3">선택한 이미지가 없습니다.</p>
+            )}
             <div
               role="group"
-              aria-label="대표 이미지 업로드"
+              aria-label="상품 이미지 선택"
               aria-describedby="product-image-upload-help"
               onDragOver={handleImageDragOver}
               onDragLeave={handleImageDragLeave}
@@ -646,37 +680,31 @@ function RealAdminProductWriteForm({
               }`}
             >
               <p id="product-image-upload-help" className="text-caption text-text-2">
-                이미지를 끌어 놓거나 파일 선택을 사용하세요. JPG, PNG, GIF, WebP · 5MB 이하
+                JPG, PNG, GIF, WebP · 각 5MB 이하 · 최대 10장. 저장할 때 전송됩니다. 파일을 다시
+                선택하거나 끌어 놓으면 이전에 선택한 파일 전체가 바뀝니다. 첫 번째 파일이 대표
+                이미지가 됩니다.
+                {isNew
+                  ? ''
+                  : ' 새로 선택하면 기존 이미지 전체를 교체합니다. 미선택 시 유지되며 전체 삭제는 지원하지 않습니다.'}
               </p>
               <label className="grid gap-4 text-caption">
                 이미지 파일 선택
                 <input
                   type="file"
+                  multiple
                   accept={PRODUCT_IMAGE_TYPES.join(',')}
-                  disabled={busy || uploading}
+                  disabled={busy}
                   onChange={uploadImage}
                   className="text-body-xs"
                 />
               </label>
             </div>
-            <output
-              aria-label="상품 이미지 URL"
-              className="rounded-8 bg-surface px-12 py-10 text-caption break-all text-text-2"
-            >
-              {imageUrl || '이미지를 업로드해 주세요.'}
-            </output>
-            {uploading ? (
-              <p role="status" className="text-caption text-text-3">
-                이미지 업로드 중…
-              </p>
-            ) : null}
             {uploadError ? (
               <p role="alert" className="text-caption text-danger">
                 {uploadError}
               </p>
             ) : null}
           </fieldset>
-          <input type="hidden" name="imageUrl" value={imageUrl} />
         </aside>
       </div>
       {Object.keys(fieldErrors).length ? (
@@ -767,7 +795,7 @@ function RealAdminProductWriteForm({
           ) : null}
         </fieldset>
       ) : null}
-      <Button type="submit" disabled={busy || uploading || uncertainCreate}>
+      <Button type="submit" disabled={busy || uncertainCreate}>
         {busy ? '저장 중' : isNew ? '상품 등록' : '상품 정보 저장'}
       </Button>
       {uncertainCreate ? (
@@ -776,13 +804,11 @@ function RealAdminProductWriteForm({
         </Link>
       ) : null}
       <AdminImageAdjustmentDialog
-        file={pendingImageUpload?.file ?? null}
-        selectionId={pendingImageUpload?.selectionId ?? 0}
-        busy={uploading}
-        onClose={() => {
-          if (!uploading) setPendingImageUpload(null);
-        }}
-        onConfirm={confirmImageUpload}
+        file={adjustIndex === null ? null : (selectedImages[adjustIndex]?.file ?? null)}
+        selectionId={adjustIndex ?? 0}
+        busy={busy}
+        onClose={() => setAdjustIndex(null)}
+        onConfirm={confirmImageAdjustment}
       />
       <Modal
         isOpen={createdModalOpen}

@@ -4701,7 +4701,25 @@ describe('real ShopApi stubs', () => {
     expect(new Headers(fetchMock.mock.calls.at(-1)?.[1]?.headers).get('authorization')).toBe(
       'Bearer test-admin-token',
     );
-    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual(createInput);
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
+      name: createInput.name,
+      basePrice: createInput.basePrice,
+      status: createInput.status,
+      skus: createInput.skus,
+    });
+
+    const firstImage = new File(['first'], 'first.png', { type: 'image/png' });
+    const secondImage = new File(['second'], 'second.webp', { type: 'image/webp' });
+    await api.products.createAdmin(createInput, { imageFiles: [firstImage, secondImage] });
+    const multipart = fetchMock.mock.calls.at(-1)?.[1]?.body as FormData;
+    expect(multipart.getAll('images').map((file) => (file as File).name)).toEqual([
+      'first.png',
+      'second.webp',
+    ]);
+    const requestPart = multipart.get('request') as Blob;
+    expect(requestPart.type).toBe('application/json');
+    expect(JSON.parse(await requestPart.text())).not.toHaveProperty('imageUrl');
+    expect(new Headers(fetchMock.mock.calls.at(-1)?.[1]?.headers).has('content-type')).toBe(false);
 
     const updateInput = { name: '수정된 안전모', status: 'HIDDEN' as const };
     await api.products.updateAdmin('12', updateInput);
@@ -4713,6 +4731,19 @@ describe('real ShopApi stubs', () => {
       'Bearer test-admin-token',
     );
     expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual(updateInput);
+
+    await api.products.updateAdmin('12', updateInput, { imageFiles: [secondImage, firstImage] });
+    const patchRequest = fetchMock.mock.calls.at(-1)?.[1];
+    expect(patchRequest?.method).toBe('PATCH');
+    const patchForm = patchRequest?.body as FormData;
+    const patchJson = patchForm.get('request') as Blob;
+    expect(patchJson.type).toBe('application/json');
+    expect(JSON.parse(await patchJson.text())).toEqual(updateInput);
+    expect(patchForm.getAll('images').map((file) => (file as File).name)).toEqual([
+      'second.webp',
+      'first.png',
+    ]);
+    expect(new Headers(patchRequest?.headers).has('content-type')).toBe(false);
 
     const callsBeforeInvalidStatus = fetchMock.mock.calls.length;
     await expect(

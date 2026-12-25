@@ -2308,6 +2308,11 @@ function mapAdminProductDetail(
   return {
     ...summary,
     description: asString(product.description, '상품 설명'),
+    images: Array.isArray(product.images)
+      ? product.images.map((image, index) =>
+          mapProductDetailImage(image, requestedProductId, index),
+        )
+      : [],
     skus: product.skus.map(mapAdminProductSku),
     updatedAt,
     modelName: asNullableString(product.modelName, '모델명'),
@@ -2315,6 +2320,19 @@ function mapAdminProductDetail(
     countryOfOrigin: asNullableString(product.countryOfOrigin, '원산지'),
     shippingEstimate: asNullableString(product.shippingEstimate, '배송 예정 안내'),
   };
+}
+
+function adminProductWriteBody(
+  input: AdminProductCreateInput | AdminProductUpdateInput,
+  files: readonly File[] = [],
+): { json: object } | { body: FormData } {
+  const request = { ...input };
+  delete request.imageUrl;
+  if (!files.length) return { json: request };
+  const body = new FormData();
+  body.append('request', new Blob([JSON.stringify(request)], { type: 'application/json' }));
+  for (const file of files) body.append('images', file);
+  return { body };
 }
 
 function buildAdminProductQuery(params: AdminProductListParams = {}): URLSearchParams {
@@ -4515,7 +4533,7 @@ export function createRealApi(
         validateAdminProductWriteInput(input, true);
         const response = await client.request('/api/v1/admin/products', {
           method: 'POST',
-          json: input,
+          ...adminProductWriteBody(input, options?.imageFiles),
           signal: options?.signal,
           requireEnvelope: true,
         });
@@ -4531,7 +4549,7 @@ export function createRealApi(
         return mapAdminProductDetail(
           await client.request(`/api/v1/admin/products/${encodeProductId(productId)}`, {
             method: 'PATCH',
-            json: input,
+            ...adminProductWriteBody(input, options?.imageFiles),
             signal: options?.signal,
             requireEnvelope: true,
           }),

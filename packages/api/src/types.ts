@@ -298,6 +298,7 @@ export interface AdminProductSkuResponse {
 /** Swagger 관리자 상품 상세 응답. */
 export interface AdminProductDetailResponse extends AdminProductSummaryResponse {
   description: string;
+  images?: ProductImage[];
   skus: AdminProductSkuResponse[];
   updatedAt: string;
   modelName: string | null;
