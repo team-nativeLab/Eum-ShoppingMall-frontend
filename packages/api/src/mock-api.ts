@@ -880,7 +880,9 @@ export function createMockApi(
       order.lines.forEach((line, lineIndex) => {
         lineSupplierIds.set(
           buildPurchaseLineKey(order.id, lineIndex),
-          line.productId ? resolvePurchaseLineSupplierId(order.id, lineIndex, line.productId) : null,
+          line.productId
+            ? resolvePurchaseLineSupplierId(order.id, lineIndex, line.productId)
+            : null,
         );
       });
     }
@@ -3366,11 +3368,13 @@ export function createMockApi(
           skuId?: string | null;
         }) => {
           return order.lines.flatMap((line, index) =>
-            (item.orderItemId
-              ? line.orderItemId === item.orderItemId
-              : Boolean(item.productId) &&
-                line.productId === item.productId &&
-                (item.skuId == null || line.skuId === item.skuId))
+            (
+              item.orderItemId
+                ? line.orderItemId === item.orderItemId
+                : Boolean(item.productId) &&
+                  line.productId === item.productId &&
+                  (item.skuId == null || line.skuId === item.skuId)
+            )
               ? [index]
               : [],
           );
@@ -3411,11 +3415,7 @@ export function createMockApi(
         for (const item of input.items) {
           const index = resolveClaimLineIndex(item);
           const lineKey = String(index);
-          if (
-            !Number.isInteger(item.quantity) ||
-            item.quantity < 1 ||
-            index === undefined
-          ) {
+          if (!Number.isInteger(item.quantity) || item.quantity < 1 || index === undefined) {
             throw new ApiError('VALIDATION', '신청 상품과 수량을 확인해 주세요.');
           }
           requestedQuantities.set(lineKey, (requestedQuantities.get(lineKey) ?? 0) + item.quantity);

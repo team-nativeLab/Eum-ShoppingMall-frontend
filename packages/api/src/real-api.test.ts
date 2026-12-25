@@ -952,7 +952,11 @@ describe('real ShopApi stubs', () => {
       items: [{ skuId: '8' }],
     });
     const mappedOrder = await api.orders.getById('EUM-123');
-    expect(mappedOrder.lines[0]).toMatchObject({ orderItemId: '4', skuId: '8', productName: '안전모' });
+    expect(mappedOrder.lines[0]).toMatchObject({
+      orderItemId: '4',
+      skuId: '8',
+      productName: '안전모',
+    });
     expect(mappedOrder.lines[0]).not.toHaveProperty('productId');
     await expect(api.orders.cancelBuyerOrder?.('EUM-123')).resolves.toMatchObject({
       status: 'CANCEL_REQUESTED',
