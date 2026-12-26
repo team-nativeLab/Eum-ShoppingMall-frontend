@@ -292,6 +292,70 @@ describe('Admin real product form API integration', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalled();
   });
 
+  it('blocks saving after an invalid image selection until it is resolved', async () => {
+    const updateAdmin = vi.fn().mockResolvedValue(detail);
+    shopMocks.getShopApi.mockResolvedValue({
+      categories: { adminList: vi.fn().mockResolvedValue([]) },
+      brands: { adminList: vi.fn().mockResolvedValue([]) },
+      products: { getAdminById: vi.fn().mockResolvedValue(detail), updateAdmin },
+    });
+    renderProductForm('/products/product-12');
+    const input = await screen.findByLabelText('이미지 파일 선택');
+    fireEvent.change(input, {
+      target: { files: [new File(['document'], 'manual.pdf', { type: 'application/pdf' })] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '상품 정보 저장' }));
+    expect(updateAdmin).not.toHaveBeenCalled();
+    expect(screen.getByText('이미지 선택 오류를 해결한 뒤 저장해 주세요.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '잘못된 선택 취소' }));
+    fireEvent.click(screen.getByRole('button', { name: '상품 정보 저장' }));
+    await waitFor(() => expect(updateAdmin).toHaveBeenCalledOnce());
+  });
+
+  it('does not announce registration success when the requested image is absent in the response', async () => {
+    const createAdmin = vi.fn().mockResolvedValue({ ...detail, imageUrl: null, images: [] });
+    shopMocks.getShopApi.mockResolvedValue({
+      categories: { adminList: vi.fn().mockResolvedValue([]) },
+      brands: { adminList: vi.fn().mockResolvedValue([]) },
+      products: { createAdmin },
+    });
+    const user = userEvent.setup();
+    renderProductForm();
+    await user.type(await screen.findByLabelText('상품명'), '안전모');
+    await user.clear(screen.getByLabelText('기본 가격'));
+    await user.type(screen.getByLabelText('기본 가격'), '12000');
+    await user.type(screen.getByLabelText(/옵션명/), '기본');
+    await user.type(screen.getByLabelText(/최종 판매가/), '12000');
+    await user.type(screen.getByLabelText(/초기 재고/), '1');
+    fireEvent.change(screen.getByLabelText('이미지 파일 선택'), {
+      target: { files: [new File(['image'], 'helmet.png', { type: 'image/png' })] },
+    });
+    await user.click(screen.getByRole('button', { name: '상품 등록' }));
+    expect(await screen.findByText(/이미지 저장을 확인하지 못했습니다/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '상품 등록' })).toBeDisabled();
+    expect(screen.getByRole('link', { name: '상품 목록에서 등록 여부 확인' })).toBeInTheDocument();
+    expect(createAdmin).toHaveBeenCalledOnce();
+  });
+
+  it('warns when an image replacement returns only the previous image', async () => {
+    const updateAdmin = vi.fn().mockResolvedValue(detail);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    shopMocks.getShopApi.mockResolvedValue({
+      categories: { adminList: vi.fn().mockResolvedValue([]) },
+      brands: { adminList: vi.fn().mockResolvedValue([]) },
+      products: { getAdminById: vi.fn().mockResolvedValue(detail), updateAdmin },
+    });
+    renderProductForm('/products/product-12');
+    fireEvent.change(await screen.findByLabelText('이미지 파일 선택'), {
+      target: { files: [new File(['image'], 'helmet.png', { type: 'image/png' })] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '상품 정보 저장' }));
+    expect(await screen.findByText(/이미지 저장을 확인하지 못했습니다/)).toBeInTheDocument();
+    expect(updateAdmin).toHaveBeenCalledOnce();
+    expect(screen.queryByText('상품 정보를 수정했습니다.')).not.toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
   it('rejects unsupported, oversized and excessive dropped files', async () => {
     shopMocks.getShopApi.mockResolvedValue({
       categories: { adminList: vi.fn().mockResolvedValue([]) },
