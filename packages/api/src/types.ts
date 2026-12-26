@@ -188,6 +188,8 @@ export interface ProductSummary {
   price: number | null;
   listPrice: number | null;
   priceVisible: boolean;
+  /** 목록에서 확인한 옵션 판매가를 표시할 수 없는 경우의 안내입니다. */
+  priceDisplayState?: 'options' | 'unavailable';
   stockStatus: StockStatus;
   thumbnailUrl: string | null;
   rating: number | null;

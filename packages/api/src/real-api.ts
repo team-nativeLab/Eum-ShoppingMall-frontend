@@ -3912,6 +3912,89 @@ export function createRealApi(
   });
   const get = (path: string, signal?: AbortSignal, requireEnvelope = false) =>
     client.request(path, { signal, requireEnvelope });
+  const getCatalogPriceBatch = async (path: string, signal?: AbortSignal): Promise<unknown> => {
+    if (signal?.aborted) throw signal.reason;
+    const controller = new AbortController();
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let handleAbort: (() => void) | undefined;
+    try {
+      const interrupted = new Promise<never>((_, reject) => {
+        handleAbort = () => {
+          reject(signal?.reason);
+          controller.abort(signal?.reason);
+        };
+        signal?.addEventListener('abort', handleAbort, { once: true });
+        timeout = setTimeout(() => {
+          const error = new Error('상품 판매가 조회 시간이 초과되었습니다.');
+          reject(error);
+          controller.abort(error);
+        }, 2000);
+      });
+      return await Promise.race([get(path, controller.signal), interrupted]);
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+      if (handleAbort) signal?.removeEventListener('abort', handleAbort);
+    }
+  };
+  // 목록의 기본가는 주문 단가와 다를 수 있어 단일 SKU 가격을 상세 배치 응답에서 확인합니다.
+  const withCatalogSalePrices = async <T extends ProductListItem>(
+    products: T[],
+    signal?: AbortSignal,
+  ): Promise<T[]> => {
+    const ids = [
+      ...new Set(
+        products.flatMap((product) =>
+          'kind' in product &&
+          product.kind === 'summary' &&
+          product.priceVisible &&
+          !product.optionRequired &&
+          product.defaultSkuId
+            ? [product.id]
+            : [],
+        ),
+      ),
+    ];
+    const prices = new Map<string, { skuId: string; price: number | null }>();
+    await Promise.all(
+      Array.from({ length: Math.ceil(ids.length / 50) }, async (_, index) => {
+        const batch = ids.slice(index * 50, (index + 1) * 50);
+        const query = new URLSearchParams({ ids: batch.join(',') });
+        try {
+          const response = await getCatalogPriceBatch(`/api/v1/products/details?${query}`, signal);
+          if (!Array.isArray(response)) return;
+          for (const entry of response) {
+            const detail = asRecord(entry, '상품 가격');
+            const id = asSafeId(detail.id, '상품');
+            if (
+              !batch.includes(id) ||
+              !asBoolean(detail.priceVisible, '가격 표시 여부') ||
+              !Array.isArray(detail.skus) ||
+              detail.skus.length !== 1
+            )
+              continue;
+            const sku = mapProductDetailSku(detail.skus[0], true);
+            prices.set(id, { skuId: sku.id, price: sku.price });
+          }
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          // 가격 확인이 실패해도 목록은 유지하고 기본가를 판매가로 표시하지 않습니다.
+        }
+      }),
+    );
+    return products.map((product) => {
+      if (!('kind' in product) || product.kind !== 'summary' || !product.priceVisible)
+        return product;
+      const price = prices.get(product.id);
+      const salePrice = price?.skuId === product.defaultSkuId ? price.price : null;
+      return {
+        ...product,
+        price: salePrice,
+        listPrice: product.price === salePrice ? product.listPrice : null,
+        priceDisplayState:
+          salePrice !== null ? undefined : product.optionRequired ? 'options' : 'unavailable',
+      };
+    });
+  };
   const requestWithAuthorization = async <T>(
     request: (authorization: string) => Promise<T>,
     signal?: AbortSignal,
@@ -4180,10 +4263,12 @@ export function createRealApi(
       },
     },
     products: {
-      listCatalog: async (params, options): Promise<PagedResult<ProductListItem>> =>
-        mapPagedProducts(
+      listCatalog: async (params, options): Promise<PagedResult<ProductListItem>> => {
+        const page = mapPagedProducts(
           await get(`/api/v1/products?${buildProductQuery(params)}`, options?.signal),
-        ),
+        );
+        return { ...page, items: await withCatalogSalePrices(page.items, options?.signal) };
+      },
       getById: notImplemented('products.getById'),
       getDetailById: async (productId, options): Promise<ApiProductDetail> => {
         const encodedProductId = encodeProductId(productId);
@@ -4488,7 +4573,7 @@ export function createRealApi(
             'INVALID_RESPONSE',
             '실제 API 응답(관련 상품) 형식이 올바르지 않습니다.',
           );
-        return response.map(mapProductSummary);
+        return withCatalogSalePrices(response.map(mapProductSummary), options?.signal);
       },
       listCatalogRecommended: async (params, options): Promise<ProductListItem[]> => {
         const query = new URLSearchParams({
@@ -4500,7 +4585,7 @@ export function createRealApi(
             'INVALID_RESPONSE',
             '실제 API 응답(추천 상품) 형식이 올바르지 않습니다.',
           );
-        return response.map(mapProductSummary);
+        return withCatalogSalePrices(response.map(mapProductSummary), options?.signal);
       },
       adminList: notImplemented('products.adminList'),
       adminPage: async (params, options): Promise<PagedResult<AdminProductSummaryResponse>> => {
@@ -5005,7 +5090,17 @@ export function createRealApi(
           mapWishlistItem,
         );
         assertBuyerPageRequest(result, page, size, '찜 목록');
-        return result;
+        const products = await withCatalogSalePrices(
+          result.items.map((item) => item.product),
+          requestOptions?.signal,
+        );
+        return {
+          ...result,
+          items: result.items.map((item, index) => ({
+            ...item,
+            product: products[index] ?? item.product,
+          })),
+        };
       },
       add: async (productId, requestOptions) => {
         await requestAuthenticated(`/api/v1/me/wishlist/${encodeAdminId(productId, '상품')}`, {
@@ -5144,8 +5239,19 @@ export function createRealApi(
       },
     },
     home: {
-      getContent: async (options): Promise<HomeContent> =>
-        mapHomeContent(await get('/api/v1/home', options?.signal, true)),
+      getContent: async (options): Promise<HomeContent> => {
+        const home = mapHomeContent(await get('/api/v1/home', options?.signal, true));
+        const featuredCount = home.featuredProducts.length;
+        const products = await withCatalogSalePrices(
+          [...home.featuredProducts, ...home.newProducts],
+          options?.signal,
+        );
+        return {
+          ...home,
+          featuredProducts: products.slice(0, featuredCount),
+          newProducts: products.slice(featuredCount),
+        };
+      },
       getAdminContent: async (options): Promise<AdminHomeContentInput> =>
         mapAdminHomeLayout(await get('/api/v1/admin/home', options?.signal, true)),
       saveAdminContent: async (input, options): Promise<AdminHomeContentInput> => {

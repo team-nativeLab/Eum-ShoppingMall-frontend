@@ -300,6 +300,10 @@ function RealAdminProductWriteForm({
       return;
     }
     if (submitGuard.current || uncertainCreate) return;
+    if (uploadError) {
+      setError('이미지 선택 오류를 해결한 뒤 저장해 주세요.');
+      return;
+    }
     if (isNew) {
       const missing = initialOptions.flatMap((option, index) => [
         ...(!option.name.trim() ? [`옵션 ${index + 1} 옵션명`] : []),
@@ -395,6 +399,25 @@ function RealAdminProductWriteForm({
         queryClient.invalidateQueries({ queryKey: ['products'] }),
         queryClient.invalidateQueries({ queryKey: ['home', 'content'] }),
       ]);
+      // 등록 자체는 완료됐을 수 있으므로 이미지가 빠진 응답에서 재등록을 유도하지 않습니다.
+      const previousImageUrls = new Set([
+        ...(product?.images?.map((image) => image.url) ?? []),
+        ...(product?.imageUrl ? [product.imageUrl] : []),
+      ]);
+      const savedImageUrls =
+        saved.images?.map((image) => image.url) ?? (saved.imageUrl ? [saved.imageUrl] : []);
+      const hasSavedImages =
+        savedImageUrls.length >= selectedImages.length &&
+        savedImageUrls.every((url) => Boolean(url?.trim()) && !previousImageUrls.has(url));
+      if (selectedImages.length && !hasSavedImages) {
+        if (isNew) setUncertainCreate(true);
+        setError(
+          isNew
+            ? '상품은 등록됐을 수 있지만 이미지 저장을 확인하지 못했습니다. 상품 목록에서 확인한 뒤 상품 수정에서 이미지를 다시 등록해 주세요.'
+            : '이미지 저장을 확인하지 못했습니다. 상품을 새로고침해 확인한 뒤 이미지를 다시 선택해 주세요.',
+        );
+        return;
+      }
       setSuccess(isNew ? '상품을 등록했습니다.' : '상품 정보를 수정했습니다.');
       if (isNew) setCreatedModalOpen(true);
     } catch (cause) {
@@ -536,6 +559,10 @@ function RealAdminProductWriteForm({
             <div className="grid gap-4 text-caption">
               기본 가격
               <PriceInput name="basePrice" initialValue={product?.basePrice} required />
+              <span className="text-text-3">
+                상품 기본 가격입니다. 구매와 주문에는 옵션별 최종 판매가가 적용됩니다. 기존 상품의
+                옵션 판매가는 아래 옵션에서 별도로 저장해 주세요.
+              </span>
             </div>
             <div className="grid gap-4 text-caption">
               정가
@@ -700,9 +727,14 @@ function RealAdminProductWriteForm({
               </label>
             </div>
             {uploadError ? (
-              <p role="alert" className="text-caption text-danger">
-                {uploadError}
-              </p>
+              <div className="grid gap-4">
+                <p role="alert" className="text-caption text-danger">
+                  {uploadError}
+                </p>
+                <Button type="button" variant="secondary" onClick={() => setUploadError('')}>
+                  잘못된 선택 취소
+                </Button>
+              </div>
             ) : null}
           </fieldset>
         </aside>

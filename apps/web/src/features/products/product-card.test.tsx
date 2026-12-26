@@ -101,6 +101,24 @@ function createProductSummary(overrides: Partial<ProductSummary> = {}): ProductS
 }
 
 describe('ProductCard', () => {
+  it.each([
+    ['options', '옵션별 가격'],
+    ['unavailable', '상세에서 가격 확인'],
+  ] as const)('shows %s when a catalog sale price cannot be displayed', (state, label) => {
+    render(
+      <ProductCard
+        product={createProductSummary({
+          priceVisible: true,
+          price: null,
+          listPrice: null,
+          priceDisplayState: state,
+        })}
+      />,
+    );
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.queryByText('금액 미표시')).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
     cardMocks.addToCart.mockReset();
     cardMocks.addToCart.mockResolvedValue({ status: 'added' });

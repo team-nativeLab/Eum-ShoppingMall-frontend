@@ -335,6 +335,12 @@ function ProductSummaryCard({
     toggle: toggleWishlist,
   } = useWishlistProduct(product.id);
   const priceDisplay = getPriceDisplay(product);
+  const priceLabel =
+    product.priceVisible && product.priceDisplayState
+      ? product.priceDisplayState === 'options'
+        ? '옵션별 가격'
+        : '상세에서 가격 확인'
+      : priceDisplay.text;
   const isSoldOut = product.stockStatus === 'soldOut';
   const isCompactOnMobile = mobileVariant === 'compact';
   const isHomeCarouselCard = cardVariant === 'home-carousel';
@@ -350,7 +356,7 @@ function ProductSummaryCard({
   const productHref = `/products/${encodeURIComponent(product.id)}`;
   const productBadges = (
     <>
-      {!priceDisplay.isPriceVisible ? (
+      {!product.priceVisible ? (
         <Badge tone="outline" className="bg-bg">
           금액 미표시
         </Badge>
@@ -525,7 +531,7 @@ function ProductSummaryCard({
                   {priceDisplay.discountRateLabel}
                 </span>
               ) : null}
-              {priceDisplay.text}
+              {priceLabel}
             </p>
           </div>
         </div>
