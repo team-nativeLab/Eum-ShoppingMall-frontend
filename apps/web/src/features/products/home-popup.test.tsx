@@ -91,7 +91,8 @@ describe('HomePopup', () => {
       'src',
       expect.stringContaining('/_next/image?url='),
     );
-    expect(screen.getByText(fixturePopup.body)).toBeInTheDocument();
+    expect(dialog.querySelector('h2')).toHaveClass('sr-only');
+    expect(screen.queryByText(fixturePopup.body)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '팝업 닫기' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -130,6 +131,21 @@ describe('HomePopup', () => {
     );
     expect(dialog.querySelector('p')).not.toBeInTheDocument();
   });
+
+  it.each([undefined, ''])(
+    'does not render a popup without an image URL (%s)',
+    async (imageUrl) => {
+      shopMocks.list.mockResolvedValueOnce([
+        { id: 'image-missing', title: '이미지 없음', imageUrl } as unknown as ShopPopup,
+      ]);
+
+      const popupRender = renderPopup();
+      await waitFor(() => expect(shopMocks.list).toHaveBeenCalledTimes(1));
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      popupRender.unmount();
+    },
+  );
 
   it('hides for the tab session and shows again in a new tab session', async () => {
     const firstRender = renderPopup();

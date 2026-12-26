@@ -13,6 +13,8 @@ export interface ModalProps {
    */
   onClose: () => void;
   title: string;
+  /** 제목은 접근성 이름으로 유지하고 화면에서만 감춥니다. */
+  hideTitle?: boolean;
   description?: ReactNode;
   /** 위험 동작 확인(Figma Type=Danger: 제목 앞 경고 아이콘) */
   tone?: 'confirm' | 'danger';
@@ -34,6 +36,7 @@ export function Modal({
   isOpen,
   onClose,
   title,
+  hideTitle = false,
   description,
   tone = 'confirm',
   showCloseButton = false,
@@ -95,7 +98,7 @@ export function Modal({
           {tone === 'danger' ? (
             <Icon icon={CircleAlert} size={20} className="shrink-0 text-danger" />
           ) : null}
-          <h2 id={titleId} className="text-h3">
+          <h2 id={titleId} className={cx(hideTitle ? 'sr-only' : 'text-h3')}>
             {title}
           </h2>
         </div>
