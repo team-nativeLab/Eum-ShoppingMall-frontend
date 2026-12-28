@@ -1,7 +1,14 @@
 import { ApiError } from '@eum/api/errors';
 import type { ApiProductDetail, Product, ProductOption } from '@eum/api/types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render as renderWithoutProviders, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render as renderWithoutProviders,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -93,7 +100,7 @@ vi.mock('./product-carousel', () => ({
 vi.mock('./product-reviews-section', () => ({
   ProductReviewsSection: (props: unknown) => {
     detailMocks.productReviewsSection(props);
-    return <section />;
+    return <section id="product-tab-reviews" />;
   },
 }));
 vi.mock('./use-categories-query', () => ({ useCategoriesQuery: detailMocks.categoriesQuery }));
@@ -187,14 +194,27 @@ const optionalOption: ProductOption = {
   choices: [{ id: 'cover', label: '커버', priceDelta: 3000 }],
 };
 
+const detailObservers: TestIntersectionObserver[] = [];
+
 class TestIntersectionObserver implements IntersectionObserver {
+  readonly observedElements: Element[] = [];
+
+  constructor(private readonly callback: IntersectionObserverCallback) {
+    detailObservers.push(this);
+  }
+
+  notify() {
+    this.callback([], this);
+  }
   readonly root = null;
   readonly rootMargin = '';
   readonly scrollMargin = '';
   readonly thresholds: number[] = [];
 
   disconnect() {}
-  observe() {}
+  observe(element: Element) {
+    this.observedElements.push(element);
+  }
   takeRecords(): IntersectionObserverEntry[] {
     return [];
   }
@@ -225,6 +245,7 @@ function render(ui: ReactNode) {
 
 beforeEach(() => {
   window.sessionStorage.clear();
+  detailObservers.length = 0;
   detailMocks.apiMode = 'mock';
   detailMocks.member = null;
   detailMocks.memberStatus = 'ready';
@@ -500,6 +521,139 @@ describe('ProductDetailView content layout', () => {
 
     expect(screen.getAllByText('<1%')).toHaveLength(1);
     expect(screen.queryByText('0%')).not.toBeInTheDocument();
+  });
+});
+
+describe('ProductDetailView 상세 탭 이동', () => {
+  it.each([
+    ['일반 상품', testProduct],
+    ['API 상품', apiProductDetail],
+  ])(
+    '%s에서 클릭 중간의 스크롤 관찰은 선택과 키보드 포커스를 바꾸지 않는다',
+    async (_label, product) => {
+      const user = userEvent.setup();
+      detailMocks.productQuery.mockReturnValue({ data: product, isPending: false, isError: false });
+      render(<ProductDetailView productId={product.id} />);
+      const tabs = within(screen.getByRole('navigation', { name: '상품 상세 탭' }));
+      const reviews = tabs.getByRole('link', { name: /리뷰/ });
+      const shipping = tabs.getByRole('link', { name: /배송/ });
+      const observer = detailObservers.find((candidate) =>
+        candidate.observedElements.some((element) => element.id === 'product-tab-shipping'),
+      );
+      if (!observer) throw new Error('상품 상세 탭 관찰자를 찾을 수 없습니다.');
+      const sections = ['description', 'shipping', 'reviews', 'questions'].map((id) => {
+        const section = document.getElementById(`product-tab-${id}`);
+        if (!section) throw new Error(`섹션을 찾을 수 없습니다: ${id}`);
+        return section;
+      });
+      for (const [index, section] of sections.entries()) {
+        vi.spyOn(section, 'getBoundingClientRect').mockReturnValue({
+          top: index < 2 ? 0 : 500,
+        } as DOMRect);
+      }
+
+      await user.click(reviews);
+      act(() => observer.notify());
+      expect(reviews).toHaveAttribute('aria-current', 'location');
+      expect(reviews).toHaveFocus();
+
+      fireEvent.pointerDown(document.body);
+      fireEvent.touchStart(document.body);
+      const input = document.createElement('input');
+      document.body.appendChild(input);
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      input.remove();
+      act(() => observer.notify());
+      expect(reviews).toHaveAttribute('aria-current', 'location');
+
+      const questions = tabs.getByRole('link', { name: /상품 문의/ });
+      await user.click(questions);
+      act(() => observer.notify());
+      expect(questions).toHaveAttribute('aria-current', 'location');
+      expect(questions).toHaveFocus();
+
+      fireEvent.wheel(window, { deltaY: 20, ctrlKey: true });
+      act(() => observer.notify());
+      expect(questions).toHaveAttribute('aria-current', 'location');
+      fireEvent.touchMove(document.body);
+      act(() => observer.notify());
+      expect(shipping).toHaveAttribute('aria-current', 'location');
+      await user.click(questions);
+      fireEvent.keyDown(document.body, { key: 'PageDown' });
+      act(() => observer.notify());
+      expect(shipping).toHaveAttribute('aria-current', 'location');
+      await user.click(questions);
+      fireEvent.wheel(window, { deltaY: 20 });
+      act(() => observer.notify());
+      expect(shipping).toHaveAttribute('aria-current', 'location');
+      expect(questions).toHaveFocus();
+    },
+  );
+});
+
+describe('ProductDetailView 상세 탭 경계 조건', () => {
+  it('스크롤이 끝난 후 레이아웃이 변하면 활성 섹션을 다시 계산한다', () => {
+    vi.useFakeTimers();
+    try {
+      render(<ProductDetailView productId="product-test" />);
+      const tabs = within(screen.getByRole('navigation', { name: '상품 상세 탭' }));
+      const reviews = tabs.getByRole('link', { name: /리뷰/ });
+      const shipping = tabs.getByRole('link', { name: /배송/ });
+      const observer = detailObservers.find((candidate) =>
+        candidate.observedElements.some((element) => element.id === 'product-tab-reviews'),
+      );
+      if (!observer) throw new Error('상품 상세 탭 관찰자를 찾을 수 없습니다.');
+      const reviewSection = document.getElementById('product-tab-reviews');
+      const questionSection = document.getElementById('product-tab-questions');
+      if (!reviewSection || !questionSection) throw new Error('상품 상세 섹션을 찾을 수 없습니다.');
+      const reviewPosition = vi
+        .spyOn(reviewSection, 'getBoundingClientRect')
+        .mockReturnValue({ top: 136 } as DOMRect);
+      vi.spyOn(questionSection, 'getBoundingClientRect').mockReturnValue({ top: 500 } as DOMRect);
+      fireEvent.click(reviews);
+      act(() => vi.advanceTimersByTime(250));
+      expect(reviews).toHaveAttribute('aria-current', 'location');
+      reviewPosition.mockReturnValue({ top: 500 } as DOMRect);
+      act(() => observer.notify());
+      expect(shipping).toHaveAttribute('aria-current', 'location');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('문서 끝에서 목표 섹션이 기준선에 도달하지 못해도 선택을 유지하고 사용자 스크롤에 복귀한다', () => {
+    vi.useFakeTimers();
+    const root = document.documentElement;
+    const scrollHeight = vi.spyOn(root, 'scrollHeight', 'get').mockReturnValue(1000);
+    const clientHeight = vi.spyOn(root, 'clientHeight', 'get').mockReturnValue(800);
+    const scrollTop = vi.spyOn(root, 'scrollTop', 'get').mockReturnValue(200);
+    try {
+      render(<ProductDetailView productId="product-test" />);
+      const tabs = within(screen.getByRole('navigation', { name: '상품 상세 탭' }));
+      const questions = tabs.getByRole('link', { name: /상품 문의/ });
+      const shipping = tabs.getByRole('link', { name: /배송/ });
+      const observer = detailObservers.find((candidate) =>
+        candidate.observedElements.some((element) => element.id === 'product-tab-questions'),
+      );
+      if (!observer) throw new Error('상품 상세 탭 관찰자를 찾을 수 없습니다.');
+      const questionSection = document.getElementById('product-tab-questions');
+      const reviewSection = document.getElementById('product-tab-reviews');
+      if (!questionSection || !reviewSection) throw new Error('상품 상세 섹션을 찾을 수 없습니다.');
+      vi.spyOn(questionSection, 'getBoundingClientRect').mockReturnValue({ top: 300 } as DOMRect);
+      vi.spyOn(reviewSection, 'getBoundingClientRect').mockReturnValue({ top: 500 } as DOMRect);
+      fireEvent.click(questions);
+      act(() => vi.advanceTimersByTime(250));
+      act(() => observer.notify());
+      expect(questions).toHaveAttribute('aria-current', 'location');
+      fireEvent.wheel(window, { deltaY: -20 });
+      act(() => observer.notify());
+      expect(shipping).toHaveAttribute('aria-current', 'location');
+    } finally {
+      scrollHeight.mockRestore();
+      clientHeight.mockRestore();
+      scrollTop.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
 
