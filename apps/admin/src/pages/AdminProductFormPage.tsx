@@ -3,6 +3,7 @@ import { Modal } from '@eum/ui/components/Modal';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -93,6 +94,7 @@ const SKU_CREATE_RANGE_MESSAGE =
   '옵션명은 100자 이내, 판매가는 0~1조 원, 초기 재고는 0~10억 사이의 정수로 입력해 주세요.';
 const SKU_UPDATE_RANGE_MESSAGE =
   '옵션명은 100자 이내, 판매가는 0~1조 원 사이의 정수로 입력해 주세요.';
+const STOCK_REFRESH_FAILED_SUFFIX = ' 최신 재고를 불러오지 못했습니다. 다시 새로고침해 주세요.';
 
 /** 카테고리 선택지를 만듭니다. 하위 카테고리는 "상위 > 하위"로 표시하고, 목록에 없는 현재 값도 잃지 않게 넣습니다. */
 function buildCategoryOptions(
@@ -116,17 +118,33 @@ function buildCategoryOptions(
   return options;
 }
 
-function PriceInput({
+function FormattedNumberInput({
+  value,
+  onChange,
+  unit,
   name,
-  initialValue,
+  id,
+  label,
+  describedBy,
   required = false,
+  ariaRequired = false,
+  disabled = false,
+  className = '',
 }: {
-  name: string;
-  initialValue: number | null | undefined;
+  value: string;
+  onChange: (value: string) => void;
+  unit: '원' | '개';
+  name?: string;
+  id?: string;
+  label?: string;
+  describedBy?: string;
   required?: boolean;
+  ariaRequired?: boolean;
+  disabled?: boolean;
+  className?: string;
 }) {
-  const [value, setValue] = useState(initialValue == null ? '' : String(initialValue));
   const inputRef = useRef<HTMLInputElement>(null);
+  const unitId = useId();
   const digitsBeforeCaret = useRef<number | null>(null);
   useLayoutEffect(() => {
     const input = inputRef.current;
@@ -146,12 +164,15 @@ function PriceInput({
       <input
         ref={inputRef}
         name={name}
-        aria-label={name === 'basePrice' ? '기본 가격' : '정가'}
+        id={id}
+        aria-label={label}
+        aria-describedby={[unitId, describedBy].filter(Boolean).join(' ')}
         type="text"
         inputMode="numeric"
         required={required}
-        pattern="(?:[0-9]{1,3}(?:,[0-9]{3})*|1000000000000)"
-        value={value ? Number(value).toLocaleString('ko-KR') : ''}
+        aria-required={ariaRequired || undefined}
+        disabled={disabled}
+        value={value.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
         onKeyDown={(event) => {
           const input = event.currentTarget;
           const start = input.selectionStart;
@@ -165,23 +186,47 @@ function PriceInput({
           const before = input.value.slice(0, digitIndex).replace(/,/g, '');
           const after = input.value.slice(digitIndex + 1).replace(/,/g, '');
           digitsBeforeCaret.current = before.length;
-          setValue(before + after);
+          onChange(before + after);
         }}
         onChange={(event) => {
           const raw = event.target.value.replace(/,/g, '');
-          if (/^\d*$/.test(raw) && Number(raw) <= 1_000_000_000_000) {
+          if (/^\d*$/.test(raw)) {
             digitsBeforeCaret.current = event.target.value
               .slice(0, event.target.selectionStart ?? event.target.value.length)
               .replace(/,/g, '').length;
-            setValue(raw);
+            onChange(raw);
           }
         }}
-        className="h-40 min-w-0 flex-1 rounded-8 border border-line-control px-8 text-body-s"
+        className={`h-40 min-w-0 flex-1 rounded-8 border border-line-control px-8 text-body-s ${className}`}
       />
-      <span aria-hidden="true" className="text-body-s">
-        원
+      <span id={unitId} className="text-body-s">
+        {unit}
       </span>
     </span>
+  );
+}
+
+function PriceInput({
+  name,
+  initialValue,
+  required = false,
+}: {
+  name: string;
+  initialValue: number | null | undefined;
+  required?: boolean;
+}) {
+  const [value, setValue] = useState(initialValue == null ? '' : String(initialValue));
+  return (
+    <FormattedNumberInput
+      name={name}
+      label={name === 'basePrice' ? '기본 가격' : '정가'}
+      value={value}
+      onChange={(nextValue) => {
+        if (Number(nextValue) <= 1_000_000_000_000) setValue(nextValue);
+      }}
+      unit="원"
+      required={required}
+    />
   );
 }
 
@@ -788,24 +833,33 @@ function RealAdminProductWriteForm({
                         *
                       </span>
                     </span>
-                    <input
-                      aria-required="true"
-                      type={field === 'name' ? 'text' : 'number'}
-                      maxLength={field === 'name' ? 100 : undefined}
-                      min={field === 'name' ? undefined : 0}
-                      max={field === 'price' ? 1e12 : field === 'stock' ? 1e9 : undefined}
-                      step={field === 'name' ? undefined : 1}
-                      value={option[field]}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setInitialOptions((previous) =>
-                          previous.map((item, i) =>
-                            i === index ? { ...item, [field]: value } : item,
-                          ),
-                        );
-                      }}
-                      className="h-40 rounded-8 border border-line-control px-8 text-body-s"
-                    />
+                    {field === 'name' ? (
+                      <input
+                        aria-required="true"
+                        maxLength={100}
+                        value={option.name}
+                        onChange={(event) => {
+                          const name = event.target.value;
+                          setInitialOptions((previous) =>
+                            previous.map((item, i) => (i === index ? { ...item, name } : item)),
+                          );
+                        }}
+                        className="h-40 rounded-8 border border-line-control px-8 text-body-s"
+                      />
+                    ) : (
+                      <FormattedNumberInput
+                        value={option[field]}
+                        unit={field === 'price' ? '원' : '개'}
+                        ariaRequired
+                        onChange={(nextValue) =>
+                          setInitialOptions((previous) =>
+                            previous.map((item, i) =>
+                              i === index ? { ...item, [field]: nextValue } : item,
+                            ),
+                          )
+                        }
+                      />
+                    )}
                   </label>
                 ))}
               </div>
@@ -872,9 +926,9 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
   const [price, setPrice] = useState('');
   const [stock, setStock] = useState('');
   const [drafts, setDrafts] = useState<Record<string, { optionName: string; price: string }>>({});
-  const [adjustments, setAdjustments] = useState<Record<string, { delta: string; reason: string }>>(
-    {},
-  );
+  const [adjustments, setAdjustments] = useState<
+    Record<string, { direction: '' | 'in' | 'out'; quantity: string; reason: string }>
+  >({});
   const [error, setError] = useState('');
   // 상품 등록 직후에는 옵션을 추가할 차례임을 안내합니다(등록 화면에서 넘어온 상태만 사용).
   const location = useLocation();
@@ -983,6 +1037,11 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
         price: parsedPrice,
       });
       await refresh(detail);
+      setDrafts((previous) => {
+        const next = { ...previous };
+        delete next[skuId];
+        return next;
+      });
       setSkuMessage('옵션 정보를 저장했습니다.');
     } catch (cause) {
       setError(getAdminWriteErrorMessage(cause));
@@ -994,24 +1053,24 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
   const handleAdjustStock = async (skuId: string) => {
     if (!productId || skuMutationGuardRef.current) return;
     const adjustment = adjustments[skuId];
-    if (!adjustment || !/^-?\d+$/.test(adjustment.delta)) {
+    if (!adjustment?.direction) {
+      setError('입고 또는 차감을 선택해 주세요.');
+      return;
+    }
+    if (!/^\d+$/.test(adjustment.quantity)) {
       setError('재고 조정 수량을 정수로 입력해 주세요.');
       return;
     }
-    const delta = Number(adjustment.delta);
-    if (delta === 0) {
+    const quantity = Number(adjustment.quantity);
+    if (quantity === 0) {
       setError('재고 조정 수량은 0이 아닌 정수로 입력해 주세요.');
       return;
     }
-    if (
-      !Number.isSafeInteger(delta) ||
-      delta < -1_000_000 ||
-      delta > 1_000_000 ||
-      adjustment.reason.length > 200
-    ) {
-      setError('조정 수량은 -1,000,000~1,000,000 사이의 정수이며 사유는 200자 이내여야 합니다.');
+    if (!Number.isSafeInteger(quantity) || quantity > 1_000_000 || adjustment.reason.length > 200) {
+      setError('조정 수량은 1~1,000,000 사이의 정수이며 사유는 200자 이내여야 합니다.');
       return;
     }
+    const delta = adjustment.direction === 'out' ? -quantity : quantity;
     skuMutationGuardRef.current = true;
     setBusySkuId(skuId);
     setError('');
@@ -1026,11 +1085,18 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
       await refresh(detail);
       setAdjustments((previous) => ({
         ...previous,
-        [skuId]: { ...previous[skuId], delta: '', reason: '' },
+        [skuId]: { direction: '', quantity: '', reason: '' },
       }));
       setSkuMessage('재고를 조정했습니다.');
     } catch (cause) {
-      setError(getAdminWriteErrorMessage(cause));
+      const message = getAdminWriteErrorMessage(cause);
+      setError(message);
+      if (cause instanceof ApiError && cause.serverCode === 'OUT_OF_STOCK') {
+        const latestDetail = await detailQuery.refetch({ cancelRefetch: true });
+        if (latestDetail.isError) {
+          setError(`${message}${STOCK_REFRESH_FAILED_SUFFIX}`);
+        }
+      }
     } finally {
       skuMutationGuardRef.current = false;
       setBusySkuId(null);
@@ -1068,7 +1134,7 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
       </section>
     );
   if (detailQuery.isPending) return <AdminLoading label="상품 상세를 불러오고 있습니다." />;
-  if (detailQuery.isError || !detailQuery.data)
+  if (!detailQuery.data)
     return (
       <AdminError
         title="상품 상세를 불러오지 못했습니다"
@@ -1087,6 +1153,33 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
           </Link>
         }
       />
+      {detailQuery.isRefetchError ? (
+        <div role="status">
+          <AdminNotice
+            tone="warning"
+            className="mt-12"
+            action={
+              <Button
+                type="button"
+                size="s"
+                variant="secondary"
+                disabled={detailQuery.isFetching}
+                onClick={() => {
+                  void detailQuery.refetch().then((result) => {
+                    if (!result.isError) {
+                      setError((previous) => previous.replace(STOCK_REFRESH_FAILED_SUFFIX, ''));
+                    }
+                  });
+                }}
+              >
+                {detailQuery.isFetching ? '불러오는 중' : '다시 불러오기'}
+              </Button>
+            }
+          >
+            최신 상품 정보를 불러오지 못했습니다. 표시된 가격과 재고가 실제와 다를 수 있습니다.
+          </AdminNotice>
+        </div>
+      ) : null}
       <RealAdminProductWriteForm product={detail} productId={detail.id} />
       {error ? (
         <p role="alert" className="bg-danger-subtle mt-12 rounded-8 p-12 text-body-s text-danger">
@@ -1123,7 +1216,15 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                 optionName: sku.optionName,
                 price: String(sku.price),
               };
-              const adjustment = adjustments[sku.id] ?? { delta: '', reason: '' };
+              const adjustment = adjustments[sku.id] ?? { direction: '', quantity: '', reason: '' };
+              const quantity = Number(adjustment.quantity);
+              const previewStock =
+                adjustment.direction &&
+                adjustment.quantity &&
+                Number.isSafeInteger(quantity) &&
+                quantity > 0
+                  ? sku.stock + (adjustment.direction === 'out' ? -quantity : quantity)
+                  : null;
               const pending = busySkuId === sku.id;
               return (
                 <article key={sku.id} className="rounded-8 border border-line p-12">
@@ -1160,23 +1261,23 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                             className="h-40 w-168 max-w-full rounded-8 border border-line-control px-8 text-body-s"
                           />
                         </label>
-                        <label className="grid gap-4 text-caption">
+                        <label htmlFor={`sku-price-${sku.id}`} className="grid gap-4 text-caption">
                           최종 판매가
-                          <input
+                          <FormattedNumberInput
+                            id={`sku-price-${sku.id}`}
+                            label="최종 판매가"
+                            describedBy={`sku-price-preview-${sku.id}`}
                             disabled={pending}
-                            type="number"
-                            min="0"
-                            max="1000000000000"
-                            step="1"
                             value={draft.price}
-                            onChange={(event) =>
+                            unit="원"
+                            onChange={(nextPrice) =>
                               setDrafts((previous) => ({
                                 ...previous,
-                                [sku.id]: { ...draft, price: event.target.value },
+                                [sku.id]: { ...draft, price: nextPrice },
                               }))
                             }
                             required
-                            className="h-40 w-144 rounded-8 border border-line-control px-8 text-body-s"
+                            className="w-144"
                           />
                         </label>
                         <Button type="submit" size="s" className="h-40" disabled={pending}>
@@ -1193,6 +1294,15 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                           판매 중지
                         </Button>
                       </form>
+                      <p
+                        id={`sku-price-preview-${sku.id}`}
+                        aria-live="polite"
+                        className="mt-4 text-caption text-text-3"
+                      >
+                        {draft.price !== '' && Number(draft.price) !== sku.price
+                          ? `판매가 변경: ${sku.price.toLocaleString('ko-KR')}원 → ${Number(draft.price).toLocaleString('ko-KR')}원`
+                          : ''}
+                      </p>
                       <form
                         className="mt-12 flex flex-wrap items-end gap-8"
                         onSubmit={(event) => {
@@ -1201,22 +1311,51 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                         }}
                       >
                         <label className="grid gap-4 text-caption">
-                          재고 증감
-                          <input
+                          재고 조정 방향
+                          <AdminSelect
                             disabled={pending}
-                            type="number"
-                            min="-1000000"
-                            max="1000000"
-                            step="1"
-                            value={adjustment.delta}
+                            value={adjustment.direction}
+                            aria-describedby={`sku-stock-preview-${sku.id}`}
                             onChange={(event) =>
                               setAdjustments((previous) => ({
                                 ...previous,
-                                [sku.id]: { ...adjustment, delta: event.target.value },
+                                [sku.id]: {
+                                  ...adjustment,
+                                  direction:
+                                    event.target.value === 'in'
+                                      ? 'in'
+                                      : event.target.value === 'out'
+                                        ? 'out'
+                                        : '',
+                                },
                               }))
                             }
-                            required
-                            className="h-40 w-144 rounded-8 border border-line-control px-8 text-body-s"
+                            className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
+                          >
+                            <option value="">선택</option>
+                            <option value="in">입고</option>
+                            <option value="out">차감</option>
+                          </AdminSelect>
+                        </label>
+                        <label
+                          htmlFor={`sku-quantity-${sku.id}`}
+                          className="grid gap-4 text-caption"
+                        >
+                          재고 조정 수량
+                          <FormattedNumberInput
+                            id={`sku-quantity-${sku.id}`}
+                            label="재고 조정 수량"
+                            describedBy={`sku-stock-preview-${sku.id}`}
+                            disabled={pending}
+                            value={adjustment.quantity}
+                            unit="개"
+                            onChange={(quantity) =>
+                              setAdjustments((previous) => ({
+                                ...previous,
+                                [sku.id]: { ...adjustment, quantity },
+                              }))
+                            }
+                            className="w-144"
                           />
                         </label>
                         <label className="grid gap-4 text-caption">
@@ -1244,6 +1383,15 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                           {pending ? '처리 중' : '재고 조정'}
                         </Button>
                       </form>
+                      <p
+                        id={`sku-stock-preview-${sku.id}`}
+                        aria-live="polite"
+                        className={`mt-4 text-caption ${previewStock !== null && previewStock < 0 ? 'text-danger' : 'text-text-3'}`}
+                      >
+                        {previewStock !== null
+                          ? `변경 후 재고: ${sku.stock.toLocaleString('ko-KR')}개 → ${previewStock.toLocaleString('ko-KR')}개${previewStock < 0 ? ' (현재 표시된 재고보다 차감 수량이 많습니다.)' : ''}`
+                          : ''}
+                      </p>
                     </>
                   ) : (
                     <p className="mt-8 text-caption text-text-3">
@@ -1271,32 +1419,30 @@ function RealAdminProductSkuPage({ productId }: { productId: string | undefined 
                 className="h-40 rounded-8 border border-line-control bg-bg px-8 text-body-s"
               />
             </label>
-            <label className="grid gap-4 text-caption">
+            <label htmlFor="new-sku-price" className="grid gap-4 text-caption">
               최종 판매가
-              <input
+              <FormattedNumberInput
+                id="new-sku-price"
+                label="최종 판매가"
                 disabled={busy}
-                type="number"
-                min="0"
-                max="1000000000000"
-                step="1"
                 value={price}
-                onChange={(event) => setPrice(event.target.value)}
+                onChange={setPrice}
+                unit="원"
                 required
-                className="h-40 w-144 rounded-8 border border-line-control bg-bg px-8 text-body-s"
+                className="w-144 bg-bg"
               />
             </label>
-            <label className="grid gap-4 text-caption">
+            <label htmlFor="new-sku-stock" className="grid gap-4 text-caption">
               초기 재고
-              <input
+              <FormattedNumberInput
+                id="new-sku-stock"
+                label="초기 재고"
                 disabled={busy}
-                type="number"
-                min="0"
-                max="1000000000"
-                step="1"
                 value={stock}
-                onChange={(event) => setStock(event.target.value)}
+                onChange={setStock}
+                unit="개"
                 required
-                className="h-40 w-144 rounded-8 border border-line-control bg-bg px-8 text-body-s"
+                className="w-144 bg-bg"
               />
             </label>
             <Button type="submit" disabled={busy}>
