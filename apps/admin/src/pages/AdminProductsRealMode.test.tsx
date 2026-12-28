@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
@@ -62,11 +62,14 @@ function renderRoute(path: string) {
     ],
     { initialEntries: [path] },
   );
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  );
+  return {
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+    queryClient,
+  };
 }
 
 describe('Admin products API integration', () => {
@@ -127,6 +130,8 @@ describe('Admin products API integration', () => {
     await user.type(screen.getByLabelText(/옵션명/), '기본');
     await user.type(screen.getByLabelText(/최종 판매가/), '12000');
     await user.type(screen.getByLabelText(/초기 재고/), '0');
+    expect(screen.getByLabelText(/최종 판매가/)).toHaveValue('12,000');
+    expect(screen.getByLabelText(/초기 재고/)).toHaveValue('0');
     await waitFor(() => expect(screen.getByLabelText('카테고리')).toBeEnabled());
     await user.selectOptions(screen.getByLabelText('카테고리'), '3');
     const image = new File(['img'], 'helmet.png', { type: 'image/png' });
@@ -312,6 +317,9 @@ describe('Admin products API integration', () => {
     const priceInput = within(skuCard).getByLabelText(/최종 판매가/);
     await user.clear(priceInput);
     await user.type(priceInput, '13000');
+    expect(priceInput).toHaveValue('13,000');
+    expect(within(skuCard).getByText('판매가 변경: 12,000원 → 13,000원')).toBeInTheDocument();
+    expect(priceInput).toHaveAccessibleDescription('원 판매가 변경: 12,000원 → 13,000원');
     await user.click(within(skuCard).getByRole('button', { name: '옵션 저장' }));
     await waitFor(() =>
       expect(updateAdminSku).toHaveBeenCalledWith('12', '1201', {
@@ -320,7 +328,12 @@ describe('Admin products API integration', () => {
       }),
     );
 
-    await user.type(within(skuCard).getByLabelText('재고 증감'), '-2');
+    await user.selectOptions(within(skuCard).getByLabelText('재고 조정 방향'), 'out');
+    await user.type(within(skuCard).getByLabelText('재고 조정 수량'), '2');
+    expect(within(skuCard).getByText('변경 후 재고: 4개 → 2개')).toBeInTheDocument();
+    expect(within(skuCard).getByLabelText('재고 조정 수량')).toHaveAccessibleDescription(
+      '개 변경 후 재고: 4개 → 2개',
+    );
     await user.type(within(skuCard).getByLabelText('조정 사유'), '실사 차이');
     await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
     await waitFor(() =>
@@ -392,13 +405,122 @@ describe('Admin products API integration', () => {
     if (!inactiveCard) throw new Error('SKU 행이 없습니다.');
     expect(within(inactiveCard).getByText('현재 재고: 0개')).toBeInTheDocument();
     expect(within(inactiveCard).getByText('판매중지')).toBeInTheDocument();
-    await user.type(within(skuCard).getByLabelText('재고 증감'), '-10');
+    await user.selectOptions(within(skuCard).getByLabelText('재고 조정 방향'), 'out');
+    await user.type(within(skuCard).getByLabelText('재고 조정 수량'), '10');
     await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '재고가 0개 아래로 내려갈 수 없습니다. 조정 수량을 확인해 주세요.',
     );
     expect(screen.queryByText('서버 원문 재고')).not.toBeInTheDocument();
     expect(within(skuCard).getByText('현재 재고: 4개')).toBeInTheDocument();
+  });
+
+  it('refreshes stock after an out-of-stock error and keeps the adjustment', async () => {
+    const user = userEvent.setup();
+    const getAdminById = vi
+      .fn()
+      .mockResolvedValueOnce(detail)
+      .mockResolvedValue({
+        ...detail,
+        skus: [{ ...detail.skus[0], stock: 1 }],
+      });
+    mocks.getShopApi.mockResolvedValue({
+      products: {
+        getAdminById,
+        adjustAdminSkuStock: vi
+          .fn()
+          .mockRejectedValue(
+            new ApiError('HTTP', '서버 원문 재고', { status: 409, serverCode: 'OUT_OF_STOCK' }),
+          ),
+      },
+    });
+    renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    await user.selectOptions(within(skuCard).getByLabelText('재고 조정 방향'), 'out');
+    await user.type(within(skuCard).getByLabelText('재고 조정 수량'), '2');
+    await user.type(within(skuCard).getByLabelText('조정 사유'), '실사');
+    await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
+    expect(await within(skuCard).findByText('현재 재고: 1개')).toBeInTheDocument();
+    expect(within(skuCard).getByLabelText('재고 조정 방향')).toHaveValue('out');
+    expect(within(skuCard).getByLabelText('재고 조정 수량')).toHaveValue('2');
+    expect(within(skuCard).getByLabelText('조정 사유')).toHaveValue('실사');
+    expect(within(skuCard).getByText(/변경 후 재고: 1개 → -1개/)).toHaveAttribute(
+      'aria-live',
+      'polite',
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('재고가 0개 아래로 내려갈 수 없습니다.');
+  });
+
+  it('keeps the adjustment visible and reports a failed stock refresh', async () => {
+    const user = userEvent.setup();
+    const getAdminById = vi
+      .fn()
+      .mockResolvedValueOnce(detail)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...detail, skus: [{ ...detail.skus[0], stock: 1 }] });
+    mocks.getShopApi.mockResolvedValue({
+      products: {
+        getAdminById,
+        adjustAdminSkuStock: vi
+          .fn()
+          .mockRejectedValue(
+            new ApiError('HTTP', '서버 원문 재고', { status: 409, serverCode: 'OUT_OF_STOCK' }),
+          ),
+      },
+    });
+    renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    await user.selectOptions(within(skuCard).getByLabelText('재고 조정 방향'), 'out');
+    await user.type(within(skuCard).getByLabelText('재고 조정 수량'), '2');
+    await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('최신 재고를 불러오지 못했습니다.'),
+    );
+    expect(within(skuCard).getByLabelText('재고 조정 수량')).toHaveValue('2');
+    expect(within(skuCard).getByLabelText('재고 조정 방향')).toHaveValue('out');
+    expect(within(skuCard).getByText('현재 재고: 4개')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '다시 불러오기' }));
+    expect(await within(skuCard).findByText('현재 재고: 1개')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).not.toHaveTextContent('최신 재고를 불러오지 못했습니다.'),
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('재고가 0개 아래로 내려갈 수 없습니다.');
+  });
+
+  it('warns on a background refresh failure and retains edits until retry succeeds', async () => {
+    const user = userEvent.setup();
+    const getAdminById = vi
+      .fn()
+      .mockResolvedValueOnce(detail)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({
+        ...detail,
+        skus: [{ ...detail.skus[0], stock: 3 }],
+      });
+    mocks.getShopApi.mockResolvedValue({ products: { getAdminById } });
+    const { queryClient } = renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    const priceInput = within(skuCard).getByLabelText('최종 판매가');
+    await user.clear(priceInput);
+    await user.type(priceInput, '13000');
+    await user.selectOptions(within(skuCard).getByLabelText('재고 조정 방향'), 'out');
+    await user.type(within(skuCard).getByLabelText('재고 조정 수량'), '2');
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'product-detail', '12'] });
+    });
+    expect(
+      await screen.findByText(/표시된 가격과 재고가 실제와 다를 수 있습니다/),
+    ).toBeInTheDocument();
+    expect(priceInput).toHaveValue('13,000');
+    expect(within(skuCard).getByLabelText('재고 조정 방향')).toHaveValue('out');
+    expect(within(skuCard).getByLabelText('재고 조정 수량')).toHaveValue('2');
+    await user.click(screen.getByRole('button', { name: '다시 불러오기' }));
+    expect(await within(skuCard).findByText('현재 재고: 3개')).toBeInTheDocument();
+    expect(
+      screen.queryByText(/표시된 가격과 재고가 실제와 다를 수 있습니다/),
+    ).not.toBeInTheDocument();
+    expect(priceInput).toHaveValue('13,000');
+    expect(within(skuCard).getByLabelText('재고 조정 수량')).toHaveValue('2');
   });
 
   it('shows a fixed message without the raw server text when adding an SKU fails', async () => {
@@ -432,11 +554,94 @@ describe('Admin products API integration', () => {
     });
     renderRoute('/products/12');
     const skuCard = await getSkuCard();
-    await user.type(within(skuCard).getByLabelText('재고 증감'), '2');
+    await user.selectOptions(within(skuCard).getByLabelText('재고 조정 방향'), 'in');
+    await user.type(within(skuCard).getByLabelText('재고 조정 수량'), '2');
     const adjustButton = within(skuCard).getByRole('button', { name: '재고 조정' });
     await user.click(adjustButton);
     await user.click(adjustButton);
     expect(adjustAdminSkuStock).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires an explicit stock direction and preserves the entered quantity', async () => {
+    const user = userEvent.setup();
+    const adjustAdminSkuStock = vi.fn();
+    mocks.getShopApi.mockResolvedValue({
+      products: { getAdminById: vi.fn().mockResolvedValue(detail), adjustAdminSkuStock },
+    });
+    renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    expect(within(skuCard).getByLabelText('재고 조정 방향')).toHaveValue('');
+    const quantity = within(skuCard).getByLabelText('재고 조정 수량');
+    await user.type(quantity, '1000');
+    expect(quantity).toHaveValue('1,000');
+    await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('입고 또는 차감을 선택해 주세요.');
+    expect(adjustAdminSkuStock).not.toHaveBeenCalled();
+    expect(quantity).toHaveValue('1,000');
+  });
+
+  it('uses the saved server price after updating an option', async () => {
+    const user = userEvent.setup();
+    const updateAdminSku = vi.fn().mockResolvedValue({
+      ...detail,
+      skus: [{ ...detail.skus[0], price: 12500 }],
+    });
+    mocks.getShopApi.mockResolvedValue({
+      products: { getAdminById: vi.fn().mockResolvedValue(detail), updateAdminSku },
+    });
+    renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    const priceInput = within(skuCard).getByLabelText('최종 판매가');
+    await user.clear(priceInput);
+    await user.type(priceInput, '13000');
+    await user.click(within(skuCard).getByRole('button', { name: '옵션 저장' }));
+    await screen.findByText('옵션 정보를 저장했습니다.');
+    expect(priceInput).toHaveValue('12,500');
+    expect(within(skuCard).queryByText(/판매가 변경:/)).not.toBeInTheDocument();
+  });
+
+  it('supports editing and deleting beside a thousands separator', async () => {
+    const user = userEvent.setup();
+    mocks.getShopApi.mockResolvedValue({
+      products: { getAdminById: vi.fn().mockResolvedValue(detail) },
+    });
+    renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    const priceInput = within(skuCard).getByLabelText('최종 판매가') as HTMLInputElement;
+    expect(priceInput).toHaveValue('12,000');
+    await user.click(priceInput);
+    priceInput.setSelectionRange(3, 3);
+    await user.keyboard('{Backspace}');
+    expect(priceInput).toHaveValue('1,000');
+    expect(priceInput.selectionStart).toBe(1);
+    await user.keyboard('5');
+    expect(priceInput).toHaveValue('15,000');
+  });
+
+  it('rejects prices and adjustment quantities beyond their supported limits', async () => {
+    const user = userEvent.setup();
+    const updateAdminSku = vi.fn();
+    const adjustAdminSkuStock = vi.fn();
+    mocks.getShopApi.mockResolvedValue({
+      products: {
+        getAdminById: vi.fn().mockResolvedValue(detail),
+        updateAdminSku,
+        adjustAdminSkuStock,
+      },
+    });
+    renderRoute('/products/12');
+    const skuCard = await getSkuCard();
+    const priceInput = within(skuCard).getByLabelText('최종 판매가');
+    await user.clear(priceInput);
+    await user.type(priceInput, '1000000000001');
+    await user.click(within(skuCard).getByRole('button', { name: '옵션 저장' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('판매가는 0~1조 원');
+    expect(updateAdminSku).not.toHaveBeenCalled();
+    await user.selectOptions(within(skuCard).getByLabelText('재고 조정 방향'), 'in');
+    await user.type(within(skuCard).getByLabelText('재고 조정 수량'), '1000001');
+    await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('1~1,000,000');
+    expect(adjustAdminSkuStock).not.toHaveBeenCalled();
   });
 
   it('sends an SKU addition once when the button is pressed twice', async () => {
@@ -520,7 +725,8 @@ describe('Admin products API integration', () => {
     });
     renderRoute('/products/12');
     const skuCard = await getSkuCard();
-    await user.type(within(skuCard).getByLabelText('재고 증감'), '0');
+    await user.selectOptions(within(skuCard).getByLabelText('재고 조정 방향'), 'in');
+    await user.type(within(skuCard).getByLabelText('재고 조정 수량'), '0');
     await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '재고 조정 수량은 0이 아닌 정수로 입력해 주세요.',
@@ -542,7 +748,8 @@ describe('Admin products API integration', () => {
     const skuCard = await getSkuCard();
     await user.click(within(skuCard).getByRole('button', { name: '옵션 저장' }));
     expect(await screen.findByText('옵션 정보를 저장했습니다.')).toHaveAttribute('role', 'status');
-    await user.type(within(skuCard).getByLabelText('재고 증감'), '1');
+    await user.selectOptions(within(skuCard).getByLabelText('재고 조정 방향'), 'in');
+    await user.type(within(skuCard).getByLabelText('재고 조정 수량'), '1');
     await user.click(within(skuCard).getByRole('button', { name: '재고 조정' }));
     expect(await screen.findByText('재고를 조정했습니다.')).toHaveAttribute('role', 'status');
     const createForm = getCreateForm();
