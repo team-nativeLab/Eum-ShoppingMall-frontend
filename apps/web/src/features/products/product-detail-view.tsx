@@ -250,7 +250,7 @@ function ApiProductDetailContent({
     queryFn: async ({ signal }) =>
       (await getShopApi()).legalDocuments.getPublished('shipping', { signal }),
   });
-  const [activeTab, setActiveTab] = useActiveDetailTab(
+  const [activeTab, selectTab] = useActiveDetailTab(
     useMediaQuery(DESKTOP_QUERY) ? DESKTOP_STICKY_OFFSET_PX : MOBILE_STICKY_OFFSET_PX,
   );
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -348,12 +348,6 @@ function ApiProductDetailContent({
       isBuyingNowRef.current = false;
       setIsBuyingNow(false);
     }
-  };
-  const selectApiTab = (tabId: DetailTab) => {
-    setActiveTab(tabId);
-    document
-      .getElementById('product-tab-' + tabId)
-      ?.scrollIntoView({ behavior: getScrollBehavior(prefersReducedMotion), block: 'start' });
   };
 
   async function submitProductQuestion(event: FormEvent<HTMLFormElement>) {
@@ -567,7 +561,7 @@ function ApiProductDetailContent({
                 aria-current={isActive ? 'location' : undefined}
                 onClick={(clickEvent) => {
                   clickEvent.preventDefault();
-                  selectApiTab(detailTab.id);
+                  selectTab(detailTab.id, getScrollBehavior(prefersReducedMotion));
                 }}
                 className={cx(
                   'inline-flex h-56 min-w-0 items-center justify-center px-4 text-label-l whitespace-nowrap focus-ring lg:px-24',
@@ -936,13 +930,30 @@ function isMissingShippingDocument(error: unknown): boolean {
   );
 }
 
-/**
- * 스크롤 위치에 맞춰 현재 상세 탭을 고르는 훅.
- * sticky 헤더+탭 아래 기준선(topOffsetPx)을 지난 마지막 섹션을 현재 탭으로 봅니다.
- * IntersectionObserver가 섹션 경계를 지날 때만 다시 계산하므로 스크롤마다 상태를 바꾸지 않습니다.
- */
+/** sticky 탭 아래 여백과 각 섹션의 scroll-margin을 같은 기준으로 사용합니다. */
+const MOBILE_STICKY_OFFSET_PX = 120;
+const DESKTOP_STICKY_OFFSET_PX = 136;
+const SCROLL_SETTLE_DELAY_MS = 200;
+
 function useActiveDetailTab(topOffsetPx: number) {
   const [activeTab, setActiveTab] = useState<DetailTab>('description');
+  const pendingScrollRef = useRef<DetailTab | null>(null);
+  const clampedTabRef = useRef<DetailTab | null>(null);
+  const finishScrollRef = useRef<() => void>(() => {});
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const selectTab = useCallback((tabId: DetailTab, behavior: ScrollBehavior) => {
+    const section = document.getElementById('product-tab-' + tabId);
+    if (!section) return;
+    if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
+    pendingScrollRef.current = tabId;
+    clampedTabRef.current = null;
+    setActiveTab(tabId);
+    section.scrollIntoView({ behavior, block: 'start' });
+    settleTimerRef.current = setTimeout(() => {
+      finishScrollRef.current();
+    }, SCROLL_SETTLE_DELAY_MS);
+  }, []);
 
   useEffect(() => {
     const sectionElements = DETAIL_TAB_IDS.flatMap((tabId) => {
@@ -950,29 +961,119 @@ function useActiveDetailTab(topOffsetPx: number) {
       return sectionElement ? [{ tabId, sectionElement }] : [];
     });
     if (sectionElements.length === 0) return;
-    // 기준선을 지난(위쪽 경계가 기준선보다 위인) 섹션 중 마지막을 현재 탭으로 고르는 함수
+
     const updateActiveTab = () => {
+      if (pendingScrollRef.current) return;
       let nextTab: DetailTab = DETAIL_TAB_IDS[0];
       for (const { tabId, sectionElement } of sectionElements) {
         if (sectionElement.getBoundingClientRect().top <= topOffsetPx + 1) nextTab = tabId;
       }
+      const clampedTab = clampedTabRef.current;
+      if (clampedTab) {
+        const section = sectionElements.find(({ tabId }) => tabId === clampedTab)?.sectionElement;
+        const root = document.documentElement;
+        const isAtBottom =
+          root.scrollHeight > root.clientHeight &&
+          root.scrollHeight - root.clientHeight - root.scrollTop <= 1;
+        const sectionTop = section?.getBoundingClientRect().top;
+        if (
+          isAtBottom &&
+          sectionTop !== undefined &&
+          sectionTop > topOffsetPx &&
+          sectionTop < window.innerHeight
+        ) {
+          nextTab = clampedTab;
+        } else {
+          clampedTabRef.current = null;
+        }
+      }
       setActiveTab(nextTab);
     };
-    const sectionObserver = new IntersectionObserver(updateActiveTab, {
-      // 기준선 바로 아래 1px 띠만 관찰해 섹션 경계가 기준선을 지날 때 알림을 받습니다.
-      rootMargin: `-${topOffsetPx}px 0px -${Math.max(0, window.innerHeight - topOffsetPx - 1)}px 0px`,
-    });
-    for (const { sectionElement } of sectionElements) sectionObserver.observe(sectionElement);
+    const cancelPendingScroll = () => {
+      pendingScrollRef.current = null;
+      clampedTabRef.current = null;
+      if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    };
+    finishScrollRef.current = () => {
+      const targetTab = pendingScrollRef.current;
+      pendingScrollRef.current = null;
+      settleTimerRef.current = null;
+      const section = sectionElements.find(({ tabId }) => tabId === targetTab)?.sectionElement;
+      const root = document.documentElement;
+      const isAtBottom =
+        root.scrollHeight > root.clientHeight &&
+        root.scrollHeight - root.clientHeight - root.scrollTop <= 1;
+      if (targetTab && section && isAtBottom && section.getBoundingClientRect().top > topOffsetPx) {
+        clampedTabRef.current = targetTab;
+      }
+      updateActiveTab();
+    };
+    const handleScroll = () => {
+      if (!pendingScrollRef.current) {
+        if (clampedTabRef.current) {
+          clampedTabRef.current = null;
+          updateActiveTab();
+        }
+        return;
+      }
+      if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = setTimeout(() => finishScrollRef.current(), SCROLL_SETTLE_DELAY_MS);
+    };
+    const handleWheel = (event: WheelEvent) => {
+      if (!event.defaultPrevented && !event.ctrlKey && event.deltaY !== 0) cancelPendingScroll();
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        (target instanceof HTMLElement &&
+          (target.isContentEditable ||
+            target.closest('input, textarea, select, button, [contenteditable]')))
+      ) {
+        return;
+      }
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
+        cancelPendingScroll();
+      }
+    };
+    const createSectionObserver = () => {
+      const observer = new IntersectionObserver(updateActiveTab, {
+        rootMargin: `-${topOffsetPx}px 0px -${Math.max(0, window.innerHeight - topOffsetPx - 1)}px 0px`,
+      });
+      for (const { sectionElement } of sectionElements) observer.observe(sectionElement);
+      return observer;
+    };
+    let sectionObserver = createSectionObserver();
+    const handleResize = () => {
+      sectionObserver.disconnect();
+      sectionObserver = createSectionObserver();
+      cancelPendingScroll();
+      updateActiveTab();
+    };
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('wheel', handleWheel, { passive: true });
+    window.addEventListener('touchmove', cancelPendingScroll, { passive: true });
+    window.addEventListener('keydown', handleKeyDown);
     updateActiveTab();
-    return () => sectionObserver.disconnect();
+    return () => {
+      sectionObserver.disconnect();
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('wheel', handleWheel);
+      window.removeEventListener('touchmove', cancelPendingScroll);
+      window.removeEventListener('keydown', handleKeyDown);
+      cancelPendingScroll();
+      finishScrollRef.current = () => {};
+    };
   }, [topOffsetPx]);
 
-  return [activeTab, setActiveTab] as const;
+  return [activeTab, selectTab] as const;
 }
-
-/** sticky 헤더(모바일 56, 데스크톱 72+경계선 1)와 탭(56) 높이 합 */
-const MOBILE_STICKY_OFFSET_PX = 112;
-const DESKTOP_STICKY_OFFSET_PX = 129;
 
 function ProductDetailContent({
   product,
@@ -1006,7 +1107,7 @@ function ProductDetailContent({
   const optionsContainerRef = useRef<HTMLDivElement>(null);
   const prefersReducedMotion = usePrefersReducedMotion();
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
-  const [activeTab, setActiveTab] = useActiveDetailTab(
+  const [activeTab, selectTab] = useActiveDetailTab(
     isDesktop ? DESKTOP_STICKY_OFFSET_PX : MOBILE_STICKY_OFFSET_PX,
   );
   const optionCommitMode = getOptionCommitMode(product);
@@ -1265,12 +1366,6 @@ function ProductDetailContent({
     }
   };
 
-  const selectTab = (tabId: DetailTab) => {
-    setActiveTab(tabId);
-    document
-      .getElementById('product-tab-' + tabId)
-      ?.scrollIntoView({ behavior: getScrollBehavior(prefersReducedMotion), block: 'start' });
-  };
   const isBuyNowDisabled = !isPurchasable || isBuyingNow || isOrderPending;
   const noticeClassName = cx(
     'text-body-s',
@@ -1553,7 +1648,7 @@ function ProductDetailContent({
                   aria-current={isActive ? 'location' : undefined}
                   onClick={(clickEvent) => {
                     clickEvent.preventDefault();
-                    selectTab(detailTab.id);
+                    selectTab(detailTab.id, getScrollBehavior(prefersReducedMotion));
                   }}
                   className={cx(
                     'inline-flex h-56 min-w-0 items-center justify-center px-4 text-label-l whitespace-nowrap focus-ring lg:px-24',
