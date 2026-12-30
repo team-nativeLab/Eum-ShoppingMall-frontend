@@ -1,12 +1,17 @@
 import {
   BriefcaseMedical,
   Cctv,
+  Ear,
   FireExtinguisher,
+  Footprints,
+  Glasses,
+  Hand,
   HardHat,
   Leaf,
   Package,
   Shirt,
   TrafficCone,
+  Wind,
   type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -19,6 +24,11 @@ import { getCategoryHref } from './category-href';
 // 서버 카테고리의 iconKey → Lucide 아이콘. 모르는 키이거나 키가 없으면 Package를 씁니다.
 const CATEGORY_ICONS_BY_KEY: Readonly<Record<string, LucideIcon>> = {
   'hard-hat': HardHat,
+  hand: Hand,
+  glasses: Glasses,
+  wind: Wind,
+  footprints: Footprints,
+  ear: Ear,
   shirt: Shirt,
   'traffic-cone': TrafficCone,
   'fire-extinguisher': FireExtinguisher,
@@ -30,7 +40,9 @@ const CATEGORY_ICONS_BY_KEY: Readonly<Record<string, LucideIcon>> = {
 
 /** 카테고리 아이콘 키를 아이콘 컴포넌트로 바꿉니다. */
 function getCategoryIcon(iconKey: string | null): LucideIcon {
-  return (iconKey !== null ? CATEGORY_ICONS_BY_KEY[iconKey] : undefined) ?? Package;
+  return iconKey !== null && Object.hasOwn(CATEGORY_ICONS_BY_KEY, iconKey)
+    ? (CATEGORY_ICONS_BY_KEY[iconKey] ?? Package)
+    : Package;
 }
 
 // 모바일 타일은 3열입니다. 마지막 행이 덜 찼을 때 6칸 격자에서 그 행의 시작 칸을 골라 가운데에 맞춥니다.
