@@ -23,6 +23,38 @@ const categories: Category[] = [
 ];
 
 describe('category shortcuts', () => {
+  it.each([
+    ['desktop', CategoryBar],
+    ['mobile', MobileCategoryGrid],
+  ] as const)('renders API category icons and fallbacks on %s', (_layout, CategoryShortcuts) => {
+    const iconCases = [
+      ['hard-hat', 'hard-hat'],
+      ['hand', 'hand'],
+      ['glasses', 'glasses'],
+      ['wind', 'wind'],
+      ['footprints', 'footprints'],
+      ['ear', 'ear'],
+      ['unknown', 'package'],
+      ['constructor', 'package'],
+      [null, 'package'],
+    ];
+    const iconCategories: Category[] = iconCases.map(([iconKey], index) => ({
+      id: String(index),
+      slug: `category-${index}`,
+      name: `카테고리 ${index}`,
+      parentId: null,
+      description: null,
+      iconKey: iconKey ?? null,
+    }));
+
+    render(<CategoryShortcuts categories={iconCategories} />);
+
+    iconCases.forEach(([, expectedIcon], index) => {
+      const categoryLink = screen.getByRole('link', { name: `카테고리 ${index}` });
+      expect(categoryLink.querySelector('svg')).toHaveClass(`lucide-${expectedIcon}`);
+    });
+  });
+
   it('links the desktop category tile to its product list', () => {
     render(<CategoryBar categories={categories} />);
 
