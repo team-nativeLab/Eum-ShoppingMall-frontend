@@ -3438,10 +3438,17 @@ async function uploadBrandImage(
   return asImageUrl(uploaded.url, '업로드 이미지 주소');
 }
 
+/**
+ * 브랜드 이미지 URL을 저장용 값으로 고릅니다.
+ * - data: URL은 여기서 업로드합니다(기존 호환 경로).
+ * - 기존 브랜드의 URL을 그대로 보내면 재업로드 없이 유지합니다.
+ * - 관리자 업로드 API가 이 클라이언트에서 실제로 돌려준 https URL만 허용합니다. 임의 URL은 거부합니다.
+ */
 async function resolveBrandImage(
   client: ApiClient,
   imageUrl: string | null,
   existingImageUrl: string | null,
+  trustedUploadUrls: ReadonlySet<string>,
   signal?: AbortSignal,
 ): Promise<string> {
   if (imageUrl === null || imageUrl.trim() === '') return '';
@@ -3453,9 +3460,10 @@ async function resolveBrandImage(
     return uploadedImageUrl;
   }
   if (existingImageUrl !== null && imageUrl === existingImageUrl) return imageUrl;
+  if (trustedUploadUrls.has(imageUrl) && isHttpsUrl(imageUrl)) return imageUrl;
   throw new ApiError(
     'VALIDATION',
-    '새 이미지는 파일로 업로드해 주세요. 기존 이미지는 그대로 유지할 때만 URL을 사용할 수 있습니다.',
+    '이미지 주소를 저장할 수 없습니다. 새 이미지는 파일로 업로드해 주세요. 기존 이미지는 그대로 두면 유지됩니다.',
   );
 }
 
@@ -3488,10 +3496,19 @@ function toOrderDeadlineDaysRequest(value: number): number {
   return value;
 }
 
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 async function toBrandRequest(
   client: ApiClient,
   input: AdminBrandInput,
   existingBrand: ExistingAdminBrandWriteState | null,
+  trustedUploadUrls: ReadonlySet<string>,
   signal?: AbortSignal,
 ) {
   const sortOrder = input.sortOrder ?? 0;
@@ -3501,12 +3518,19 @@ async function toBrandRequest(
   return {
     name: input.name,
     englishName: input.englishName ?? '',
-    logoUrl: await resolveBrandImage(client, input.logoUrl, existingBrand?.logoUrl ?? null, signal),
+    logoUrl: await resolveBrandImage(
+      client,
+      input.logoUrl,
+      existingBrand?.logoUrl ?? null,
+      trustedUploadUrls,
+      signal,
+    ),
     tagline: input.tagline ?? '',
     coverImageUrl: await resolveBrandImage(
       client,
       input.coverImageUrl,
       existingBrand?.coverImageUrl ?? null,
+      trustedUploadUrls,
       signal,
     ),
     mainField: input.mainField ?? '',
@@ -3910,6 +3934,10 @@ export function createRealApi(
       return Reflect.get(target, property, receiver) as unknown;
     },
   });
+  // adminUploads.uploadImage가 이 클라이언트 세션에서 돌려준 https 절대 URL만 누적합니다.
+  // 브랜드 저장은 이 목록에 있는 URL만 신뢰하며, 목록은 요청 사이에 비우지 않습니다.
+  // 업로드 종류(배너·홈·팝업·브랜드)와 로고·커버 구분은 하지 않습니다. 종류별 검증이 필요해지면 나눠야 합니다.
+  const trustedAdminImageUploadUrls = new Set<string>();
   const get = (path: string, signal?: AbortSignal, requireEnvelope = false) =>
     client.request(path, { signal, requireEnvelope });
   const getCatalogPriceBatch = async (path: string, signal?: AbortSignal): Promise<unknown> => {
@@ -4839,7 +4867,13 @@ export function createRealApi(
             featured: asBoolean(existingEntry.rawBrand.featured, '브랜드 대표 노출 상태'),
           };
         }
-        const body = await toBrandRequest(client, input, existingBrand, options?.signal);
+        const body = await toBrandRequest(
+          client,
+          input,
+          existingBrand,
+          trustedAdminImageUploadUrls,
+          options?.signal,
+        );
         const response = await client.request(
           id ? `/api/v1/admin/brands/${id}` : '/api/v1/admin/brands',
           {
@@ -4997,7 +5031,9 @@ export function createRealApi(
           }),
           '배너 이미지 업로드',
         );
-        return asImageUrl(uploaded.url, '업로드 이미지 주소');
+        const imageUrl = asImageUrl(uploaded.url, '업로드 이미지 주소');
+        trustedAdminImageUploadUrls.add(imageUrl);
+        return imageUrl;
       },
       // 주의: presigned 두 경로는 관리자 토큰 자동 첨부 대상이 아닙니다(Proxy 허용 목록 밖).
       // Swagger에 인증 요구가 명시되지 않아 토큰을 추정해 붙이지 않았습니다. 확인 필요.
