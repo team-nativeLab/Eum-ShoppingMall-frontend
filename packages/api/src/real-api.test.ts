@@ -4392,6 +4392,162 @@ describe('real ShopApi stubs', () => {
     expect(invalidFetch).not.toHaveBeenCalled();
   });
 
+  it('saves brand images returned by the admin upload on create and update', async () => {
+    const existingLogoUrl = 'https://cdn.example.test/existing-logo.png';
+    const existingCoverUrl = 'https://cdn.example.test/existing-cover.png';
+    const uploadedUrls = [
+      'https://cdn.example.test/new-logo.png',
+      'https://cdn.example.test/new-cover.png',
+      'https://cdn.example.test/replaced-cover.png',
+    ];
+    let uploadCount = 0;
+    const fetchMock = vi.fn<typeof fetch>(async (input, options) => {
+      const requestUrl = new URL(String(input));
+      if (requestUrl.pathname === '/api/v1/uploads') {
+        const url = uploadedUrls[uploadCount];
+        uploadCount += 1;
+        return new Response(JSON.stringify({ success: true, data: { url } }), { status: 200 });
+      }
+      if (options?.method === 'POST')
+        return new Response(
+          JSON.stringify({ success: true, data: adminBrandResponse({ id: 52 }) }),
+          { status: 201 },
+        );
+      if (options?.method === 'PUT')
+        return new Response(JSON.stringify({ success: true, data: adminBrandResponse() }), {
+          status: 200,
+        });
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: [adminBrandResponse({ logoUrl: existingLogoUrl, coverImageUrl: existingCoverUrl })],
+        }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const baseInput: AdminBrandInput = {
+      name: '새 브랜드',
+      englishName: null,
+      logoUrl: null,
+      tagline: '현장 안전',
+      coverImageUrl: null,
+      mainField: null,
+      originCountry: null,
+      certification: null,
+      story: null,
+      isVisible: true,
+      sortOrder: 0,
+      logoSettings: { fit: 'contain', width: 240, height: 96 },
+      coverSettings: { fit: 'cover', width: 1200, height: 704 },
+      accentColor: '#2F6F62',
+    };
+
+    const logoUrl = await api.adminUploads.uploadImage(
+      new File(['logo'], 'logo.png', { type: 'image/png' }),
+    );
+    const coverImageUrl = await api.adminUploads.uploadImage(
+      new File(['cover'], 'cover.png', { type: 'image/png' }),
+    );
+    await api.brands.saveAdmin({ ...baseInput, logoUrl, coverImageUrl });
+    const createBody = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body));
+    expect(createBody).toMatchObject({
+      logoUrl: uploadedUrls[0],
+      coverImageUrl: uploadedUrls[1],
+    });
+    expect(uploadCount).toBe(2);
+
+    fetchMock.mockClear();
+    await api.brands.saveAdmin({
+      ...baseInput,
+      id: '28',
+      logoUrl: existingLogoUrl,
+      coverImageUrl: existingCoverUrl,
+    });
+    const keepCalls = fetchMock.mock.calls.map(([input, options]) => [
+      new URL(String(input)).pathname,
+      options?.method ?? 'GET',
+    ]);
+    expect(keepCalls).not.toContainEqual(['/api/v1/uploads', 'POST']);
+    expect(keepCalls.at(-1)).toEqual(['/api/v1/admin/brands/28', 'PUT']);
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toMatchObject({
+      logoUrl: existingLogoUrl,
+      coverImageUrl: existingCoverUrl,
+    });
+    expect(uploadCount).toBe(2);
+
+    const replacedCoverUrl = await api.adminUploads.uploadImage(
+      new File(['cover2'], 'cover2.png', { type: 'image/png' }),
+    );
+    fetchMock.mockClear();
+    await api.brands.saveAdmin({
+      ...baseInput,
+      id: '28',
+      logoUrl: existingLogoUrl,
+      coverImageUrl: replacedCoverUrl,
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toMatchObject({
+      logoUrl: existingLogoUrl,
+      coverImageUrl: uploadedUrls[2],
+    });
+    expect(uploadCount).toBe(3);
+  });
+
+  it('rejects arbitrary and non-HTTPS brand image URLs even after an upload', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input, options) => {
+      const requestUrl = new URL(String(input));
+      if (requestUrl.pathname === '/api/v1/uploads')
+        return new Response(
+          JSON.stringify({ success: true, data: { url: 'http://cdn.example.test/plain.png' } }),
+          { status: 200 },
+        );
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data:
+            options?.method === 'POST' ? adminBrandResponse({ id: 53 }) : [adminBrandResponse()],
+        }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+    const baseInput: AdminBrandInput = {
+      name: '새 브랜드',
+      englishName: null,
+      logoUrl: null,
+      tagline: '현장 안전',
+      coverImageUrl: null,
+      mainField: null,
+      originCountry: null,
+      certification: null,
+      story: null,
+      isVisible: true,
+      sortOrder: 0,
+      logoSettings: { fit: 'contain', width: 240, height: 96 },
+      coverSettings: { fit: 'cover', width: 1200, height: 704 },
+      accentColor: '#2F6F62',
+    };
+
+    const httpUrl = await api.adminUploads.uploadImage(
+      new File(['logo'], 'logo.png', { type: 'image/png' }),
+    );
+    expect(httpUrl).toBe('http://cdn.example.test/plain.png');
+    const callsBeforeSave = fetchMock.mock.calls.length;
+    await expect(api.brands.saveAdmin({ ...baseInput, logoUrl: httpUrl })).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    await expect(
+      api.brands.saveAdmin({ ...baseInput, logoUrl: 'https://other.example.test/logo.png' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeSave);
+  });
+
   it('accepts only JPEG, PNG, GIF, WEBP brand uploads up to the 5MB boundary', async () => {
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const requestUrl = new URL(String(input));

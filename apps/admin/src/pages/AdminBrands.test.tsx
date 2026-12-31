@@ -104,10 +104,14 @@ describe('ShopApi 기반 브랜드 관리', () => {
     await user.type(screen.getByRole('textbox', { name: '대표 색상 HEX' }), '#466B9A');
     await user.selectOptions(screen.getByRole('combobox', { name: '로고 맞춤 방식' }), 'cover');
     await user.selectOptions(screen.getByRole('combobox', { name: '커버 맞춤 방식' }), 'contain');
-    await user.clear(screen.getByRole('spinbutton', { name: '로고 표시 너비' }));
-    await user.type(screen.getByRole('spinbutton', { name: '로고 표시 너비' }), '180');
-    await user.clear(screen.getByRole('spinbutton', { name: '커버 표시 너비' }));
-    await user.type(screen.getByRole('spinbutton', { name: '커버 표시 너비' }), '640');
+    // 너비 입력은 로고가 먼저, 커버가 다음 순서입니다(접근성 이름은 '너비(px)'로 같음).
+    const [logoWidthInput, coverWidthInput] = screen.getAllByRole('spinbutton', {
+      name: '너비(px)',
+    });
+    await user.clear(logoWidthInput!);
+    await user.type(logoWidthInput!, '180');
+    await user.clear(coverWidthInput!);
+    await user.type(coverWidthInput!, '640');
     const uploadedLogoUrl = 'https://cdn.example.test/logo.png';
     shopMocks.getShopApi.mockResolvedValue({
       brands: { adminList: vi.fn().mockResolvedValue(brands), saveAdmin, deleteAdmin },
