@@ -13,6 +13,38 @@ const delivery: ServerOrderCreateInput['delivery'] = {
   address: '서울시 강남구',
 };
 
+type MockApi = ReturnType<typeof createMockApi>;
+type AdminCouponInput = Parameters<MockApi['coupons']['saveAdmin']>[0];
+
+let usableCouponSequence = 0;
+const isoDateOffset = (offsetDays: number) =>
+  new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+
+// 목 시드 쿠폰은 2026-12-31에 만료됩니다. 쿠폰이 필요한 테스트는 시드 날짜에 기대지 않고,
+// 실행 날짜 기준 유효 기간의 다운로드 쿠폰을 직접 발급받아 씁니다.
+async function acquireUsableCoupon(api: MockApi, overrides: Partial<AdminCouponInput> = {}) {
+  usableCouponSequence += 1;
+  const admin = await api.coupons.saveAdmin({
+    name: `검증용 쿠폰 ${usableCouponSequence}`,
+    benefitType: 'amount',
+    benefitValue: 1000,
+    maxDiscountAmount: 1000,
+    minimumOrderAmount: 0,
+    issueLimit: 50,
+    validityMode: 'period',
+    validityDays: null,
+    startsAt: isoDateOffset(-1),
+    endsAt: isoDateOffset(365),
+    status: 'active',
+    notice: '',
+    code: `CHECKOUT-TEST-${usableCouponSequence}`,
+    issueMethod: 'download',
+    ...overrides,
+  });
+  await api.coupons.acquire(admin.id);
+  return admin;
+}
+
 async function createApiWithSku(memberId = 'mem-001') {
   const member = mockMembers.find((candidate) => candidate.id === memberId)!;
   const api = createMockApi(testConfig, {
@@ -96,9 +128,13 @@ describe('mock checkout preview and order discounts', () => {
 
   it('keeps member coupon IDs stable after another coupon is used, and prices the coupon identically', async () => {
     const api = await createApiWithSku();
+    await acquireUsableCoupon(api, { name: '첫 번째 쿠폰' });
+    await acquireUsableCoupon(api, { name: '두 번째 쿠폰' });
     const input = { items: [{ skuId: SKU_ID, quantity: 2 }] };
     const before = await api.coupons.listCheckoutAvailable!();
+    expect(before).toHaveLength(2);
     const target = before[0]!;
+    const other = before.find((coupon) => coupon.id !== target.id)!;
     const preview = await api.checkout.preview!({ ...input, memberCouponId: target.id });
     expect(preview.couponDiscountAmount).toBeGreaterThan(0);
     expect(preview.availableCoupons.some((coupon) => coupon.memberCouponId === target.id)).toBe(
@@ -111,20 +147,19 @@ describe('mock checkout preview and order discounts', () => {
     expect(receipt.discountTotal).toBe(preview.discountAmount);
     expect(receipt.paymentTotal).toBe(preview.totalAmount);
     const after = await api.coupons.listCheckoutAvailable!();
+    expect(after).toHaveLength(1);
     expect(after.map((coupon) => coupon.id)).not.toContain(target.id);
-    for (const coupon of after) {
-      // 이름이 같은 쿠폰이 있을 수 있어 ID와 이름을 함께 대조합니다.
-      expect(
-        before.some((previous) => previous.id === coupon.id && previous.name === coupon.name),
-      ).toBe(true);
-    }
+    // 다른 쿠폰의 ID와 이름은 사용 이후에도 그대로 유지됩니다.
+    expect(after[0]).toMatchObject({ id: other.id, name: other.name });
   });
 
   it('rejects coupon with points when the policy forbids it, with the documented server code', async () => {
     const api = await createApiWithSku();
+    await acquireUsableCoupon(api);
     const current = await api.settings.getAdmin();
     await api.settings.saveAdmin({ ...current, couponWithPointsAllowed: false });
     const [coupon] = await api.coupons.listCheckoutAvailable!();
+    expect(coupon).toBeDefined();
     await expect(
       api.checkout.preview!({
         items: [{ skuId: SKU_ID, quantity: 1 }],
@@ -140,7 +175,9 @@ describe('mock checkout preview and order discounts', () => {
 
   it('rejects an order coupon sent as a product coupon with COUPON_TYPE_MISMATCH', async () => {
     const api = await createApiWithSku();
+    await acquireUsableCoupon(api);
     const [coupon] = await api.coupons.listCheckoutAvailable!();
+    expect(coupon).toBeDefined();
     await expect(
       api.checkout.preview!({
         items: [{ skuId: SKU_ID, quantity: 1, memberCouponId: coupon!.id }],
@@ -150,14 +187,14 @@ describe('mock checkout preview and order discounts', () => {
 
   it('supports a product coupon on an item and fills coupon scope fields', async () => {
     const api = await createApiWithSku();
-    const catalog = (await api.coupons.adminList()).find((c) => c.id === 'coupon-demo-001')!;
-    await api.coupons.saveAdmin({
-      ...catalog,
+    const admin = await acquireUsableCoupon(api, {
       couponType: 'PRODUCT',
       targetType: 'PRODUCTS',
       productIds: ['prd-1001'],
     });
-    const [coupon] = await api.coupons.listCheckoutAvailable!();
+    const coupon = (await api.coupons.listCheckoutAvailable!()).find(
+      (item) => item.name === admin.name,
+    );
     expect(coupon).toMatchObject({ couponType: 'PRODUCT', targetType: 'PRODUCTS' });
     const preview = await api.checkout.preview!({
       items: [{ skuId: SKU_ID, quantity: 2, memberCouponId: coupon!.id }],
@@ -169,8 +206,28 @@ describe('mock checkout preview and order discounts', () => {
         memberCouponId: coupon!.id,
       }),
     ).rejects.toMatchObject({ serverCode: 'COUPON_TYPE_MISMATCH' });
-    const offers = await api.coupons.availableList();
-    expect(offers[0]).toMatchObject({ couponType: 'PRODUCT', targetType: 'PRODUCTS' });
+    const offer = (await api.coupons.availableList()).find((item) => item.id === admin.id);
+    expect(offer).toMatchObject({ couponType: 'PRODUCT', targetType: 'PRODUCTS' });
+  });
+
+  it('rejects a checkout coupon whose catalog period has ended with COUPON_NOT_APPLICABLE (409)', async () => {
+    const api = await createApiWithSku();
+    const admin = await acquireUsableCoupon(api);
+    const [owned] = await api.coupons.listCheckoutAvailable!();
+    expect(owned).toBeDefined();
+    await api.coupons.saveAdmin({ ...admin, endsAt: '2020-01-01' });
+    await expect(
+      api.checkout.preview!({
+        items: [{ skuId: SKU_ID, quantity: 1 }],
+        memberCouponId: owned!.id,
+      }),
+    ).rejects.toMatchObject({ status: 409, serverCode: 'COUPON_NOT_APPLICABLE' });
+  });
+
+  it('prices no coupon discount when no coupon is selected', async () => {
+    const api = await createApiWithSku();
+    const preview = await api.checkout.preview!({ items: [{ skuId: SKU_ID, quantity: 1 }] });
+    expect(preview.couponDiscountAmount).toBe(0);
   });
 
   it('returns newProducts on the home content', async () => {
@@ -194,8 +251,16 @@ describe('mock coupon seeds', () => {
     });
     // 보유 쿠폰 이름이 카탈로그 값으로 덮여도 상품 쿠폰으로 남는지 API 응답으로도 확인합니다.
     const api = await createApiWithSku();
+    const admin = await acquireUsableCoupon(api, {
+      couponType: 'PRODUCT',
+      targetType: 'PRODUCTS',
+      productIds: ['prd-1001'],
+    });
+    await api.coupons.saveAdmin({ ...admin, name: '카탈로그에서 바뀐 이름' });
     const listed = await api.coupons.list();
-    const seeded = listed.find((coupon) => coupon.id === 'cpn-003');
-    expect(seeded).toMatchObject({ couponType: 'PRODUCT', targetType: 'PRODUCTS' });
+    expect(listed.find((coupon) => coupon.name === '카탈로그에서 바뀐 이름')).toMatchObject({
+      couponType: 'PRODUCT',
+      targetType: 'PRODUCTS',
+    });
   });
 });
