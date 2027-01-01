@@ -13,11 +13,27 @@ import {
   AdminLoading,
   AdminNotice,
   AdminPageHeader,
-  formatAdminCurrency,
   formatAdminDateTime,
 } from '@/components/AdminUI';
 import { getShopApi } from '@/lib/shop-api';
 import { currentAdminQueryKey, getAdminAuth } from '@/lib/admin-auth';
+import {
+  formatSignedPointAmount,
+  getMemberFilterError,
+  getPointDirectionLabel,
+  validatePointAdjustmentDraft,
+  type PointAdjustmentFieldErrors,
+} from '@/lib/admin-points-display';
+
+const POINT_TABLE_COLUMNS: Array<{ label: string; hint?: string }> = [
+  { label: '발생 시각' },
+  { label: '회원 ID' },
+  { label: '금액', hint: '지급 +, 차감 -' },
+  { label: '회원 표시 문구', hint: '회원 내역에 보임' },
+  { label: '관리자 사유', hint: '관리자에게만 보임' },
+  { label: '소멸 예정', hint: '안내용 기한' },
+  { label: '주문', hint: '연결된 주문' },
+];
 
 const UNCERTAIN_ADJUSTMENT_MEMBER_KEY = 'admin.points.unresolvedAdjustmentMemberIds.v2';
 const POINTS_ADJUSTMENT_LOCK_NAME = 'admin-points-adjustment';
@@ -110,6 +126,21 @@ function emptyDraft(): PointDraft {
   };
 }
 
+const EMPTY_CELL_TEXT = '—';
+
+function draftDescribedBy(fieldId: string, error?: string): string {
+  return error ? `${fieldId}-hint ${fieldId}-error` : `${fieldId}-hint`;
+}
+
+function FieldError({ id, message }: { id: string; message?: string }) {
+  if (!message) return null;
+  return (
+    <p id={`${id}-error`} className="text-label-s text-danger">
+      {message}
+    </p>
+  );
+}
+
 export function AdminPointsPage() {
   const queryClient = useQueryClient();
   const [uncertainAdjustmentState, setUncertainAdjustmentState] = useState(
@@ -142,6 +173,8 @@ export function AdminPointsPage() {
     run: () => void;
   } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [memberIdFilterError, setMemberIdFilterError] = useState('');
+  const [draftErrors, setDraftErrors] = useState<PointAdjustmentFieldErrors>({});
   const { memberIds: uncertainMemberIds, storageAvailable } = uncertainAdjustmentState;
   useEffect(() => {
     if (!uncertainAdjustmentStorageKey) {
@@ -205,23 +238,41 @@ export function AdminPointsPage() {
       ),
   });
 
+  const openEditor = () => {
+    setMessage('');
+    setDraftErrors({});
+    setDraft(emptyDraft());
+  };
+
   const closeEditor = () => {
-    if (!isSaving) setDraft(null);
+    if (isSaving) return;
+    setDraft(null);
+    setDraftErrors({});
+    setMessage('');
+  };
+
+  const submitMemberFilter = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const normalizedMemberId = memberIdInput.trim();
+    const error = getMemberFilterError(normalizedMemberId);
+    setMemberIdFilterError(error ?? '');
+    if (error) return;
+    setMessage('');
+    setMemberIdFilter(normalizedMemberId);
+    setPage(1);
   };
 
   const submitAdjustment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!draft || isSaving) return;
-    const memberId = draft.memberId.trim();
-    const amountInput = Number(draft.amount);
-    if (
-      !/^\d+$/.test(memberId) ||
-      !Number.isSafeInteger(Number(memberId)) ||
-      Number(memberId) <= 0
-    ) {
-      setMessage('회원 ID는 1 이상의 안전한 정수로 입력해 주세요.');
+    const { fieldErrors, firstMessage } = validatePointAdjustmentDraft(draft);
+    setDraftErrors(fieldErrors);
+    if (firstMessage) {
+      setMessage(firstMessage);
       return;
     }
+    const memberId = draft.memberId.trim();
+    const amountInput = Number(draft.amount.trim());
     if (!storageAvailable) {
       setMessage(
         '현재 관리자 계정 또는 이 계정의 미확정 잠금 상태를 확인할 수 없어 적립금 조정을 시작할 수 없습니다.',
@@ -238,18 +289,11 @@ export function AdminPointsPage() {
       );
       return;
     }
-    if (!Number.isSafeInteger(amountInput) || amountInput <= 0 || amountInput > 1_000_000_000) {
-      setMessage('적립금 조정 금액은 1원부터 10억 원까지 입력해 주세요.');
-      return;
-    }
-    if (!draft.reason.trim()) {
-      setMessage('관리자 전용 조정 사유를 입력해 주세요.');
-      return;
-    }
     const amount = draft.direction === 'add' ? amountInput : -amountInput;
     const expiresAt = draft.expiresAt ? new Date(draft.expiresAt).toISOString() : null;
-    const amountText = `${draft.direction === 'add' ? '지급' : '차감'} ${formatAdminCurrency(amountInput)}`;
-    const confirmDescription = `회원 ID ${memberId}에게 적립금 ${amountText}을(를) 적용할까요? 이 변경은 서버 원장에 기록됩니다.`;
+    const amountText = `${getPointDirectionLabel(amount)} ${formatSignedPointAmount(amount)}`;
+    const subtractNote = amount < 0 ? ' 차감은 회원의 적립금 잔액을 줄입니다.' : '';
+    const confirmDescription = `회원 ID ${memberId}에게 적립금 ${amountText}을(를) 적용할까요? 이 변경은 서버 원장에 기록됩니다.${subtractNote}`;
     const executeAdjustment = async () => {
       let adjustmentLockManager: LockManager | null = null;
       try {
@@ -446,33 +490,30 @@ export function AdminPointsPage() {
       />
     );
 
+  const updateDraft = (patch: Partial<PointDraft>) => {
+    setDraft((current) => (current ? { ...current, ...patch } : current));
+    setDraftErrors({});
+  };
+
   const result = pointsQuery.data;
   const points = result?.content ?? [];
   const totalElements = result?.totalElements ?? 0;
   const totalPages = Math.max(1, result?.totalPages ?? 1);
+  const isMemberFiltered = memberIdFilter !== '';
+  const isUncertainDraftMember = uncertainMemberIds.includes(draft?.memberId.trim() ?? '');
   return (
     <section aria-label="적립금 관리">
       <AdminPageHeader
         title="적립금 관리"
-        description={`내역 ${totalElements.toLocaleString('ko-KR')}건`}
         action={
-          <Button
-            type="button"
-            disabled={!storageAvailable || isSaving}
-            onClick={() => {
-              setMessage('');
-              setDraft(emptyDraft());
-            }}
-          >
+          <Button type="button" disabled={!storageAvailable || isSaving} onClick={openEditor}>
             적립금 조정
           </Button>
         }
       />
       <AdminNotice tone="info" className="mb-16">
-        지급 금액은 양수, 차감 금액은 음수로 서버 원장에 저장합니다. 차감 사유는 관리자에게만
-        표시되고, 설명은 회원의 적립금 내역에 보입니다. 요청 응답이 끊기거나 결과가 불명확하면
-        재조정하지 말고 해당 회원의 최신 원장과 운영 기록을 먼저 확인해 주세요. 중복 방지 잠금은 이
-        브라우저의 탭에서만 공유되므로 다른 기기나 브라우저에서도 같은 회원을 조정하지 마세요.
+        지급은 양수, 차감은 음수로 원장에 저장합니다. 차감 사유는 관리자에게만 보이고, 회원 표시
+        문구는 회원 내역에 보입니다.
       </AdminNotice>
       {!storageAvailable || uncertainMemberIds.length > 0 ? (
         <div className="mb-16 grid gap-12">
@@ -611,96 +652,131 @@ export function AdminPointsPage() {
           ))}
         </div>
       ) : null}
-      {message ? (
+      {message && !draft ? (
         <p role="status" className="mb-12 text-body-s text-text-2">
           {message}
         </p>
       ) : null}
       <form
-        className="mb-16 flex flex-wrap items-end gap-8 rounded-12 border border-line bg-bg p-12"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const normalizedMemberId = memberIdInput.trim();
-          if (normalizedMemberId && !/^\d+$/.test(normalizedMemberId)) {
-            setMessage('회원 ID는 숫자로 입력해 주세요.');
-            return;
-          }
-          setMessage('');
-          setMemberIdFilter(normalizedMemberId);
-          setPage(1);
-        }}
+        aria-label="적립금 내역 조회"
+        noValidate
+        className="mb-12 flex flex-wrap items-center gap-8"
+        onSubmit={submitMemberFilter}
       >
-        <label className="grid gap-4 text-label-s" htmlFor="admin-points-member-id">
+        <label className="shrink-0 text-label-m" htmlFor="admin-points-member-id">
           회원 ID로 조회
-          <input
-            id="admin-points-member-id"
-            inputMode="numeric"
-            value={memberIdInput}
-            onChange={(event) => setMemberIdInput(event.target.value)}
-            className="h-40 w-220 rounded-8 border border-line-control px-10"
-          />
         </label>
-        <Button type="submit" variant="secondary">
+        <input
+          id="admin-points-member-id"
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder="숫자 회원 ID"
+          value={memberIdInput}
+          aria-invalid={memberIdFilterError ? true : undefined}
+          aria-describedby={
+            memberIdFilterError
+              ? 'admin-points-member-id-hint admin-points-member-id-error'
+              : 'admin-points-member-id-hint'
+          }
+          onChange={(event) => {
+            setMemberIdInput(event.target.value);
+            if (memberIdFilterError) setMemberIdFilterError('');
+          }}
+          className="h-48 w-200 rounded-8 border border-line-control bg-bg px-12 text-body-s"
+        />
+        <Button type="submit" variant="secondary" size="m">
           조회
         </Button>
         <Button
           type="button"
           variant="ghost"
+          size="m"
           onClick={() => {
+            setMessage('');
             setMemberIdInput('');
             setMemberIdFilter('');
+            setMemberIdFilterError('');
             setPage(1);
           }}
         >
-          전체 내역
+          {isMemberFiltered ? '전체로 돌아가기' : '전체 내역'}
         </Button>
+        <p id="admin-points-member-id-hint" className="w-full text-label-s text-text-3">
+          회원 상세 화면의 숫자 ID를 입력하고 Enter 또는 조회를 누르세요.
+        </p>
+        {memberIdFilterError ? (
+          <p id="admin-points-member-id-error" className="w-full text-body-s text-danger">
+            {memberIdFilterError}
+          </p>
+        ) : null}
       </form>
+      <p className="mb-8 text-body-s text-text-2">
+        조회 대상:{' '}
+        <span className="font-medium text-text-1">
+          {isMemberFiltered ? `회원 ID ${memberIdFilter}` : '전체 회원'}
+        </span>{' '}
+        · 총 {totalElements.toLocaleString('ko-KR')}건
+      </p>
       {points.length === 0 ? (
         <AdminEmpty
-          title={memberIdFilter ? '해당 회원의 내역이 없습니다' : '적립금 내역이 없습니다'}
-          description="검색 조건을 확인하거나 회원 ID를 비우고 전체 내역을 조회해 주세요."
+          title={
+            isMemberFiltered
+              ? `회원 ID ${memberIdFilter}의 적립금 내역이 없습니다`
+              : '아직 적립금 내역이 없습니다'
+          }
+          description={
+            isMemberFiltered
+              ? '회원 ID를 다시 확인하거나 "전체로 돌아가기"로 전체 내역을 보세요.'
+              : '적립금을 지급하거나 차감하면 이곳에 기록됩니다.'
+          }
         />
       ) : (
         <div className="overflow-x-auto rounded-12 border border-line bg-bg">
           <table className="w-full min-w-760 border-collapse text-left text-body-s">
             <thead className="bg-surface text-label-s text-text-2">
               <tr>
-                {[
-                  '발생 시각',
-                  '회원 ID',
-                  '금액',
-                  '회원 표시 문구',
-                  '관리자 사유',
-                  '소멸 예정',
-                  '주문',
-                ].map((heading) => (
-                  <th key={heading} scope="col" className="px-12 py-12">
-                    {heading}
+                {POINT_TABLE_COLUMNS.map((column) => (
+                  <th key={column.label} scope="col" className="px-12 py-12 align-top font-medium">
+                    <span className="block">{column.label}</span>
+                    {column.hint ? (
+                      <span className="block font-normal text-text-3">{column.hint}</span>
+                    ) : null}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {points.map((point: AdminPoint) => (
-                <tr key={point.id} className="border-t border-line">
-                  <td className="px-12 py-12 whitespace-nowrap">
-                    {formatAdminDateTime(point.occurredAt)}
-                  </td>
-                  <td className="px-12 py-12">{point.memberId}</td>
-                  <td
-                    className={`px-12 py-12 font-medium ${point.amount < 0 ? 'text-danger' : 'text-success'}`}
-                  >
-                    {point.amount > 0 ? '+' : ''}
-                    {formatAdminCurrency(point.amount)}
-                  </td>
-                  <td className="px-12 py-12">{point.description || '미제공'}</td>
-                  <td className="px-12 py-12">{point.reason || '미제공'}</td>
-                  <td className="px-12 py-12 whitespace-nowrap">
-                    {point.expiresAt ? formatAdminDateTime(point.expiresAt) : '없음'}
-                  </td>
-                  <td className="px-12 py-12">{point.orderId ?? '—'}</td>
-                </tr>
-              ))}
+              {points.map((point: AdminPoint) => {
+                const isDeduction = point.amount < 0;
+                return (
+                  <tr key={point.id} className="border-t border-line">
+                    <td className="px-12 py-12 whitespace-nowrap">
+                      {formatAdminDateTime(point.occurredAt)}
+                    </td>
+                    <td className="px-12 py-12 tabular-nums">{point.memberId}</td>
+                    <td className="px-12 py-12 whitespace-nowrap">
+                      <span className="inline-flex items-center gap-8">
+                        <span
+                          className={`rounded-8 px-6 py-2 text-label-s ${isDeduction ? 'bg-danger-tint text-danger' : 'bg-success-tint text-success'}`}
+                        >
+                          {getPointDirectionLabel(point.amount)}
+                        </span>
+                        <span
+                          className={`font-medium tabular-nums ${isDeduction ? 'text-danger' : 'text-success'}`}
+                        >
+                          {formatSignedPointAmount(point.amount)}
+                        </span>
+                      </span>
+                    </td>
+                    <td className="px-12 py-12">{point.description || EMPTY_CELL_TEXT}</td>
+                    <td className="px-12 py-12">{point.reason || EMPTY_CELL_TEXT}</td>
+                    <td className="px-12 py-12 whitespace-nowrap">
+                      {point.expiresAt ? formatAdminDateTime(point.expiresAt) : EMPTY_CELL_TEXT}
+                    </td>
+                    <td className="px-12 py-12">{point.orderId || EMPTY_CELL_TEXT}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -718,11 +794,11 @@ export function AdminPointsPage() {
         onClose={closeEditor}
         title="적립금 조정"
         description={
-          uncertainMemberIds.includes(draft?.memberId.trim() ?? '')
+          isUncertainDraftMember
             ? '이 회원은 이전 조정 결과를 확인할 때까지 재조정할 수 없습니다.'
             : !storageAvailable
               ? '브라우저 저장소에서 조정 잠금을 확인할 수 없어 적립금 조정이 중단되었습니다.'
-              : '회원 잔액과 원장에 즉시 반영됩니다. 회원 ID와 금액을 확인한 뒤 제출해 주세요.'
+              : '지급은 양수, 차감은 음수로 회원 잔액과 원장에 즉시 반영됩니다. 적용 전에 최종 확인 창이 열립니다.'
         }
         actions={
           <>
@@ -732,11 +808,7 @@ export function AdminPointsPage() {
             <Button
               type="submit"
               form="admin-point-adjustment"
-              disabled={
-                isSaving ||
-                !storageAvailable ||
-                uncertainMemberIds.includes(draft?.memberId.trim() ?? '')
-              }
+              disabled={isSaving || !storageAvailable || isUncertainDraftMember}
             >
               {isSaving ? '저장 중…' : '조정 적용'}
             </Button>
@@ -746,36 +818,67 @@ export function AdminPointsPage() {
         {draft ? (
           <form
             id="admin-point-adjustment"
+            noValidate
             onSubmit={(event) => void submitAdjustment(event)}
             className="mt-16 grid gap-12"
           >
-            <label className="grid gap-4 text-label-s" htmlFor="admin-point-adjust-member">
-              회원 ID
+            <AdminNotice tone="warning">
+              요청 응답이 끊기거나 결과가 불명확하면 재조정하지 말고 회원의 최신 원장과 운영 기록을
+              먼저 확인하세요. 중복 방지 잠금은 이 브라우저 탭에만 적용되므로, 다른 기기나
+              브라우저에서도 같은 회원을 조정하지 마세요.
+            </AdminNotice>
+            {message ? (
+              <p role="status" className="text-body-s text-danger">
+                {message}
+              </p>
+            ) : null}
+            <div className="grid gap-4">
+              <label className="text-label-s" htmlFor="admin-point-adjust-member">
+                회원 ID (필수)
+              </label>
               <input
                 id="admin-point-adjust-member"
                 required
                 inputMode="numeric"
+                autoComplete="off"
+                placeholder="숫자 회원 ID"
                 value={draft.memberId}
-                onChange={(event) => setDraft({ ...draft, memberId: event.target.value })}
-                className="h-40 rounded-8 border border-line-control px-10"
+                aria-invalid={draftErrors.memberId ? true : undefined}
+                aria-describedby={draftDescribedBy(
+                  'admin-point-adjust-member',
+                  draftErrors.memberId,
+                )}
+                onChange={(event) => updateDraft({ memberId: event.target.value })}
+                className="h-48 rounded-8 border border-line-control bg-bg px-12 text-body-s"
               />
-            </label>
-            <label className="grid gap-4 text-label-s" htmlFor="admin-point-direction">
-              조정 방향
+              <p id="admin-point-adjust-member-hint" className="text-label-s text-text-3">
+                회원 상세 화면의 숫자 ID를 입력합니다.
+              </p>
+              <FieldError id="admin-point-adjust-member" message={draftErrors.memberId} />
+            </div>
+            <div className="grid gap-4">
+              <label className="text-label-s" htmlFor="admin-point-direction">
+                조정 방향 (필수)
+              </label>
               <select
                 id="admin-point-direction"
                 value={draft.direction}
                 onChange={(event) =>
-                  setDraft({ ...draft, direction: event.target.value as PointDraft['direction'] })
+                  updateDraft({ direction: event.target.value as PointDraft['direction'] })
                 }
-                className="h-40 rounded-8 border border-line-control px-10"
+                className="h-48 rounded-8 border border-line-control bg-bg px-12 text-body-s"
               >
-                <option value="add">지급 (양수)</option>
-                <option value="subtract">차감 (음수)</option>
+                <option value="add">지급 (잔액 증가)</option>
+                <option value="subtract">차감 (잔액 감소)</option>
               </select>
-            </label>
-            <label className="grid gap-4 text-label-s" htmlFor="admin-point-amount">
-              금액 (원, 0보다 큰 정수)
+              <p id="admin-point-direction-hint" className="text-label-s text-text-3">
+                차감은 금액을 음수로 저장해 회원 잔액을 줄입니다.
+              </p>
+            </div>
+            <div className="grid gap-4">
+              <label className="text-label-s" htmlFor="admin-point-amount">
+                금액 (원, 필수)
+              </label>
               <input
                 id="admin-point-amount"
                 required
@@ -783,42 +886,77 @@ export function AdminPointsPage() {
                 min={1}
                 max={1_000_000_000}
                 step="1"
+                placeholder="양수 정수"
                 value={draft.amount}
-                onChange={(event) => setDraft({ ...draft, amount: event.target.value })}
-                className="h-40 rounded-8 border border-line-control px-10"
+                aria-invalid={draftErrors.amount ? true : undefined}
+                aria-describedby={draftDescribedBy('admin-point-amount', draftErrors.amount)}
+                onChange={(event) => updateDraft({ amount: event.target.value })}
+                className="h-48 rounded-8 border border-line-control bg-bg px-12 text-body-s"
               />
-            </label>
-            <label className="grid gap-4 text-label-s" htmlFor="admin-point-reason">
-              관리자 조정 사유
+              <p id="admin-point-amount-hint" className="text-label-s text-text-3">
+                0보다 큰 정수만 입력합니다. 음수는 입력하지 말고 조정 방향에서 차감을 고르세요.
+              </p>
+              <FieldError id="admin-point-amount" message={draftErrors.amount} />
+              {draft.direction === 'subtract' ? (
+                <AdminNotice tone="warning">
+                  차감은 회원의 적립금 잔액을 줄입니다. 적용하면 음수 금액으로 기록됩니다.
+                </AdminNotice>
+              ) : null}
+            </div>
+            <div className="grid gap-4">
+              <label className="text-label-s" htmlFor="admin-point-reason">
+                관리자 조정 사유 (필수)
+              </label>
               <input
                 id="admin-point-reason"
                 required
                 maxLength={200}
+                autoComplete="off"
+                placeholder="예: 이벤트 보상 지급 사유"
                 value={draft.reason}
-                onChange={(event) => setDraft({ ...draft, reason: event.target.value })}
-                className="h-40 rounded-8 border border-line-control px-10"
+                aria-invalid={draftErrors.reason ? true : undefined}
+                aria-describedby={draftDescribedBy('admin-point-reason', draftErrors.reason)}
+                onChange={(event) => updateDraft({ reason: event.target.value })}
+                className="h-48 rounded-8 border border-line-control bg-bg px-12 text-body-s"
               />
-            </label>
-            <label className="grid gap-4 text-label-s" htmlFor="admin-point-description">
-              회원에게 보일 문구 (선택)
+              <p id="admin-point-reason-hint" className="text-label-s text-text-3">
+                관리자 화면에만 보이고 회원에게는 표시되지 않습니다. 200자 이내.
+              </p>
+              <FieldError id="admin-point-reason" message={draftErrors.reason} />
+            </div>
+            <div className="grid gap-4">
+              <label className="text-label-s" htmlFor="admin-point-description">
+                회원 표시 문구 (선택)
+              </label>
               <input
                 id="admin-point-description"
                 maxLength={100}
+                autoComplete="off"
                 value={draft.description}
-                onChange={(event) => setDraft({ ...draft, description: event.target.value })}
-                className="h-40 rounded-8 border border-line-control px-10"
+                aria-describedby="admin-point-description-hint"
+                onChange={(event) => updateDraft({ description: event.target.value })}
+                className="h-48 rounded-8 border border-line-control bg-bg px-12 text-body-s"
               />
-            </label>
-            <label className="grid gap-4 text-label-s" htmlFor="admin-point-expires-at">
-              소멸 예정 시각 (안내용, 선택)
+              <p id="admin-point-description-hint" className="text-label-s text-text-3">
+                회원의 적립금 내역에 그대로 보입니다. 비우면 표에 '—'로 표시됩니다. 100자 이내.
+              </p>
+            </div>
+            <div className="grid gap-4">
+              <label className="text-label-s" htmlFor="admin-point-expires-at">
+                소멸 예정 시각 (선택)
+              </label>
               <input
                 id="admin-point-expires-at"
                 type="datetime-local"
                 value={draft.expiresAt}
-                onChange={(event) => setDraft({ ...draft, expiresAt: event.target.value })}
-                className="h-40 rounded-8 border border-line-control px-10"
+                aria-describedby="admin-point-expires-at-hint"
+                onChange={(event) => updateDraft({ expiresAt: event.target.value })}
+                className="h-48 rounded-8 border border-line-control bg-bg px-12 text-body-s"
               />
-            </label>
+              <p id="admin-point-expires-at-hint" className="text-label-s text-text-3">
+                안내용으로 저장되며, 입력하면 내역 표의 소멸 예정 열에 표시됩니다.
+              </p>
+            </div>
           </form>
         ) : null}
       </Modal>
