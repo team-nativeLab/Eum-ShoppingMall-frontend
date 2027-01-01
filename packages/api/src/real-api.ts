@@ -3059,6 +3059,11 @@ function mapAdminFaq(input: unknown): AdminFaq {
   };
 }
 
+// 관리자 공지 응답의 publishedAt이 시간대 없는 로컬 시각(예: 2026-11-10T11:45:19.702455)으로 올 때만 KST(+09:00)로 간주한다.
+// asOffsetDateTime 자체는 바꾸지 않아 다른 엔드포인트의 검증은 그대로 유지된다.
+const LOCAL_DATE_TIME_WITHOUT_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+const ASSUMED_NOTICE_TIME_OFFSET = '+09:00';
+
 function mapAdminNotice(input: unknown): AdminNotice {
   const notice = asRecord(input, '관리자 공지');
   const status =
@@ -3079,7 +3084,12 @@ function mapAdminNotice(input: unknown): AdminNotice {
         ? undefined
         : notice.publishedAt === null
           ? undefined
-          : asOffsetDateTime(notice.publishedAt, '공지 게시 시각'),
+          : asOffsetDateTime(
+              LOCAL_DATE_TIME_WITHOUT_OFFSET.test(String(notice.publishedAt))
+                ? `${notice.publishedAt}${ASSUMED_NOTICE_TIME_OFFSET}`
+                : notice.publishedAt,
+              '공지 게시 시각',
+            ),
     ...(status === undefined ? {} : { status }),
   };
 }
