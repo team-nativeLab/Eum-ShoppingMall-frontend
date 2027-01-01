@@ -5339,7 +5339,7 @@ describe('real ShopApi stubs', () => {
         JSON.stringify({
           success: true,
           data: {
-            content: [{ ...response, publishedAt: '2026-12-01T09:00:00' }],
+            content: [{ ...response, publishedAt: '2026-12-01 09:00' }],
             page: 0,
             size: 20,
             totalElements: 1,
@@ -5351,6 +5351,82 @@ describe('real ShopApi stubs', () => {
     await expect(api.notices.adminListPage({ page: 1, pageSize: 20 })).rejects.toMatchObject({
       code: 'INVALID_RESPONSE',
     });
+  });
+
+  it('maps admin notice list items whose publishedAt has no offset as KST', async () => {
+    const notice = (id: number, status: 'PUBLISHED' | 'HIDDEN', publishedAt: string | null) => ({
+      id,
+      title: `공지 ${id}`,
+      content: `본문 ${id}`,
+      pinned: id === 1,
+      visible: status === 'PUBLISHED',
+      sortOrder: 0,
+      status,
+      createdAt: '2026-11-01T00:00:00Z',
+      updatedAt: '2026-11-02T00:00:00Z',
+      publishedAt,
+    });
+    const offsetLessNotices = [
+      notice(1, 'PUBLISHED', '2026-11-10T11:45:19.702455'),
+      notice(2, 'PUBLISHED', '2026-11-10T11:45:19.702455'),
+      notice(3, 'PUBLISHED', '2026-11-10T11:45:19.702455'),
+      notice(4, 'HIDDEN', '2026-11-10T11:45:19.702455'),
+      notice(5, 'HIDDEN', '2026-11-10T11:45:19.702455'),
+      notice(6, 'PUBLISHED', '2026-11-10T11:45:19.702455'),
+    ];
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              content: offsetLessNotices,
+              page: 0,
+              size: 20,
+              totalElements: 6,
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createRealApi(
+      buildMockConfig({ mode: 'real', baseUrl: 'https://api.example.test' }),
+    );
+
+    const page = await api.notices.adminListPage({ page: 1, pageSize: 20 });
+    expect(page).toMatchObject({ page: 1, pageSize: 20, totalCount: 6 });
+    expect(page.items).toHaveLength(6);
+    expect(page.items[0]).toMatchObject({
+      id: '1',
+      title: '공지 1',
+      body: '본문 1',
+      isPinned: true,
+      isVisible: true,
+      sortOrder: 0,
+      status: 'PUBLISHED',
+      createdAt: '2026-11-01T00:00:00Z',
+      updatedAt: '2026-11-02T00:00:00Z',
+      publishedAt: '2026-11-10T11:45:19.702455+09:00',
+    });
+    expect(page.items[3]).toMatchObject({ id: '4', isVisible: false, status: 'HIDDEN' });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            content: [notice(7, 'PUBLISHED', null)],
+            page: 0,
+            size: 20,
+            totalElements: 1,
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const nullPage = await api.notices.adminListPage({ page: 1, pageSize: 20 });
+    expect(nullPage.items[0]?.publishedAt).toBeUndefined();
   });
 
   it('maps product question details and rejects a response for a different requested ID', async () => {
