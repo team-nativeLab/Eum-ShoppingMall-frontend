@@ -23,6 +23,42 @@ import { mockEvents, mockNotices } from './mock/support';
 import { buildMockConfig } from './test-fixtures';
 
 const testConfig = buildMockConfig();
+
+type MockApiForCoupons = ReturnType<typeof createMockApi>;
+type AdminCouponInputForTest = Parameters<MockApiForCoupons['coupons']['saveAdmin']>[0];
+
+let usableCouponSequence = 0;
+const isoDateOffset = (offsetDays: number) =>
+  new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+
+// 목 시드 쿠폰은 2026-12-31에 만료됩니다. 쿠폰이 필요한 테스트는 시드 날짜에 기대지 않고,
+// 실행 날짜 기준 유효 기간의 다운로드 쿠폰을 직접 발급받아 씁니다.
+async function acquireUsableCoupon(
+  api: MockApiForCoupons,
+  overrides: Partial<AdminCouponInputForTest> = {},
+) {
+  usableCouponSequence += 1;
+  const admin = await api.coupons.saveAdmin({
+    name: `검증용 쿠폰 ${usableCouponSequence}`,
+    benefitType: 'amount',
+    benefitValue: 1000,
+    maxDiscountAmount: 1000,
+    minimumOrderAmount: 0,
+    issueLimit: 50,
+    validityMode: 'period',
+    validityDays: null,
+    startsAt: isoDateOffset(-1),
+    endsAt: isoDateOffset(365),
+    status: 'active',
+    notice: '',
+    code: `MOCK-API-TEST-${usableCouponSequence}`,
+    issueMethod: 'download',
+    ...overrides,
+  });
+  const owned = await api.coupons.acquire(admin.id);
+  return { admin, ownedId: owned.id };
+}
+
 const returnDetails = {
   returnMethod: 'pickup' as const,
   returnAddress: {
@@ -442,8 +478,9 @@ describe('목 API 시나리오', () => {
   it('주문 취소 재시도는 SKU 재고·포인트·쿠폰을 한 번만 복원합니다', async () => {
     const api = createMockApi(testConfig);
     const product = (await api.products.adminList()).find((item) => item.id === 'prd-1001');
-    const coupon = (await api.coupons.adminList()).find((item) => item.id === 'coupon-demo-001');
-    if (!product || !coupon) throw new Error('취소 복원 테스트 fixture가 필요합니다.');
+    const usable = await acquireUsableCoupon(api);
+    const coupon = usable.admin;
+    if (!product) throw new Error('취소 복원 테스트 fixture가 필요합니다.');
     await api.products.saveAdmin({
       ...product,
       skus: [
@@ -458,14 +495,13 @@ describe('목 API 시나리오', () => {
         },
       ],
     });
-    await api.coupons.saveAdmin({ ...coupon, minimumOrderAmount: 0 });
     const optionId = createCartOptionId([{ optionId: 'color', choiceId: 'white' }]);
     const receipt = await api.orders.create({
       lines: [{ productId: 'prd-1001', quantity: 1, optionId }],
       shippingAddress: mockAddresses[0]!,
       deliveryRequest: '',
       paymentMethod: 'creditCard',
-      couponId: 'cpn-001',
+      couponId: usable.ownedId,
       pointsToUse: 500,
     });
     const createdOrder = (await api.orders.adminList()).find(
@@ -479,7 +515,7 @@ describe('목 API 시나리오', () => {
       description: '고객 요청',
       items: [{ productId: 'prd-1001', skuId: 'sku-cancel-restore', quantity: 1 }],
     });
-    expect(createdOrder.usedCouponId).toBe('cpn-001');
+    expect(createdOrder.usedCouponId).toBe(usable.ownedId);
     expect(await api.orders.getById(createdOrder.id)).not.toHaveProperty('usedCouponId');
     expect(
       (await api.products.adminList()).find((item) => item.id === 'prd-1001')?.skus?.[0]
@@ -491,9 +527,9 @@ describe('목 API 시나리오', () => {
     expect((await api.coupons.adminList()).find((item) => item.id === coupon.id)?.usedCount).toBe(
       1,
     );
-    expect((await api.coupons.historyList()).find((item) => item.id === 'cpn-001')?.isUsed).toBe(
-      true,
-    );
+    expect(
+      (await api.coupons.historyList()).find((item) => item.id === usable.ownedId)?.isUsed,
+    ).toBe(true);
 
     const completed = await api.claims.completeOrderCancellation(
       createdOrder.id,
@@ -517,9 +553,9 @@ describe('목 API 시나리오', () => {
     expect((await api.coupons.adminList()).find((item) => item.id === coupon.id)?.usedCount).toBe(
       0,
     );
-    expect((await api.coupons.historyList()).find((item) => item.id === 'cpn-001')?.isUsed).toBe(
-      false,
-    );
+    expect(
+      (await api.coupons.historyList()).find((item) => item.id === usable.ownedId)?.isUsed,
+    ).toBe(false);
     const historyLength = (await api.orders.adminGetById(createdOrder.id)).statusHistory.length;
 
     await api.claims.completeOrderCancellation(createdOrder.id, submittedClaim.id, '재시도 사유');
@@ -856,16 +892,14 @@ describe('목 API 시나리오', () => {
         },
       ],
     });
-    const coupon = (await api.coupons.adminList()).find((item) => item.id === 'coupon-demo-001');
-    if (!coupon) throw new Error('idempotency 테스트 쿠폰이 필요합니다.');
-    await api.coupons.saveAdmin({ ...coupon, minimumOrderAmount: 1000 });
+    const usable = await acquireUsableCoupon(api, { minimumOrderAmount: 1000 });
     const optionId = createCartOptionId([{ optionId: 'size', choiceId: 'large' }]);
     const input = {
       lines: [{ productId: 'prd-1001', quantity: 1, optionId }],
       shippingAddress: mockAddresses[0]!,
       deliveryRequest: '',
       paymentMethod: 'creditCard' as const,
-      couponId: 'cpn-001',
+      couponId: usable.ownedId,
       pointsToUse: 500,
       idempotencyKey: 'checkout-attempt-1',
     };
@@ -885,7 +919,7 @@ describe('목 API 시나리오', () => {
       (await api.points.adminList()).filter((point) => point.description === '주문 적립금 사용'),
     ).toHaveLength(1);
     expect(
-      (await api.coupons.adminList()).find((coupon) => coupon.id === 'coupon-demo-001')?.usedCount,
+      (await api.coupons.adminList()).find((coupon) => coupon.id === usable.admin.id)?.usedCount,
     ).toBe(1);
     expect(
       (await api.products.adminList()).find((item) => item.id === 'prd-1001')?.skus?.[0]
@@ -2018,8 +2052,8 @@ describe('운영 쿠폰 목 API', () => {
       issueLimit: 5,
       validityMode: 'period' as const,
       validityDays: null,
-      startsAt: '2026-10-01',
-      endsAt: '2026-12-31',
+      startsAt: isoDateOffset(-1),
+      endsAt: isoDateOffset(365),
       status: 'active' as const,
       notice: '',
     };
@@ -2101,10 +2135,8 @@ describe('운영 쿠폰 목 API', () => {
     const product = (await api.products.adminList()).find((item) => item.id === 'prd-1001');
     if (!product) throw new Error('쿠폰 테스트 상품이 필요합니다.');
     await api.products.saveAdmin({ ...product, options: [] });
-    const catalog = (await api.coupons.adminList()).find(
-      (coupon) => coupon.id === 'coupon-demo-001',
-    );
-    if (!catalog) throw new Error('운영 쿠폰 카탈로그 데이터가 필요합니다.');
+    const usable = await acquireUsableCoupon(api);
+    const catalog = usable.admin;
     await api.coupons.saveAdmin({
       ...catalog,
       name: '수정된 회원 쿠폰',
@@ -2113,9 +2145,11 @@ describe('운영 쿠폰 목 API', () => {
       maxDiscountAmount: 4000,
       minimumOrderAmount: 1000,
     });
-    const [buyerCoupon] = await api.coupons.historyList();
+    const buyerCoupon = (await api.coupons.historyList()).find(
+      (coupon) => coupon.id === usable.ownedId,
+    );
     expect(buyerCoupon).toMatchObject({
-      id: 'cpn-001',
+      id: usable.ownedId,
       name: '수정된 회원 쿠폰',
       discountValue: 50,
     });
@@ -2125,11 +2159,13 @@ describe('운영 쿠폰 목 API', () => {
       shippingAddress: mockAddresses[0]!,
       deliveryRequest: '',
       paymentMethod: 'creditCard',
-      couponId: 'cpn-001',
+      couponId: usable.ownedId,
       pointsToUse: 0,
     });
     expect(receipt).toMatchObject({ productTotal: 18000, discountTotal: 4000 });
-    expect(await api.coupons.list()).not.toContainEqual(expect.objectContaining({ id: 'cpn-001' }));
+    expect(await api.coupons.list()).not.toContainEqual(
+      expect.objectContaining({ id: usable.ownedId }),
+    );
     expect(
       (await api.coupons.adminList()).find((coupon) => coupon.id === catalog.id)?.usedCount,
     ).toBe(1);
