@@ -25,6 +25,22 @@ describe('Modal', () => {
     expect(screen.queryByRole('button', { name: '팝업 닫기' })).not.toBeInTheDocument();
   });
 
+  it('제목을 화면에서 감춰도 dialog 접근성 이름으로 유지합니다', () => {
+    render(
+      <Modal
+        isOpen
+        onClose={vi.fn()}
+        title="팝업 제목"
+        hideTitle
+        showCloseButton
+        actions={<button type="button">닫기</button>}
+      />,
+    );
+
+    expect(screen.getByRole('dialog', { name: '팝업 제목' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '팝업 제목' })).toHaveClass('sr-only');
+  });
+
   it('Esc(cancel 이벤트)로 onClose를 부릅니다', () => {
     const { handleClose } = renderModal(true);
     fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));

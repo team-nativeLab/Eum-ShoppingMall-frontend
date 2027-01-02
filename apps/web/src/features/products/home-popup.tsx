@@ -55,13 +55,15 @@ export function HomePopup() {
     }
   };
 
-  if (!popup) return null;
+  const imageUrl = popup?.imageUrl?.trim();
+  if (!popup || !imageUrl) return null;
 
   return (
     <Modal
       isOpen={!isHiddenForVisit && !isHiddenForCurrentDisplay}
       onClose={handleCloseForNow}
       title={accessibleTitle}
+      hideTitle
       showCloseButton
       className="max-h-[calc(100dvh-32px)] max-w-864 overflow-y-auto"
       actions={
@@ -70,30 +72,25 @@ export function HomePopup() {
         </Button>
       }
     >
-      {popup.imageUrl ? (
-        isLocalImageSource(popup.imageUrl) ? (
-          <div className="relative mt-16 aspect-16/9 w-full overflow-hidden rounded-8">
-            <Image
-              src={popup.imageUrl}
-              alt={accessibleTitle}
-              fill
-              sizes="(min-width: 928px) 816px, calc(100vw - 80px)"
-              loading="eager"
-              className="object-cover"
-            />
-          </div>
-        ) : (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={popup.imageUrl}
+      {isLocalImageSource(imageUrl) ? (
+        <div className="relative mt-16 aspect-16/9 w-full overflow-hidden rounded-8">
+          <Image
+            src={imageUrl}
             alt={accessibleTitle}
-            className="mt-16 aspect-16/9 w-full rounded-8 object-cover"
+            fill
+            sizes="(min-width: 928px) 816px, calc(100vw - 80px)"
+            loading="eager"
+            className="object-cover"
           />
-        )
-      ) : null}
-      {popup.body?.trim() ? (
-        <p className="mt-16 text-body-m whitespace-pre-wrap text-text-2">{popup.body}</p>
-      ) : null}
+        </div>
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={imageUrl}
+          alt={accessibleTitle}
+          className="mt-16 aspect-16/9 w-full rounded-8 object-cover"
+        />
+      )}
     </Modal>
   );
 }
