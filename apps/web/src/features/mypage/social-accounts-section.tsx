@@ -342,7 +342,7 @@ function SocialAccountsSectionContent({ memberId }: { memberId: string }) {
   if (!realMode) return null;
   const busy = unlink.isPending;
   return (
-    <section className="mt-24">
+    <section>
       <DividerTitle>연결된 소셜 계정</DividerTitle>
       {query.isPending ? (
         <p role="status" className="py-16 text-body-s text-text-2">

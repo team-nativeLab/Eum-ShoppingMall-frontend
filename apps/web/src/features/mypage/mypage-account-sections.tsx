@@ -89,7 +89,7 @@ export function ProfileView({ member }: { member: NonNullable<MyPageData['member
   }
 
   return (
-    <div className="max-w-960 space-y-32">
+    <div className="flex max-w-960 flex-col gap-40">
       <section>
         <DividerTitle>기본 정보</DividerTitle>
         <ProfileRow label="이메일">
@@ -181,9 +181,9 @@ export function ProfileView({ member }: { member: NonNullable<MyPageData['member
       </section>
       <NoticeResult notice={consentNotice} />
       <SocialAccountsSection key={member.id} memberId={member.id} />
-      <section className="rounded-8 border border-danger-tint bg-danger-tint p-16 sm:p-20">
+      <section className="mt-24">
         <DividerTitle>계정 관리</DividerTitle>
-        <div className="flex flex-col gap-12 border-t border-danger-tint pt-16 sm:flex-row sm:items-center sm:justify-between sm:gap-16">
+        <div className="flex flex-col gap-12 pt-16 sm:flex-row sm:items-center sm:justify-between sm:gap-16">
           <div className="min-w-0">
             <h3 className="text-label-m text-text-1">회원 탈퇴</h3>
             <p className="mt-4 text-body-s text-text-2">
@@ -191,9 +191,9 @@ export function ProfileView({ member }: { member: NonNullable<MyPageData['member
             </p>
           </div>
           <Button
-            variant="secondary"
+            variant="ghost"
             size="s"
-            className="self-start text-danger sm:self-auto"
+            className="self-start border border-danger !text-danger sm:self-auto"
             onClick={() => router.push('/mypage/withdrawal')}
           >
             회원 탈퇴
