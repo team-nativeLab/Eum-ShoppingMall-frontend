@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminSupplier } from '@eum/api/types';
@@ -26,6 +26,8 @@ const supplierFixture: AdminSupplier = {
   address: '서울시 중구',
   memo: '',
 };
+
+const DEADLINE_LABEL = '발주 마감 기한';
 
 function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -64,7 +66,7 @@ describe('Admin 발주처 관리 real API 계약', () => {
     renderPage();
 
     await screen.findByLabelText('회사명');
-    expect(screen.getByLabelText('발주 마감 기한 (일)')).toHaveValue(2);
+    expect(screen.getByLabelText(DEADLINE_LABEL)).toHaveValue('2');
     expect(screen.getByRole('checkbox', { name: '자동 발주 사용' })).not.toBeChecked();
     expect(screen.queryByText(/서버 API에서 지원하지 않아/)).not.toBeInTheDocument();
     expect(screen.queryByText(/서버 연동이/)).not.toBeInTheDocument();
@@ -101,7 +103,7 @@ describe('Admin 발주처 관리 real API 계약', () => {
 
     await screen.findByLabelText('회사명');
     await fillRequiredSupplierFields(user);
-    const deadlineInput = screen.getByLabelText('발주 마감 기한 (일)');
+    const deadlineInput = screen.getByLabelText(DEADLINE_LABEL);
     for (const invalidValue of ['0', '15', '1.5', '']) {
       await user.clear(deadlineInput);
       if (invalidValue) await user.type(deadlineInput, invalidValue);
@@ -117,7 +119,7 @@ describe('Admin 발주처 관리 real API 계약', () => {
 
     await screen.findByLabelText('회사명');
     await fillRequiredSupplierFields(user);
-    const deadlineInput = screen.getByLabelText('발주 마감 기한 (일)');
+    const deadlineInput = screen.getByLabelText(DEADLINE_LABEL);
     await user.clear(deadlineInput);
     await user.type(deadlineInput, '1');
     await user.click(screen.getByRole('button', { name: '저장' }));
@@ -126,6 +128,128 @@ describe('Admin 발주처 관리 real API 계약', () => {
       expect.objectContaining({ orderDeadlineDays: 1 }),
     );
     expect(deadlineInput).toBeValid();
+  });
+
+  it('마감 기한은 숫자만 입력되고 단위와 허용 범위를 입력란 옆에 보여 준다', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByLabelText('회사명');
+    const deadlineInput = screen.getByLabelText(DEADLINE_LABEL);
+    await user.clear(deadlineInput);
+    await user.type(deadlineInput, 'a1b');
+    expect(deadlineInput).toHaveValue('1');
+    expect(screen.getByText('일')).toBeInTheDocument();
+    expect(screen.getByText(/1~14일 사이의 정수/)).toBeInTheDocument();
+  });
+
+  it('필수 항목에 required를 설정하고 주소·메모는 필수로 두지 않는다', async () => {
+    renderPage();
+
+    await screen.findByLabelText('회사명');
+    expect(screen.getByLabelText('회사명')).toBeRequired();
+    expect(screen.getByLabelText('담당자 이름')).toBeRequired();
+    expect(screen.getByLabelText('주문 수신 이메일')).toBeRequired();
+    expect(screen.getByLabelText('주소')).not.toBeRequired();
+    expect(screen.getByLabelText('메모')).not.toBeRequired();
+  });
+
+  it('수신 방식을 팩스로 바꾸면 수신 이메일 대신 팩스 번호를 필수로 보여 준다', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByLabelText('회사명');
+    await user.selectOptions(screen.getByLabelText('주문 정보 수신 방식'), 'fax');
+    expect(screen.queryByLabelText('주문 수신 이메일')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('주문 수신 팩스 번호')).toBeRequired();
+
+    await user.selectOptions(screen.getByLabelText('주문 정보 수신 방식'), 'email');
+    expect(screen.queryByLabelText('주문 수신 팩스 번호')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('주문 수신 이메일')).toBeRequired();
+  });
+
+  it('이메일 형식이 틀리면 입력 중에는 숨기고 필드를 벗어날 때 오류를 보여 준다', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByLabelText('회사명');
+    const contactEmail = screen.getByLabelText('담당자 이메일');
+    await user.type(contactEmail, 'not-an-email');
+    expect(screen.queryByText(/이메일 형식을 확인해 주세요/)).not.toBeInTheDocument();
+
+    await user.tab();
+    expect(await screen.findByText(/이메일 형식을 확인해 주세요/)).toBeInTheDocument();
+    expect(contactEmail).toHaveAttribute('aria-invalid', 'true');
+    expect(contactEmail).toHaveAccessibleDescription(/이메일 형식을 확인해 주세요/);
+  });
+
+  it('전화번호 형식이 틀리면 제출 시 오류를 보여 주고 저장하지 않는다', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByLabelText('회사명');
+    await fillRequiredSupplierFields(user);
+    await user.clear(screen.getByLabelText('담당자 전화번호'));
+    await user.type(screen.getByLabelText('담당자 전화번호'), 'abc');
+    await user.click(screen.getByRole('button', { name: '저장' }));
+
+    expect(await screen.findByText(/전화번호는 0으로 시작하는 숫자 9~11자리/)).toBeInTheDocument();
+    expect(screen.getByLabelText('담당자 전화번호')).toHaveAttribute('aria-invalid', 'true');
+    expect(apiMocks.saveAdmin).not.toHaveBeenCalled();
+  });
+
+  it('제출 시 첫 오류 필드로 포커스를 옮긴다', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByLabelText('회사명');
+    await user.type(screen.getByLabelText('담당자 이름'), '담당자');
+    await user.click(screen.getByRole('button', { name: '저장' }));
+
+    expect(screen.getByLabelText('회사명')).toHaveFocus();
+    expect(screen.getByText('회사명을 입력해 주세요.')).toBeInTheDocument();
+    expect(apiMocks.saveAdmin).not.toHaveBeenCalled();
+  });
+
+  it('저장이 실패하면 입력을 유지하고 서버 원문 대신 안내 문구를 보여 준다', async () => {
+    apiMocks.saveAdmin.mockRejectedValue(new Error('INTERNAL_SQL_DETAIL: duplicate key'));
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByLabelText('회사명');
+    await fillRequiredSupplierFields(user);
+    await user.click(screen.getByRole('button', { name: '저장' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '발주처를 저장하지 못했습니다. 입력 내용을 확인한 뒤 다시 시도해 주세요.',
+    );
+    expect(screen.queryByText(/INTERNAL_SQL_DETAIL/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('회사명')).toHaveValue('테스트 회사');
+    expect(screen.getByLabelText('주문 수신 이메일')).toHaveValue('order@example.com');
+  });
+
+  it('저장 요청이 진행 중이면 같은 제출을 한 번만 보낸다', async () => {
+    let resolveSave: () => void = () => undefined;
+    apiMocks.saveAdmin.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByLabelText('회사명');
+    await fillRequiredSupplierFields(user);
+    const form = screen.getByRole('button', { name: '저장' }).closest('form');
+    if (!form) throw new Error('발주처 등록 form을 찾지 못했습니다.');
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    // 저장 호출은 토큰 조회 뒤에 일어나므로 호출될 때까지 기다린 뒤 확인합니다.
+    await waitFor(() => expect(apiMocks.saveAdmin).toHaveBeenCalledTimes(1));
+    resolveSave();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('저장했습니다'));
   });
 
   it('수정 화면은 서버의 마감 기한과 자동 발주 값을 채우고 바꾼 값을 저장한다', async () => {
@@ -137,10 +261,10 @@ describe('Admin 발주처 관리 real API 계약', () => {
 
     await user.click(await screen.findByRole('button', { name: '수정' }));
     const dialog = await screen.findByRole('dialog', { name: '발주처 수정' });
-    expect(within(dialog).getByLabelText('발주 마감 기한 (일)')).toHaveValue(5);
+    expect(within(dialog).getByLabelText(DEADLINE_LABEL)).toHaveValue('5');
     expect(within(dialog).getByRole('checkbox', { name: '자동 발주 사용' })).toBeChecked();
-    await user.clear(within(dialog).getByLabelText('발주 마감 기한 (일)'));
-    await user.type(within(dialog).getByLabelText('발주 마감 기한 (일)'), '14');
+    await user.clear(within(dialog).getByLabelText(DEADLINE_LABEL));
+    await user.type(within(dialog).getByLabelText(DEADLINE_LABEL), '14');
     await user.click(within(dialog).getByRole('checkbox', { name: '자동 발주 사용' }));
     await user.click(within(dialog).getByRole('button', { name: '변경 사항 저장' }));
 
@@ -154,7 +278,24 @@ describe('Admin 발주처 관리 real API 계약', () => {
     );
   });
 
-  it('수신 방식을 팩스로 바꿔 지원 필드로 수정 저장한다', async () => {
+  it('수정 화면에서 저장이 실패하면 모달을 유지하고 안내 문구를 보여 준다', async () => {
+    apiMocks.adminList.mockResolvedValue([supplierFixture]);
+    apiMocks.saveAdmin.mockRejectedValue(new Error('raw server text'));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole('button', { name: '수정' }));
+    const dialog = await screen.findByRole('dialog', { name: '발주처 수정' });
+    await user.click(within(dialog).getByRole('button', { name: '변경 사항 저장' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      '발주처 수정에 실패했습니다.',
+    );
+    expect(screen.getByRole('dialog', { name: '발주처 수정' })).toBeInTheDocument();
+    expect(within(dialog).queryByText(/raw server text/)).not.toBeInTheDocument();
+  });
+
+  it('수정 화면에서도 수신 방식을 팩스로 바꿔 지원 필드로 수정 저장한다', async () => {
     apiMocks.adminList.mockResolvedValue([supplierFixture]);
     const user = userEvent.setup();
     renderPage();
